@@ -431,6 +431,20 @@ export interface AiCommandResult {
 }
 
 /** The fuller columns the daily review's collector fills on top of the incident row. */
+/** The bell beside the account name. */
+export interface AppNotification { id: string; kind: string; title: string; body: string; link_kind: string | null; link_id: string | null; created_at: string; read_at: string | null }
+
+export type TaskSeverity = "Critical" | "High" | "Medium" | "Low";
+export interface AfrTaskIncident {
+  n: number | null; source: "database" | "lens"; id: string; date: string | null; lat: number; lon: number; distanceKm: number; chainageKm: number | null; side: "left" | "right" | null;
+  severity: TaskSeverity; place: string; type: string; description: string; deaths: number; injured: number; abducted: number; url: string | null;
+}
+export interface AfrTask {
+  id: string; request: string; status: "queued" | "running" | "done" | "failed"; error: string | null; created_at: string; finished_at: string | null;
+  spec: { kind: "route_corridor" | "area"; bufferKm: number; radiusKm: number; days: number | null };
+  result: null | { title: string; subtitle: string; summary: string; stats: string[]; routeKm: number | null; incidents: AfrTaskIncident[]; counts: { total: number; database: number; lens: number } };
+}
+
 export interface ReviewExtras {
   category?: string | null; sub_category?: string | null; other_categories?: string | null; perpetrator_type?: string | null; weapon?: string | null;
   civilian_injury_child?: number | null; civilian_death_foreign?: number | null; civilian_injury_foreign?: number | null; foreign_nationality?: string | null;
@@ -1820,7 +1834,9 @@ export interface AfrIntelRun {
 }
 
 export interface AfrIntelAssistAction {
-  type: "fly" | "layers" | "panel" | "mark" | "forecast";
+  type: "fly" | "layers" | "panel" | "mark" | "forecast" | "task";
+  /** For "task": the task AfrIntel started; run it and the map arrives under the bell. */
+  taskId?: string;
   lat?: number;
   lng?: number;
   zoom?: number;
@@ -2768,6 +2784,19 @@ export const api = {
   afrIntelInject: (id: string, text: string) => req<AfrIntelRun>(`/api/afrintel/runs/${id}/inject`, { method: "POST", body: JSON.stringify({ text }) }),
   afrIntelAsk: (id: string, target: string, message: string) => req<AfrIntelRun>(`/api/afrintel/runs/${id}/ask`, { method: "POST", body: JSON.stringify({ target, message }) }),
   afrIntelDeleteRun: (id: string) => req<{ ok: boolean }>(`/api/afrintel/runs/${id}`, { method: "DELETE" }),
+  notifications: () => req<{ notifications: AppNotification[]; unread: number }>("/api/notifications"),
+  notificationsRead: (ids?: string[]) => req<{ ok: boolean }>("/api/notifications/read", { method: "POST", body: JSON.stringify(ids ? { ids } : {}) }),
+  notificationDelete: (id: string) => req<void>(`/api/notifications/${id}`, { method: "DELETE" }),
+  afrIntelTasks: () => req<{ tasks: AfrTask[] }>("/api/afrintel/tasks"),
+  afrIntelTask: (id: string) => req<AfrTask>(`/api/afrintel/tasks/${id}`),
+  afrIntelRunTask: (id: string) => req<AfrTask>(`/api/afrintel/tasks/${id}/run`, { method: "POST" }),
+  afrIntelDeleteTask: (id: string) => req<void>(`/api/afrintel/tasks/${id}`, { method: "DELETE" }),
+  /** The task's map as SVG text. */
+  afrIntelTaskSvg: async (id: string): Promise<string> => {
+    const res = await fetch(`${API_URL}/api/afrintel/tasks/${id}/map.svg`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
+    if (!res.ok) throw new Error("The map could not be loaded.");
+    return res.text();
+  },
   afrIntelAssist: (message: string, layers: { key: string; label: string; group: string }[], view: { lat: number; lng: number; zoom: number } | null) =>
     req<{ reply: string; actions: AfrIntelAssistAction[] }>("/api/afrintel/assist", { method: "POST", body: JSON.stringify({ message, layers, view }) }),
   getStrategicAnalyses: (domain: AnalysisDomain, days = 365, all = false) => req<StrategicAnalysesData>(`/api/live-layers/strategic-analyses?domain=${domain}&days=${days}${all ? "&all=1" : ""}`),
