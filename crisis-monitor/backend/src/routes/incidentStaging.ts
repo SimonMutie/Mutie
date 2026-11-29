@@ -8,6 +8,8 @@ import { ensureStagingTable, stageIncidents } from "../incidentStaging";
 import { ensureTaxonomyTable, runScript, validTaxonomyBody } from "../lib/stagingScript";
 import { runAiCommand } from "../lib/stagingAi";
 import { incidentInsertStatement, SIMPLE_INCIDENT_FIELDS } from "./incidents";
+import { advanceReview, cancelJob, getReviewSettings, isReviewCountry, listJobs, queueCountries, readsToday, reviewCountryName, saveReviewSettings } from "../lib/reviewCollector";
+import { AFRICA_GEO_COUNTRIES, MIDDLE_EAST_CODES } from "../lib/africaGeo";
 
 export const incidentStagingRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }>();
 incidentStagingRouter.use("*", requireAuth, requireAdmin);
@@ -119,8 +121,12 @@ incidentStagingRouter.post("/push", async (c) => {
   const now = nowIso();
   const label = `Daily review ${date ?? now.slice(0, 10)}`;
   const statements = rows.map((r) => {
-    const row = JSON.parse(r.row_json);
-    return incidentInsertStatement({ ...row, raw: { source: "daily-review", staging_id: r.id } }, ownerId, batchId, now);
+    const row = JSON.parse(r.row_json) as Record<string, unknown>;
+    // The incident table has columns for the core fields; everything else the review filled (categories,
+    // casualty breakdowns, humanitarian columns, reliability, sources) travels in raw_row so nothing is lost.
+    const extra = Object.fromEntries(Object.entries(row).filter(([k, v]) => v != null && v !== "" && !k.startsWith("_") && !CORE_FIELDS.has(k)));
+    const sources = Array.isArray(row._sources) ? row._sources : undefined;
+    return incidentInsertStatement({ ...row, raw: { source: "daily-review", staging_id: r.id, ...extra, ...(sources ? { sources } : {}) } }, ownerId, batchId, now);
   });
   await batchRun(c.env.DB, [
     ...statements,
@@ -128,6 +134,42 @@ incidentStagingRouter.post("/push", async (c) => {
     ...rows.map((r) => ({ sql: `UPDATE incident_staging SET status = 'pushed', pushed_at = ? WHERE id = ?`, params: [now, r.id] })),
   ]);
   return c.json({ pushed: rows.length, batch_id: batchId });
+});
+
+const CORE_FIELDS = new Set<string>([...SIMPLE_INCIDENT_FIELDS, "date", "time"]);
+
+// ── Country-by-country collection (lib/reviewCollector.ts) ───────────────
+
+const reviewCountries = () =>
+  [...Object.keys(AFRICA_GEO_COUNTRIES), ...MIDDLE_EAST_CODES].map((code) => ({ code, name: reviewCountryName(code), region: MIDDLE_EAST_CODES.has(code) ? "Middle East" : "Africa" })).sort((a, b) => a.name.localeCompare(b.name));
+
+/** The collection queue, the daily settings and how much of today's reading allowance is used. */
+incidentStagingRouter.get("/review/jobs", async (c) => {
+  const [jobs, settings, used] = await Promise.all([listJobs(c.env), getReviewSettings(c.env), readsToday(c.env)]);
+  return c.json({ jobs, settings, readsToday: used, countries: reviewCountries() });
+});
+
+const queueSchema = z.object({ countries: z.array(z.string().length(2)).min(1).max(30), hours: z.number().int().min(6).max(168).default(24) });
+/** Queues countries for collection, in the order given. */
+incidentStagingRouter.post("/review/jobs", async (c) => {
+  const parsed = queueSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+  const bad = parsed.data.countries.filter((x) => !isReviewCountry(x.toUpperCase()));
+  if (bad.length) return c.json({ error: `Not a covered country: ${bad.join(", ")}` }, 400);
+  const jobs = await queueCountries(c.env, parsed.data.countries, parsed.data.hours, c.get("userId") ?? null);
+  return c.json({ queued: jobs.length, jobs }, 201);
+});
+
+incidentStagingRouter.post("/review/jobs/:id/cancel", async (c) => c.json({ ok: await cancelJob(c.env, c.req.param("id")) }));
+
+/** Advances the queue a little: called by the page every few seconds while the review is open. */
+incidentStagingRouter.post("/review/advance", async (c) => c.json(await advanceReview(c.env, Date.now() + 25_000, 6)));
+
+const settingsSchema = z.object({ dailyCountries: z.array(z.string().length(2)).max(30), dailyReads: z.number().int().min(0).max(2000) });
+incidentStagingRouter.put("/review/settings", async (c) => {
+  const parsed = settingsSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+  return c.json(await saveReviewSettings(c.env, parsed.data));
 });
 
 /** Saved incident-coding taxonomies, named so a review script can refer to them. */
