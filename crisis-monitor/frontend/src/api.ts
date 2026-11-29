@@ -2190,9 +2190,26 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 export { ApiError };
 
 export type AlertChannel = "email" | "signal" | "push";
+/** A point and a distance the user watches; anything that happens inside is sent on their alert channels. */
+export interface Geofence { id: string; name: string; lat: number; lng: number; radius_km: number; created_at: string; updated_at: string }
+export interface GeofenceHit {
+  kind: "incident" | "hybrid";
+  id: string;
+  level: "watch" | "elevated" | "critical" | "hybrid";
+  title: string;
+  place: string | null;
+  lat: number;
+  lng: number;
+  date: string | null;
+  distance_km: number;
+  direction: string;
+  approximate?: boolean;
+  link?: string | null;
+  type?: string;
+}
 export interface AlertSubscription {
   id: string;
-  scope: "query" | "escalations";
+  scope: "query" | "escalations" | "analyses" | "geofence";
   query_id: string | null;
   channel: AlertChannel;
   destination: string;
@@ -2446,11 +2463,16 @@ export const api = {
   getVehicleTrack: (id: string, hours: number) => req<{ vehicle: Vehicle; points: VehiclePoint[] }>(`/api/tracking/vehicles/${id}/track?hours=${hours}`),
   setMapExtras: (extras: MapTilerExtras) => req<MapTilerExtras>("/api/map-settings/provider/extras", { method: "PUT", body: JSON.stringify(extras) }),
   getPushKey: () => req<{ publicKey: string }>("/api/alert-subscriptions/push-key"),
-  listAlertSubscriptions: (target: { scope: "escalations" } | { scope: "analyses"; domain: AnalysisDomain } | { scope: "query"; queryId: string }) =>
+  listAlertSubscriptions: (target: { scope: "escalations" } | { scope: "analyses"; domain: AnalysisDomain } | { scope: "query"; queryId: string } | { scope: "geofence"; fenceId: string }) =>
     req<AlertSubscriptionList>(
-      `/api/alert-subscriptions?scope=${target.scope}${target.scope === "query" ? `&query_id=${encodeURIComponent(target.queryId)}` : target.scope === "analyses" ? `&query_id=${target.domain}` : ""}`
+      `/api/alert-subscriptions?scope=${target.scope}${target.scope === "query" ? `&query_id=${encodeURIComponent(target.queryId)}` : target.scope === "analyses" ? `&query_id=${target.domain}` : target.scope === "geofence" ? `&query_id=${encodeURIComponent(target.fenceId)}` : ""}`
     ),
-  createAlertSubscription: (body: { scope: "query" | "escalations" | "analyses"; query_id?: string; channel: AlertChannel; destination: string; min_level?: string; frequency_minutes?: number }) =>
+  listGeofences: () => req<{ geofences: Geofence[] }>("/api/geofences"),
+  createGeofence: (f: { name: string; lat: number; lng: number; radius_km: number }) => req<Geofence>("/api/geofences", { method: "POST", body: JSON.stringify(f) }),
+  updateGeofence: (id: string, f: Partial<{ name: string; lat: number; lng: number; radius_km: number }>) => req<Geofence>(`/api/geofences/${id}`, { method: "PATCH", body: JSON.stringify(f) }),
+  deleteGeofence: (id: string) => req<void>(`/api/geofences/${id}`, { method: "DELETE" }),
+  getGeofenceHits: (id: string) => req<{ hits: GeofenceHit[] }>(`/api/geofences/${id}/hits`),
+  createAlertSubscription: (body: { scope: "query" | "escalations" | "analyses" | "geofence"; query_id?: string; channel: AlertChannel; destination: string; min_level?: string; frequency_minutes?: number }) =>
     req<AlertSubscription>("/api/alert-subscriptions", { method: "POST", body: JSON.stringify(body) }),
   updateAlertSubscription: (id: string, patch: { destination?: string; min_level?: string; frequency_minutes?: number; enabled?: boolean }) =>
     req<AlertSubscription>(`/api/alert-subscriptions/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
