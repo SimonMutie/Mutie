@@ -1,13 +1,14 @@
 import { createContext, useContext } from "react";
 
 /** The map's drawing tools share one rail button ("Draw"); inside its panel these tabs switch between them. */
-export type DrawTool = "shapes" | "draw" | "route" | "gis";
+export type DrawTool = "shapes" | "draw" | "route" | "gis" | "geofence";
 
 export const DRAW_TOOLS: { key: DrawTool; label: string; hint: string }[] = [
   { key: "shapes", label: "Shapes", hint: "Draw areas, lines, routes, icons and text; upload shapefiles, GeoJSON or KML; save and style layers" },
   { key: "draw", label: "Measure", hint: "Measure distances, areas and bearings by clicking on the map" },
   { key: "route", label: "Route", hint: "Plan a road route between two points and search incidents along it" },
   { key: "gis", label: "GIS", hint: "Attribute table, buffers, range rings, export and print" },
+  { key: "geofence", label: "Fence", hint: "Geofences: get alerts when something happens within a distance of a place" },
 ];
 
 export const isDrawTool = (t: string | null | undefined): t is DrawTool => DRAW_TOOLS.some((d) => d.key === t);
