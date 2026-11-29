@@ -187,6 +187,8 @@ import { dotRadius, DOT, warningIconUrl, WARNING_SIZE, type EscalationLevel } fr
 import type { FeatureCollection } from "geojson";
 import { BASEMAPS } from "./mapConstants";
 import { GlobeGisOverlay, useFlatGis, type GisRing } from "./gis/GlobeGis";
+import GeofencePanel, { fmtFenceKm, type FenceDraft } from "./GeofencePanel";
+import type { Geofence } from "../api";
 import { GisPanel } from "./gis/GisPanel";
 import { GlobeCountryStatus, useFlatCountryStatus } from "../strategic/CountryStatusLayer";
 import { GlobeIncidentCircles, useFlatIncidentCircles } from "../strategic/IncidentCircles";
@@ -1193,7 +1195,7 @@ const TIMED_LAYERS = new Set([
  *  because that's simpler state to reason about and because Drawing Tools
  *  and Route both interpret a map/globe click as their own next action, so
  *  two active together would fight over the same click. */
-type RightTool = "monitor" | "draw" | "gis" | "route" | "space" | "news" | "incidents" | "shapes" | "economy" | "markets" | "listen" | "crypto" | "telegram" | "events" | "afrintel" | "analyses" | null;
+type RightTool = "monitor" | "draw" | "gis" | "geofence" | "route" | "space" | "news" | "incidents" | "shapes" | "economy" | "markets" | "listen" | "crypto" | "telegram" | "events" | "afrintel" | "analyses" | null;
 
 /** What Live OSINT needs from the app shell to host Live Monitoring: the
  *  user's monitoring queries, and ways to open a query's dashboard or the
@@ -1491,6 +1493,9 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const [activeTool, setActiveTool] = useState<RightTool>(initialTool);
   // A tool's panel is shown only while the right-hand panel is open.
   const rightTool = rightOpen ? activeTool : null;
+  const [fencePick, setFencePick] = useState<{ lat: number; lng: number; seq: number } | null>(null);
+  const [fenceList, setFenceList] = useState<Geofence[]>([]);
+  const [fenceDraft, setFenceDraft] = useState<FenceDraft | null>(null);
   // The drawing tool last open under the Draw button, reopened when the button is pressed again.
   const lastDrawTool = useRef<DrawTool>("shapes");
   useEffect(() => { if (isDrawTool(activeTool)) lastDrawTool.current = activeTool; }, [activeTool]);
@@ -2165,7 +2170,9 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
             ...(routeOrigin ? [{ id: "o", lat: routeOrigin[0], lng: routeOrigin[1], color: "#4dff9e", label: "Start: drag to move" }] : []),
             ...(routeDestination ? [{ id: "d", lat: routeDestination[0], lng: routeDestination[1], color: "#ff6b6b", label: "End: drag to move" }] : []),
           ]
-        : [];
+        : activeTool === "geofence" && fenceDraft
+          ? [{ id: "fence", lat: fenceDraft.lat, lng: fenceDraft.lng, color: "#D4AF37", label: "Geofence centre: drag to move" }]
+          : [];
   // A radius search around a route or layer: it narrows the map's incidents to the matches, and can show them as a heatmap.
   const [nearby, setNearby] = useState<NearbyState | null>(null);
   const [routeStyle, setRouteStyle] = useState<RouteStyle>(DEFAULT_ROUTE_STYLE);
@@ -2218,6 +2225,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   function moveEditPoint(id: string, lat: number, lng: number) {
     if (id === "o") setRouteOrigin([lat, lng]);
     else if (id === "d" && activeTool === "route") setRouteDestination([lat, lng]);
+    else if (id === "fence" && activeTool === "geofence") setFencePick((prev) => ({ lat, lng, seq: (prev?.seq ?? 0) + 1 }));
     else if (id.startsWith("d")) setDrawPoints((prev) => prev.map((p, i) => (i === Number(id.slice(1)) ? ([lat, lng] as LatLng) : p)));
   }
   // Files dropped on the map open the Studio's import tab.
@@ -2393,6 +2401,8 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   function handleMapClick(lat: number, lng: number) {
     if (activeTool === "draw" && drawMode) {
       setDrawPoints((prev) => [...prev, [lat, lng]]);
+    } else if (activeTool === "geofence") {
+      setFencePick((prev) => ({ lat, lng, seq: (prev?.seq ?? 0) + 1 }));
     } else if (activeTool === "route") {
       if (!routeOrigin) setRouteOrigin([lat, lng]);
       else if (!routeDestination) setRouteDestination([lat, lng]);
@@ -2650,7 +2660,19 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const watchZones = useWatchZoneAreas(!!enabled["watch-zones"]);
   // GIS tools (components/gis): the features on the map as an attribute table, buffers round them, export and print.
   const [gisRings, setGisRings] = useState<GisRing[]>([]);
-  useFlatGis(mapMode === "3d" ? null : flatMap, gisRings);
+  // Geofences are drawn while their panel is open: the saved ones in orange, the one being drawn in gold.
+  const fenceRings = useMemo<GisRing[]>(
+    () =>
+      rightTool === "geofence"
+        ? [
+            ...fenceList.map((f) => ({ lat: f.lat, lng: f.lng, km: f.radius_km, label: `${f.name} · ${fmtFenceKm(f.radius_km)}`, color: "#ff8a3d" })),
+            ...(fenceDraft ? [{ lat: fenceDraft.lat, lng: fenceDraft.lng, km: fenceDraft.radius_km, label: fmtFenceKm(fenceDraft.radius_km), color: "#D4AF37" }] : []),
+          ]
+        : [],
+    [rightTool, fenceList, fenceDraft]
+  );
+  const shownRings = useMemo(() => [...gisRings, ...fenceRings], [gisRings, fenceRings]);
+  useFlatGis(mapMode === "3d" ? null : flatMap, shownRings);
   // Maritime security: JMIC threat areas, war-risk limits and transit lanes (MaritimeRisk.tsx).
   useFlatMaritimeRisk(mapMode === "3d" ? null : flatMap);
   // The strategic picture (strategic/): country conflict status, incident circles and the timeline.
@@ -2978,7 +3000,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
               for (const k of ["redsea", "piracy"] as const) if (keys.includes(`mrisk-${k}`) && !maritimeRiskOn[k]) toggleMaritimeRisk(k);
               setEnabled((prev) => ({ ...prev, ...Object.fromEntries(keys.filter((k) => !k.startsWith("mrisk-")).map((k) => [k, true])) }));
             }}
-            onMapClick={activeTool === "draw" || activeTool === "route" ? handleMapClick : undefined}
+            onMapClick={activeTool === "draw" || activeTool === "route" || activeTool === "geofence" ? handleMapClick : undefined}
             studioActive={activeTool === "shapes"}
             editPoints={editPoints}
             onEditPoint={moveEditPoint}
@@ -3013,7 +3035,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
         <GlobeDatasets map={globeMap} datasets={datasetsShown} />
         <GlobeWatchZones map={globeMap} view={watchZones} canEdit={isAdmin} />
         <GlobeBoundaryLayers map={globeMap} lib={boundaryLib} view={watchZones} canEdit={isAdmin} />
-        {mapMode === "3d" && <GlobeGisOverlay map={globeMap} rings={gisRings} />}
+        {mapMode === "3d" && <GlobeGisOverlay map={globeMap} rings={shownRings} />}
         <GlobeCountryStatus map={globeMap} canEdit={isAdmin} />
         <GlobeIncidentCircles map={globeMap} />
         <GlobeChokepoints map={globeMap} />
@@ -3352,6 +3374,18 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
               onFocus={(f) => setFocus((prev) => ({ lat: f.lat, lng: f.lng, zoom: 10, seq: (prev?.seq ?? 0) + 1 }))}
               getPrintView={getPrintView}
               legend={gisLegend}
+            />
+          </ToolPanelShell>
+          </DrawTabsContext.Provider>
+        )}
+        {rightTool === "geofence" && (
+          <DrawTabsContext.Provider value={drawTabs}>
+          <ToolPanelShell title="Geofence">
+            <GeofencePanel
+              picked={fencePick}
+              onDraft={setFenceDraft}
+              onFences={setFenceList}
+              onFocus={(lat, lng, km) => setFocus((prev) => ({ lat, lng, zoom: Math.max(3, Math.min(15, Math.round(13.5 - Math.log2(Math.max(0.1, km))))), seq: (prev?.seq ?? 0) + 1 }))}
             />
           </ToolPanelShell>
           </DrawTabsContext.Provider>
