@@ -1784,6 +1784,19 @@ export async function getFlaggedIncidents(env: Env): Promise<IncidentView[]> {
   return rows.map(toIncidentView);
 }
 
+/** Active incidents at every level, watch included, whose point lies in a box. Incidents located only to a country
+ *  are left out: their point is the country's middle, which says nothing about whether they happened near a place. */
+export async function getIncidentsInBox(env: Env, box: { minLat: number; maxLat: number; minLon: number; maxLon: number }): Promise<IncidentView[]> {
+  await ensureTables(env);
+  const rows = await all<IncidentDbRow>(
+    env.DB,
+    `SELECT * FROM escalation_incidents WHERE status = 'active' AND headline IS NOT NULL AND geo_precision != 'country'
+     AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? ORDER BY updated_at DESC LIMIT 500`,
+    [box.minLat, box.maxLat, box.minLon, box.maxLon]
+  );
+  return rows.map(toIncidentView);
+}
+
 /**
  * How the reports of the last two days lean compared with the two days before, grouped by country or by incident:
  * the net of escalation minus de-escalation reports, and how many reports each period has.
