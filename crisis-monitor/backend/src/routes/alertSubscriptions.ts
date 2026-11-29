@@ -5,7 +5,8 @@ import { all, first, run, nowIso } from "../db";
 import { canAccessQuery } from "../ownership";
 import { requireAuth, type AuthedVariables } from "../middleware";
 import { channelsAvailable, cleanDestination } from "../lib/notify";
-import { baselineEscalationSubscription, DEFAULT_FREQUENCY, ensureAlertTables, FREQUENCIES, newSubscriptionId, sendTestMessage, type Subscription } from "../lib/alertDelivery";
+import { getGeofence } from "../lib/geofences";
+import { baselineEscalationSubscription, baselineGeofenceSubscription, DEFAULT_FREQUENCY, ensureAlertTables, FREQUENCIES, newSubscriptionId, sendTestMessage, type Subscription } from "../lib/alertDelivery";
 import { destinationRefusal } from "../lib/alertPolicy";
 import { getVapid } from "../lib/webpush";
 import type { Env } from "../bindings";
@@ -28,7 +29,7 @@ const MAX_DEVICES = 15;
 const frequency = z.number().int().refine((n) => (FREQUENCIES as readonly number[]).includes(n), "frequency_minutes must be 5, 15, 60, 360 or 1440");
 
 const createSchema = z.object({
-  scope: z.enum(["query", "escalations", "analyses"]),
+  scope: z.enum(["query", "escalations", "analyses", "geofence"]),
   query_id: z.string().min(1).optional(),
   channel: z.enum(["email", "signal", "push"]),
   destination: z.string().min(1).max(2000),
@@ -44,7 +45,13 @@ const patchSchema = z.object({
 });
 
 /** Escalation alerts are for Elevated/Critical incidents; a query's are either every development or only once an alert has opened. */
-const levelFits = (scope: string, level: string) => (scope === "escalations" ? level === "elevated" || level === "critical" : scope === "analyses" ? level === "any" : level === "any" || level === "alert");
+const levelFits = (scope: string, level: string) => (scope === "geofence" ? level === "any" || level === "elevated" || level === "critical" : scope === "escalations" ? level === "elevated" || level === "critical" : scope === "analyses" ? level === "any" : level === "any" || level === "alert");
+/** A geofence alert may only watch a fence its owner drew. */
+async function ownFence(env: Env, userId: string, id: string | undefined): Promise<boolean> {
+  if (!id) return false;
+  const f = await getGeofence(env, id);
+  return !!f && f.owner_id === userId;
+}
 const LEVEL_ERROR = "That alert level does not apply here.";
 
 const present = (s: Subscription) => ({
@@ -74,14 +81,15 @@ alertSubscriptionsRouter.get("/", async (c) => {
   await ensureAlertTables(c.env);
   const scope = c.req.query("scope");
   const queryId = c.req.query("query_id");
-  if (scope !== "query" && scope !== "escalations" && scope !== "analyses") return c.json({ error: "scope must be 'query', 'escalations' or 'analyses'" }, 400);
+  if (scope !== "query" && scope !== "escalations" && scope !== "analyses" && scope !== "geofence") return c.json({ error: "scope must be 'query', 'escalations', 'analyses' or 'geofence'" }, 400);
+  if (scope === "geofence" && !(await ownFence(c.env, c.get("userId"), queryId))) return c.json({ error: "Not found" }, 404);
   if (scope === "analyses" && !domainOf(queryId ?? "")) return c.json({ error: "query_id must be an analysis domain" }, 400);
   if (scope === "query") {
     if (!queryId) return c.json({ error: "query_id is required" }, 400);
     if (!(await canAccessQuery(c.env, c.get("userId"), c.get("role"), queryId))) return c.json({ error: "Not found" }, 404);
   }
   const rows =
-    scope === "query" || scope === "analyses"
+    scope === "query" || scope === "analyses" || scope === "geofence"
       ? await all<Subscription>(c.env.DB, "SELECT * FROM alert_subscriptions WHERE owner_id = ? AND scope = ? AND query_id = ? ORDER BY created_at", [c.get("userId"), scope, queryId])
       : await all<Subscription>(c.env.DB, "SELECT * FROM alert_subscriptions WHERE owner_id = ? AND scope = ? ORDER BY created_at", [c.get("userId"), scope]);
   return c.json({ channels: channelsAvailable(c.env), subscriptions: rows.map(present) });
@@ -107,7 +115,8 @@ alertSubscriptionsRouter.post("/", async (c) => {
   }
 
   if (d.scope === "analyses" && !domainOf(d.query_id ?? "")) return c.json({ error: "query_id must be an analysis domain" }, 400);
-  const queryId = d.scope === "query" || d.scope === "analyses" ? d.query_id! : null;
+  if (d.scope === "geofence" && !(await ownFence(c.env, c.get("userId"), d.query_id))) return c.json({ error: "Not found" }, 404);
+  const queryId = d.scope === "query" || d.scope === "analyses" || d.scope === "geofence" ? d.query_id! : null;
   const existing = await first<{ n: number; dup: number }>(
     c.env.DB,
     `SELECT COUNT(*) AS n, SUM(CASE WHEN channel = ? AND destination = ? THEN 1 ELSE 0 END) AS dup
@@ -127,6 +136,7 @@ alertSubscriptionsRouter.post("/", async (c) => {
   );
   // So the first alert is about what happens next, not a replay of what is on the map now.
   if (d.scope === "escalations") await baselineEscalationSubscription(c.env, id);
+  if (d.scope === "geofence") await baselineGeofenceSubscription(c.env, id, queryId!);
   const row = await first<Subscription>(c.env.DB, "SELECT * FROM alert_subscriptions WHERE id = ?", [id]);
   return c.json(present(row!), 201);
 });
