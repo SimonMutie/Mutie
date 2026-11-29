@@ -2570,7 +2570,8 @@ export const api = {
     req<{ ok: boolean }>(`/api/incident-staging/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   stagingSetStatus: (ids: string[], status: StagingStatus) =>
     req<{ ok: boolean }>("/api/incident-staging/set-status", { method: "POST", body: JSON.stringify({ ids, status }) }),
-  stagingPush: (date?: string) => req<{ pushed: number; batch_id?: string }>("/api/incident-staging/push", { method: "POST", body: JSON.stringify({ date }) }),
+  stagingPush: (date?: string, ids?: string[]) => req<{ pushed: number; batch_id?: string }>("/api/incident-staging/push", { method: "POST", body: JSON.stringify(ids ? { ids } : { date }) }),
+  stagingListJob: (jobId: string) => req<StagedIncident[]>(`/api/incident-staging?job=${encodeURIComponent(jobId)}`),
 
   uploadIncidentsBulk: (rows: IncidentRow[], batchLabel?: string, batchId?: string) =>
     req<{ inserted: number; batch_id: string; batch_label: string | null }>("/api/incidents/bulk", {
