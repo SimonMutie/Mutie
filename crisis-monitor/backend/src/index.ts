@@ -52,6 +52,8 @@ import { proposeFromLeads } from "./lib/electionProposals";
 import { SS_WATCH } from "./lib/southSudanWatch";
 import { dueDiligenceRouter } from "./routes/dueDiligence";
 import { refreshStaleLists } from "./lib/dd/sanctionsLists";
+import { notificationsRouter } from "./routes/notifications";
+import { runWaitingTasks } from "./lib/afrIntelTasks";
 import { geofencesRouter } from "./routes/geofences";
 import { dispatchAlertSubscriptions } from "./lib/alertDelivery";
 import { ensureSchema } from "./lib/schemaHeal";
@@ -163,6 +165,7 @@ app.route("/api/listening-queries", listeningQueriesRouter);
 app.route("/api/spotlight", spotlightRouter);
 app.route("/api/alert-subscriptions", alertSubscriptionsRouter);
 app.route("/api/geofences", geofencesRouter);
+app.route("/api/notifications", notificationsRouter);
 app.route("/api/source-register", sourceRegisterRouter);
 app.route("/api/broadcasts", broadcastsRouter);
 app.route("/api/contacts", contactsRouter);
@@ -241,6 +244,7 @@ export default {
       return;
     }
     if (controller.cron === REVIEW_CRON) {
+      await runWaitingTasks(env).catch((err) => console.error("[afrintel] waiting tasks failed", err));
       await queueDailyIfDue(env).catch((err) => console.error("[review] daily queue failed", err));
       await advanceReview(env, Date.now() + 240_000, 90)
         .then((r) => r.processed && console.log(`[review] read ${r.processed} for ${r.job}${r.stopped ? ` (stopped: ${r.stopped})` : ""}`))
