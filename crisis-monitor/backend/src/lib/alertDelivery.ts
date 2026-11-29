@@ -7,6 +7,7 @@ import type { Env } from "../bindings";
 import { callStructured } from "./llm";
 import { countTop } from "./daySummary";
 import { getFlaggedIncidents, type IncidentView } from "../escalationIncidents";
+import { buildGeofenceNotification, fenceHits, getGeofence, hitLevel, type FenceChange, type FenceHit } from "./geofences";
 import { channelsAvailable, sendNotification, type Channel, type Notification, type NotificationLink, type NotificationSection } from "./notify";
 
 /**
@@ -30,14 +31,14 @@ import { channelsAvailable, sendNotification, type Channel, type Notification, t
  * told — once the channel accepted it; a failed send is retried next tick.
  */
 
-export type Scope = "query" | "escalations" | "analyses";
+export type Scope = "query" | "escalations" | "analyses" | "geofence";
 /** Escalation feed: "elevated" | "critical". Query: "any" (every new
  *  development) or "alert" (only once an alert has opened for the query —
  *  today a coverage surge, see queryWatch.ts). */
 export type MinLevel = "any" | "alert" | "elevated" | "critical";
 
 export const FREQUENCIES = [5, 15, 60, 360, 1440] as const;
-export const DEFAULT_FREQUENCY: Record<Scope, number> = { query: 60, escalations: 15, analyses: 60 };
+export const DEFAULT_FREQUENCY: Record<Scope, number> = { query: 60, escalations: 15, analyses: 60, geofence: 5 };
 const LEVEL_RANK: Record<string, number> = { any: 0, alert: 0, info: 0, elevated: 1, critical: 2 };
 /** Reports that must join a known incident before it is announced again. */
 const UPDATE_REPORT_STEP = 3;
@@ -245,6 +246,72 @@ async function runEscalationSub(env: Env, sub: Subscription, flagged: IncidentVi
   const result = await sendNotification(env, sub.channel, sub.destination, message);
   await recordSend(env, sub, result);
   if (result.ok) await markSeen(env, sub.id, changes.map((c) => c.incident));
+}
+
+// ── Geofences ────────────────────────────────────────────────────────────
+
+const FENCE_RANK: Record<string, number> = { any: 0, watch: 0, elevated: 1, critical: 2 };
+const fenceCount = (h: FenceHit) => (h.kind === "incident" ? h.incident.reportCount : 0);
+
+async function markFenceSeen(env: Env, subId: string, hits: FenceHit[]): Promise<void> {
+  for (const h of hits) {
+    await run(
+      env.DB,
+      `INSERT INTO alert_subscription_seen (subscription_id, incident_id, level, report_count) VALUES (?,?,?,?)
+       ON CONFLICT(subscription_id, incident_id) DO UPDATE SET level = excluded.level, report_count = excluded.report_count`,
+      [subId, h.key, hitLevel(h), fenceCount(h)]
+    );
+  }
+}
+
+/** Marks what is inside the fence now as known, so the first alert is about what happens next. */
+export async function baselineGeofenceSubscription(env: Env, subId: string, fenceId: string): Promise<void> {
+  const fence = await getGeofence(env, fenceId);
+  if (fence) await markFenceSeen(env, subId, await fenceHits(env, fence));
+  await run(env.DB, "UPDATE alert_subscriptions SET cursor_at = ? WHERE id = ?", [nowIso(), subId]);
+}
+
+export function detectFenceChanges(hits: FenceHit[], seen: Map<string, { level: string; report_count: number }>, minLevel: string): FenceChange[] {
+  const min = FENCE_RANK[minLevel] ?? 0;
+  const out: FenceChange[] = [];
+  for (const hit of hits) {
+    // Hybrid reports carry no level, so they come only to those who asked for everything.
+    if (hit.kind === "hybrid" && min > 0) continue;
+    const level = hitLevel(hit);
+    if (FENCE_RANK[level] < min) continue;
+    const prev = seen.get(hit.key);
+    if (!prev) out.push({ hit, kind: "new" });
+    else if (FENCE_RANK[level] > (FENCE_RANK[prev.level] ?? 0)) out.push({ hit, kind: "escalated", prevLevel: prev.level });
+  }
+  return out;
+}
+
+async function runGeofenceSub(env: Env, sub: Subscription, now: number): Promise<void> {
+  const fence = sub.query_id ? await getGeofence(env, sub.query_id) : null;
+  if (!fence) {
+    await run(env.DB, "DELETE FROM alert_subscriptions WHERE id = ?", [sub.id]);
+    return;
+  }
+  if (!sub.cursor_at) {
+    await baselineGeofenceSubscription(env, sub.id, fence.id);
+    return;
+  }
+  const hits = await fenceHits(env, fence);
+  const seen = await loadSeen(env, sub.id);
+  // What has left the fence (cleared, or moved) is forgotten, so it is announced afresh if it comes back.
+  const inside = new Set(hits.map((h) => h.key));
+  for (const key of seen.keys()) if (!inside.has(key)) await run(env.DB, "DELETE FROM alert_subscription_seen WHERE subscription_id = ? AND incident_id = ?", [sub.id, key]);
+
+  const changes = detectFenceChanges(hits, seen, sub.min_level);
+  if (changes.length === 0) return;
+  const urgent = changes.some((c) => hitLevel(c.hit) === "critical");
+  if (!urgent && sub.last_sent_at && now - Date.parse(sub.last_sent_at) < sub.frequency_minutes * 60_000) return;
+
+  let message = buildGeofenceNotification(fence, changes);
+  if (sub.channel === "email") message = await attachMaps(message, changes.flatMap((c) => (c.hit.kind === "incident" ? [c.hit.incident] : [])));
+  const result = await sendNotification(env, sub.channel, sub.destination, message);
+  await recordSend(env, sub, result);
+  if (result.ok) await markFenceSeen(env, sub.id, changes.map((c) => c.hit));
 }
 
 // ── Monitoring queries ───────────────────────────────────────────────────
@@ -477,6 +544,8 @@ export async function dispatchAlertSubscriptions(env: Env): Promise<void> {
         await runEscalationSub(env, sub, flagged, now);
       } else if (sub.scope === "analyses") {
         await runAnalysesSub(env, sub, now);
+      } else if (sub.scope === "geofence") {
+        await runGeofenceSub(env, sub, now);
       } else {
         await runQuerySub(env, sub, now, ai);
       }
@@ -506,6 +575,25 @@ export async function sendTestMessage(env: Env, sub: Subscription): Promise<{ ok
       return { ...r, note: "Nothing collected yet, so a plain test message was sent." };
     }
     return sendNotification(env, sub.channel, sub.destination, buildAnalysesNotification(domain, recent, true));
+  }
+  if (sub.scope === "geofence") {
+    const fence = sub.query_id ? await getGeofence(env, sub.query_id) : null;
+    if (!fence) return { ok: false, error: "This geofence no longer exists." };
+    const hits = (await fenceHits(env, fence)).filter((h) => (FENCE_RANK[hitLevel(h)] ?? 0) >= (FENCE_RANK[sub.min_level] ?? 0) && (h.kind === "incident" || (FENCE_RANK[sub.min_level] ?? 0) === 0));
+    if (hits.length === 0) {
+      const r = await sendNotification(env, sub.channel, sub.destination, {
+        subject: `[Test] Geofence ${fence.name}`,
+        overview: `This is a test of your geofence "${fence.name}". Nothing at your chosen level is inside it right now; real alerts will name each incident, how far from the centre and in which direction it happened, with an analysis and links.`,
+        sections: [],
+        links: [],
+        footer: "The Lens · Afrilens Consulting.",
+      });
+      return { ...r, note: "Nothing is inside the fence right now, so a plain test message was sent." };
+    }
+    const shown = hits.slice(0, 3);
+    let message = buildGeofenceNotification(fence, shown.map((hit) => ({ hit, kind: "new" as const })), true);
+    if (sub.channel === "email") message = await attachMaps(message, shown.flatMap((h) => (h.kind === "incident" ? [h.incident] : [])));
+    return sendNotification(env, sub.channel, sub.destination, message);
   }
   if (sub.scope === "escalations") {
     const flagged = (await getFlaggedIncidents(env)).filter((i) => LEVEL_RANK[i.level] >= LEVEL_RANK[sub.min_level]);
