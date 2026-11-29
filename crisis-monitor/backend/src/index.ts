@@ -11,6 +11,8 @@ const STRATEGIC_ANALYSES_CRON = "2-59/5 * * * *";
 /** The escalation reading pipeline's own schedule (wrangler.toml): a run of its own, so the other collectors can
  *  never use up its time or requests. */
 const ESCALATION_CRON = "1-59/5 * * * *";
+/** The daily review's country-by-country collector (lib/reviewCollector.ts), alone in its own run. */
+const REVIEW_CRON = "3-59/5 * * * *";
 import { advanceFactsBackfill } from "./lib/incidentFacts";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -62,6 +64,7 @@ import { ingestGdeltGkg } from "./connectors/gdeltGkg";
 import { getTickBudget, recordTickOutcome } from "./lib/gdeltAdaptiveBudget";
 import { runEscalationPipeline } from "./escalationIncidents";
 import { stageDailyIfDue } from "./incidentStaging";
+import { advanceReview, queueDailyIfDue } from "./lib/reviewCollector";
 import { incidentStagingRouter } from "./routes/incidentStaging";
 import { electionTimelineRouter, electionReviewRouter } from "./routes/electionTimeline";
 import { isWatchTick, runQueryWatch } from "./queryWatch";
@@ -235,6 +238,13 @@ export default {
       await collectStrategicAnalyses(env)
         .then((r) => r.ran && console.log(`[analyses] ${r.added} new pieces from ${r.sources} sources`))
         .catch((err) => console.error("[analyses] collection failed", err));
+      return;
+    }
+    if (controller.cron === REVIEW_CRON) {
+      await queueDailyIfDue(env).catch((err) => console.error("[review] daily queue failed", err));
+      await advanceReview(env, Date.now() + 240_000, 90)
+        .then((r) => r.processed && console.log(`[review] read ${r.processed} for ${r.job}${r.stopped ? ` (stopped: ${r.stopped})` : ""}`))
+        .catch((err) => console.error("[review] collection failed", err));
       return;
     }
     if (controller.cron === ESCALATION_CRON) {
