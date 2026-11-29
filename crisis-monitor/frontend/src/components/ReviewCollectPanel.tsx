@@ -14,7 +14,7 @@ const chip: CSSProperties = { display: "inline-flex", alignItems: "center", gap:
 const STATUS_TEXT: Record<ReviewJob["status"], string> = { queued: "Waiting", searching: "Searching", reading: "Reading", done: "Done", cancelled: "Cancelled" };
 const active = (j: ReviewJob) => j.status === "queued" || j.status === "searching" || j.status === "reading";
 
-export default function ReviewCollectPanel({ onNewRows }: { onNewRows: (batchDate: string | null) => void }) {
+export default function ReviewCollectPanel({ onNewRows, onView, viewing }: { onNewRows: (batchDate: string | null) => void; onView: (job: ReviewJob) => void; viewing: string | null }) {
   const [queue, setQueue] = useState<ReviewQueue | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [hours, setHours] = useState(24);
@@ -160,7 +160,7 @@ export default function ReviewCollectPanel({ onNewRows }: { onNewRows: (batchDat
         <table style={{ width: "100%", marginTop: 10, fontSize: 12, borderCollapse: "collapse" }}>
           <thead>
             <tr style={{ textAlign: "left", color: "#555" }}>
-              <th style={{ padding: "3px 6px" }}>Country</th><th>Window</th><th>Status</th><th style={{ width: "28%" }}>Progress</th><th>New incidents</th><th>Merged</th><th>Telegram confirmed</th><th />
+              <th style={{ padding: "3px 6px" }}>Country</th><th>Window</th><th>Status</th><th style={{ width: "28%" }}>Progress</th><th>New incidents</th><th>Merged</th><th>Telegram confirmed</th><th /><th />
             </tr>
           </thead>
           <tbody>
@@ -177,11 +177,22 @@ export default function ReviewCollectPanel({ onNewRows }: { onNewRows: (batchDat
                     <div style={{ height: 6, background: "#e5e7eb", borderRadius: 3, overflow: "hidden" }}>
                       <div style={{ width: `${pct}%`, height: "100%", background: j.status === "cancelled" ? "#9ca3af" : "#1d4ed8" }} />
                     </div>
-                    <span style={{ color: "#666" }}>{j.candidates ? `${j.processed} of ${j.candidates} reports read` : j.status === "queued" ? "in the queue" : j.status === "searching" ? "searching…" : "nothing found"}{j.failed ? ` · ${j.failed} failed` : ""}</span>
+                    <span style={{ color: "#666" }}>{j.candidates ? `${j.processed} of ${j.candidates} reports read` : j.status === "queued" ? "in the queue" : j.status === "searching" ? "searching…" : "nothing found"}{j.failed ? ` · ${j.failed} failed` : ""}{j.skipped ? ` · ${j.skipped} unreadable` : ""}</span>
+                    {j.note && <div style={{ color: "#888", fontSize: 11 }}>{j.note.replace("Found:", "Sources:").replace(/\bwire\b/, "Lens feeds").replace("africa-wire", "African outlets").replace("bing", "news search").replace("gdelt", "GDELT")}</div>}
                   </td>
                   <td>{j.incidents}</td>
                   <td>{j.merged}</td>
                   <td>{j.corroborated}</td>
+                  <td>
+                    {j.incidents + j.merged > 0 && (
+                      <button
+                        style={{ ...btn, padding: "1px 9px", background: viewing === j.id ? "#1d4ed8" : "#eef2ff", color: viewing === j.id ? "#fff" : "#1d4ed8", borderColor: "#1d4ed8", fontWeight: 600 }}
+                        onClick={() => onView(j)}
+                      >
+                        {viewing === j.id ? "Showing" : "View incidents"}
+                      </button>
+                    )}
+                  </td>
                   <td>{active(j) && <button style={{ ...btn, padding: "1px 7px" }} onClick={() => void api.reviewCancel(j.id).then(load)}>Stop</button>}</td>
                 </tr>
               );
