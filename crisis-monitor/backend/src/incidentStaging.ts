@@ -43,11 +43,60 @@ export interface StagedRow {
   civilian_injury_male: number | null;
   civilian_injury_unknown: number | null;
   kidnappings_ngo: number | null;
+  /** The fuller columns the daily review's own collector fills (lib/reviewCollector.ts). Absent on rows staged from
+   *  the escalation pipeline. They travel to the incident database inside raw_row when a row is pushed. */
+  category?: string | null;
+  sub_category?: string | null;
+  other_categories?: string | null;
+  perpetrator_type?: string | null;
+  weapon?: string | null;
+  civilian_injury_child?: number | null;
+  civilian_death_foreign?: number | null;
+  civilian_injury_foreign?: number | null;
+  foreign_nationality?: string | null;
+  total_killed?: number | null;
+  total_injured?: number | null;
+  security_killed?: number | null;
+  security_injured?: number | null;
+  armed_group_killed?: number | null;
+  armed_group_injured?: number | null;
+  combatant_detail?: string | null;
+  arrests?: number | null;
+  kidnappings_civilian?: number | null;
+  kidnappings_official?: number | null;
+  kidnappings_security?: number | null;
+  kidnappings_political?: number | null;
+  kidnap_nationality?: string | null;
+  kidnap_status?: string | null;
+  kidnap_duration_days?: number | null;
+  other_death_diplomatic?: number | null;
+  other_death_politician?: number | null;
+  other_death_un?: number | null;
+  displaced?: number | null;
+  infrastructure_affected?: string | null;
+  infrastructure_detail?: string | null;
+  aid_workers_killed?: number | null;
+  aid_workers_injured?: number | null;
+  aid_workers_detained?: number | null;
+  aid_organisations?: string | null;
+  aid_staff_type?: string | null;
+  access_constraints?: string | null;
+  humanitarian_impact?: string | null;
+  source_claims?: string | null;
+  reliability?: string | null;
+  reliability_code?: string | null;
+  source_type?: string | null;
+  source_count?: number | null;
+  corroborating_sources?: string | null;
 }
 
-let ready = false;
+let ready = new WeakSet<object>();
+/** For tests: forget which databases have the table. */
+export function resetStagingTableCheck(): void {
+  ready = new WeakSet();
+}
 export async function ensureStagingTable(env: Env): Promise<void> {
-  if (ready) return;
+  if (ready.has(env.DB)) return;
   await env.DB.batch([
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS incident_staging (
       id TEXT PRIMARY KEY,
@@ -68,7 +117,7 @@ export async function ensureStagingTable(env: Env): Promise<void> {
     )`),
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_incident_staging_batch ON incident_staging (batch_date, status)`),
   ]);
-  ready = true;
+  ready.add(env.DB);
 }
 
 interface ReportRow {
