@@ -1786,13 +1786,18 @@ export async function getFlaggedIncidents(env: Env): Promise<IncidentView[]> {
 
 /** Active incidents at every level, watch included, whose point lies in a box. Incidents located only to a country
  *  are left out: their point is the country's middle, which says nothing about whether they happened near a place. */
-export async function getIncidentsInBox(env: Env, box: { minLat: number; maxLat: number; minLon: number; maxLon: number }): Promise<IncidentView[]> {
+export async function getIncidentsInBox(
+  env: Env,
+  box: { minLat: number; maxLat: number; minLon: number; maxLon: number },
+  /** history: also incidents that have since expired (never dismissed ones), last seen on or after `since`. */
+  opts: { history?: boolean; since?: string | null; limit?: number } = {}
+): Promise<IncidentView[]> {
   await ensureTables(env);
   const rows = await all<IncidentDbRow>(
     env.DB,
-    `SELECT * FROM escalation_incidents WHERE status = 'active' AND headline IS NOT NULL AND geo_precision != 'country'
-     AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? ORDER BY updated_at DESC LIMIT 500`,
-    [box.minLat, box.maxLat, box.minLon, box.maxLon]
+    `SELECT * FROM escalation_incidents WHERE ${opts.history ? "status != 'dismissed'" : "status = 'active'"} AND headline IS NOT NULL AND geo_precision != 'country'
+     AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?${opts.since ? " AND COALESCE(last_event_date, updated_at) >= ?" : ""} ORDER BY updated_at DESC LIMIT ?`,
+    [box.minLat, box.maxLat, box.minLon, box.maxLon, ...(opts.since ? [opts.since] : []), opts.limit ?? 500]
   );
   return rows.map(toIncidentView);
 }
