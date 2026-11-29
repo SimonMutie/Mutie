@@ -5,6 +5,7 @@ import { newId } from "../ids";
 import { requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
 import { advance, askRun, assist, type AfrIntelRun } from "../lib/afrIntel";
+import { createTask, deleteTask, getTask, getTaskSvg, listTasks, runTask } from "../lib/afrIntelTasks";
 
 /**
  * AfrIntel: the prediction engine and the talk-to-the-map assistant (lib/afrIntel.ts). A forecast run is stored as one JSON
@@ -139,5 +140,37 @@ const assistSchema = z.object({
 afrIntelRouter.post("/assist", async (c) => {
   const parsed = assistSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) return c.json({ error: "Say what you want the map to do." }, 400);
-  return c.json(await assist(c.env, parsed.data.message, parsed.data.layers, parsed.data.view ?? null));
+  const res = await assist(c.env, parsed.data.message, parsed.data.layers, parsed.data.view ?? null);
+  const actions = [...res.actions];
+  if (res.task) {
+    const task = await createTask(c.env, c.get("userId"), parsed.data.message, res.task);
+    actions.push({ type: "task", taskId: task.id });
+  }
+  return c.json({ reply: res.reply, actions });
+});
+
+/* ── Tasks: work AfrIntel carries out and delivers to the bell (lib/afrIntelTasks.ts) ── */
+
+afrIntelRouter.get("/tasks", async (c) => c.json({ tasks: await listTasks(c.env, c.get("userId")) }));
+
+afrIntelRouter.get("/tasks/:id", async (c) => {
+  const t = await getTask(c.env, c.req.param("id"), c.get("userId"));
+  return t ? c.json(t) : c.json({ error: "Not found" }, 404);
+});
+
+/** Runs a queued task now and waits for it; the page calls this right after Assist starts one. */
+afrIntelRouter.post("/tasks/:id/run", async (c) => {
+  if (!(await getTask(c.env, c.req.param("id"), c.get("userId")))) return c.json({ error: "Not found" }, 404);
+  return c.json(await runTask(c.env, c.req.param("id")));
+});
+
+afrIntelRouter.get("/tasks/:id/map.svg", async (c) => {
+  const svg = await getTaskSvg(c.env, c.req.param("id"), c.get("userId"));
+  if (!svg) return c.json({ error: "Not found" }, 404);
+  return c.body(svg, 200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "private, max-age=3600" });
+});
+
+afrIntelRouter.delete("/tasks/:id", async (c) => {
+  await deleteTask(c.env, c.req.param("id"), c.get("userId"));
+  return c.body(null, 204);
 });
