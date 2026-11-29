@@ -33,9 +33,12 @@ incidentStagingRouter.get("/batches", async (c) => {
 incidentStagingRouter.get("/", async (c) => {
   const date = c.req.query("date");
   const status = c.req.query("status");
+  const job = c.req.query("job");
   const where: string[] = [];
   const params: unknown[] = [];
   if (date) { where.push("batch_date = ?"); params.push(date); }
+  // A country collection's incidents: rows it created, and older rows it added a source to (lib/reviewCollector.ts).
+  if (job) { where.push("instr(row_json, ?) > 0"); params.push(`"${job}"`); }
   if (status) { where.push("status = ?"); params.push(status); }
   const rows = await all<Record<string, unknown>>(
     c.env.DB,
@@ -110,11 +113,16 @@ incidentStagingRouter.post("/set-status", async (c) => {
 incidentStagingRouter.post("/push", async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const date: string | undefined = typeof body?.date === "string" ? body.date : undefined;
-  const rows = await all<{ id: string; row_json: string }>(
-    c.env.DB,
-    `SELECT id, row_json FROM incident_staging WHERE status = 'approved' ${date ? "AND batch_date = ?" : ""} LIMIT 2000`,
-    date ? [date] : []
-  );
+  // `ids`: push only these (the approved among them), e.g. one country's collection.
+  const ids: string[] | undefined = Array.isArray(body?.ids) ? (body.ids as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 2000) : undefined;
+  let rows: { id: string; row_json: string }[] = [];
+  if (ids) {
+    // D1 binds at most 100 values a query.
+    for (let i = 0; i < ids.length; i += 90) {
+      const part = ids.slice(i, i + 90);
+      rows.push(...(await all<{ id: string; row_json: string }>(c.env.DB, `SELECT id, row_json FROM incident_staging WHERE status = 'approved' AND id IN (${part.map(() => "?").join(",")})`, part)));
+    }
+  } else rows = await all<{ id: string; row_json: string }>(c.env.DB, `SELECT id, row_json FROM incident_staging WHERE status = 'approved' ${date ? "AND batch_date = ?" : ""} LIMIT 2000`, date ? [date] : []);
   if (rows.length === 0) return c.json({ pushed: 0 });
   const ownerId = c.get("userId");
   const batchId = newId();
