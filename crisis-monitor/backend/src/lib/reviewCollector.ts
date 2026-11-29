@@ -38,7 +38,9 @@ import { assessReliability, gradeSource, type IncidentSource } from "./incidentR
  */
 
 export const DEFAULT_DAILY_READS = 300;
-export const MAX_CANDIDATES_PER_JOB = 160;
+/** Pauses between requests to services that limit their rate (tests set them to zero). */
+export const timing = { gdeltGapMs: 5500 };
+export const MAX_CANDIDATES_PER_JOB = 300;
 const CONCURRENCY = 3;
 const MAX_ATTEMPTS = 2;
 const STALE_CLAIM_MS = 10 * 60_000;
@@ -78,6 +80,28 @@ export function termMatcher(terms: string[]): (text: string) => boolean {
 /** Broad security vocabulary in the languages the feeds carry. A candidate must touch it. */
 export const SECURITY_RE =
   /\b(kill|killed|killing|dead|death|deaths|attack|attacked|clash|clashes|fight|fighting|gunm[ae]n|gunfire|shoot|shooting|shot|drone|air ?strike|shell|shelling|bomb|bombing|explosi|ied|militia|rebel|insurg|terror|jihad|al-?shabaab|abduct|kidnap|hostage|arrest|detain|police|protest|demonstrat|riot|tear ?gas|loot|arson|torch|massacre|raid|ambush|bandit|cattle|rustl|clan|tribal|ethnic|intercommunal|communal|curfew|siege|checkpoint|aid worker|humanitarian|ngo|hospital|school|robber|murder|stab|rape|sexual violence|landmine|crackdown|security forces|soldier|troops|army|rsf|fano|offensive|assault|casualt|wounded|injur|displac|evict|tu[ée]s?|attaque|affrontement|enlev|manifestation|frappe|قتل|هجوم|اشتباك|مسيرة|قصف|اعتقال|اختطاف|احتجاج|انفجار|ተገደሉ|ጥቃት|ግጭት|dilay|weerar|qarax)/iu;
+
+/** Security words in the languages a country's own press writes in, for one more search each. */
+const LOCAL_GROUPS: Record<string, string[]> = {
+  fr: ["tués OR attaque OR affrontements OR enlevés OR manifestation OR explosion"],
+  ar: ["قتلى OR هجوم OR اشتباكات OR قصف OR اختطاف OR مسيرة"],
+  so: ["dilay OR weerar OR qarax OR dagaal OR afduub"],
+  am: ["ተገደሉ OR ጥቃት OR ግጭት"],
+  pt: ["mortos OR ataque OR insurgentes OR raptados"],
+  sw: ["wameuawa OR shambulio OR mapigano OR wamekamatwa OR maandamano"],
+};
+const COUNTRY_LANGS: Record<string, string[]> = {
+  SD: ["ar"], SS: ["ar"], LY: ["ar"], EG: ["ar"], TN: ["ar", "fr"], DZ: ["ar", "fr"], MA: ["ar", "fr"], MR: ["ar", "fr"], YE: ["ar"], SY: ["ar"], IQ: ["ar"], LB: ["ar"], PS: ["ar"], JO: ["ar"],
+  SO: ["so"], DJ: ["fr", "so"], ET: ["am"], KE: ["sw"], TZ: ["sw"], UG: ["sw"],
+  ML: ["fr"], BF: ["fr"], NE: ["fr"], TD: ["fr", "ar"], CF: ["fr"], CD: ["fr", "sw"], CG: ["fr"], CM: ["fr"], CI: ["fr"], SN: ["fr"], GN: ["fr"], BJ: ["fr"], TG: ["fr"], BI: ["fr"], RW: ["fr"], GA: ["fr"], MG: ["fr"],
+  MZ: ["pt"], AO: ["pt"], GW: ["pt"],
+};
+/** The country's main towns and hotspots, for searches of their own (the press often names a town, not the country). */
+export function searchPlaces(code: string, n = 8): string[] {
+  const conflict = CONFLICT_GAZETTEER.filter((p) => p.country === code).map((p) => p.name);
+  const towns = GEONAMES.filter((g) => g[1] === code).sort((a, b) => b[4] - a[4]).map((g) => g[0]);
+  return [...new Set([...towns.slice(0, 4), ...conflict, ...towns.slice(4)])].filter((t) => /^[\x20-\x7e]+$/.test(t) && t.length >= 4).slice(0, n);
+}
 
 const SEARCH_GROUPS = [
   "killed OR attack OR clashes OR fighting OR gunmen",
@@ -315,9 +339,30 @@ export async function findCandidates(env: Env, code: string, hours: number): Pro
     console.error("[review] telegram search failed", err);
   }
 
+  // Articles the platform's escalation pipeline has already gathered in the window, including the crime, protest and
+  // police stories it set aside because no armed group was involved: those are exactly what the review wants.
+  try {
+    const since = new Date(cutoff).toISOString();
+    const linked = await all<{ url: string; title: string | null; domain: string; published_at: string | null; processed_at: string }>(
+      env.DB,
+      `SELECT DISTINCT a.url, a.title, a.domain, a.published_at, a.processed_at FROM escalation_reports r JOIN escalation_articles a ON a.id = r.article_id
+        WHERE r.country_code = ? AND a.processed_at >= ? LIMIT 1000`,
+      [code, since]
+    );
+    const pool = await all<{ url: string; title: string | null; domain: string; published_at: string | null; processed_at: string }>(
+      env.DB,
+      "SELECT url, title, domain, published_at, processed_at FROM escalation_articles WHERE processed_at >= ? AND title IS NOT NULL ORDER BY processed_at DESC LIMIT 8000",
+      [since]
+    );
+    for (const a of [...linked, ...pool.filter((x) => x.title && aboutCountry(x.title))])
+      add({ url: a.url, title: a.title ?? a.url, snippet: null, published: a.published_at ?? a.processed_at, origin: "wire", domain: a.domain || hostOf(a.url), channel: null });
+  } catch (err) {
+    console.error("[review] escalation article pool unavailable", err);
+  }
+
   // The platform's own wire and African-outlet feeds.
   try {
-    const nameTerms = [name, ...(DEMONYMS[code] ?? []).filter((d) => /^[\x20-\x7e]+$/.test(d))].map((t) => `"${t}"`).join(" OR ");
+    const nameTerms = [name, ...(DEMONYMS[code] ?? []).filter((d) => /^[\x20-\x7e]+$/.test(d)), ...searchPlaces(code, 20)].map((t) => `"${t}"`).join(" OR ");
     const text = `(${nameTerms}) AND (killed OR attack OR clashes OR fighting OR gunmen OR drone OR airstrike OR shelling OR police OR arrested OR protest OR riot OR kidnapped OR abducted OR militia OR bandits OR humanitarian OR looting OR explosion)`;
     const res = await searchFeeds(env, [{ id: "q", text, parsed: parseBooleanQuery(text) }], hours, 120);
     for (const a of res.get("q") ?? []) add({ url: a.link, title: a.title, snippet: a.text, published: a.published, origin: a.origin, domain: a.domain || hostOf(a.link), channel: null });
@@ -326,10 +371,20 @@ export async function findCandidates(env: Env, code: string, hours: number): Pro
   }
 
   // News search: Bing News for each group of security words, and GDELT across all of them.
-  const bing = await Promise.all(SEARCH_GROUPS.map((g) => bingNews(`"${name}" (${g})`)));
+  const queries = [
+    ...SEARCH_GROUPS.map((g) => `"${name}" (${g})`),
+    ...searchPlaces(code).map((p) => `"${p}" (killed OR attack OR police OR arrested OR clashes OR protest OR kidnapped)`),
+    ...(COUNTRY_LANGS[code] ?? []).flatMap((l) => LOCAL_GROUPS[l] ?? []).map((g) => `(${[name, ...(DEMONYMS[code] ?? []).slice(1)].slice(0, 3).map((t) => `"${t}"`).join(" OR ")}) (${g})`),
+  ];
+  const bing = await Promise.all(queries.map((q) => bingNews(q)));
   for (const list of bing) for (const a of list) if (SECURITY_RE.test(`${a.title} ${a.summary}`)) add({ url: a.url, title: a.title, snippet: a.summary, published: a.published, origin: "bing", domain: hostOf(a.url), channel: null });
-  for (const a of await gdeltSearch(`"${name}" (killed OR attack OR clashes OR drone OR airstrike OR arrested OR protest OR kidnapped OR militia OR bandits OR humanitarian)`, hours))
-    if (SECURITY_RE.test(a.title)) add({ url: a.url, title: a.title, snippet: null, published: a.published, origin: "gdelt", domain: a.domain, channel: null });
+  // GDELT: the country by name in any outlet, then anything from the country's own outlets (any language).
+  const gdeltTerms = "(killed OR attack OR clashes OR drone OR airstrike OR arrested OR protest OR kidnapped OR militia OR bandits OR humanitarian)";
+  const gd1 = await gdeltSearch(`"${name}" ${gdeltTerms}`, hours);
+  if (timing.gdeltGapMs) await new Promise((r) => setTimeout(r, timing.gdeltGapMs)); // GDELT allows one request every five seconds
+  const gd2 = await gdeltSearch(`sourcecountry:${name.toLowerCase().replace(/[^a-z]/g, "")} ${gdeltTerms}`, hours);
+  for (const a of gd1) if (SECURITY_RE.test(a.title)) add({ url: a.url, title: a.title, snippet: null, published: a.published, origin: "gdelt", domain: a.domain, channel: null });
+  for (const a of gd2) if (SECURITY_RE.test(a.title) || !/^[\x20-\x7e]+$/.test(a.title)) add({ url: a.url, title: a.title, snippet: null, published: a.published, origin: "gdelt", domain: a.domain, channel: null });
 
   // One per link and per headline; newest first; Telegram and the platform's feeds win ties with search results.
   const rank: Record<Found["origin"], number> = { telegram: 0, wire: 1, "africa-wire": 1, bing: 2, gdelt: 3 };
@@ -381,6 +436,8 @@ export type ReviewRow = StagedRow & {
   _confidence?: "high" | "medium" | "low";
   _corroboration?: "pending" | "checked" | "found";
   _job?: string;
+  /** Every collection that found this incident (the first and any that added a source to it). */
+  _jobs?: string[];
 };
 
 export function toReviewRow(c: CodedIncident, loc: { lat: number; lon: number; precision: string }, sources: IncidentSource[], job: Pick<ReviewJob, "id">): ReviewRow {
@@ -458,6 +515,7 @@ export function toReviewRow(c: CodedIncident, loc: { lat: number; lon: number; p
     _confidence: c.confidence,
     _corroboration: sources.every((s) => s.kind !== "news") ? "pending" : undefined,
     _job: job.id,
+    _jobs: [job.id],
   };
   return finalizeRow(row);
 }
@@ -496,6 +554,7 @@ export function mergeRows(base: ReviewRow, add: ReviewRow): ReviewRow {
   for (const s of add._sources ?? []) if (!byUrl.has(s.url)) byUrl.set(s.url, s);
   out._sources = [...byUrl.values()];
   out._categories = [...new Set([...(base._categories ?? []), ...(add._categories ?? [])])];
+  out._jobs = [...new Set([...(base._jobs ?? (base._job ? [base._job] : [])), ...(add._jobs ?? (add._job ? [add._job] : []))])];
   const conf = ["low", "medium", "high"];
   out._confidence = (conf[Math.max(conf.indexOf(base._confidence ?? "low"), conf.indexOf(add._confidence ?? "low"))] ?? "low") as ReviewRow["_confidence"];
   if (out._sources.some((s) => s.kind === "news") && base._corroboration === "pending") out._corroboration = "found";
