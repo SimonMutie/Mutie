@@ -430,8 +430,37 @@ export interface AiCommandResult {
   error?: string;
 }
 
+/** The fuller columns the daily review's collector fills on top of the incident row. */
+export interface ReviewExtras {
+  category?: string | null; sub_category?: string | null; other_categories?: string | null; perpetrator_type?: string | null; weapon?: string | null;
+  civilian_injury_child?: number | null; civilian_death_foreign?: number | null; civilian_injury_foreign?: number | null; foreign_nationality?: string | null;
+  total_killed?: number | null; total_injured?: number | null; security_killed?: number | null; security_injured?: number | null;
+  armed_group_killed?: number | null; armed_group_injured?: number | null; combatant_detail?: string | null; arrests?: number | null;
+  kidnappings_civilian?: number | null; kidnappings_official?: number | null; kidnappings_security?: number | null; kidnappings_political?: number | null;
+  kidnap_nationality?: string | null; kidnap_status?: string | null; kidnap_duration_days?: number | null;
+  other_death_diplomatic?: number | null; other_death_politician?: number | null; other_death_un?: number | null; displaced?: number | null;
+  infrastructure_affected?: string | null; infrastructure_detail?: string | null; aid_workers_killed?: number | null; aid_workers_injured?: number | null;
+  aid_workers_detained?: number | null; aid_organisations?: string | null; aid_staff_type?: string | null; access_constraints?: string | null;
+  humanitarian_impact?: string | null; source_claims?: string | null; reliability?: string | null; reliability_code?: string | null;
+  source_type?: string | null; source_count?: number | null; corroborating_sources?: string | null;
+  _sources?: { url: string; domain: string; title: string | null; kind: string; name: string; grade: string; via: string; published: string | null }[];
+  _corroboration?: "pending" | "checked" | "found";
+}
+
+export interface ReviewJob {
+  id: string; country_code: string; country_name: string; hours: number; status: "queued" | "searching" | "reading" | "done" | "cancelled";
+  origin: "manual" | "daily"; batch_date: string; created_at: string; started_at: string | null; finished_at: string | null;
+  candidates: number; processed: number; incidents: number; merged: number; corroborated: number; skipped: number; failed: number; note: string | null;
+}
+export interface ReviewQueue {
+  jobs: ReviewJob[];
+  settings: { dailyCountries: string[]; dailyReads: number };
+  readsToday: number;
+  countries: { code: string; name: string; region: string }[];
+}
+
 export interface StagedIncident {
-  id: string; batch_date: string; status: StagingStatus; row: IncidentRow;
+  id: string; batch_date: string; status: StagingStatus; row: IncidentRow & ReviewExtras;
   source_url: string | null; source_title: string | null; source_domain: string | null;
   confidence: string | null; geo_precision: string | null; quote: string | null;
 }
@@ -2515,6 +2544,11 @@ export const api = {
   stagingAiCommand: (body: { prompt: string; row_ids: string[]; taxonomy?: string | null; apply: boolean }) =>
     req<AiCommandResult>(`/api/incident-staging/ai-command`, { method: "POST", body: JSON.stringify(body) }),
   stagingList: (date: string) => req<StagedIncident[]>(`/api/incident-staging?date=${encodeURIComponent(date)}`),
+  reviewQueue: () => req<ReviewQueue>("/api/incident-staging/review/jobs"),
+  reviewQueueCountries: (countries: string[], hours: number) => req<{ queued: number; jobs: ReviewJob[] }>("/api/incident-staging/review/jobs", { method: "POST", body: JSON.stringify({ countries, hours }) }),
+  reviewCancel: (id: string) => req<{ ok: boolean }>(`/api/incident-staging/review/jobs/${id}/cancel`, { method: "POST" }),
+  reviewAdvance: () => req<{ processed: number; job: string | null; stopped: string | null }>("/api/incident-staging/review/advance", { method: "POST" }),
+  reviewSaveSettings: (s: { dailyCountries: string[]; dailyReads: number }) => req<{ dailyCountries: string[]; dailyReads: number }>("/api/incident-staging/review/settings", { method: "PUT", body: JSON.stringify(s) }),
   stagingCollect: (hours = 24) => req<{ staged: number; batchDate: string }>("/api/incident-staging/collect", { method: "POST", body: JSON.stringify({ hours }) }),
   stagingPatch: (id: string, patch: { status?: StagingStatus; row?: Partial<IncidentRow> }) =>
     req<{ ok: boolean }>(`/api/incident-staging/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
