@@ -60,12 +60,13 @@ vi.mock("../src/lib/geocoder", () => ({
   resolvePlace: vi.fn(async (_env: unknown, q: { place?: string }) => ({ lat: q.place === "Khartoum" ? 15.5 : q.place === "El Obeid" ? 13.18 : 11.01, lon: q.place === "Khartoum" ? 32.56 : q.place === "El Obeid" ? 30.22 : 29.72, precision: "place", label: q.place ?? null, method: "test" })),
 }));
 
-import { advanceReview, countryTerms, listJobs, mergeRows, queueCountries, resetReviewTables, sameRowIncident, saveReviewSettings, termMatcher, toReviewRow, queueDailyIfDue } from "../src/lib/reviewCollector";
+import { advanceReview, countryTerms, timing, searchPlaces, listJobs, mergeRows, queueCountries, resetReviewTables, sameRowIncident, saveReviewSettings, termMatcher, toReviewRow, queueDailyIfDue } from "../src/lib/reviewCollector";
 import { severityOf, verifyIncidents, type CodedIncident } from "../src/lib/securityCoder";
 import { assessReliability } from "../src/lib/incidentReliability";
 import type { Env } from "../src/bindings";
 import { fakeD1 } from "./fakeD1";
 
+timing.gdeltGapMs = 0;
 function setup() {
   resetReviewTables();
   const d1 = fakeD1();
@@ -118,6 +119,11 @@ describe("review collector", () => {
     expect(m("Clashes in Mogadishu")).toBe(false);
   });
 
+  it("searches a country's towns as well as its name", () => {
+    expect(searchPlaces("KE")).toContain("Nairobi");
+    expect(searchPlaces("SO")).toContain("Mogadishu");
+  });
+
   it("merges reports of the same incident and folds in the highest figures", () => {
     const job = { id: "j" };
     const loc = { lat: 11.01, lon: 29.72, precision: "place" };
@@ -139,6 +145,11 @@ describe("review collector", () => {
 
   it("collects a country end to end: searches, reads, codes, merges, corroborates and grades", async () => {
     const { env, d1 } = setup();
+    // The escalation pipeline has already gathered an article naming a Sudanese town (no country name in the title).
+    d1.db.exec(`CREATE TABLE escalation_articles (id TEXT, url TEXT, domain TEXT, title TEXT, origin TEXT, published_at TEXT, text_basis TEXT, status TEXT, rejection_reason TEXT, rejection_note TEXT, report_count INTEGER, attempts INTEGER, model TEXT, processed_at TEXT);
+      CREATE TABLE escalation_reports (id TEXT, article_id TEXT, country_code TEXT);`);
+    d1.db.prepare("INSERT INTO escalation_articles (id, url, domain, title, origin, published_at, status, processed_at) VALUES (?,?,?,?,?,?,?,?)").run("a1", "https://www.sudanpost.example/kosti-arrests", "sudanpost.example", "Police detain traders in Kosti market raid", "rss", NOW, "rejected", NOW);
+    d1.db.prepare("INSERT INTO escalation_articles (id, url, domain, title, origin, published_at, status, processed_at) VALUES (?,?,?,?,?,?,?,?)").run("a2", "https://www.kenya.example/x", "kenya.example", "Police detain traders in Mombasa", "rss", NOW, "rejected", NOW);
     const jobs = await queueCountries(env, ["SD", "ET"], 24, "admin");
     expect(jobs.map((j) => j.country_name)).toEqual(["Sudan", "Ethiopia"]);
     expect(await queueCountries(env, ["sd"], 24, "admin")).toHaveLength(0);
@@ -160,7 +171,7 @@ describe("review collector", () => {
     expect(obeid.details).toContain("three soldiers were wounded");
     const job = (await listJobs(env)).find((j) => j.country_code === "SD")!;
     expect(job).toMatchObject({ status: "done", merged: 1, corroborated: 1 });
-    expect(job.candidates).toBe(4);
+    expect(job.candidates).toBe(5);
     // Ethiopia's turn came next, and found nothing.
     expect((await listJobs(env)).find((j) => j.country_code === "ET")?.status).toBe("done");
   });
