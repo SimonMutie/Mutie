@@ -8,73 +8,37 @@ import SheetGrid, { type SheetColumn, type SheetEdit } from "./SheetGrid";
 type Row = IncidentRow & ReviewExtras;
 type Getter = (r: Row, it: StagedIncident) => string | number | null | undefined;
 
-/** Combatant casualties as the collector writes them: "General Service Unit (paramilitary police): 2 killed, 1 injured; ...". */
-function combatants(r: Row): { name: string; type: string; killed: number; injured: number }[] {
-  return (r.combatant_detail ?? "").split(/;\s*/).flatMap((part) => {
-    const m = part.match(/^(.*) \(([^)]*)\): (\d+) killed, (\d+) injured$/);
-    return m ? [{ name: m[1], type: m[2], killed: Number(m[3]), injured: Number(m[4]) }] : [];
-  });
-}
-/** The template's Kenyan force columns, filled from the combatant casualties of incidents in Kenya. */
-const KENYA_FORCE: [string, (g: { name: string; type: string }) => boolean][] = [
-  ["Ap", (g) => /administration police|\bAP\b/i.test(g.name) || g.type === "administration police"],
-  ["Gsu", (g) => /general service unit|\bGSU\b/i.test(g.name)],
-  ["Kws", (g) => /wildlife|\bKWS\b/i.test(g.name) || g.type === "wildlife rangers"],
-  ["Kpr", (g) => /reservist|\bKPR\b|\bNPR\b/i.test(g.name) || g.type === "reservists auxiliaries"],
-  ["Gok-secfor", (g) => /defen[cs]e forces|\bKDF\b|army|military|soldier/i.test(g.name) || g.type === "military"],
-  ["Gok-police", (g) => g.type === "police" && !/administration|general service|\bGSU\b|\bAP\b/i.test(g.name)],
-  ["Gok-civ", (g) => g.type === "government official"],
-  ["Hasm", (g) => /shabaab|shabab/i.test(g.name)],
-  ["Media", (g) => g.type === "journalist"],
-];
-const kenyaForce = (key: string, what: "killed" | "injured"): Getter => (r) => {
-  if (r.country !== "Kenya") return null;
-  const test = KENYA_FORCE.find(([k]) => k === key)?.[1];
-  const hits = test ? combatants(r).filter(test) : [];
-  return hits.length ? hits.reduce((a, g) => a + g[what], 0) : null;
-};
 const f = (k: keyof Row): Getter => (r) => r[k] as string | number | null | undefined;
 const blank: Getter = () => null;
 const humanitarian = (r: Row) =>
   !!(r.infrastructure_affected || r.aid_workers_killed || r.aid_workers_injured || r.aid_workers_detained || r.kidnappings_ngo || r.access_constraints || r.aid_organisations || r.humanitarian_impact);
 
-/** The analyst's spreadsheet layout, in order, followed by the review's own columns. Columns the reporting cannot
- *  give (the numbered codes) stay blank for the analyst. */
+const sum = (...xs: (number | null | undefined)[]): number | null => (xs.some((x) => x != null) ? xs.reduce<number>((a, x) => a + (x ?? 0), 0) : null);
+
+/** The incident spreadsheet, in order. Casualties are counted by who was hit: civilians (by sex and age, foreign
+ *  nationals, aid workers), state security forces and non-state combatants. A figure the reporting does not give
+ *  stays blank. */
 const EXPORT_COLUMNS: [string, Getter][] = [
-  ["Date", f("date")], ["Time", f("time")], ["Country", f("country")], ["Province", f("province")], ["County", f("county")], ["District", f("district")],
-  ["City", f("city")], ["Suburb", f("suburb")], ["Precise Location", f("precise_location")], ["Latitude", f("latitude")], ["Longitude", f("longitude")],
-  ["Sector", f("sector")], ["Actor", f("actor")], ["Operation", f("operation")], ["Tactic", f("tactic")], ["Severity", f("severity")], ["Details", f("details")],
-  ["Target", f("target")], ["Interest Group", f("interest_group")], ["Actual Main Victim", f("actual_main_victim")],
-  ["Civilian Death - 1006", blank], ["Civilian Death - 1117", blank], ["Civilian Death - Child", f("civilian_death_child")], ["Civilian Death - Child-nationality", blank],
-  ["Civilian Death - Country Of Origin", blank], ["Civilian Death - Female", f("civilian_death_female")], ["Civilian Death - Female-nationality", blank],
-  ["Civilian Death - Foreign-national", f("civilian_death_foreign")], ["Civilian Death - Foreign-national-nationality", (r) => (r.civilian_death_foreign ? r.foreign_nationality : null)],
-  ["Civilian Death - Male", f("civilian_death_male")], ["Civilian Death - Male-nationality", blank], ["Civilian Death - Unknown", f("civilian_death_unknown")], ["Civilian Death - Unknown-nationality", blank],
-  ["Civilian Injury - 1047", blank], ["Civilian Injury - 109", blank], ["Civilian Injury - 1158", blank], ["Civilian Injury - 1224", blank],
-  ["Civilian Injury - Child", f("civilian_injury_child")], ["Civilian Injury - Child-nationality", blank], ["Civilian Injury - Country Of Origin", blank],
-  ["Civilian Injury - Female", f("civilian_injury_female")], ["Civilian Injury - Female-nationality", blank], ["Civilian Injury - Foreign-national", f("civilian_injury_foreign")],
-  ["Civilian Injury - Foreign-national-nationality", (r) => (r.civilian_injury_foreign ? r.foreign_nationality : null)], ["Civilian Injury - Male", f("civilian_injury_male")], ["Civilian Injury - Male-nationality", blank],
-  ["Civilian Injury - Unknown", f("civilian_injury_unknown")], ["Civilian Injury - Unknown-nationality", blank],
-  ...["17", "Ap", "Ap-nationality", "Gok-civ", "Gok-civ-nationality", "Gok-police", "Gok-police-nationality", "Gok-secfor", "Gok-secfor-nationality", "Gsu", "Gsu-nationality", "Hasm", "Hasm-nationality", "Kpr", "Kpr-nationality", "Kws", "Kws-nationality", "Myc"].map(
-    (k) => [`Combatant Death - ${k}`, k.endsWith("-nationality") || k === "17" || k === "Myc" ? blank : kenyaForce(k, "killed")] as [string, Getter]
-  ),
-  ...["17", "Ap", "Ap-nationality", "Gok-civ", "Gok-civ-nationality", "Gok-police", "Gok-police-nationality", "Gok-secfor", "Gok-secfor-nationality", "Gsu", "Gsu-nationality", "Hasm", "Kpr", "Kpr-nationality", "Kws", "Kws-nationality", "Media", "Media-nationality"].map(
-    (k) => [`Combatant Injury - ${k}`, k.endsWith("-nationality") || k === "17" ? blank : kenyaForce(k, "injured")] as [string, Getter]
-  ),
-  ["Intended Primary Target", f("intended_primary_target")], ["Kidnappings - Case #", blank],
-  ["Kidnappings - Civilian", f("kidnappings_civilian")], ["Kidnappings - Civilian-nationality", (r) => (r.kidnappings_civilian ? r.kidnap_nationality : null)],
-  ["Kidnappings - Duration (days)", f("kidnap_duration_days")], ["Kidnappings - Gok-civ", (r) => (r.country === "Kenya" ? r.kidnappings_official : null)], ["Kidnappings - Gok-civ-nationality", blank],
-  ["Kidnappings - Gok-sf", (r) => (r.country === "Kenya" ? r.kidnappings_security : null)], ["Kidnappings - Myc", blank], ["Kidnappings - Myc-nationality", blank],
-  ["Kidnappings - Nationality (ngo Only)", (r) => (r.kidnappings_ngo ? r.kidnap_nationality : null)],
-  ["Kidnappings - Ngo", f("kidnappings_ngo")], ["Kidnappings - Political", f("kidnappings_political")], ["Kidnappings - Status", f("kidnap_status")],
-  ["Other Death - Diplomatic", f("other_death_diplomatic")], ["Other Death - Politician", f("other_death_politician")], ["Other Death - Un", f("other_death_un")],
-  // ── The review's own columns ──
-  ["Incident Category", f("category")], ["Sub-category", f("sub_category")], ["Other Categories", f("other_categories")], ["Perpetrator Type", f("perpetrator_type")], ["Weapon", f("weapon")],
-  ["Total Killed", f("total_killed")], ["Total Injured", f("total_injured")], ["Security Forces Killed", f("security_killed")], ["Security Forces Injured", f("security_injured")],
-  ["Armed Group / Militia Killed", f("armed_group_killed")], ["Armed Group / Militia Injured", f("armed_group_injured")], ["Combatant Casualties (detail)", f("combatant_detail")],
-  ["Kidnappings - Government Officials", f("kidnappings_official")], ["Kidnappings - Security Forces", f("kidnappings_security")], ["Kidnappings - Nationality", f("kidnap_nationality")],
-  ["Arrests", f("arrests")], ["Displaced", f("displaced")],
+  ["Date", f("date")], ["Time", f("time")], ["Country", f("country")], ["Province / State", f("province")], ["County / District", f("county")], ["Sub-district", f("district")],
+  ["City / Town", f("city")], ["Suburb / Village", f("suburb")], ["Precise Location", f("precise_location")], ["Latitude", f("latitude")], ["Longitude", f("longitude")],
+  ["Incident Category", f("category")], ["Sub-category", f("sub_category")], ["Other Categories", f("other_categories")], ["Sector", f("sector")], ["Severity", f("severity")],
+  ["Actor", f("actor")], ["Perpetrator Type", f("perpetrator_type")], ["Operation", f("operation")], ["Tactic", f("tactic")], ["Weapon", f("weapon")],
+  ["Target", f("target")], ["Intended Primary Target", f("intended_primary_target")], ["Actual Main Victim", f("actual_main_victim")], ["Interest Group", f("interest_group")],
+  ["Details", f("details")],
+  ["Total Killed", f("total_killed")], ["Total Injured", f("total_injured")],
+  ["Civilian Death - Man", f("civilian_death_male")], ["Civilian Death - Woman", f("civilian_death_female")], ["Civilian Death - Child", f("civilian_death_child")],
+  ["Civilian Death - Sex/Age Not Stated", f("civilian_death_unknown")], ["Civilian Death - Foreign National", f("civilian_death_foreign")], ["Foreign National - Nationality", f("foreign_nationality")],
+  ["Civilian Death - NGO/Humanitarian", f("aid_workers_killed")],
+  ["Combatant Death - State Security", f("security_killed")], ["Combatant Death - Non-State", f("armed_group_killed")],
+  ["Injury - Civilian", (r) => sum(r.civilian_injury_male, r.civilian_injury_female, r.civilian_injury_child, r.civilian_injury_unknown)],
+  ["Injury - NGO/Humanitarian", f("aid_workers_injured")], ["Injury - State Security", f("security_injured")], ["Injury - Non-State Combatant", f("armed_group_injured")],
+  ["Combatant Casualties (detail)", f("combatant_detail")],
+  ["Abduction - Civilian", f("kidnappings_civilian")], ["Abduction - NGO/Humanitarian", f("kidnappings_ngo")], ["Abduction - State Security", f("kidnappings_security")],
+  ["Abduction - Government Official", f("kidnappings_official")], ["Abduction - Political", f("kidnappings_political")], ["Abduction - Nationality", f("kidnap_nationality")],
+  ["Abduction - Status", f("kidnap_status")], ["Abduction - Duration (days)", f("kidnap_duration_days")],
+  ["Death - Diplomat", f("other_death_diplomatic")], ["Death - Politician", f("other_death_politician")], ["Death - UN Staff", f("other_death_un")],
+  ["Arrests", f("arrests")], ["NGO/Humanitarian Detained", f("aid_workers_detained")], ["Displaced", f("displaced")],
   ["Humanitarian Relevance", (r) => (humanitarian(r) ? "Yes" : "")], ["Critical Infrastructure Affected", f("infrastructure_affected")], ["Infrastructure Detail", f("infrastructure_detail")],
-  ["Aid Workers Killed", f("aid_workers_killed")], ["Aid Workers Injured", f("aid_workers_injured")], ["Aid Workers Kidnapped", f("kidnappings_ngo")], ["Aid Workers Detained", f("aid_workers_detained")],
   ["Aid Organisations Involved", f("aid_organisations")], ["Aid Staff (national / international)", f("aid_staff_type")], ["Humanitarian Access Constraints", f("access_constraints")],
   ["Humanitarian Impact", f("humanitarian_impact")], ["Claims and Attribution", f("source_claims")],
   ["Reliability (Admiralty)", f("reliability_code")], ["Reliability Assessment", f("reliability")], ["Source Type", f("source_type")], ["Number of Sources", f("source_count")],
@@ -103,16 +67,18 @@ const EDIT_FIELDS: (SheetColumn & { key: keyof Row })[] = [
   { key: "target", label: "Target", width: 110 }, { key: "interest_group", label: "Interest group", width: 120 }, { key: "actual_main_victim", label: "Main victim", width: 110 },
   { key: "intended_primary_target", label: "Intended target", width: 120 },
   { key: "total_killed", label: "Killed (all)", width: 70, num: true }, { key: "total_injured", label: "Injured (all)", width: 70, num: true },
-  { key: "civilian_death_male", label: "Civ. deaths: men", width: 80, num: true }, { key: "civilian_death_female", label: "Civ. deaths: women", width: 80, num: true },
-  { key: "civilian_death_child", label: "Civ. deaths: children", width: 80, num: true }, { key: "civilian_death_unknown", label: "Civ. deaths: unknown", width: 80, num: true },
+  { key: "civilian_death_male", label: "Civilian death: man", width: 80, num: true }, { key: "civilian_death_female", label: "Civilian death: woman", width: 80, num: true },
+  { key: "civilian_death_child", label: "Civilian death: child", width: 80, num: true }, { key: "civilian_death_unknown", label: "Civilian death: not stated", width: 80, num: true },
   { key: "civilian_injury_male", label: "Civ. injured: men", width: 80, num: true }, { key: "civilian_injury_female", label: "Civ. injured: women", width: 80, num: true },
   { key: "civilian_injury_child", label: "Civ. injured: children", width: 80, num: true }, { key: "civilian_injury_unknown", label: "Civ. injured: unknown", width: 80, num: true },
-  { key: "security_killed", label: "Security forces killed", width: 80, num: true }, { key: "armed_group_killed", label: "Armed group killed", width: 80, num: true },
+  { key: "security_killed", label: "Combatant death: state security", width: 80, num: true }, { key: "armed_group_killed", label: "Combatant death: non-state", width: 80, num: true },
+  { key: "civilian_death_foreign", label: "Civilian death: foreign national", width: 80, num: true }, { key: "security_injured", label: "Injury: state security", width: 80, num: true },
+  { key: "armed_group_injured", label: "Injury: non-state combatant", width: 80, num: true }, { key: "kidnappings_security", label: "Abduction: state security", width: 80, num: true },
   { key: "combatant_detail", label: "Combatant casualties", width: 200 }, { key: "arrests", label: "Arrests", width: 64, num: true },
-  { key: "kidnappings_civilian", label: "Kidnapped: civilians", width: 80, num: true }, { key: "kidnappings_ngo", label: "Kidnapped: aid workers", width: 80, num: true },
+  { key: "kidnappings_civilian", label: "Abduction: civilian", width: 80, num: true }, { key: "kidnappings_ngo", label: "Abduction: NGO/humanitarian", width: 80, num: true },
   { key: "kidnap_status", label: "Kidnap status", width: 90 }, { key: "displaced", label: "Displaced", width: 76, num: true },
   { key: "infrastructure_affected", label: "Infrastructure hit", width: 140 }, { key: "infrastructure_detail", label: "Infrastructure detail", width: 180 },
-  { key: "aid_workers_killed", label: "Aid workers killed", width: 76, num: true }, { key: "aid_workers_injured", label: "Aid workers injured", width: 76, num: true },
+  { key: "aid_workers_killed", label: "Death: NGO/humanitarian", width: 76, num: true }, { key: "aid_workers_injured", label: "Injury: NGO/humanitarian", width: 76, num: true },
   { key: "aid_workers_detained", label: "Aid workers detained", width: 76, num: true }, { key: "aid_organisations", label: "Aid organisations", width: 130 },
   { key: "access_constraints", label: "Access constraints", width: 160 }, { key: "humanitarian_impact", label: "Humanitarian impact", width: 240 },
   { key: "source_claims", label: "Claims & attribution", width: 200 }, { key: "reliability", label: "Reliability assessment", width: 280 },
