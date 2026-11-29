@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AuthUser } from "../api";
 import Logo from "./Logo";
+import NotificationBell from "./NotificationBell";
 import Tagline from "./Tagline";
 import SpotlightMenu from "./SpotlightMenu";
 import DueDiligenceMenu, { type DdKind } from "./DueDiligenceMenu";
@@ -100,7 +101,10 @@ export default function TopBar({ connected, user, view, onNavigate, spotlightSco
           {(user.role === "admin" || user.can_view_spotlight) && <SpotlightMenu current={spotlightScope} onSelect={onOpenSpotlight} buttonStyle={navBtnStyle(view === "spotlight")} />}
         </nav>
 
-        <AccountMenu user={user} view={view} onNavigate={onNavigate} onLogout={onLogout} />
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <NotificationBell />
+          <AccountMenu user={user} view={view} onNavigate={onNavigate} onLogout={onLogout} />
+        </div>
       </div>
 
       <style>{`
