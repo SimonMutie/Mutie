@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { NOTIFY_EVENT } from "./NotificationBell";
 import { api, type AfrIntelAssistAction, type AfrIntelRun } from "../api";
 import { btn, card, chip, ghost, heading as h, input, line, muted, text } from "./panelUi";
 
@@ -130,6 +131,22 @@ function Assist(props: AfrIntelMapHooks & { onForecast: (q: string) => void }) {
         props.onMarks(a.marks);
         did.push(`marked ${a.marks.length} item${a.marks.length === 1 ? "" : "s"} in cyan`);
       } else if (a.type === "forecast" && a.question) forecast = a.question;
+      else if (a.type === "task" && a.taskId) {
+        did.push("started the map; it will arrive under the bell 🔔");
+        const id = a.taskId;
+        void api
+          .afrIntelRunTask(id)
+          .then((t) => {
+            window.dispatchEvent(new Event(NOTIFY_EVENT));
+            setMsgs((x) => [
+              ...x,
+              t.status === "done"
+                ? { who: "afrintel", text: `The map is ready: ${t.result?.title ?? ""}. ${t.result?.counts.total ?? 0} incidents mapped. Open it from the bell 🔔 beside your name.` }
+                : { who: "afrintel", text: `I couldn't finish the map: ${t.error ?? "unknown error"}` },
+            ]);
+          })
+          .catch(() => setMsgs((x) => [...x, { who: "afrintel", text: "The map is still being made; it will arrive under the bell 🔔 when ready." }]));
+      }
     }
     return { did, forecast };
   };
@@ -174,7 +191,7 @@ function Assist(props: AfrIntelMapHooks & { onForecast: (q: string) => void }) {
     r.start();
   };
 
-  const examples = ["Show me the Red Sea and switch on ship tracking", "What is happening in El Fasher?", "Mark the critical escalations in the Sahel", "Will the SAF retake Bara before February?"];
+  const examples = ["Create a route from Nairobi to Mandera, map incidents within 3 km each side and annotate the major ones", "Show me the Red Sea and switch on ship tracking", "What is happening in El Fasher?", "Mark the critical escalations in the Sahel", "Will the SAF retake Bara before February?"];
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
