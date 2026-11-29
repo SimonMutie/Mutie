@@ -3,6 +3,7 @@ import { callStructured } from "./llm";
 import { getMapIncidents, getSituationEvents } from "../escalationIncidents";
 import { fetchTelegramPostItems, fetchWireArticleItems } from "./osintFeed";
 import { matchZone, WATCH_ZONES } from "./watchZones";
+import { specFrom, TASK_SCHEMA, type TaskSpec } from "./afrIntelTasks";
 
 /**
  * AfrIntel, the Lens's prediction engine, by Afrilens. It forecasts by simulation: seed a world from real material,
@@ -512,7 +513,9 @@ export async function askRun(env: Env, run: AfrIntelRun, target: string, message
 /* ── AfrIntel Assist: talk to the map ────────────────────────────────── */
 
 export interface AssistAction {
-  type: "fly" | "layers" | "panel" | "mark" | "forecast";
+  type: "fly" | "layers" | "panel" | "mark" | "forecast" | "task";
+  /** For "task": the task AfrIntel has started; the page runs it and the map arrives under the bell. */
+  taskId?: string;
   lat?: number;
   lng?: number;
   zoom?: number;
@@ -533,14 +536,15 @@ const ASSIST_SCHEMA = {
     panel: { type: ["string", "null"] },
     markIds: { ...strArr, description: "Ids of the found items (f1, f2...) to mark on the map." },
     forecast: { type: ["string", "null"], description: "A forecast question to start, only if the user asks for a prediction or forecast." },
+    task: TASK_SCHEMA,
   },
-  required: ["reply", "fly", "layersOn", "layersOff", "panel", "markIds", "forecast"],
+  required: ["reply", "fly", "layersOn", "layersOff", "panel", "markIds", "forecast", "task"],
 };
 
 export const ASSIST_PANELS = ["news", "events", "telegram", "incidents", "markets", "economy", "listen", "monitor", "afrintel"];
 
 /** AfrIntel Assist: understands a request about the map, answers it from the Lens's data, and says what the map should do. */
-export async function assist(env: Env, message: string, layers: { key: string; label: string; group: string }[], view: { lat: number; lng: number; zoom: number } | null): Promise<{ reply: string; actions: AssistAction[] }> {
+export async function assist(env: Env, message: string, layers: { key: string; label: string; group: string }[], view: { lat: number; lng: number; zoom: number } | null): Promise<{ reply: string; actions: AssistAction[]; task: TaskSpec | null }> {
   const terms = questionTerms(message);
   const [incidents, events] = await Promise.all([getMapIncidents(env).catch(() => []), getSituationEvents(env, 7).catch(() => [])]);
   type Found = { id: string; lat: number; lng: number; title: string; text: string; url: string | null; score: number };
@@ -550,9 +554,9 @@ export async function assist(env: Env, message: string, layers: { key: string; l
   const zone = matchZone(message);
   if (zone) found.push({ id: "", lat: zone.lat, lng: zone.lng, title: `Watch zone ${zone.label} (${zone.severity})`, text: zone.description, url: null, score: 3 });
   const top = found.filter((f) => f.score > 0).sort((a, b) => b.score - a.score).slice(0, 15).map((f, i) => ({ ...f, id: `f${i + 1}` }));
-  const { data } = await ask<{ reply?: string; fly?: { lat?: number; lng?: number; zoom?: number } | null; layersOn?: string[]; layersOff?: string[]; panel?: string | null; markIds?: string[]; forecast?: string | null }>(
+  const { data } = await ask<{ reply?: string; fly?: { lat?: number; lng?: number; zoom?: number } | null; layersOn?: string[]; layersOff?: string[]; panel?: string | null; markIds?: string[]; forecast?: string | null; task?: unknown }>(
     env,
-    `You are AfrIntel Assist inside The Lens's live map. The analyst talks to the map; you answer briefly from what the Lens holds and say what the map should do.\n\nMAP LAYERS (key: label, group):\n${layers.map((l) => `${l.key}: ${l.label} (${l.group})`).join("\n")}\n\nPANELS: news (Live Alerts), events (humanitarian and political events), telegram, incidents, markets, economy, listen, monitor, afrintel.\nWATCH ZONES: ${WATCH_ZONES.map((z) => z.label).join(", ")}.\n${view ? `CURRENT VIEW: ${view.lat.toFixed(2)}, ${view.lng.toFixed(2)}, zoom ${view.zoom.toFixed(1)}\n` : ""}\nWHAT THE LENS HOLDS THAT MATCHES (ids f1...):\n${top.map((f) => `[${f.id}] ${f.title} — ${f.text}`).join("\n") || "(nothing matched)"}\n\nANALYST: ${message}\n\nReply in 1-4 sentences, from the items above where they answer it (say plainly when the Lens holds nothing on it; never invent events). Set "fly" to coordinates and zoom (2 world, 5 country, 8 city) when a place is named or implied, otherwise null. Put layer keys to switch on in layersOn and off in layersOff (only keys from the list). Set "panel" to open one panel if useful, otherwise null. Put the ids of items worth marking on the map in markIds. Set "forecast" to a well-formed forecasting question only if the analyst asks for a prediction.`,
+    `You are AfrIntel Assist inside The Lens's live map. The analyst talks to the map; you answer briefly from what the Lens holds and say what the map should do.\n\nMAP LAYERS (key: label, group):\n${layers.map((l) => `${l.key}: ${l.label} (${l.group})`).join("\n")}\n\nPANELS: news (Live Alerts), events (humanitarian and political events), telegram, incidents, markets, economy, listen, monitor, afrintel.\nWATCH ZONES: ${WATCH_ZONES.map((z) => z.label).join(", ")}.\n${view ? `CURRENT VIEW: ${view.lat.toFixed(2)}, ${view.lng.toFixed(2)}, zoom ${view.zoom.toFixed(1)}\n` : ""}\nWHAT THE LENS HOLDS THAT MATCHES (ids f1...):\n${top.map((f) => `[${f.id}] ${f.title} — ${f.text}`).join("\n") || "(nothing matched)"}\n\nANALYST: ${message}\n\nReply in 1-4 sentences, from the items above where they answer it (say plainly when the Lens holds nothing on it; never invent events). Set "fly" to coordinates and zoom (2 world, 5 country, 8 city) when a place is named or implied, otherwise null. Put layer keys to switch on in layersOn and off in layersOff (only keys from the list). Set "panel" to open one panel if useful, otherwise null. Put the ids of items worth marking on the map in markIds. Set "forecast" to a well-formed forecasting question only if the analyst asks for a prediction. Set "task" when the analyst asks you to make something and deliver it: a route or road corridor with the incidents along it (route_corridor: from, to, any via stops, buffer_km each side), or the incidents around a place (area: center, radius_km), as a map. Give each place's name, ISO country code and coordinates. When you set a task, say in the reply that you are making the map and it will arrive under the bell (notifications) when ready.`,
     ASSIST_SCHEMA,
     "map_actions",
     1200
@@ -568,5 +572,5 @@ export async function assist(env: Env, message: string, layers: { key: string; l
   const marks = (data.markIds ?? []).map((id) => top.find((t) => t.id === id)).filter((t): t is (typeof top)[number] => !!t).map((t) => ({ lat: t.lat, lng: t.lng, title: t.title, url: t.url }));
   if (marks.length) actions.push({ type: "mark", marks });
   if (data.forecast && data.forecast.trim().length > 8) actions.push({ type: "forecast", question: data.forecast.trim() });
-  return { reply: String(data.reply ?? ""), actions };
+  return { reply: String(data.reply ?? ""), actions, task: specFrom(data.task) };
 }
