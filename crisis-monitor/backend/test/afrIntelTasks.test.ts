@@ -6,9 +6,19 @@ const ROAD: [number, number][] = [[36.8172, -1.2864], [37.07, -1.03], [37.65, 0.
 vi.mock("../src/lib/routing", () => ({
   roadRoute: vi.fn(async () => ({ coordinates: ROAD, distanceMeters: 1_010_000, durationSeconds: 15 * 3600, provider: "OpenStreetMap routing (OSRM)" })),
 }));
+const ANALYSIS = vi.hoisted(() => ({
+  headline: "RSF drone strikes widen beyond Darfur as El Fasher fighting continues",
+  bluf: "Fighting intensified around El Fasher while drone strikes reached new areas.",
+  risk_level: "Extreme", trend: "Escalating",
+  key_developments: [{ date: "2026-11-28", location: "El Fasher, North Darfur", title: "Shelling of Abu Shouk camp", detail: "RSF shelling hit the camp." }],
+  patterns: [{ title: "Drones reach the east", detail: "Two strikes in Kassala, none the week before." }],
+  geography: "Violence concentrated in North Darfur.", actors: "RSF and SAF.", humanitarian: "Access to El Fasher remains cut.",
+  scenarios: [{ name: "Continued siege", probability: 60, description: "Fighting continues.", signposts: ["More shelling"] }, { name: "Major assault", probability: 25, description: "RSF storms the city.", signposts: ["Massing"] }, { name: "Local truce", probability: 15, description: "Pause.", signposts: ["Talks"] }],
+  watch: ["Drone strikes in the east"], callouts: [{ n: 1, place: "El Fasher", text: "Shelling of Abu Shouk camp" }], caveats: "Communications are limited in Darfur.",
+}));
 vi.mock("../src/lib/llm", async (orig) => ({
   ...(await orig<typeof import("../src/lib/llm")>()),
-  callStructured: vi.fn(async () => ({ provider: "anthropic", model: "t", data: { labels: [{ n: 1, label: "3 Nov 2026, Elwak area: IED on a police vehicle, 4 killed" }], assessment: "Risk concentrates in the north-east, beyond Wajir." } })),
+  callStructured: vi.fn(async (_env: unknown, opts: { toolName: string }) => opts.toolName === "write_analysis" ? { provider: "anthropic", model: "t", data: ANALYSIS } : ({ provider: "anthropic", model: "t", data: { callouts: [{ n: 1, place: "Elwak", text: "IED on a police vehicle" }], risk_level: "High", risk_rationale: "Two serious incidents in the north-east.", assessment: "Risk concentrates in the north-east, beyond Wajir." } })),
 }));
 
 import { createTask, getTask, getTaskSvg, haversineKm, indexRoute, locate, measure, resetTaskTable, runTask, specFrom } from "../src/lib/afrIntelTasks";
@@ -29,6 +39,7 @@ function setup() {
       sector TEXT, tactic TEXT, actor TEXT, severity TEXT, details TEXT, civilian_death_child INTEGER, civilian_death_female INTEGER, civilian_death_male INTEGER, civilian_death_unknown INTEGER,
       civilian_injury_female INTEGER, civilian_injury_male INTEGER, civilian_injury_unknown INTEGER, kidnappings_ngo INTEGER);
     CREATE TABLE escalation_incidents (id TEXT PRIMARY KEY, country_code TEXT, country_name TEXT, location_label TEXT, lat REAL, lon REAL, geo_precision TEXT, level TEXT, status TEXT, headline TEXT, summary TEXT, assessment TEXT, outlook TEXT, caveats TEXT, detail TEXT, synthesis_model TEXT, first_event_date TEXT, last_event_date TEXT, updated_at TEXT);
+    CREATE TABLE escalation_reports (id TEXT PRIMARY KEY, article_id TEXT, incident_id TEXT, country_code TEXT, country_name TEXT, place TEXT, admin1 TEXT, lat REAL, lon REAL, geo_precision TEXT, geo_method TEXT, geo_label TEXT, event_date TEXT, date_basis TEXT, actors TEXT, indicators TEXT, fatalities INTEGER, trajectory TEXT, trajectory_reason TEXT, what_happened TEXT, significance TEXT, confidence TEXT, notes TEXT, excerpt TEXT, created_at TEXT);
     INSERT INTO users VALUES ('me', 'client', NULL), ('other', 'client', NULL);`);
   const ins = d1.db.prepare("INSERT INTO incidents (id, owner_id, occurred_date, latitude, longitude, country, city, tactic, severity, details, civilian_death_unknown) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
   // On the road near Elwak (critical), 2 km off the road near Wajir, 20 km off the road, someone else's, and an old one.
@@ -80,7 +91,10 @@ describe("AfrIntel route task", () => {
     expect(r.title).toBe("Security incidents within 3 km of the Nairobi–Mandera road");
     const svg = (await getTaskSvg(env, t.id, "me"))!;
     expect(svg).toContain("Security incidents within 3 km of the Nairobi–Mandera road");
-    for (const bit of [">N</text>", "LEGEND", "MAJOR INCIDENTS", "IED on a police vehicle", "Corridor, 3 km each side of the road", "km</text>", "ASSESSMENT"]) expect(svg).toContain(bit);
+    for (const bit of [">N</text>", "LEGEND", "OVERALL RISK", "RISK ALONG THE ROUTE", "IED on a police vehicle", "Corridor, 3 km each side of the road", "km</text>", "ASSESSMENT", 'data-layer="annotations"', "Terrorism / IED"]) expect(svg).toContain(bit);
+    expect(svg).not.toContain("MAJOR INCIDENTS");
+    expect(r.risk?.level).toBe("High");
+    expect(r.incidents.find((i) => i.id === "near1")?.cls).toBe("terrorism");
     expect(await getTaskSvg(env, t.id, "other")).toBeNull();
     expect(await getTask(env, t.id, "other")).toBeNull();
     const { notifications, unread } = await listNotifications(env, "me");
@@ -89,5 +103,38 @@ describe("AfrIntel route task", () => {
     // Running again does nothing: it is claimed once.
     await runTask(env, t.id);
     expect((await listNotifications(env, "me")).notifications).toHaveLength(1);
+  });
+});
+
+describe("AfrIntel analysis task", () => {
+  it("reads Assist's analysis request with a week by default", () => {
+    expect(specFrom({ kind: "analysis", title: null, countries: ["sd"], focus: null, from: null, to: null, via: [], center: null, buffer_km: 5, radius_km: 25, days: null, annotate: 8 })).toMatchObject({ kind: "analysis", countries: ["SD"], days: 7 });
+    expect(specFrom({ kind: "analysis", countries: [], days: 7 })).toBeNull();
+  });
+  it("writes a week's analysis of Sudan with a map, charts and scenarios, compared with the week before", async () => {
+    const { env } = setup();
+    const d1 = (env.DB as unknown as { prepare: (s: string) => { bind: (...a: unknown[]) => { run: () => Promise<unknown> } } });
+    const day = (n: number) => new Date(Date.now() + 3 * 3600_000 - n * 86_400_000).toISOString().slice(0, 10);
+    const add = (id: string, inc: string | null, date: string, admin1: string, lat: number, lon: number, ind: string[], deaths: number, text: string, actors: string[]) =>
+      d1.prepare("INSERT INTO escalation_reports (id, article_id, incident_id, country_code, country_name, place, admin1, lat, lon, geo_precision, geo_method, geo_label, event_date, date_basis, actors, indicators, fatalities, trajectory, what_happened, confidence, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id, "a" + id, inc, "SD", "Sudan", null, admin1, lat, lon, "place", "gazetteer", null, date, "reported", JSON.stringify(actors), JSON.stringify(ind), deaths, "escalation", text, "high", date).run();
+    await add("r1", "i1", day(1), "North Darfur", 13.63, 25.35, ["heavy_weapons", "attack_on_civilians"], 12, "RSF shelling hit Abu Shouk camp in El Fasher", ["RSF"]);
+    await add("r2", "i1", day(1), "North Darfur", 13.63, 25.35, ["heavy_weapons"], 9, "Second report of the same shelling", ["RSF"]);
+    await add("r3", "i2", day(2), "Kassala", 15.45, 36.4, ["air_or_drone_strike"], 2, "Drone strike on Kassala airport", ["RSF"]);
+    await add("r4", "i3", day(9), "North Darfur", 13.6, 25.3, ["armed_clash"], 4, "Clashes west of El Fasher", ["SAF", "RSF"]);
+    const spec = specFrom({ kind: "analysis", title: null, countries: ["SD"], focus: null, from: null, to: null, via: [], center: null, buffer_km: 5, radius_km: 25, days: 7, annotate: 8 })!;
+    const t = await createTask(env, "me", "Analyse the Sudan conflict over the past week with graphs and maps", spec);
+    const done = await runTask(env, t.id);
+    expect(done?.status).toBe("done");
+    const r = done!.result!;
+    expect(r.kind).toBe("analysis");
+    expect(r.counts.total).toBe(2); // the two reports of one shelling are one event
+    expect(r.incidents.find((i) => i.place.includes("North Darfur"))).toMatchObject({ deaths: 12, severity: "Critical" });
+    expect(r.risk?.level).toBe("Extreme");
+    const html = (await getTaskSvg(env, t.id, "me"))!;
+    expect(html.startsWith("<!DOCTYPE html>")).toBe(true);
+    for (const bit of ["Sudan: weekly situation analysis", "RSF drone strikes widen", "Events per day", "Hotspots by state", "Events by kind", "Reported deaths per day", "Scenarios: the next 7 days", "Continued siege", "60%", "Patterns that stand out", 'data-layer="annotations"', "Kassala", "Indicators to watch"]) expect(html).toContain(bit);
+    const { notifications } = await listNotifications(env, "me");
+    expect(notifications[0].body).toContain("Open to read the analysis");
   });
 });
