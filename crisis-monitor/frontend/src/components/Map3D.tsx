@@ -12,7 +12,7 @@ import { Map as MapLibreMap, Popup, setWorkerUrl, type ExpressionSpecification, 
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./Map3D.css";
 import { liveuamapLink, openLiveuamap } from "../liveuamap";
-import { api, type EscalationIncident } from "../api";
+import { type EscalationCoverage, api, type EscalationIncident } from "../api";
 import { HEATMAP_GRADIENTS, type HeatmapStyle } from "./HeatmapLayer";
 import { pinSvg } from "./actorTheme";
 import EscalationHoverCard from "./EscalationHoverCard";
@@ -1446,7 +1446,7 @@ function MoveIncident({ incident }: { incident: EscalationIncident }) {
 
 /** Admin: escalation incidents that left the map in the last week, each with a button to bring it back. */
 export function ExpiredIncidents({ onClose }: { onClose: () => void }) {
-  const [items, setItems] = useState<EscalationIncident[] | null>(null);
+  const [items, setItems] = useState<(EscalationIncident & { removed?: boolean })[] | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => {
     api.expiredIncidents().then((r) => setItems(r.incidents), (e: Error) => setMsg(e.message));
@@ -1454,7 +1454,7 @@ export function ExpiredIncidents({ onClose }: { onClose: () => void }) {
   return (
     <div style={{ background: "rgba(10,14,26,0.97)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 10, padding: 12, width: 380, maxHeight: 420, overflowY: "auto", color: "#e8e6e0", boxShadow: "0 12px 32px rgba(0,0,0,0.5)" }}>
       <div style={{ display: "flex", alignItems: "center", marginBottom: 8 }}>
-        <b style={{ flex: 1, fontSize: 13 }}>Incidents that left the map (last 7 days)</b>
+        <b style={{ flex: 1, fontSize: 13 }}>Incidents that left the map or were removed (last 7 days)</b>
         <button onClick={onClose} style={{ background: "none", border: "none", color: "#aaa", cursor: "pointer" }}>✕</button>
       </div>
       {msg && <div style={{ fontSize: 12, color: "#86efac", marginBottom: 6 }}>{msg}</div>}
@@ -1463,7 +1463,10 @@ export function ExpiredIncidents({ onClose }: { onClose: () => void }) {
       {items?.map((i) => (
         <div key={i.id} style={{ borderTop: "1px solid rgba(255,255,255,0.08)", padding: "7px 0", display: "flex", gap: 8, alignItems: "flex-start" }}>
           <div style={{ flex: 1, fontSize: 12 }}>
-            <div style={{ fontWeight: 700 }}>{i.headline}</div>
+            <div style={{ fontWeight: 700 }}>
+              {i.removed && <span style={{ fontSize: 10, padding: "0 5px", marginRight: 5, borderRadius: 3, background: "rgba(255,80,80,0.2)", color: "#fca5a5" }}>REMOVED</span>}
+              {i.headline}
+            </div>
             <div style={{ color: "#9b978e" }}>{i.locationLabel ? `${i.locationLabel}, ${i.countryName}` : i.countryName} · {i.level} · last event {i.lastEventDate ?? "—"}</div>
           </div>
           <button
@@ -1484,6 +1487,75 @@ export function ExpiredIncidents({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       ))}
+    </div>
+  );
+}
+
+const OUTCOME_TEXT: Record<string, string> = {
+  "set aside: diplomatic_or_political_only": "set aside: political or diplomatic only, no armed event",
+  "set aside: crime_or_unrest_without_armed_actor": "set aside: crime or unrest, no armed actor",
+  "set aside: humanitarian_only": "set aside: humanitarian only",
+  "set aside: no_specific_incident": "set aside: no specific new incident",
+  "set aside: old_event": "set aside: event too old",
+  "set aside: outside_africa": "set aside: outside the area covered",
+};
+const outcomeText = (o: string) => OUTCOME_TEXT[o] ?? o.replace(/_/g, " ");
+
+/** Admin: why an area's reporting did or did not become escalation incidents. */
+export function CoverageCheck({ onClose }: { onClose: () => void }) {
+  const [q, setQ] = useState("Tigray");
+  const [hours, setHours] = useState(72);
+  const [data, setData] = useState<EscalationCoverage | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = () => {
+    setBusy(true);
+    setError(null);
+    api.escalationCoverage(q, hours).then((d) => setData(d), (e: Error) => setError(e.message)).finally(() => setBusy(false));
+  };
+  useEffect(run, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const box = { background: "rgba(10,14,26,0.97)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 10, padding: 12, width: 520, maxHeight: 520, overflowY: "auto" as const, color: "#e8e6e0", boxShadow: "0 12px 32px rgba(0,0,0,0.5)", fontSize: 12 };
+  const h = { fontWeight: 700, fontSize: 12, color: "#d4af37", margin: "10px 0 4px", letterSpacing: "0.05em" };
+  return (
+    <div style={box}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+        <b style={{ fontSize: 13, flex: 1 }}>Coverage check</b>
+        <button onClick={onClose} style={{ background: "none", border: "none", color: "#aaa", cursor: "pointer" }}>✕</button>
+      </div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && run()} placeholder="Tigray, or place names separated by commas" style={{ flex: 1, padding: "4px 7px", borderRadius: 5, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(0,0,0,0.3)", color: "inherit", fontSize: 12 }} />
+        <select value={hours} onChange={(e) => setHours(Number(e.target.value))} style={{ background: "#111827", color: "#e8e6e0", border: "1px solid rgba(255,255,255,0.2)", borderRadius: 5, fontSize: 12 }}>
+          <option value={24}>24 h</option><option value={48}>48 h</option><option value={72}>3 days</option><option value={168}>7 days</option>
+        </select>
+        <button onClick={run} disabled={busy} style={{ background: "rgba(212,175,55,0.18)", border: "1px solid #d4af37", color: "#f3e3a6", borderRadius: 5, padding: "3px 10px", cursor: "pointer", fontSize: 12 }}>{busy ? "…" : "Check"}</button>
+      </div>
+      {error && <div style={{ color: "#fca5a5" }}>{error}</div>}
+      {data && (
+        <>
+          <div style={h}>ARTICLES AND POSTS READ ({data.articles.total})</div>
+          {Object.entries(data.articles.byOutcome).sort((a, b) => b[1] - a[1]).map(([k, v]) => (
+            <div key={k} style={{ display: "flex", gap: 8 }}><span style={{ width: 34, textAlign: "right", fontWeight: 700 }}>{v}</span><span style={{ color: k.startsWith("became") ? "#86efac" : "#cbd5e1" }}>{outcomeText(k)}</span></div>
+          ))}
+          <div style={h}>TELEGRAM POSTS NAMING THE AREA ({data.telegram.matching})</div>
+          <div>{data.telegram.passedFilter} passed the first filter · {data.telegram.read} read by the AI · <b style={{ color: data.telegram.neverRead ? "#fbbf24" : undefined }}>{data.telegram.neverRead} waiting or never read</b> · {data.telegram.matching - data.telegram.passedFilter} stopped by the filter</div>
+          <div style={h}>INCIDENTS ON THE MAP FROM IT ({data.incidents.length})</div>
+          {data.incidents.map((i) => <div key={i.id}>• {i.headline ?? "—"} <span style={{ color: "#9b978e" }}>({i.location_label ?? ""}, {i.level}, {i.status})</span></div>)}
+          <div style={h}>LATEST ARTICLES AND WHAT BECAME OF THEM</div>
+          {data.articles.examples.map((a) => (
+            <div key={a.url} style={{ borderTop: "1px solid rgba(255,255,255,0.06)", padding: "4px 0" }}>
+              <a href={a.url} target="_blank" rel="noreferrer" style={{ color: "#bfdbfe" }}>{a.title}</a> <span style={{ color: "#777" }}>· {a.domain}</span>
+              <div style={{ color: a.outcome.startsWith("became") ? "#86efac" : "#9b978e" }}>{outcomeText(a.outcome)}{a.note ? ` — ${a.note}` : ""}</div>
+            </div>
+          ))}
+          {data.telegram.waiting.length > 0 && <div style={h}>TELEGRAM POSTS NOT YET READ</div>}
+          {data.telegram.waiting.map((p) => (
+            <div key={p.link} style={{ borderTop: "1px solid rgba(255,255,255,0.06)", padding: "4px 0" }}>
+              <a href={p.link} target="_blank" rel="noreferrer" style={{ color: "#bfdbfe" }}>{p.channel}</a> <span style={{ color: "#777" }}>{p.published?.slice(0, 16).replace("T", " ")}</span>
+              <div style={{ color: "#cbd5e1" }}>{p.text}</div>
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }
