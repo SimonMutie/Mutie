@@ -3027,7 +3027,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
     >
       <div
         // The zoom pad keeps clear of the tool rail, and of a tool's own panel when one is open beside it.
-        style={{ position: "relative", flex: 1, ["--lens-pad-left" as string]: leftOpen ? "324px" : "10px", ["--lens-panel-top" as string]: rightOpen && (groupOfTool(rightTool)?.tools.filter((t) => canAfrIntel || t.key !== "afrintel").length ?? 0) > 1 ? "58px" : "12px", ["--lens-pad-right" as string]: rightOpen ? (rightTool === "economy" ? "min(664px, 55%)" : rightTool && rightTool !== "analyses" ? "min(504px, 45%)" : "100px") : "12px" }}
+        style={{ position: "relative", flex: 1, ["--lens-pad-left" as string]: leftOpen ? "324px" : "10px", ["--lens-brand-bottom" as string]: enabled["active-conflicts"] ? "40px" : "10px", ["--lens-panel-top" as string]: rightOpen && (groupOfTool(rightTool)?.tools.filter((t) => canAfrIntel || t.key !== "afrintel").length ?? 0) > 1 ? "58px" : "12px", ["--lens-pad-right" as string]: rightOpen ? (rightTool === "economy" ? "min(664px, 55%)" : rightTool && rightTool !== "analyses" ? "min(504px, 45%)" : "100px") : "12px" }}
       >
         {/* Both views stay loaded once used, and switching only shows one and hides the other (carrying the view
             across), so it is instant; the hidden globe pauses its animations. */}
@@ -3152,7 +3152,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
         </div>
 
         {mapMode === "3d" && <EditablePoints3D map={globeMap} items={editPoints} onMove={moveEditPoint} />}
-        <MapBrand style={{ bottom: enabled["active-conflicts"] ? 40 : 10 }} />
+        <MapBrand style={{ bottom: "var(--lens-brand-bottom, 10px)", left: "var(--lens-pad-left, 10px)", transition: "left 0.2s" }} />
         <GlobeFocus map={globeMap} on={basemap === "lens"} />
         <GlobeOverlays map={globeMap} state={globeOverlays} />
         <GlobeDatasets map={globeMap} datasets={datasetsShown} />
