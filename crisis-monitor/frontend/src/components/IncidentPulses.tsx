@@ -12,6 +12,9 @@ import "./IncidentPulses.css";
 const COLOR = { impact: "#ff4d5a", concentration: "#ffb020" } as const;
 const SIZE = { 1: 32, 2: 48, 3: 70 } as const;
 
+/** Sent when an admin moves an escalation incident: pulses at the old spot follow it at once. */
+export const SHIFT_PULSES = "lens:shift-pulses";
+
 export function useIncidentPulses(): IncidentPulse[] {
   const [pulses, setPulses] = useState<IncidentPulse[]>([]);
   useEffect(() => {
@@ -19,9 +22,17 @@ export function useIncidentPulses(): IncidentPulse[] {
     const load = () => api.getIncidentPulses().then((r) => !cancelled && setPulses(r.pulses ?? [])).catch(() => {});
     load();
     const id = setInterval(load, 2 * 60_000);
+    const shift = (e: Event) => {
+      const { from, to } = (e as CustomEvent<{ from: { lat: number; lng: number }; to: { lat: number; lng: number } }>).detail;
+      setPulses((ps) => ps.map((p) => (Math.abs(p.lat - from.lat) < 0.05 && Math.abs(p.lon - from.lng) < 0.05 ? { ...p, lat: to.lat, lon: to.lng } : p)));
+    };
+    window.addEventListener(SHIFT_PULSES, shift);
+    window.addEventListener("lens:reload-waves", load);
     return () => {
       cancelled = true;
       clearInterval(id);
+      window.removeEventListener(SHIFT_PULSES, shift);
+      window.removeEventListener("lens:reload-waves", load);
     };
   }, []);
   return pulses;
