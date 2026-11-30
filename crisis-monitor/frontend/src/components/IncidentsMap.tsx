@@ -65,6 +65,7 @@ interface Props {
 // the app keeps working unchanged — a plain re-export alone wouldn't give
 // this file itself a usable local binding.
 import { adminDefaultChoice, BASEMAPS, basemapKeys, resolveBasemap, type BasemapKey } from "./mapConstants";
+import { LiveLayersOverlay, LiveLayersPicker, useLiveLayers, useSavedLayerChoice } from "./LiveLayersKit";
 import { useMapTilerKey, tileOptions } from "../mapProvider";
 import { Tooltip as LeafletTooltip } from "react-leaflet";
 import { ACTOR_CATEGORIES, ACTOR_THEME, OTHER_CATEGORY, classifyActor, classifyIncident, pinSvg as basePinSvg, type ActorCategory, type ActorShape } from "./actorTheme";
@@ -452,7 +453,7 @@ function pointToSegmentDistKm(p: { x: number; y: number }, a: { x: number; y: nu
   t = Math.max(0, Math.min(1, t));
   return Math.hypot(p.x - (a.x + t * abx), p.y - (a.y + t * aby));
 }
-function distanceToLineKm(lat: number, lng: number, line: [number, number][]): number {
+export function distanceToLineKm(lat: number, lng: number, line: [number, number][]): number {
   if (line.length === 0) return Infinity;
   const refLat = line[Math.floor(line.length / 2)][0];
   const p = toXY(lat, lng, refLat);
@@ -494,7 +495,7 @@ function pointInPolygonRings(lng: number, lat: number, rings: number[][][]): boo
  *  FeatureCollections (multi-feature uploads) match if the point is in ANY of
  *  their features. `lineBufferKm` is shared with the route buffer control for
  *  one consistent "how close counts" setting across every overlay type. */
-function isPointNearShapeGeometry(lat: number, lng: number, geometry: GeoJSON.Feature | GeoJSON.FeatureCollection, lineBufferKm: number): boolean {
+export function isPointNearShapeGeometry(lat: number, lng: number, geometry: GeoJSON.Feature | GeoJSON.FeatureCollection, lineBufferKm: number): boolean {
   if (geometry.type === "FeatureCollection") {
     return geometry.features.some((f) => isPointNearShapeGeometry(lat, lng, f, lineBufferKm));
   }
@@ -537,7 +538,7 @@ function freehandRoute(points: [number, number][]): { geometry: [number, number]
  *  bounding shape, an actual buffered LineString via turf. Returns Leaflet-ready
  *  [lat,lng] ring(s); a route can produce multiple disjoint polygon rings if it
  *  self-intersects tightly, so this returns an array of rings. */
-function routeBufferRings(geometry: [number, number][], radiusKm: number): [number, number][][] {
+export function routeBufferRings(geometry: [number, number][], radiusKm: number): [number, number][][] {
   if (geometry.length < 2 || radiusKm <= 0) return [];
   try {
     const line = lineString(geometry.map(([lat, lng]) => [lng, lat])); // turf wants [lng,lat]
@@ -1013,6 +1014,9 @@ function shapeGeometryToPositions(geometry: GeoJSON.Feature | GeoJSON.FeatureCol
 export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onNavigate }: Props) {
   // null until someone picks: the best available map (MapTiler Streets with the key, else OpenStreetMap).
   const [basemapChoice, setBasemap] = useState<BasemapKey | null>(null);
+  // The Live OSINT map's layers on this map too (LiveLayersKit), remembered in this browser.
+  const [liveKeys, setLiveKeys] = useSavedLayerChoice("trends");
+  const liveState = useLiveLayers(liveKeys);
   useMapTilerKey();
   const basemap = resolveBasemap(basemapChoice);
   const [showLegend, setShowLegend] = useState(false);
@@ -1647,13 +1651,20 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
         >
         {showMapTypes && (
           <>
-            {/* basemap */}
-            <div style={{ display: "flex", gap: 4 }}>
+            {/* basemap: every map type Live OSINT offers (MapTiler's once the key is set), wrapped so none hide off the edge */}
+            <div className="eyebrow" style={{ marginBottom: 6 }}>MAP TYPE</div>
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
               {basemapKeys().map((k) => (
                 <button key={k} onClick={() => setBasemap(k)} style={chipStyle(basemap === k)}>
                   {BASEMAPS[k].label}
                 </button>
               ))}
+            </div>
+
+            {/* the Live OSINT map's layers, weather and MapTiler datasets, laid over this map */}
+            <div>
+              <div className="eyebrow" style={{ marginBottom: 6 }}>LIVE OSINT LAYERS</div>
+              <LiveLayersPicker value={liveKeys} onChange={setLiveKeys} state={liveState} />
             </div>
 
             {/* incident view mode */}
@@ -2021,6 +2032,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
         <LeafletMapControls compass={false} />
         {scaleEnabled && <ScaleControl position="bottomleft" />}
         <TileLayer key={BASEMAPS[basemap].url} url={BASEMAPS[basemap].url} attribution={BASEMAPS[basemap].attribution} maxZoom={19} {...tileOptions(BASEMAPS[basemap].url)} />
+        <LiveLayersOverlay keys={liveKeys} state={liveState} />
         <ClickCapture active={drafting} onClick={addDraftPoint} />
         <MapContainerRefCapture onReady={(el) => (mapContainerRef.current = el)} />
         <MapBrand style={{ bottom: compassEnabled ? 86 : scaleEnabled ? 34 : 10 }} />
