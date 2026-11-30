@@ -6,6 +6,7 @@ import { PROVINCES, provinceAt } from "./conflictZones";
 import { callStructured } from "./llm";
 import { CLASS_INFO, CLASS_ORDER, classify, type IncidentClass } from "./incidentClass";
 import { INDICATOR_BY_ID } from "./escalationCodebook";
+import { incidentDay } from "./incidentDate";
 import { esc, renderMap, RISK_COLOR, RISK_LEVELS, SEVERITY_R, type Callout, type RiskLevel, type Severity } from "./taskMap";
 import { dailyBars, lineChart, rankedBars } from "./reportCharts";
 import type { AfrTask, TaskIncident, TaskResult } from "./afrIntelTasks";
@@ -110,7 +111,7 @@ async function lensEvents(env: Env, countries: string[], from: string): Promise<
 }
 
 interface DbRow {
-  id: string; occurred_date: string | null; latitude: number | null; longitude: number | null; country: string | null; province: string | null; city: string | null; precise_location: string | null;
+  id: string; occurred_date: string | null; occurred_at: string | null; latitude: number | null; longitude: number | null; country: string | null; province: string | null; city: string | null; precise_location: string | null;
   sector: string | null; tactic: string | null; actor: string | null; details: string | null;
   civilian_death_child: number | null; civilian_death_female: number | null; civilian_death_male: number | null; civilian_death_unknown: number | null;
 }
@@ -130,22 +131,23 @@ async function databaseEvents(env: Env, owner: string, countries: string[], from
   try {
     rows = await all<DbRow>(
       env.DB,
-      `SELECT id, occurred_date, latitude, longitude, country, province, city, precise_location, sector, tactic, actor, details,
+      `SELECT id, occurred_date, occurred_at, latitude, longitude, country, province, city, precise_location, sector, tactic, actor, details,
               civilian_death_child, civilian_death_female, civilian_death_male, civilian_death_unknown
-         FROM incidents WHERE country COLLATE NOCASE IN (${names.map(() => "?").join(",")}) AND occurred_date >= ?${scopeSql} LIMIT 5000`,
+         FROM incidents WHERE country COLLATE NOCASE IN (${names.map(() => "?").join(",")}) AND (occurred_at IS NULL OR occurred_at >= ?)${scopeSql} LIMIT 20000`,
       params
     );
   } catch (err) {
     console.error("[afrintel analysis] incident database unavailable", err);
   }
   return rows
-    .filter((r) => r.occurred_date)
+    .map((r) => ({ ...r, day: incidentDay(r.occurred_at, r.occurred_date) }))
+    .filter((r): r is typeof r & { day: string } => !!r.day && r.day >= from)
     .map((r): AnalysisEvent => {
       const deaths = [r.civilian_death_child, r.civilian_death_female, r.civilian_death_male, r.civilian_death_unknown].reduce<number>((a, x) => a + (Number(x) || 0), 0);
       const located = r.latitude != null && r.longitude != null;
       const state = r.province || (located ? provinceAt(r.latitude!, r.longitude!)?.name ?? null : null);
       return {
-        id: r.id, source: "database", date: r.occurred_date!.slice(0, 10), lat: r.latitude ?? 0, lon: r.longitude ?? 0, located, state,
+        id: r.id, source: "database", date: r.day, lat: r.latitude ?? 0, lon: r.longitude ?? 0, located, state,
         place: [r.precise_location, r.city, state].filter(Boolean).slice(0, 2).join(", ") || (r.country ?? ""),
         cls: classify({ ids: [r.tactic, r.sector], text: [r.tactic, r.sector, r.details] }),
         severity: deaths >= 10 ? "Critical" : deaths >= 3 ? "High" : deaths >= 1 ? "Medium" : "Low",
