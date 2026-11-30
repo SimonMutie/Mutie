@@ -114,13 +114,13 @@ const LOCK_TTL_MS = 4 * 60_000;
 
 // ── Schema ───────────────────────────────────────────────────────────────
 
-let tablesReady = false;
+let tablesReady = new WeakSet<object>();
 /** Test hook: a new in-memory database needs its tables made again. */
 export function resetEscalationTableCheck(): void {
-  tablesReady = false;
+  tablesReady = new WeakSet<object>();
 }
 async function ensureTables(env: Env): Promise<void> {
-  if (tablesReady) return;
+  if (tablesReady.has(env.DB)) return;
   const stmts = [
     `CREATE TABLE IF NOT EXISTS escalation_articles (
       id TEXT PRIMARY KEY,
@@ -202,14 +202,14 @@ async function ensureTables(env: Env): Promise<void> {
   for (const sql of stmts) await env.DB.prepare(sql).run();
   // Where an admin has moved an incident by hand (relocateIncident). Added to tables made before this existed;
   // the statement fails harmlessly when the column is already there.
-  for (const col of ["manual_lat REAL", "manual_lon REAL", "manual_label TEXT", "manual_admin1 TEXT", "manual_by TEXT", "manual_at TEXT"]) {
+  for (const col of ["manual_lat REAL", "manual_lon REAL", "manual_label TEXT", "manual_admin1 TEXT", "manual_by TEXT", "manual_at TEXT", "keep_until TEXT"]) {
     try {
       await env.DB.prepare(`ALTER TABLE escalation_incidents ADD COLUMN ${col}`).run();
     } catch {
       // already there
     }
   }
-  tablesReady = true;
+  tablesReady.add(env.DB);
 }
 
 async function getState(env: Env, key: string): Promise<string | null> {
@@ -1158,7 +1158,7 @@ interface IncidentDbRow {
   geo_precision: GeoPrecision; level: EscalationLevel; status: string; headline: string | null; summary: string | null; assessment: string | null;
   outlook: string | null; caveats: string | null; detail: string; content_hash: string | null; state_hash: string | null; synthesis_model: string | null; alerted_level: string | null;
   alert_id: string | null; first_event_date: string | null; last_event_date: string | null; created_at: string; updated_at: string;
-  manual_lat?: number | null; manual_lon?: number | null; manual_label?: string | null; manual_admin1?: string | null; manual_by?: string | null; manual_at?: string | null;
+  keep_until?: string | null; manual_lat?: number | null; manual_lon?: number | null; manual_label?: string | null; manual_admin1?: string | null; manual_by?: string | null; manual_at?: string | null;
 }
 
 /**
@@ -1364,6 +1364,11 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
 
   for (const inc of incidents) {
     const live = (reportsByIncident.get(inc.id) ?? []).filter((r) => isLive(r, now));
+    // An admin asked for it to stay on the map: it does, as it is, until then.
+    if (live.length === 0 && inc.keep_until && inc.keep_until > now.toISOString()) {
+      out.active++;
+      continue;
+    }
     if (live.length === 0) {
       await run(env.DB, "UPDATE escalation_incidents SET status = 'expired', updated_at = ? WHERE id = ?", [nowIso(), inc.id]);
       await resolveAlert(env, inc.alert_id);
@@ -1687,6 +1692,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     }
 
     await relocateRecentReports(env).catch((err) => console.error("[escalation] relocation failed", err));
+    await restoreMovedIncidentsOnce(env).catch((err) => console.error("[escalation] restoring moved incidents failed", err));
     await correctStoredCountries(env).catch((err) => console.error("[escalation] country correction failed", err));
     await assignNewReports(env);
     const incidents = await refreshIncidents(env);
@@ -1707,6 +1713,8 @@ export interface IncidentView {
   id: string;
   /** An admin placed this incident by hand; the reporting no longer moves it. */
   movedByAnalyst?: boolean;
+  /** An admin is keeping it on the map until then, whatever the age of its reports. */
+  keptUntil?: string | null;
   countryCode: string;
   countryName: string;
   /** "Mekelle, Tigray" — null when reporting names no place below the country. */
@@ -1766,6 +1774,7 @@ function toIncidentView(r: IncidentDbRow): IncidentView {
     geoPrecision: r.geo_precision,
     geoMethod: r.manual_at ? "moved by an analyst" : d.geoMethod ?? null,
     movedByAnalyst: !!r.manual_at,
+    keptUntil: r.keep_until && r.keep_until > new Date().toISOString() ? r.keep_until : null,
     level: r.level as "watch" | "elevated" | "critical",
     headline: r.headline ?? "",
     summary: r.summary ?? "",
@@ -1908,6 +1917,51 @@ export async function relocateIncident(env: Env, id: string, to: { lat: number; 
   if (inc.alert_id) await run(env.DB, "UPDATE alerts SET geo_lat = ?, geo_lng = ?, geo_label = ? WHERE id = ?", [to.lat, to.lon, label ? `${label}, ${countryName(code)}` : countryName(code), inc.alert_id]);
   const view = await getIncident(env, id);
   return view ? { ...view, active: inc.status === "active" } : null;
+}
+
+/**
+ * An admin keeps an incident on the map for `days` more days, even after its reports age out of the active window
+ * (and brings back one that has just expired). Its alert, if it had one, is reopened. days 0 lets it expire normally.
+ */
+export async function keepIncident(env: Env, id: string, days: number): Promise<IncidentView | null> {
+  await ensureTables(env);
+  const inc = await first<IncidentDbRow>(env.DB, "SELECT * FROM escalation_incidents WHERE id = ?", [id]);
+  if (!inc || inc.status === "dismissed") return null;
+  const until = days > 0 ? new Date(Date.now() + days * 86_400_000).toISOString() : null;
+  await run(env.DB, `UPDATE escalation_incidents SET keep_until = ?, status = CASE WHEN ? IS NOT NULL THEN 'active' ELSE status END, updated_at = ? WHERE id = ?`, [until, until, nowIso(), id]);
+  if (until && inc.alert_id) await run(env.DB, "UPDATE alerts SET resolved_at = NULL WHERE id = ?", [inc.alert_id]);
+  return getIncident(env, id);
+}
+
+/** Admin: recently expired incidents, newest first, to bring one back with keepIncident. */
+export async function recentlyExpired(env: Env, days = 7): Promise<IncidentView[]> {
+  await ensureTables(env);
+  const rows = await all<IncidentDbRow>(
+    env.DB,
+    `SELECT * FROM escalation_incidents WHERE status = 'expired' AND headline IS NOT NULL AND level IN ('watch','elevated','critical') AND updated_at >= ? ORDER BY updated_at DESC LIMIT 50`,
+    [new Date(Date.now() - days * 86_400_000).toISOString()]
+  );
+  return rows.map(toIncidentView);
+}
+
+/** One-off (30 Nov 2026): incidents an admin moved that then left the map — the Aksum incident moved to Badme,
+ *  which had also been filed under Eritrea by the first version of the move — are put right under the current
+ *  border rule and kept on the map for a week. */
+const RESTORE_MOVED_KEY = "restore_moved_2026_11_30";
+export async function restoreMovedIncidentsOnce(env: Env): Promise<number> {
+  await ensureTables(env);
+  if ((await getState(env, RESTORE_MOVED_KEY)) === "1") return 0;
+  const rows = await all<IncidentDbRow>(env.DB, "SELECT * FROM escalation_incidents WHERE manual_at IS NOT NULL AND manual_at >= '2026-11-29' AND status != 'dismissed'");
+  for (const r of rows) {
+    if (r.manual_lat == null || r.manual_lon == null) continue;
+    // A move the first version filed in another country: back to the incident's own country.
+    if (r.country_code === "ER") await run(env.DB, "UPDATE escalation_incidents SET country_code = 'ET', country_name = 'Ethiopia' WHERE id = ?", [r.id]);
+    await relocateIncident(env, r.id, { lat: r.manual_lat, lon: r.manual_lon, userId: r.manual_by ?? "admin" });
+    if (r.status !== "active") await keepIncident(env, r.id, 7);
+  }
+  await setState(env, RESTORE_MOVED_KEY, "1");
+  if (rows.length) console.log(`[escalation] restored ${rows.length} moved incident(s)`);
+  return rows.length;
 }
 
 /** Undoes an admin's move: the next refresh places the incident from its reporting again. */
