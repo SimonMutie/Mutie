@@ -25,7 +25,7 @@ export const PERIODS: { days: number | null; label: string }[] = [
 
 /** The point's incidents for a period, plus the period before it (for the changes). */
 export function usePoiData(poiId: string | null, rings: number[], days: number | null, sharedToken?: string) {
-  const [state, setState] = useState<{ cur: PoiIncident[]; prev: PoiIncident[]; classes: PoiClasses; poi: Poi | null; loading: boolean; error: string | null; analysis?: PoiAnalysis | null; branding?: PoiBranding | null; share?: PoiShare | null }>({ cur: [], prev: [], classes: {}, poi: null, loading: true, error: null });
+  const [state, setState] = useState<{ cur: PoiIncident[]; prev: PoiIncident[]; classes: PoiClasses; poi: Poi | null; loading: boolean; error: string | null; nearest?: PoiIncident[]; analysis?: PoiAnalysis | null; branding?: PoiBranding | null; share?: PoiShare | null }>({ cur: [], prev: [], classes: {}, poi: null, loading: true, error: null });
   const key = `${poiId}|${rings.join(",")}|${days}|${sharedToken ?? ""}`;
   useEffect(() => {
     if (!poiId && !sharedToken) return;
@@ -37,7 +37,7 @@ export function usePoiData(poiId: string | null, rings: number[], days: number |
         const since = days ? new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10) : null;
         const cur = since ? r.incidents.filter((i) => (i.date ?? "") >= since) : r.incidents;
         const prev = since ? r.incidents.filter((i) => (i.date ?? "") < since) : [];
-        setState({ cur, prev, classes: r.classes, poi: r.poi, loading: false, error: null, analysis: r.analysis, branding: r.branding, share: r.share });
+        setState({ cur, prev, classes: r.classes, poi: r.poi, loading: false, error: null, nearest: r.nearest ?? [], analysis: r.analysis, branding: r.branding, share: r.share });
       })
       .catch((e) => live && setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : "Could not load the incidents." })));
     return () => {
@@ -197,6 +197,7 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
   const [days, setDays] = useState<number | null>(shared ? initial.share?.days ?? 365 : 365);
   const [rings, setRings] = useState<number[]>(initial.rings);
   const [ringDraft, setRingDraft] = useState("");
+  const [ringError, setRingError] = useState<string | null>(null);
   const [sources, setSources] = useState<"all" | "database" | "lens">("all");
   const [panel, setPanel] = useState<"brand" | "share" | null>(null);
   const raw = usePoiData(shared ? null : poi.id, rings, days, sharedToken);
@@ -240,11 +241,16 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
     return () => window.removeEventListener("keydown", key);
   }, [onClose, panel]);
 
-  const addRing = () => {
-    const v = Number(ringDraft);
-    if (v > 0 && v <= 200 && !rings.includes(v) && rings.length < 6) setRings([...rings, v].sort((a, b) => a - b));
+  const addRing = (km?: number) => {
+    const v = km ?? Number(ringDraft);
+    setRingError(null);
+    if (!(v > 0) || v > 1000) setRingError("Rings go from 0.1 km up to 1,000 km.");
+    else if (rings.length >= 6 && !rings.includes(v)) setRingError("Up to six rings: remove one first.");
+    else if (!rings.includes(v)) setRings([...rings, Math.round(v * 10) / 10].sort((a, b) => a - b));
     setRingDraft("");
   };
+  /** A round distance that takes in the nearest incidents beyond the rings. */
+  const suggestRing = (km: number) => [10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500, 750, 1000].find((r) => r >= km * 1.05) ?? 1000;
   const csv = () => {
     const head = ["Date", "Time", "Kind", "Category", "Title", "Place", "Distance (km)", "Direction", "Ring", "Killed", "Injured", "Abducted", "Actor", "Source", "Latitude", "Longitude", "Details"];
     const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -314,10 +320,11 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
               </span>
             ))}
             {rings.length < 6 && (
-              <form onSubmit={(e) => { e.preventDefault(); addRing(); }} style={{ display: "inline-flex", gap: 4 }}>
-                <input value={ringDraft} onChange={(e) => setRingDraft(e.target.value)} placeholder="+ km" inputMode="decimal" aria-label="Add a ring in km" style={{ width: 62, padding: "6px 8px", borderRadius: 999, border: "1px solid rgba(255,255,255,0.3)", background: "rgba(255,255,255,0.08)", color: "#fff", fontSize: 12.5 }} />
+              <form onSubmit={(e) => { e.preventDefault(); addRing(); }} style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+                <input value={ringDraft} onChange={(e) => setRingDraft(e.target.value)} placeholder="+ km" inputMode="decimal" aria-label="Add a ring in km (up to 1,000)" title="Type a distance up to 1,000 km and press Enter" style={{ width: 62, padding: "6px 8px", borderRadius: 999, border: "1px solid rgba(255,255,255,0.3)", background: "rgba(255,255,255,0.08)", color: "#fff", fontSize: 12.5 }} />
               </form>
             )}
+            {ringError && <span style={{ fontSize: 12, color: "#ffd2d2" }}>{ringError}</span>}
           </div>
         </div>
       </header>
@@ -336,6 +343,39 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
               <Kpi label="Nearest incident" value={nearest ? fmtKm(nearest.distance_km) : "—"} sub={nearest ? `${nearest.direction} · ${nearest.date ?? "date unknown"} · ${data.classes[nearest.cls]?.short ?? ""}` : "None in the period"} />
               <Kpi label="Most common" value={agg.kinds[0] ? data.classes[agg.kinds[0]]?.short ?? agg.kinds[0] : "—"} sub={agg.kinds[0] ? `${agg.within[agg.within.length - 1].kinds[0].n} of ${agg.total} incidents` : ""} />
             </div>
+
+            {data.cur.length < 5 && (raw.nearest?.length ?? 0) > 0 && (() => {
+              const near = raw.nearest!.filter((i) => sources === "all" || i.source === sources);
+              if (!near.length) return null;
+              const reachNeeded = near[Math.min(2, near.length - 1)].distance_km;
+              const s1 = suggestRing(near[0].distance_km), s3 = suggestRing(reachNeeded);
+              return (
+                <div style={{ background: "#fff8e6", border: "1px solid #f3dc9a", borderRadius: 12, padding: "14px 18px", display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ fontSize: 14, fontWeight: 700 }}>
+                    {data.cur.length ? `Only ${data.cur.length} incident${data.cur.length === 1 ? "" : "s"}` : "No incidents"} within {fmtKm(reach)} in this period. The nearest are just beyond:
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+                    {near.slice(0, 5).map((i) => (
+                      <div key={i.id} style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+                        <b style={{ minWidth: 92 }}>{fmtKm(i.distance_km)} {i.direction}</b>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><i style={{ width: 8, height: 8, borderRadius: "50%", background: data.classes[i.cls]?.color }} />{data.classes[i.cls]?.short ?? i.category}</span>
+                        <span style={{ color: MUTED }}>{[i.place, i.date].filter(Boolean).join(" · ")}</span>
+                        {i.deaths > 0 && <span style={{ color: FATAL, fontWeight: 700 }}>{i.deaths} killed</span>}
+                      </div>
+                    ))}
+                  </div>
+                  {!shared && (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      {[...new Set([s1, s3])].filter((km) => !rings.includes(km)).map((km) => (
+                        <button key={km} onClick={() => addRing(km)} style={{ padding: "6px 12px", fontSize: 12.5, fontWeight: 700, borderRadius: 8, border: `1px solid ${brand.primary}`, background: brand.primary, color: "#fff", cursor: "pointer", fontFamily: "inherit" }}>
+                          Add a {fmtKm(km)} ring
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {(!shared || analysis) && (
               <ChartCard title="Analysis" subtitle={shared ? undefined : "AfrIntel drafts it from the incidents below; you review and change it before saving. The saved version is what a shared link shows."} style={{ borderTop: `3px solid ${brand.accent}` }}>
