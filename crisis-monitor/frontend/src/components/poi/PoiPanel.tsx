@@ -189,7 +189,7 @@ export default function PoiPanel({ picked, onRings, onFocus }: { picked: { lat: 
       )}
       {open && (
         <Suspense fallback={null}>
-          <PoiDashboard poi={open} onClose={() => setOpen(null)} />
+          <PoiDashboard poi={open} onClose={() => (setOpen(null), load())} />
         </Suspense>
       )}
     </div>
