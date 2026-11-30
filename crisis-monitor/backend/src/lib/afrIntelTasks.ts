@@ -8,8 +8,10 @@ import { effectiveReadScope } from "../routes/incidents";
 import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
 import { CONFLICT_GAZETTEER } from "./conflictGazetteer";
 import placesJson from "../data/africaPlaces.json";
-import { buildTaskMap, type MapIncident, type Severity } from "./taskMap";
+import { buildTaskMap, RISK_LEVELS, type Callout, type MapIncident, type RiskLevel, type RiskSegment, type Severity } from "./taskMap";
+import { CLASS_INFO, classify, type IncidentClass } from "./incidentClass";
 import { notify } from "./notifications";
+import { executeAnalysis } from "./afrIntelAnalysis";
 
 /**
  * AfrIntel tasks: work the analyst asks for in words ("create a route from Nairobi to Mandera and populate incidents
@@ -18,6 +20,8 @@ import { notify } from "./notifications";
  *
  *   route_corridor  a road route between places (with stops), and every incident within a distance of the road
  *   area            every incident within a distance of a place
+ *   analysis        a situation analysis of a country over a period (lib/afrIntelAnalysis.ts): developments,
+ *                   patterns and scenarios with a map and charts, delivered as a report page
  *
  * Incidents come from the asker's own incident database, scoped exactly as their incident list is (never another
  * client's), and from the Lens's own monitoring. Each is measured from the road: distance, side, and how far along
@@ -32,8 +36,11 @@ export interface TaskPlace {
   lng: number | null;
 }
 export interface TaskSpec {
-  kind: "route_corridor" | "area";
+  kind: "route_corridor" | "area" | "analysis";
   title: string | null;
+  /** Analysis: the countries (ISO alpha-2) and an optional focus ("RSF drone campaign", "El Fasher"). */
+  countries?: string[];
+  focus?: string | null;
   from: TaskPlace | null;
   to: TaskPlace | null;
   via: TaskPlace[];
@@ -56,6 +63,8 @@ export interface TaskIncident {
   chainageKm: number | null;
   side: "left" | "right" | null;
   severity: Severity;
+  /** The kind of incident, which gives its colour on the map. */
+  cls: IncidentClass;
   place: string;
   type: string;
   description: string;
@@ -66,6 +75,8 @@ export interface TaskIncident {
 }
 
 export interface TaskResult {
+  /** "analysis" for a situation report; a map otherwise. */
+  kind?: "map" | "analysis";
   title: string;
   subtitle: string;
   summary: string;
@@ -74,7 +85,10 @@ export interface TaskResult {
   durationH: number | null;
   provider: string | null;
   incidents: TaskIncident[];
-  counts: { total: number; database: number; lens: number; bySeverity: Record<Severity, number> };
+  counts: { total: number; database: number; lens: number; bySeverity: Record<Severity, number>; byKind?: Partial<Record<IncidentClass, number>> };
+  /** Overall risk rating and why; the route's risk stretch by stretch. */
+  risk?: { level: RiskLevel; rationale: string } | null;
+  riskProfile?: RiskSegment[];
 }
 
 export interface AfrTask {
@@ -105,9 +119,11 @@ const placeSchema = {
 export const TASK_SCHEMA = {
   type: ["object", "null"],
   description:
-    "Fill only when the analyst asks for a product AfrIntel should make and deliver: a route (road corridor) with the incidents along it, or the incidents around a place, as a map. Otherwise null.",
+    "Fill when the analyst asks AfrIntel to make and deliver a product: a route (road corridor) with the incidents along it, the incidents around a place, as a map; or an analysis of a country's conflict or security situation over a period with graphs and maps. Otherwise null.",
   properties: {
-    kind: { type: "string", enum: ["route_corridor", "area"] },
+    kind: { type: "string", enum: ["route_corridor", "area", "analysis"] },
+    countries: { type: "array", items: { type: "string" }, description: "Analysis: ISO 3166-1 alpha-2 codes of the countries to analyse (Sudan = SD)." },
+    focus: { type: ["string", "null"], description: "Analysis: a focus the analyst named (a region, town, actor or theme), else null." },
     title: { type: ["string", "null"], description: "A clear map title if the analyst gave or implied one, else null." },
     from: placeSchema,
     to: placeSchema,
@@ -115,16 +131,16 @@ export const TASK_SCHEMA = {
     center: placeSchema,
     buffer_km: { type: "number", description: "Distance each side of the road, in km (default 5)." },
     radius_km: { type: "number", description: "Radius around the place for an area task, in km (default 25)." },
-    days: { type: ["integer", "null"], description: "Look-back in days if stated (6 months = 183). 365 if not stated. null only if they ask for all records." },
-    annotate: { type: "integer", description: "How many major incidents to number and describe (default 10, at most 20)." },
+    days: { type: ["integer", "null"], description: "Look-back in days if stated (6 months = 183). For a map, 365 if not stated, null only if they ask for all records. For an analysis, 7 (the past week) if not stated." },
+    annotate: { type: "integer", description: "How many major incidents to annotate on the map with a text box (default 8, at most 12)." },
   },
-  required: ["kind", "title", "from", "to", "via", "center", "buffer_km", "radius_km", "days", "annotate"],
+  required: ["kind", "title", "countries", "focus", "from", "to", "via", "center", "buffer_km", "radius_km", "days", "annotate"],
 };
 
 /** Turns Assist's answer into a task spec, or null when it is not a usable task. */
 export function specFrom(raw: unknown): TaskSpec | null {
   const r = raw as Record<string, unknown> | null;
-  if (!r || (r.kind !== "route_corridor" && r.kind !== "area")) return null;
+  if (!r || (r.kind !== "route_corridor" && r.kind !== "area" && r.kind !== "analysis")) return null;
   const place = (p: unknown): TaskPlace | null => {
     const o = p as Record<string, unknown> | null;
     if (!o || typeof o.name !== "string" || !o.name.trim()) return null;
@@ -140,8 +156,14 @@ export function specFrom(raw: unknown): TaskSpec | null {
     bufferKm: Math.min(50, Math.max(0.1, Number(r.buffer_km) || 5)),
     radiusKm: Math.min(500, Math.max(0.5, Number(r.radius_km) || 25)),
     days: r.days === null ? null : Math.min(3650, Math.max(1, Math.round(Number(r.days) || 365))),
-    annotate: Math.min(20, Math.max(0, Math.round(Number(r.annotate ?? 10)))),
+    annotate: Math.min(12, Math.max(0, Math.round(Number(r.annotate ?? 8)))),
   };
+  if (spec.kind === "analysis") {
+    spec.countries = (Array.isArray(r.countries) ? r.countries : []).map((c) => String(c).trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)).slice(0, 4);
+    spec.focus = typeof r.focus === "string" && r.focus.trim() ? r.focus.trim().slice(0, 80) : null;
+    spec.days = r.days == null ? 7 : Math.min(90, Math.max(1, Math.round(Number(r.days) || 7)));
+    return spec.countries.length ? spec : null;
+  }
   if (spec.kind === "route_corridor" && (!spec.from || !spec.to)) return null;
   if (spec.kind === "area" && !spec.center) return null;
   return spec;
@@ -310,12 +332,15 @@ export async function runTask(env: Env, id: string): Promise<AfrTask | null> {
   if (!claimed.results?.length) return toTask(row);
   const task = toTask(row);
   try {
-    const { result, svg } = await execute(env, task);
+    const { result, svg } = task.spec.kind === "analysis" ? await executeAnalysis(env, task) : await execute(env, task);
     await run(env.DB, "UPDATE afrintel_tasks SET status = 'done', result = ?, svg = ?, finished_at = ? WHERE id = ?", [JSON.stringify(result), svg, nowIso(), id]);
     await notify(env, task.owner, {
       kind: "afrintel_task",
       title: result.title,
-      body: `${result.counts.total} incident${result.counts.total === 1 ? "" : "s"} mapped${result.routeKm ? ` along ${Math.round(result.routeKm).toLocaleString()} km of road` : ""}. Open to see and download the map.`,
+      body:
+        result.kind === "analysis"
+          ? `${result.subtitle}. Open to read the analysis, with its map, charts and scenarios.`
+          : `${result.counts.total} incident${result.counts.total === 1 ? "" : "s"} mapped${result.routeKm ? ` along ${Math.round(result.routeKm).toLocaleString()} km of road` : ""}${result.risk ? `; overall risk ${result.risk.level.toLowerCase()}` : ""}. Open to see and download the map.`,
       linkKind: "afrintel_task",
       linkId: id,
     });
@@ -416,6 +441,7 @@ async function execute(env: Env, task: AfrTask): Promise<{ result: TaskResult; s
     found.push({
       n: null, source: "database", id: r.id, date: r.occurred_date, lat: r.latitude, lon: r.longitude, ...m,
       severity: severityOf(r.severity, deaths, abducted),
+      cls: classify({ ids: [r.tactic, r.sector], text: [r.tactic, r.sector, r.details] }),
       place: [r.precise_location, r.suburb, r.city, r.county, r.province].filter(Boolean).slice(0, 2).join(", ") || countryName(r.country),
       type: [r.tactic, r.sector].filter(Boolean).join(" · ") || "Incident",
       description: (r.details ?? "").replace(/\s+/g, " ").trim().slice(0, 600),
@@ -433,6 +459,7 @@ async function execute(env: Env, task: AfrTask): Promise<{ result: TaskResult; s
     found.push({
       n: null, source: "lens", id: i.id, date: i.lastEventDate ?? i.firstEventDate, lat: i.lat, lon: i.lon, ...m,
       severity: i.level === "critical" ? "Critical" : i.level === "elevated" ? "High" : "Medium",
+      cls: i.terrorism ? "terrorism" : classify({ ids: i.indicators.map((x) => x.id), text: [i.headline, i.summary] }),
       place: i.locationLabel ? `${i.locationLabel}, ${i.countryName}` : i.countryName,
       type: i.terrorism ? "Terrorism" : "Conflict escalation",
       description: [i.headline, i.summary].filter(Boolean).join(". ").replace(/\s+/g, " ").slice(0, 600),
@@ -461,7 +488,11 @@ async function execute(env: Env, task: AfrTask): Promise<{ result: TaskResult; s
 
   // 6. Statistics.
   const bySeverity: Record<Severity, number> = { Critical: 0, High: 0, Medium: 0, Low: 0 };
-  for (const f of found) bySeverity[f.severity]++;
+  const byKind: Partial<Record<IncidentClass, number>> = {};
+  for (const f of found) {
+    bySeverity[f.severity]++;
+    byKind[f.cls] = (byKind[f.cls] ?? 0) + 1;
+  }
   const deaths = found.reduce((a, f) => a + f.deaths, 0);
   const abducted = found.reduce((a, f) => a + f.abducted, 0);
   const dbCount = found.filter((f) => f.source === "database").length;
@@ -470,64 +501,119 @@ async function execute(env: Env, task: AfrTask): Promise<{ result: TaskResult; s
   const stats: string[] = [];
   if (routeKm) stats.push(`Route: ${Math.round(routeKm).toLocaleString()} km by road, about ${Math.round(durationH ?? 0)} h driving.`);
   stats.push(`${found.length} incident${found.length === 1 ? "" : "s"} within ${spec.kind === "route_corridor" ? `${spec.bufferKm} km of the road` : `${spec.radiusKm} km of ${placeName(spec.center)}`} — ${dbCount} from your database, ${found.length - dbCount} from the Lens's monitoring.`);
+  const kinds = Object.entries(byKind).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => `${CLASS_INFO[k as IncidentClass].label.toLowerCase()} ${n}`);
+  if (kinds.length) stats.push(`Most common: ${kinds.join(", ")}.`);
   stats.push(`Severity: Critical ${bySeverity.Critical} · High ${bySeverity.High} · Medium ${bySeverity.Medium} · Low ${bySeverity.Low}.`);
   if (deaths || abducted) stats.push(`Recorded: ${deaths} killed${abducted ? `, ${abducted} abducted` : ""}.`);
-  if (ix && found.length >= 5) {
-    const bin = routeKm! > 400 ? 50 : 20;
-    const counts = new Map<number, number>();
-    for (const f of found) if (f.chainageKm != null) counts.set(Math.floor(f.chainageKm / bin), (counts.get(Math.floor(f.chainageKm / bin)) ?? 0) + 1);
-    const [top, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
-    const mid = (top + 0.5) * bin;
-    const near = [...towns, ...endpoints.map((e) => ({ ...e, name: e.label }))].map((t) => ({ t, m: measure(ix!, t.lat, t.lon) })).filter((x) => x.m).sort((a, b) => Math.abs(a.m!.chainageKm - mid) - Math.abs(b.m!.chainageKm - mid))[0];
-    stats.push(`Busiest stretch: km ${top * bin}–${(top + 1) * bin}${near ? ` (around ${near.t.name})` : ""}, ${n} incidents.`);
+
+  // 7. Risk: stretch by stretch along a route, from how many incidents, how serious and how recent.
+  const riskProfile = ix && routeKm ? riskAlong(found, routeKm, now) : [];
+  const fallbackRisk = riskProfile.length ? overallFromProfile(riskProfile) : levelFor(found.reduce((a, f) => a + weight(f, now), 0) / Math.max(1, (Math.PI * spec.radiusKm ** 2) / 2500));
+  if (riskProfile.length) {
+    const worst = riskProfile.filter((s) => s.level === "Extreme" || s.level === "High");
+    if (worst.length) {
+      const named = (km: number) => {
+        const near = [...towns, ...endpoints.map((e) => ({ ...e, name: e.label }))].map((t) => ({ t, m: measure(ix!, t.lat, t.lon) })).filter((x) => x.m).sort((a, b) => Math.abs(a.m!.chainageKm - km) - Math.abs(b.m!.chainageKm - km))[0];
+        return near ? ` (around ${near.t.name})` : "";
+      };
+      const top = [...worst].sort((a, b) => b.count - a.count)[0];
+      stats.push(`Highest-risk stretch: km ${Math.round(top.fromKm)}–${Math.round(top.toKm)}${named((top.fromKm + top.toKm) / 2)}, ${top.count} incidents.`);
+    }
   }
 
-  // 7. Short descriptions of the major incidents and an assessment, written by the analyst model.
+  // 8. Callout text for the major incidents, the risk rating and an assessment, written by the analyst model.
   const title =
     spec.title ??
     (spec.kind === "route_corridor"
       ? `Security incidents within ${spec.bufferKm} km of the ${placeName(spec.from)}–${placeName(spec.to)} road`
       : `Security incidents within ${spec.radiusKm} km of ${placeName(spec.center)}`);
-  const ai = major.length || found.length ? await describe(env, title, period, stats, major, found).catch(() => null) : null;
-  const labelFor = (m: TaskIncident) => ai?.labels.find((l) => l.n === m.n)?.label ?? `${m.date ?? "date unknown"} · ${m.type} · ${m.place}${m.deaths ? ` · ${m.deaths} killed` : ""}`;
+  const ai = major.length || found.length ? await describe(env, title, period, stats, major, found, riskProfile, fallbackRisk).catch(() => null) : null;
+  const shortDate = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "Date unknown");
+  const toll = (m: TaskIncident) => [m.deaths && `${m.deaths} killed`, m.injured && `${m.injured} injured`, m.abducted && `${m.abducted} abducted`].filter(Boolean).join(" · ");
+  const callouts: Callout[] = major.map((m) => {
+    const a = ai?.callouts.find((l) => l.n === m.n);
+    return { n: m.n!, lat: m.lat, lon: m.lon, cls: m.cls, severity: m.severity, date: shortDate(m.date), place: a?.place || m.place, text: a?.text || m.description.slice(0, 170) || m.type, toll: toll(m) };
+  });
+  const risk = { level: ai && RISK_LEVELS.includes(ai.risk_level) ? ai.risk_level : fallbackRisk, rationale: ai?.risk_rationale ?? "" };
   const summary = ai?.assessment ?? (found.length ? "" : `No incidents were recorded within ${reach} km in the period.`);
 
   const names = [...countries].map(countryName).filter(Boolean);
   const subtitle = `${[...new Set(names)].join(" / ")}${names.length ? " · " : ""}${period} · ${found.length} incidents${routeKm ? ` · ${Math.round(routeKm).toLocaleString()} km route` : ""}`;
-  const footer = `Sources: your incident database (${dbCount}) and the Lens's monitoring of open sources (${found.length - dbCount}). Road route: ${provider ?? "—"}, © OpenStreetMap contributors. Distances measured from the road centreline; incidents located only to a country are left out. Severity as recorded, or from the toll where none was recorded. Produced by AfrIntel on ${fmtDate(now)} at the request: "${task.request.slice(0, 160)}".`;
+  const footer = `Sources: your incident database (${dbCount}) and the Lens's monitoring of open sources (${found.length - dbCount}). Road route: ${provider ?? "—"}, © OpenStreetMap contributors. Distances measured from the road centreline; incidents located only to a country are left out. Colour shows the kind of incident and size its severity (as recorded, or from the toll). Route risk weighs each stretch's incidents by severity and how recent they are. Produced by AfrIntel on ${fmtDate(now)} at the request: "${task.request.slice(0, 160)}".`;
 
   const result: TaskResult = {
     title, subtitle, summary, stats, routeKm, durationH, provider,
     incidents: found.slice(0, 3000),
-    counts: { total: found.length, database: dbCount, lens: found.length - dbCount, bySeverity },
+    counts: { total: found.length, database: dbCount, lens: found.length - dbCount, bySeverity, byKind },
+    risk, riskProfile,
   };
   const svg = buildTaskMap({
     title, subtitle, route, bufferKm: spec.bufferKm, circle, endpoints, towns,
-    incidents: found.map((f): MapIncident => ({ lat: f.lat, lon: f.lon, severity: f.severity, source: f.source, n: f.n ?? undefined })),
-    key: major.map((m) => ({ n: m.n!, text: labelFor(m), severity: m.severity })),
-    summary, stats, footer,
+    incidents: found.map((f): MapIncident => ({ lat: f.lat, lon: f.lon, severity: f.severity, source: f.source, cls: f.cls })),
+    callouts, riskProfile, risk, routeKm, summary, stats, footer,
   });
   return { result, svg };
 }
 
-async function describe(env: Env, title: string, period: string, stats: string[], major: TaskIncident[], all: TaskIncident[]): Promise<{ labels: { n: number; label: string }[]; assessment: string } | null> {
-  const r = await callStructured<{ labels: { n: number; label: string }[]; assessment: string }>(env, {
+// ── Risk ─────────────────────────────────────────────────────────────────
+
+const SEV_WEIGHT: Record<Severity, number> = { Critical: 6, High: 3, Medium: 1.5, Low: 0.7 };
+/** An incident's weight: how serious, discounted by age. */
+export function weight(i: Pick<TaskIncident, "severity" | "date">, now: Date): number {
+  const age = i.date ? (now.getTime() - Date.parse(i.date)) / 86_400_000 : 400;
+  return SEV_WEIGHT[i.severity] * (age <= 30 ? 1 : age <= 90 ? 0.7 : age <= 365 ? 0.45 : 0.25);
+}
+/** Weight per 25 km of road (or per comparable area) to a level. */
+export function levelFor(per25: number): RiskLevel {
+  return per25 >= 8 ? "Extreme" : per25 >= 3 ? "High" : per25 >= 0.8 ? "Moderate" : "Low";
+}
+/** The route cut into stretches of about 25 km (8 to 40 of them), each rated. */
+export function riskAlong(found: TaskIncident[], routeKm: number, now: Date): RiskSegment[] {
+  const n = Math.min(40, Math.max(8, Math.round(routeKm / 25)));
+  const len = routeKm / n;
+  const segs: RiskSegment[] = Array.from({ length: n }, (_, i) => ({ fromKm: i * len, toKm: (i + 1) * len, level: "Low" as RiskLevel, count: 0 }));
+  const w = new Array(n).fill(0);
+  for (const f of found) {
+    if (f.chainageKm == null) continue;
+    const k = Math.min(n - 1, Math.max(0, Math.floor(f.chainageKm / len)));
+    segs[k].count++;
+    w[k] += weight(f, now);
+  }
+  // A stretch's rating also feels its neighbours a little, so one quiet stretch between two bad ones is not "low".
+  segs.forEach((s, k) => (s.level = levelFor(((w[k] + 0.35 * ((w[k - 1] ?? 0) + (w[k + 1] ?? 0))) * 25) / len)));
+  return segs;
+}
+/** The route's overall level: the worst level that covers at least a sixth of it, or Extreme anywhere on 10%. */
+export function overallFromProfile(p: RiskSegment[]): RiskLevel {
+  const share = (lv: RiskLevel[]) => p.filter((s) => lv.includes(s.level)).length / p.length;
+  if (share(["Extreme"]) >= 0.1) return "Extreme";
+  if (share(["Extreme", "High"]) >= 1 / 6) return "High";
+  if (share(["Extreme", "High", "Moderate"]) >= 1 / 6) return "Moderate";
+  return p.some((s) => s.level !== "Low") ? "Moderate" : "Low";
+}
+
+async function describe(
+  env: Env, title: string, period: string, stats: string[], major: TaskIncident[], all: TaskIncident[], profile: RiskSegment[], computed: RiskLevel
+): Promise<{ callouts: { n: number; place: string; text: string }[]; risk_level: RiskLevel; risk_rationale: string; assessment: string } | null> {
+  const r = await callStructured<{ callouts: { n: number; place: string; text: string }[]; risk_level: RiskLevel; risk_rationale: string; assessment: string }>(env, {
     role: "analyst",
     feature: "afrintel task",
-    system: "You are a senior security analyst writing the annotations and assessment for a route or area security map for humanitarian and commercial travel planning. Use only the incidents given. Neutral, precise, attributed, no invention.",
-    user: `MAP: ${title}\nPERIOD: ${period}\n${stats.join("\n")}\n\nMAJOR INCIDENTS (numbered on the map):\n${major.map((m) => `${m.n}. ${m.date ?? "date unknown"} | ${m.place} | km ${m.chainageKm?.toFixed(0) ?? "-"} ${m.side ?? ""} | ${m.severity} | ${m.type} | killed ${m.deaths}, injured ${m.injured}, abducted ${m.abducted} | ${m.description}`).join("\n")}\n\nALL INCIDENTS (date | km along route | place | type | severity):\n${all.slice(0, 250).map((m) => `${m.date ?? "-"} | ${m.chainageKm?.toFixed(0) ?? "-"} | ${m.place} | ${m.type} | ${m.severity}`).join("\n")}\n\nWrite, for each numbered incident, a label of at most 110 characters: date (e.g. 12 Mar 2026), place, what happened and the toll. Then an assessment of 4-6 sentences: where along the route the risk concentrates (by km and town), the main threats and who is behind them, any trend over the period, and what it means for movement on this road.`,
+    system: "You are a senior security analyst writing the annotations, risk rating and assessment for a route or area security map for humanitarian and commercial travel planning. Use only the incidents given. Neutral, precise, attributed, no invention.",
+    user: `MAP: ${title}\nPERIOD: ${period}\n${stats.join("\n")}\n${profile.length ? `\nRISK BY STRETCH (computed from incident count, severity and recency): ${profile.map((s) => `km ${Math.round(s.fromKm)}-${Math.round(s.toKm)}: ${s.level} (${s.count})`).join("; ")}\nCOMPUTED OVERALL: ${computed}\n` : `\nCOMPUTED OVERALL RISK: ${computed}\n`}\nMAJOR INCIDENTS (annotated on the map):\n${major.map((m) => `${m.n}. ${m.date ?? "date unknown"} | ${m.place} | km ${m.chainageKm?.toFixed(0) ?? "-"} ${m.side ?? ""} | ${m.severity} | ${CLASS_INFO[m.cls].label} | ${m.type} | killed ${m.deaths}, injured ${m.injured}, abducted ${m.abducted} | ${m.description}`).join("\n")}\n\nALL INCIDENTS (date | km along route | place | kind | severity):\n${all.slice(0, 250).map((m) => `${m.date ?? "-"} | ${m.chainageKm?.toFixed(0) ?? "-"} | ${m.place} | ${CLASS_INFO[m.cls].label} | ${m.severity}`).join("\n")}\n\nFor each numbered incident write a callout: "place", the precise place in at most 40 characters (town, district), and "text", what happened in at most 150 characters (who did what to whom, how), without the date or the toll, which the map shows. Then give the overall risk level for movement (Extreme, High, Moderate or Low; keep the computed level unless the incidents clearly justify another) and a rationale of at most 2 sentences. Then an assessment of 4-6 sentences: where the risk concentrates (by km and town), the main threats by kind and who is behind them, any trend over the period, and what it means for movement on this road or in this area.`,
     schema: {
       type: "object",
       additionalProperties: false,
-      required: ["labels", "assessment"],
+      required: ["callouts", "risk_level", "risk_rationale", "assessment"],
       properties: {
-        labels: { type: "array", items: { type: "object", additionalProperties: false, required: ["n", "label"], properties: { n: { type: "integer" }, label: { type: "string" } } } },
+        callouts: { type: "array", items: { type: "object", additionalProperties: false, required: ["n", "place", "text"], properties: { n: { type: "integer" }, place: { type: "string" }, text: { type: "string" } } } },
+        risk_level: { type: "string", enum: RISK_LEVELS },
+        risk_rationale: { type: "string" },
         assessment: { type: "string" },
       },
     },
     toolName: "annotate_map",
-    toolDescription: "Write the map's incident labels and assessment.",
-    maxTokens: 2500,
+    toolDescription: "Write the map's callouts, risk rating and assessment.",
+    maxTokens: 3000,
   });
   return r?.data ?? null;
 }
