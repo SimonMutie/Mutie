@@ -151,7 +151,7 @@ export const BASEMAPS = {
 } as const;
 export type BasemapKey = keyof typeof BASEMAPS;
 
-const isMapTiler = (k: string) => k.startsWith("mt");
+export const isMapTiler = (k: string) => k.startsWith("mt");
 /** The basemaps that can be offered now: MapTiler's only once its key is set. */
 export const basemapKeys = (): BasemapKey[] => (Object.keys(BASEMAPS) as BasemapKey[]).filter((k) => !isMapTiler(k) || !!maptilerKey());
 /**
