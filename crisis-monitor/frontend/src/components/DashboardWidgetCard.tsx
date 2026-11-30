@@ -35,6 +35,7 @@ import { FastMarkers, type FastPoint } from "./FastMarkers";
 import LeafletMapControls from "./LeafletMapControls";
 import { BASEMAPS, basemapKeys, resolveBasemap, type BasemapKey } from "./mapConstants";
 import { LiveLayersOverlay, LiveLayersPicker, useLiveLayers } from "./LiveLayersKit";
+const PoiWidget = lazy(() => import("./poi/PoiWidget"));
 import { useMapTilerKey, tileOptions } from "../mapProvider";
 import VictimsWidget, { groupOfVictimRow } from "./VictimsWidget";
 import { ComposableMap, Geographies, Geography, Marker, ZoomableGroup } from "react-simple-maps";
@@ -141,6 +142,8 @@ export const FIELDS_FOR_TYPE: Record<WidgetType, WidgetDataField[]> = {
   viz: [],
   // Draws from the victims-by-group figures, not a single field.
   victims: [],
+  // A point of interest's own incidents (poi/PoiWidget.tsx).
+  poi: [],
 };
 export const WIDGET_TYPES: { value: WidgetType; label: string }[] = [
   { value: "stat", label: "Stat card" },
@@ -159,6 +162,7 @@ export const WIDGET_TYPES: { value: WidgetType; label: string }[] = [
   { value: "heatmap_table", label: "Heatmap table (2 fields)" },
   { value: "bullet", label: "Bullet chart (value vs. thresholds)" },
   { value: "victims", label: "Women, men & children killed (hemicycle)" },
+  { value: "poi", label: "Point of interest: rings, decomposition, map…" },
 ];
 
 /** Only these types' rendering actually reads from a dataset when
@@ -1312,6 +1316,12 @@ export default function DashboardWidgetCard({
         )}
 
         {widget.type === "victims" && <VictimsWidget rows={victimGroups} group={widget.victimGroup} />}
+
+        {widget.type === "poi" && (
+          <Suspense fallback={null}>
+            <PoiWidget widget={widget} onUpdate={onUpdate} />
+          </Suspense>
+        )}
 
         {widget.type === "map" && (
           <WidgetMap widget={widget} incidents={incidents} onUpdate={onUpdate} showFullControls={showFullControls} />
