@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { poisRouter, publicPoisRouter } from "../src/routes/pois";
 import { incidentDay } from "../src/lib/incidentDate";
 import { createSessionToken } from "../src/auth";
-import { cleanRings, poiIncidents, resetPoiTableCache } from "../src/lib/pois";
+import { cleanRings, nearestBeyond, poiIncidents, resetPoiTableCache } from "../src/lib/pois";
 import { resetGeofenceTableCache } from "../src/lib/geofences";
 import type { Env } from "../src/bindings";
 import { fakeD1 } from "./fakeD1";
@@ -34,8 +34,9 @@ const auth = async (id: string) => ({ Authorization: `Bearer ${await createSessi
 
 describe("points of interest", () => {
   it("keeps rings sorted, distinct and within limits", () => {
-    expect(cleanRings([10, 2, 5, 5, -1, 999])).toEqual([2, 5, 10]);
+    expect(cleanRings([10, 2, 5, 5, -1, 1999])).toEqual([2, 5, 10]);
     expect(cleanRings([])).toEqual([2, 5, 10]);
+    expect(cleanRings([150, 750, 1000, 1200])).toEqual([150, 750, 1000]);
   });
 
   it("finds incidents of every kind around a point, by ring, with direction, kind and toll, from the asker's data and the Lens", async () => {
@@ -111,5 +112,16 @@ describe("point-of-interest dashboard: assessment, branding and link", () => {
     expect(pub.incidents.every((i) => i.source === "database" && i.details === "")).toBe(true);
     await poisRouter.request(`/${p.id}/share`, { method: "PUT", headers: admin, body: JSON.stringify({ on: false }) }, env);
     expect((await publicPoisRouter.request(`/${shared.share_token}`, {}, env)).status).toBe(404);
+  });
+});
+
+describe("when the rings hold nothing", () => {
+  it("names the nearest incidents just beyond them, nearest first", async () => {
+    const { env } = setup();
+    // A point 15 km east of the CBD with a 2 km ring: everything is beyond it.
+    const near = await nearestBeyond(env, "me", { lat: -1.2864, lng: 36.9522, rings: [2] });
+    expect(near.length).toBeGreaterThan(2);
+    expect(near[0].distance_km).toBeLessThanOrEqual(near[1].distance_km);
+    expect(near.every((i) => i.distance_km > 2)).toBe(true);
   });
 });
