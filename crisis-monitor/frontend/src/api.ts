@@ -1488,6 +1488,8 @@ export interface EscalationIndicator {
  *  Every incident carries the criteria it met and the evidence behind them. */
 export interface EscalationIncident {
   id: string;
+  /** An admin placed this incident by hand; the reporting no longer moves it. */
+  movedByAnalyst?: boolean;
   /** A terrorist attack: coded as one, or by a group on the UN's ISIL and Al-Qaida sanctions list. */
   terrorism?: boolean;
   terrorGroups?: string[];
@@ -2272,6 +2274,9 @@ export interface AlertSubscriptionList {
   subscriptions: AlertSubscription[];
 }
 
+/** Set after an admin moves an incident, so the next map load skips the 30-second cache. */
+let escalationBust = 0;
+
 export const api = {
   health: () => req<{ status: string }>("/api/health"),
 
@@ -2813,7 +2818,16 @@ export const api = {
   // Flagged escalation incidents — one point per incident, located from the
   // reporting, each carrying its criteria, indicators (with quotes) and
   // sources in `properties.incident` (see backend's escalationIncidents.ts).
-  getConflictEscalation: () => req<LiveLayerCollection>("/api/live-layers/conflict-escalation"),
+  getConflictEscalation: () => req<LiveLayerCollection>(`/api/live-layers/conflict-escalation${escalationBust ? `?v=${escalationBust}` : ""}`),
+  /** Admin: move a mislocated escalation incident, to a point or a named place ("Mandera", "3.94, 41.86"). */
+  relocateIncident: (id: string, to: { lat: number; lon: number; label?: string } | { place: string }) => {
+    escalationBust = Date.now();
+    return req<EscalationIncident>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/location`, { method: "PUT", body: JSON.stringify(to) });
+  },
+  resetIncidentLocation: (id: string) => {
+    escalationBust = Date.now();
+    return req<{ ok: boolean }>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/location`, { method: "DELETE" });
+  },
   /** Every located escalation incident since a date, active or not (incident circles, timeline). */
   getIncidentHistory: (since = "2025-01-01") => req<{ items: IncidentHistoryPoint[]; since: string; fetchedAt: string }>(`/api/live-layers/conflict-escalation/history?since=${since}`),
   getCountryStatus: () => req<{ countries: CountryStatusRow[]; basis: string; fetchedAt: string }>("/api/live-layers/country-status"),
