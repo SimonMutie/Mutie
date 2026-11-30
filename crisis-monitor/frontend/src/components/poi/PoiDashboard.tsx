@@ -5,7 +5,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { api, type Poi, type PoiAnalysis, type PoiBranding, type PoiClasses, type PoiIncident, type PoiShare } from "../../api";
 import { AnalysisSection, BrandPanel, DEFAULT_BRAND, SharePanel } from "./PoiDashboardParts";
-import { BASEMAPS, type BasemapKey } from "../mapConstants";
+import { BASEMAPS, basemapKeys, isMapTiler, resolveBasemap, type BasemapKey } from "../mapConstants";
 import { maptilerKey, tileOptions, useMapTilerKey } from "../../mapProvider";
 import MapBrand from "../MapBrand";
 import { aggregate, ChartCard, DecompositionTree, DirectionRose, DistanceProfile, Empty, FATAL, fmtKm, INK, KindDonut, KindLegend, MUTED, RankBars, RING_COLORS, RingKindBars, TrendChart, WhenHeat } from "./PoiCharts";
@@ -63,21 +63,77 @@ function FitRings({ lat, lng, km }: { lat: number; lng: number; km: number }) {
   return null;
 }
 
-/** The point, its rings and every incident around it, coloured by kind and sized by toll. */
+const BASE_STORE = "lens.poi.basemap";
+const savedBase = (): string | null => {
+  try {
+    return localStorage.getItem(BASE_STORE);
+  } catch {
+    return null;
+  }
+};
+
+/** The incident card shown on hover: kind, what happened, when and where, how far and which side, the toll. */
+function IncidentCard({ i, classes, rings }: { i: PoiIncident; classes: PoiClasses; rings: number[] }) {
+  const k = classes[i.cls];
+  const color = k?.color ?? "#555";
+  const when = i.date ? new Date(i.date + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "Date unknown";
+  const tolls = [i.deaths && { n: i.deaths, l: "killed", c: FATAL }, i.injured && { n: i.injured, l: "injured", c: "#ef6c00" }, i.abducted && { n: i.abducted, l: "abducted", c: "#00838f" }].filter(Boolean) as { n: number; l: string; c: string }[];
+  return (
+    <div style={{ width: 290, fontFamily: "Inter, Helvetica, Arial, sans-serif", color: INK, whiteSpace: "normal" }}>
+      <div style={{ background: color, color: "#fff", padding: "7px 12px", display: "flex", alignItems: "center", gap: 8 }}>
+        <span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", flex: 1 }}>{k?.label ?? i.category}</span>
+        {i.severity && <span style={{ fontSize: 10, fontWeight: 700, background: "rgba(255,255,255,0.22)", borderRadius: 4, padding: "1px 6px" }}>{i.severity}</span>}
+      </div>
+      <div style={{ padding: "10px 12px 11px", display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 700, lineHeight: 1.3 }}>{i.title}</div>
+        <div style={{ fontSize: 11.5, color: MUTED }}>
+          {when}{i.time ? ` · ${i.time}` : ""}{i.place ? ` · ${i.place}` : ""}
+        </div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <span style={{ fontSize: 11.5, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 5, background: "#f1f4f8", borderRadius: 999, padding: "2px 9px" }}>
+            <i style={{ width: 8, height: 8, borderRadius: 2, background: RING_COLORS[i.ring] }} />
+            {fmtKm(i.distance_km)} {i.direction} · within {fmtKm(rings[i.ring] ?? i.distance_km)}
+          </span>
+          {tolls.map((t) => (
+            <span key={t.l} style={{ fontSize: 11.5, fontWeight: 800, color: "#fff", background: t.c, borderRadius: 999, padding: "2px 9px" }}>{t.n} {t.l}</span>
+          ))}
+        </div>
+        {i.details && <div style={{ fontSize: 12, lineHeight: 1.45, color: "#374151", display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{i.details}</div>}
+        <div style={{ display: "flex", gap: 8, fontSize: 11, color: MUTED, borderTop: "1px solid #eef0f4", paddingTop: 6 }}>
+          {i.actor && <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Actor: <b style={{ color: INK }}>{i.actor}</b></span>}
+          <span style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>{i.source === "lens" ? "Lens monitoring" : "Your incidents"}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The point, its rings and every incident around it, coloured by kind and sized by toll; any map type; a card on hover. */
 export function PoiMap({ poi, rings, incidents, classes, height = 420, interactive = true }: { poi: Pick<Poi, "lat" | "lng" | "name">; rings: number[]; incidents: PoiIncident[]; classes: PoiClasses; height?: number | string; interactive?: boolean }) {
   useMapTilerKey();
-  const baseKey: BasemapKey = maptilerKey() ? "mtDataLight" : "esriLight";
+  const [choice, setChoice] = useState<string | null>(savedBase);
+  const baseKey: BasemapKey = choice ? resolveBasemap(choice) : maptilerKey() ? "mtDataLight" : "esriLight";
   const base = BASEMAPS[baseKey];
+  const dark = /dark|muted|lens|satellite|hybrid|imagery/i.test(baseKey);
   const reach = rings[rings.length - 1] ?? 5;
+  const pick = (k: string) => {
+    setChoice(k);
+    try {
+      localStorage.setItem(BASE_STORE, k);
+    } catch {
+      /* kept for this visit */
+    }
+  };
+  const keys = basemapKeys();
   return (
     <div style={{ height, borderRadius: 10, overflow: "hidden", position: "relative", border: "1px solid #e6e8ee" }}>
       <MapContainer center={[poi.lat, poi.lng]} zoom={12} style={{ height: "100%", width: "100%" }} preferCanvas scrollWheelZoom={interactive} dragging={interactive} zoomControl={interactive} attributionControl>
-        <TileLayer url={base.url} attribution={base.attribution} {...tileOptions(base.url)} />
+        <TileLayer key={base.url} url={base.url} attribution={base.attribution} maxZoom={19} {...tileOptions(base.url)} />
         <FitRings lat={poi.lat} lng={poi.lng} km={reach} />
         {[...rings].reverse().map((km) => {
           const r = rings.indexOf(km);
           return (
-            <Circle key={km} center={[poi.lat, poi.lng]} radius={km * 1000} interactive={false} pathOptions={{ color: RING_COLORS[r], weight: 1.6, dashArray: r === rings.length - 1 ? undefined : "5 5", fillColor: RING_COLORS[r], fillOpacity: 0.05 }} />
+            <Circle key={km} center={[poi.lat, poi.lng]} radius={km * 1000} interactive={false} pathOptions={{ color: dark ? "#ffffff" : RING_COLORS[r], opacity: dark ? 0.75 : 1, weight: 1.6, dashArray: r === rings.length - 1 ? undefined : "5 5", fillColor: RING_COLORS[r], fillOpacity: dark ? 0.08 : 0.05 }} />
           );
         })}
         {rings.map((km, r) => (
@@ -88,14 +144,10 @@ export function PoiMap({ poi, rings, incidents, classes, height = 420, interacti
           </CircleMarker>
         ))}
         {[...incidents].sort((a, b) => a.deaths - b.deaths).map((i) => (
-          <CircleMarker key={i.id} center={[i.lat, i.lng]} radius={4 + Math.min(10, Math.sqrt(i.deaths) * 2.2)} pathOptions={{ color: "#fff", weight: 1.2, fillColor: classes[i.cls]?.color ?? "#888", fillOpacity: 0.92 }}>
-            <Tooltip direction="top" opacity={1}>
-              <div style={{ fontSize: 12, lineHeight: 1.4, maxWidth: 260, whiteSpace: "normal" }}>
-                <div style={{ fontWeight: 700, color: classes[i.cls]?.color }}>{classes[i.cls]?.label ?? i.category}</div>
-                <div style={{ fontWeight: 600 }}>{i.title}</div>
-                <div style={{ color: MUTED }}>{[i.date, i.place].filter(Boolean).join(" · ")}</div>
-                <div>{fmtKm(i.distance_km)} {i.direction} of the point{i.deaths ? <b style={{ color: FATAL }}> · {i.deaths} killed</b> : null}</div>
-              </div>
+          <CircleMarker key={i.id} center={[i.lat, i.lng]} radius={4 + Math.min(10, Math.sqrt(i.deaths) * 2.2)} pathOptions={{ color: "#fff", weight: 1.2, fillColor: classes[i.cls]?.color ?? "#888", fillOpacity: 0.92 }}
+            eventHandlers={{ mouseover: (e) => e.target.setStyle({ weight: 3, color: "#111" }), mouseout: (e) => e.target.setStyle({ weight: 1.2, color: "#fff" }) }}>
+            <Tooltip direction="auto" opacity={1} className="poi-card" offset={[0, -6]}>
+              <IncidentCard i={i} classes={classes} rings={rings} />
             </Tooltip>
           </CircleMarker>
         ))}
@@ -105,8 +157,17 @@ export function PoiMap({ poi, rings, incidents, classes, height = 420, interacti
           </Tooltip>
         </Marker>
       </MapContainer>
+      {interactive && (
+        <label className="poi-noprint" style={{ position: "absolute", top: 10, right: 10, zIndex: 1000, display: "flex", alignItems: "center", gap: 6, background: "rgba(255,255,255,0.95)", border: "1px solid #dde1e8", borderRadius: 8, padding: "4px 6px 4px 10px", boxShadow: "0 2px 8px rgba(16,24,40,0.12)", fontSize: 12, color: INK }}>
+          <span style={{ fontWeight: 700, fontSize: 10.5, letterSpacing: "0.08em", color: MUTED }}>MAP</span>
+          <select value={baseKey} onChange={(e) => pick(e.target.value)} aria-label="Map type" style={{ border: "none", background: "transparent", fontSize: 12.5, fontWeight: 600, color: INK, fontFamily: "inherit", cursor: "pointer", maxWidth: 190 }}>
+            <optgroup label="Standard">{keys.filter((k) => !isMapTiler(k)).map((k) => <option key={k} value={k}>{BASEMAPS[k].label}</option>)}</optgroup>
+            {keys.some(isMapTiler) && <optgroup label="MapTiler">{keys.filter(isMapTiler).map((k) => <option key={k} value={k}>{BASEMAPS[k].label.replace(/^MapTiler /, "")}</option>)}</optgroup>}
+          </select>
+        </label>
+      )}
       <MapBrand small style={{ left: 8, bottom: 8 }} />
-      <style>{`.poi-ring-label{background:rgba(255,255,255,.9);border:none;box-shadow:0 1px 3px rgba(0,0,0,.15);padding:1px 6px;border-radius:9px;font-size:11px}.poi-ring-label:before{display:none}.poi-name-label{background:#14213d;color:#fff;border:none;font-size:12px;padding:3px 8px;border-radius:5px}.poi-name-label:before{display:none}`}</style>
+      <style>{`.poi-ring-label{background:rgba(255,255,255,.9);border:none;box-shadow:0 1px 3px rgba(0,0,0,.15);padding:1px 6px;border-radius:9px;font-size:11px}.poi-ring-label:before{display:none}.poi-name-label{background:#14213d;color:#fff;border:none;font-size:12px;padding:3px 8px;border-radius:5px}.poi-name-label:before{display:none}.poi-card{padding:0;border:none;border-radius:10px;overflow:hidden;box-shadow:0 10px 30px rgba(16,24,40,.28),0 2px 6px rgba(16,24,40,.12)}.poi-card:before{display:none}`}</style>
     </div>
   );
 }
