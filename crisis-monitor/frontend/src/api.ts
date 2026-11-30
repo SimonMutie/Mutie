@@ -2768,7 +2768,7 @@ export const api = {
   getLiveUcdpConflictEvents: () => req<LiveLayerCollection>("/api/live-layers/ucdp-conflict-events"),
   getLiveFirmsFires: (window: "24h" | "7d" = "24h") => req<LiveLayerCollection & { configured?: boolean }>(`/api/live-layers/firms-fires?window=${window}`),
   /** Per-day fire counts from the stored history (collected every three hours). */
-  getIncidentPulses: () => req<{ pulses: IncidentPulse[]; basis: string; fetchedAt: string }>("/api/live-layers/incident-pulses"),
+  getIncidentPulses: () => req<{ pulses: IncidentPulse[]; basis: string; fetchedAt: string }>(`/api/live-layers/incident-pulses${escalationBust ? `?v=${escalationBust}` : ""}`),
   getTelegramChannels: () => req<{ channels: TelegramChannelStatus[]; fetchedAt: string }>("/api/live-layers/telegram-channels"),
   getSituationEvents: (days = 7) => req<{ events: SituationEvent[]; days: number; fetchedAt: string }>(`/api/live-layers/situation-events?days=${days}`),
   getAircraftTrack: (hex: string, hours = 24) => req<AircraftTrack>(`/api/live-layers/aircraft-track/${hex}?hours=${hours}`),
@@ -2822,7 +2822,7 @@ export const api = {
   /** Admin: move a mislocated escalation incident, to a point or a named place ("Mandera", "3.94, 41.86"). */
   relocateIncident: (id: string, to: { lat: number; lon: number; label?: string } | { place: string }) => {
     escalationBust = Date.now();
-    return req<EscalationIncident>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/location`, { method: "PUT", body: JSON.stringify(to) });
+    return req<EscalationIncident & { active: boolean }>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/location`, { method: "PUT", body: JSON.stringify(to) });
   },
   resetIncidentLocation: (id: string) => {
     escalationBust = Date.now();
@@ -2892,7 +2892,7 @@ export const api = {
   getCyberThreats: () => req<CyberThreats>("/api/global-status/cyber-threats"),
   dismissIncident: (id: string) => req<{ ok: boolean }>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/dismiss`, { method: "POST" }),
   getIncidentMap: (id: string) => req<{ svg: string; caption: string; province: string | null }>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/map`),
-  getConflictZones: () => req<ConflictZones>("/api/live-layers/conflict-zones"),
+  getConflictZones: () => req<ConflictZones>(`/api/live-layers/conflict-zones${escalationBust ? `?v=${escalationBust}` : ""}`),
   getActiveConflicts: () => req<ActiveConflicts>("/api/live-layers/active-conflicts"),
   getMarketsBoard: () => req<MarketsBoard>("/api/global-status/markets-board"),
   getMarkets: () => req<MarketsStatus>("/api/global-status/markets"),
