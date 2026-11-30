@@ -27,5 +27,12 @@ describe("moving an escalation incident by hand", () => {
     expect((await getIncident(env, "i1"))?.movedByAnalyst).toBe(false);
     expect(await resetIncidentLocation(env, "i1")).toBe(false);
     expect(await relocateIncident(env, "missing", { lat: 0, lon: 0, userId: "admin" })).toBeNull();
+
+    // A move across a disputed border (Aksum to Badme) keeps the incident in its country and names the spot.
+    d1.db.prepare(`INSERT INTO escalation_incidents (id, country_code, country_name, region_key, location_label, admin1, lat, lon, geo_precision, level, status, headline, detail, created_at, updated_at)
+      VALUES ('i2','ET','Ethiopia','et:tigray','Aksum','Tigray',14.12,38.72,'place','elevated','expired','Clashes','{}','2026-11-29','2026-11-29')`).run();
+    const badme = await relocateIncident(env, "i2", { lat: 14.73, lon: 37.8, userId: "admin" });
+    expect(badme).toMatchObject({ countryCode: "ET", active: false });
+    expect(badme!.locationLabel).toMatch(/^Badme/);
   });
 });
