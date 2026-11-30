@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { poisRouter } from "../src/routes/pois";
+import { poisRouter, publicPoisRouter } from "../src/routes/pois";
+import { incidentDay } from "../src/lib/incidentDate";
 import { createSessionToken } from "../src/auth";
 import { cleanRings, poiIncidents, resetPoiTableCache } from "../src/lib/pois";
 import { resetGeofenceTableCache } from "../src/lib/geofences";
@@ -15,13 +16,15 @@ function setup() {
   d1.db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, role TEXT, client_id TEXT);
     CREATE TABLE clients (id TEXT PRIMARY KEY, can_view_all_incidents INTEGER);
     INSERT INTO users VALUES ('me','client',NULL), ('other','client',NULL);
-    CREATE TABLE incidents (id TEXT PRIMARY KEY, owner_id TEXT, occurred_date TEXT, occurred_time TEXT, latitude REAL, longitude REAL, country TEXT, province TEXT, city TEXT, suburb TEXT, precise_location TEXT, sector TEXT, tactic TEXT, actor TEXT, severity TEXT, details TEXT, raw_row TEXT,
+    CREATE TABLE incidents (id TEXT PRIMARY KEY, owner_id TEXT, occurred_date TEXT, occurred_time TEXT, occurred_at TEXT, latitude REAL, longitude REAL, country TEXT, province TEXT, city TEXT, suburb TEXT, precise_location TEXT, sector TEXT, tactic TEXT, actor TEXT, severity TEXT, details TEXT, raw_row TEXT,
       civilian_death_child INTEGER, civilian_death_female INTEGER, civilian_death_male INTEGER, civilian_death_unknown INTEGER, civilian_injury_female INTEGER, civilian_injury_male INTEGER, civilian_injury_unknown INTEGER, kidnappings_ngo INTEGER);
     CREATE TABLE escalation_incidents (id TEXT PRIMARY KEY, country_code TEXT, country_name TEXT, location_label TEXT, lat REAL, lon REAL, geo_precision TEXT, level TEXT, status TEXT, headline TEXT, summary TEXT, assessment TEXT, outlook TEXT, caveats TEXT, detail TEXT, synthesis_model TEXT, first_event_date TEXT, last_event_date TEXT, updated_at TEXT);`);
   const inc = d1.db.prepare(`INSERT INTO incidents (id, owner_id, occurred_date, latitude, longitude, country, city, sector, tactic, details, raw_row, civilian_death_male, civilian_injury_male) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   inc.run("rob", "me", today, -1.2676, 36.8108, "Kenya", "Westlands", "Crime", "Armed robbery", "Armed robbery at a bank", null, 1, 2);
   inc.run("arrest", "me", today, -1.2733, 36.8434, "Kenya", "Eastleigh", "Security", "Arrest operation", "Police raid", JSON.stringify({ "Combatant death - state security": 2 }), 0, 0);
   inc.run("far", "me", today, -1.1452, 36.9615, "Kenya", "Ruiru", "Crime", "Homicide", "Far away", null, 1, 0);
+  // Entered by hand with a day-first date: kept by the period filter.
+  inc.run("manual", "me", `${today.slice(8, 10)}/${today.slice(5, 7)}/${today.slice(0, 4)}`, -1.29, 36.82, "Kenya", "CBD", "Crime", "Carjacking", "Entered by hand", null, 0, 0);
   inc.run("theirs", "other", today, -1.287, 36.818, "Kenya", "CBD", "Crime", "Theft", "Someone else's", null, 0, 0);
   d1.db.prepare(`INSERT INTO escalation_incidents (id, country_code, country_name, location_label, lat, lon, geo_precision, level, status, headline, summary, detail, last_event_date, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run("kib", "KE", "Kenya", "Kibera", -1.3133, 36.7876, "place", "elevated", "active", "IED attack near Kibera", "Explosive device.", JSON.stringify({ reportCount: 1, sources: [], fatalitiesMax: 3 }), today, today);
@@ -39,7 +42,7 @@ describe("points of interest", () => {
     const { env } = setup();
     const hits = await poiIncidents(env, "me", { lat: -1.2864, lng: 36.8172, rings: [2, 5, 10] });
     const byId = Object.fromEntries(hits.map((h) => [h.id, h]));
-    expect(Object.keys(byId).sort()).toEqual(["arrest", "lens:kib", "rob"]); // Ruiru is beyond 10 km; the other user's theft is not theirs
+    expect(Object.keys(byId).sort()).toEqual(["arrest", "lens:kib", "manual", "rob"]); // Ruiru is beyond 10 km; the other user's theft is not theirs
     expect(byId.rob).toMatchObject({ ring: 1, direction: "NNW", cls: "crime", deaths: 1, injured: 2 });
     expect(byId.arrest).toMatchObject({ cls: "security_ops", deaths: 2 });
     expect(byId["lens:kib"]).toMatchObject({ source: "lens", ring: 1, cls: "terrorism" });
@@ -56,7 +59,7 @@ describe("points of interest", () => {
     expect(fences.results).toEqual([{ name: "Nairobi office (point of interest)", radius_km: 5 }]);
     const inc = (await (await poisRouter.request(`/${p.id}/incidents?rings=2,5,10`, { headers: h }, env)).json()) as { incidents: unknown[]; rings: number[] };
     expect(inc.rings).toEqual([2, 5, 10]);
-    expect(inc.incidents).toHaveLength(3);
+    expect(inc.incidents).toHaveLength(4);
     expect((await poisRouter.request(`/${p.id}/incidents`, { headers: await auth("other") }, env)).status).toBe(404);
     await poisRouter.request(`/${p.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ alert_km: null }) }, env);
     const after = await (env.DB as unknown as { prepare: (s: string) => { all: () => Promise<{ results: unknown[] }> } }).prepare("SELECT * FROM geofences").all();
@@ -64,5 +67,49 @@ describe("points of interest", () => {
     expect((await poisRouter.request(`/${p.id}`, { method: "DELETE", headers: h }, env)).status).toBe(204);
     const list = (await (await poisRouter.request("/", { headers: h }, env)).json()) as { pois: unknown[] };
     expect(list.pois).toHaveLength(0);
+  });
+});
+
+describe("incident dates", () => {
+  it("reads the day from any common format, day first unless it cannot be", () => {
+    expect(incidentDay(null, "2026-11-30")).toBe("2026-11-30");
+    expect(incidentDay(null, "30/11/2026")).toBe("2026-11-30");
+    expect(incidentDay(null, "11/30/2026")).toBe("2026-11-30");
+    expect(incidentDay(null, "5-3-26")).toBe("2026-03-05");
+    expect(incidentDay("2026-01-02T08:00:00.000Z", "garbage")).toBe("2026-01-02");
+    expect(incidentDay(null, "")).toBeNull();
+  });
+  it("keeps hand-entered incidents with day-first dates inside the period", async () => {
+    const { env } = setup();
+    const hits = await poiIncidents(env, "me", { lat: -1.2864, lng: 36.8172, rings: [2, 5, 10] }, { days: 30 });
+    expect(hits.find((h) => h.id === "manual")).toMatchObject({ source: "database", date: today });
+  });
+});
+
+describe("point-of-interest dashboard: assessment, branding and link", () => {
+  it("saves the analyst's assessment, brands the dashboard and shares it by link, which can be withdrawn", async () => {
+    const { env } = setup();
+    const h = await auth("me");
+    const p = (await (await poisRouter.request("/", { method: "POST", headers: h, body: JSON.stringify({ name: "Office", category: "Office", lat: -1.2864, lng: 36.8172 }) }, env)).json()) as { id: string };
+    const a = { headline: "Crime dominates within 5 km", risk_level: "High", trend: "Rising", summary: "Edited by the analyst.", key_points: ["Robberies NNW", ""], recommendations: ["Avoid night movement"], days: 90, rings: [2, 5, 10] };
+    const saved = (await (await poisRouter.request(`/${p.id}/analysis`, { method: "PUT", headers: h, body: JSON.stringify(a) }, env)).json()) as { analysis: { summary: string; key_points: string[] } };
+    expect(saved.analysis).toMatchObject({ summary: "Edited by the analyst.", key_points: ["Robberies NNW"] });
+    const logo = "data:image/png;base64,iVBORw0KGgo=";
+    const b = (await (await poisRouter.request(`/${p.id}/branding`, { method: "PUT", headers: h, body: JSON.stringify({ client_name: "Acme Relief", logo_data: logo, primary: "#004b87", accent: "#f7a800" }) }, env)).json()) as { branding: { primary: string } };
+    expect(b.branding.primary).toBe("#004b87");
+    expect((await poisRouter.request(`/${p.id}/branding`, { method: "PUT", headers: h, body: JSON.stringify({ client_name: null, logo_data: "javascript:alert(1)", primary: "#004b87", accent: "#f7a800" }) }, env)).status).toBe(400);
+    // A client without the sharing capability cannot publish.
+    expect((await poisRouter.request(`/${p.id}/share`, { method: "PUT", headers: h, body: JSON.stringify({ on: true }) }, env)).status).toBe(403);
+    (env.DB as unknown as { prepare: (s: string) => { bind: (...a: unknown[]) => { run: () => Promise<unknown> } } });
+    const admin = { Authorization: `Bearer ${await createSessionToken("me", "admin", "s")}`, "Content-Type": "application/json" };
+    const shared = (await (await poisRouter.request(`/${p.id}/share`, { method: "PUT", headers: admin, body: JSON.stringify({ on: true, days: 30, sources: "database", show_list: false }) }, env)).json()) as { share_token: string };
+    expect(shared.share_token).toBeTruthy();
+    const pub = (await (await publicPoisRouter.request(`/${shared.share_token}`, {}, env)).json()) as { incidents: { source: string; details: string }[]; analysis: { headline: string }; branding: { client_name: string } };
+    expect(pub.analysis.headline).toBe("Crime dominates within 5 km");
+    expect(pub.branding.client_name).toBe("Acme Relief");
+    expect(pub.incidents.length).toBeGreaterThan(0);
+    expect(pub.incidents.every((i) => i.source === "database" && i.details === "")).toBe(true);
+    await poisRouter.request(`/${p.id}/share`, { method: "PUT", headers: admin, body: JSON.stringify({ on: false }) }, env);
+    expect((await publicPoisRouter.request(`/${shared.share_token}`, {}, env)).status).toBe(404);
   });
 });
