@@ -22,7 +22,8 @@ export const POI_CATEGORIES = ["Office", "Residence", "Warehouse", "Project site
 export type PoiCategory = (typeof POI_CATEGORIES)[number];
 export const MAX_POIS = 60;
 export const DEFAULT_RINGS = [2, 5, 10];
-export const MAX_RING_KM = 200;
+/** As far as a geofence can reach. */
+export const MAX_RING_KM = 1000;
 
 export interface Poi {
   id: string;
@@ -329,7 +330,7 @@ export async function poiIncidents(env: Env, ownerId: string, p: Pick<Poi, "lat"
 
   // The Lens's own monitoring.
   try {
-    const lens = await getIncidentsInBox(env, box, { history: true, since, limit: 2000 });
+    const lens = await getIncidentsInBox(env, box, { history: true, since, limit: 10000 });
     for (const i of lens) {
       if (i.geoPrecision === "country") continue;
       const d = distanceKm(p.lat, p.lng, i.lat, i.lon);
@@ -347,6 +348,22 @@ export async function poiIncidents(env: Env, ownerId: string, p: Pick<Poi, "lat"
     console.error("[poi] Lens incidents unavailable", err);
   }
   return out.sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") || a.distance_km - b.distance_km);
+}
+
+/**
+ * When the rings hold little, where the nearest incidents are: the closest few beyond the outer ring, within 500 km
+ * (or up to the 1,000 km limit when that finds nothing), so the dashboard can say "nearest: 29 km W, Kurmuk" and
+ * offer a ring that reaches them.
+ */
+export async function nearestBeyond(env: Env, ownerId: string, p: Pick<Poi, "lat" | "lng" | "rings">, opts: { days?: number | null } = {}): Promise<PoiIncident[]> {
+  const outer = cleanRings(p.rings).slice(-1)[0];
+  for (const reach of [500, MAX_RING_KM]) {
+    if (reach <= outer) continue;
+    const all_ = await poiIncidents(env, ownerId, { lat: p.lat, lng: p.lng, rings: [outer, reach] }, opts);
+    const beyond = all_.filter((i) => i.ring === 1).sort((a, b) => a.distance_km - b.distance_km).slice(0, 8);
+    if (beyond.length) return beyond;
+  }
+  return [];
 }
 
 /** The kinds, with labels and colours, for the page's legends and charts. */
