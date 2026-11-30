@@ -1486,6 +1486,18 @@ export interface EscalationIndicator {
 
 /** A flagged escalation incident — see the backend's escalationIncidents.ts.
  *  Every incident carries the criteria it met and the evidence behind them. */
+export interface EscalationCoverage {
+  terms: string[];
+  hours: number;
+  articles: { total: number; byOutcome: Record<string, number>; examples: { title: string | null; url: string; domain: string; outcome: string; note: string | null; when: string }[] };
+  telegram: {
+    matching: number; passedFilter: number; read: number; neverRead: number;
+    blockedByFilter: { channel: string; link: string; published: string | null; text: string }[];
+    waiting: { channel: string; link: string; published: string | null; text: string }[];
+  };
+  incidents: { id: string; headline: string | null; location_label: string | null; level: string; status: string }[];
+}
+
 export interface EscalationIncident {
   id: string;
   /** An admin placed this incident by hand; the reporting no longer moves it. */
@@ -2831,7 +2843,9 @@ export const api = {
     escalationBust = Date.now();
     return req<EscalationIncident>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/keep`, { method: "POST", body: JSON.stringify({ days }) });
   },
-  expiredIncidents: () => req<{ incidents: EscalationIncident[] }>("/api/live-layers/conflict-escalation/expired"),
+  expiredIncidents: () => req<{ incidents: (EscalationIncident & { removed?: boolean })[] }>("/api/live-layers/conflict-escalation/expired"),
+  /** Admin: what became of an area's reporting (an area such as "tigray", or comma-separated place names). */
+  escalationCoverage: (q: string, hours: number) => req<EscalationCoverage>(`/api/live-layers/conflict-escalation/coverage?q=${encodeURIComponent(q)}&hours=${hours}`),
   resetIncidentLocation: (id: string) => {
     escalationBust = Date.now();
     return req<{ ok: boolean }>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/location`, { method: "DELETE" });
