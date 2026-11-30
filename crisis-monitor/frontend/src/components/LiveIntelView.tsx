@@ -188,6 +188,7 @@ import type { FeatureCollection } from "geojson";
 import { BASEMAPS } from "./mapConstants";
 import { GlobeGisOverlay, useFlatGis, type GisRing } from "./gis/GlobeGis";
 import GeofencePanel, { fmtFenceKm, type FenceDraft } from "./GeofencePanel";
+const PoiPanel = lazy(() => import("./poi/PoiPanel"));
 import type { Geofence } from "../api";
 import { GisPanel } from "./gis/GisPanel";
 import { GlobeCountryStatus, useFlatCountryStatus } from "../strategic/CountryStatusLayer";
@@ -469,7 +470,7 @@ const TIMED_LAYERS = new Set([
  *  because that's simpler state to reason about and because Drawing Tools
  *  and Route both interpret a map/globe click as their own next action, so
  *  two active together would fight over the same click. */
-type RightTool = "monitor" | "draw" | "gis" | "geofence" | "route" | "news" | "incidents" | "shapes" | "economy" | "markets" | "listen" | "crypto" | "telegram" | "events" | "afrintel" | "analyses" | null;
+type RightTool = "monitor" | "draw" | "gis" | "geofence" | "route" | "poi" | "news" | "incidents" | "shapes" | "economy" | "markets" | "listen" | "crypto" | "telegram" | "events" | "afrintel" | "analyses" | null;
 
 /** What Live OSINT needs from the app shell to host Live Monitoring: the
  *  user's monitoring queries, and ways to open a query's dashboard or the
@@ -770,12 +771,15 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   // A tool's panel is shown only while the right-hand panel is open.
   const rightTool = rightOpen ? activeTool : null;
   const [fencePick, setFencePick] = useState<{ lat: number; lng: number; seq: number } | null>(null);
+  // Points of interest (Draw → POI): the last map click for the panel, and the rings it wants drawn.
+  const [poiPick, setPoiPick] = useState<{ lat: number; lng: number; seq: number } | null>(null);
+  const [poiRings, setPoiRings] = useState<GisRing[]>([]);
   /** Opens a right-side tool, or closes it if it is already open; the rail's groups and the tab bar both use it. */
   const selectTool = (picked: Exclude<RightTool, null>) =>
     setActiveTool((prev) => {
                   // The one Draw button opens the drawing tool last used (Shapes the first time), or closes it.
                   const tool = picked === "shapes" ? lastDrawTool.current : picked;
-                  const next = prev === tool || (picked === "shapes" && isDrawTool(prev)) ? null : tool;
+                  const next = prev === tool || (picked === "shapes" && isDrawTool(prev) && prev !== "poi") ? null : tool;
                   // Leaving a tool clears its in-progress state, rather than
                   // leaving a half-drawn shape or a stale route sitting on the
                   // map invisibly (its panel gone, but its data/click-handling
@@ -881,7 +885,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const [fenceDraft, setFenceDraft] = useState<FenceDraft | null>(null);
   // The drawing tool last open under the Draw button, reopened when the button is pressed again.
   const lastDrawTool = useRef<DrawTool>("shapes");
-  useEffect(() => { if (isDrawTool(activeTool)) lastDrawTool.current = activeTool; }, [activeTool]);
+  useEffect(() => { if (isDrawTool(activeTool) && activeTool !== "poi") lastDrawTool.current = activeTool; }, [activeTool]);
   /** Switches between the drawing tools from the tabs inside the Draw panel, clearing the one left behind. */
   const selectDrawTool = useCallback((t: DrawTool) => {
     if (t !== "draw") {
@@ -1792,6 +1796,8 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
       setDrawPoints((prev) => [...prev, [lat, lng]]);
     } else if (activeTool === "geofence") {
       setFencePick((prev) => ({ lat, lng, seq: (prev?.seq ?? 0) + 1 }));
+    } else if (activeTool === "poi") {
+      setPoiPick((prev) => ({ lat, lng, seq: (prev?.seq ?? 0) + 1 }));
     } else if (activeTool === "route") {
       if (!routeOrigin) setRouteOrigin([lat, lng]);
       else if (!routeDestination) setRouteDestination([lat, lng]);
@@ -2031,7 +2037,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
         : [],
     [rightTool, fenceList, fenceDraft]
   );
-  const shownRings = useMemo(() => [...gisRings, ...fenceRings], [gisRings, fenceRings]);
+  const shownRings = useMemo(() => [...gisRings, ...fenceRings, ...(rightTool === "poi" ? poiRings : [])], [gisRings, fenceRings, poiRings, rightTool]);
   useFlatGis(mapMode === "3d" ? null : flatMap, shownRings);
   // Maritime security: JMIC threat areas, war-risk limits and transit lanes (MaritimeRisk.tsx).
   useFlatMaritimeRisk(mapMode === "3d" ? null : flatMap);
@@ -2361,7 +2367,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
               for (const k of ["redsea", "piracy"] as const) if (keys.includes(`mrisk-${k}`) && !maritimeRiskOn[k]) toggleMaritimeRisk(k);
               setEnabled((prev) => ({ ...prev, ...Object.fromEntries(keys.filter((k) => !k.startsWith("mrisk-")).map((k) => [k, true])) }));
             }}
-            onMapClick={movingIncident || activeTool === "draw" || activeTool === "route" || activeTool === "geofence" ? handleMapClick : undefined}
+            onMapClick={movingIncident || activeTool === "draw" || activeTool === "route" || activeTool === "geofence" || activeTool === "poi" ? handleMapClick : undefined}
             studioActive={activeTool === "shapes"}
             editPoints={editPoints}
             onEditPoint={moveEditPoint}
@@ -2741,6 +2747,19 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
               legend={gisLegend}
             />
           </ToolPanelShell>
+          </DrawTabsContext.Provider>
+        )}
+        {rightTool === "poi" && (
+          <DrawTabsContext.Provider value={drawTabs}>
+            <ToolPanelShell title="Points of interest">
+              <Suspense fallback={null}>
+                <PoiPanel
+                  picked={poiPick}
+                  onRings={setPoiRings}
+                  onFocus={(lat, lng, km) => setFocus((prev) => ({ lat, lng, zoom: Math.max(3, Math.min(15, Math.round(13.5 - Math.log2(Math.max(0.1, km))))), seq: (prev?.seq ?? 0) + 1 }))}
+                />
+              </Suspense>
+            </ToolPanelShell>
           </DrawTabsContext.Provider>
         )}
         {rightTool === "geofence" && (
@@ -4743,7 +4762,7 @@ const TOOL_GROUPS: { key: string; label: string; icon: LucideIcon; color: string
       { key: "analyses", icon: HeartHandshake, label: "Analyses" },
     ],
   },
-  { key: "tools", label: "Map tools", icon: PenTool, color: "#3fd0ff", tools: [{ key: "shapes", icon: PenTool, label: "Draw" }] },
+  { key: "tools", label: "Map tools", icon: PenTool, color: "#3fd0ff", tools: [{ key: "shapes", icon: PenTool, label: "Draw" }, { key: "poi", icon: MapPin, label: "Points of interest" }] },
   {
     key: "markets",
     label: "Markets",
@@ -4759,7 +4778,7 @@ const TOOL_GROUPS: { key: string; label: string; icon: LucideIcon; color: string
 /** The group a tool belongs to (Draw's sub-tools — measure, route, GIS, fence — are Map tools). */
 function groupOfTool(tool: RightTool) {
   if (!tool) return null;
-  const t = isDrawTool(tool) ? "shapes" : tool;
+  const t = isDrawTool(tool) && tool !== "poi" ? "shapes" : tool;
   return TOOL_GROUPS.find((g) => g.tools.some((x) => x.key === t)) ?? null;
 }
 
@@ -4767,7 +4786,7 @@ function groupOfTool(tool: RightTool) {
 function RightToolRail({ active: activeTool, onSelect, hide = [] }: { active: RightTool; onSelect: (tool: Exclude<RightTool, null>) => void; hide?: Exclude<RightTool, null>[] }) {
   const lastInGroup = useRef<Record<string, Exclude<RightTool, null>>>({});
   const activeGroup = groupOfTool(activeTool);
-  if (activeGroup && activeTool) lastInGroup.current[activeGroup.key] = (isDrawTool(activeTool) ? "shapes" : activeTool) as Exclude<RightTool, null>;
+  if (activeGroup && activeTool) lastInGroup.current[activeGroup.key] = (isDrawTool(activeTool) && activeTool !== "poi" ? "shapes" : activeTool) as Exclude<RightTool, null>;
   const alertsPaused = useAlertsPaused();
   const btn = (on: boolean): React.CSSProperties => ({ width: 62, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, padding: "9px 4px", background: on ? "rgba(212,175,55,0.18)" : "transparent", border: "none", borderRadius: 9, color: on ? HUD.gold : HUD.textSecondary, cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s" });
   return (
@@ -4780,7 +4799,7 @@ function RightToolRail({ active: activeTool, onSelect, hide = [] }: { active: Ri
           <button
             key={g.key}
             onClick={() => {
-              if (on && activeTool) onSelect((isDrawTool(activeTool) ? "shapes" : activeTool) as Exclude<RightTool, null>); // close
+              if (on && activeTool) onSelect((isDrawTool(activeTool) && activeTool !== "poi" ? "shapes" : activeTool) as Exclude<RightTool, null>); // close
               else onSelect(lastInGroup.current[g.key] && tools.some((t) => t.key === lastInGroup.current[g.key]) ? lastInGroup.current[g.key] : tools[0].key);
             }}
             aria-pressed={on}
@@ -4811,7 +4830,7 @@ function ToolGroupTabs({ active, onSelect, hide = [], width }: { active: RightTo
   if (!g) return null;
   const tools = g.tools.filter((t) => !hide.includes(t.key));
   if (tools.length < 2) return null;
-  const current = isDrawTool(active) ? "shapes" : active;
+  const current = isDrawTool(active) && active !== "poi" ? "shapes" : active;
   return (
     <div role="tablist" aria-label={g.label} style={{ ...glassPanel({ borderRadius: 10 }), position: "absolute", top: 12, right: 92, zIndex: 501, width: "max-content", minWidth: `min(${width}px, calc(100% - 116px))`, maxWidth: "calc(100% - 116px)", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 2, padding: "4px 5px", overflowX: "auto" }}>
       {tools.map((t) => {
