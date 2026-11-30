@@ -118,7 +118,7 @@ import {
   Grid3x3,
   Search as SearchIcon,
 } from "lucide-react";
-import Map3D, { INCIDENT_DROPPED, INCIDENT_MOVED, INCIDENT_RELOCATED, PICK_INCIDENT_SPOT, Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
+import Map3D, { ExpiredIncidents, INCIDENT_DROPPED, INCIDENT_MOVED, INCIDENT_RELOCATED, PICK_INCIDENT_SPOT, Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
 import { liveuamapLink, openLiveuamap } from "../liveuamap";
 import EscalationHoverCard from "./EscalationHoverCard";
 import {
@@ -1498,6 +1498,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const [fencePick, setFencePick] = useState<{ lat: number; lng: number; seq: number } | null>(null);
   // Admin: an escalation incident waiting for its new spot to be clicked (MoveIncident in Map3D.tsx).
   const [movingIncident, setMovingIncident] = useState<string | null>(null);
+  const [showExpired, setShowExpired] = useState(false);
   useEffect(() => {
     const onPick = (e: Event) => setMovingIncident((e as CustomEvent<{ id: string | null }>).detail.id);
     const onKey = (e: KeyboardEvent) => {
@@ -3229,6 +3230,18 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
 
         {mapMode === "3d" && (
           <Map3DDetailPanel feature={map3DSelectedFeature} onClose={() => setMap3DSelectedFeature(null)} />
+        )}
+        {viewerIsAdmin() && enabled["conflict-escalation"] && mapMode === "3d" && (
+          <div style={{ position: "absolute", bottom: 46, left: "50%", transform: "translateX(-50%)", zIndex: 1100, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+            {showExpired && <ExpiredIncidents onClose={() => setShowExpired(false)} />}
+            <button
+              onClick={() => setShowExpired((v) => !v)}
+              title="Escalation incidents that left the map recently — bring one back"
+              style={{ background: "rgba(10,14,26,0.85)", border: "1px solid rgba(255,255,255,0.18)", color: "#cbd5e1", borderRadius: 14, padding: "3px 10px", fontSize: 11.5, cursor: "pointer" }}
+            >
+              ↺ Expired incidents
+            </button>
+          </div>
         )}
         {movingIncident && (
             <div style={{ position: "absolute", top: 70, left: "50%", transform: "translateX(-50%)", zIndex: 1200, background: "rgba(29,78,216,0.95)", color: "#fff", padding: "8px 16px", borderRadius: 8, fontSize: 13, fontWeight: 600, boxShadow: "0 6px 18px rgba(0,0,0,0.4)", pointerEvents: "none" }}>
