@@ -74,7 +74,7 @@ const vizSchema = z.object({
 
 const widgetSchema = z.object({
   id: z.string(),
-  type: z.enum(["stat", "bar", "line", "pie", "map", "radar", "funnel", "choropleth", "calendar", "sankey", "network", "bubble", "globe", "heatmap_table", "bullet", "viz", "victims"]),
+  type: z.enum(["stat", "bar", "line", "pie", "map", "radar", "funnel", "choropleth", "calendar", "sankey", "network", "bubble", "globe", "heatmap_table", "bullet", "viz", "victims", "poi"]),
   viz: vizSchema.optional(),
   title: z.string(),
   label: z.string().optional(),
@@ -131,6 +131,11 @@ const widgetSchema = z.object({
   mapBasemap: z.string().max(30).optional(),
   /** Live OSINT layers laid over the map widget (frontend LiveLayersKit keys: a layer key or "ds:<dataset id>"). */
   mapLayers: z.array(z.string().max(60)).max(60).optional(),
+  /** Point-of-interest widget (frontend poi/PoiWidget.tsx): the point, the view, its rings and the period. */
+  poiId: z.string().max(60).optional(),
+  poiView: z.enum(["decomposition", "rings", "kpis", "map", "trend", "rose", "distance", "when", "kinds", "fatalities"]).optional(),
+  poiRings: z.array(z.number().positive().max(200)).max(6).optional(),
+  poiDays: z.number().int().positive().max(3650).nullable().optional(),
   /** Victims widget: the group whose victims are shown ("Criminal", "Security Forces"…); empty means everyone. */
   victimGroup: z.string().max(60).optional(),
   /** Calendar widget: count only incidents by this kind of actor ("Terrorism / Extremist"…); empty means all. */
