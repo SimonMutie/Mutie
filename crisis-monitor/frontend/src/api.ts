@@ -1490,6 +1490,8 @@ export interface EscalationIncident {
   id: string;
   /** An admin placed this incident by hand; the reporting no longer moves it. */
   movedByAnalyst?: boolean;
+  /** An admin is keeping it on the map until then. */
+  keptUntil?: string | null;
   /** A terrorist attack: coded as one, or by a group on the UN's ISIL and Al-Qaida sanctions list. */
   terrorism?: boolean;
   terrorGroups?: string[];
@@ -2824,6 +2826,12 @@ export const api = {
     escalationBust = Date.now();
     return req<EscalationIncident & { active: boolean }>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/location`, { method: "PUT", body: JSON.stringify(to) });
   },
+  /** Admin: keep an incident on the map for `days` more days (0: let it expire), or bring back an expired one. */
+  keepIncident: (id: string, days: number) => {
+    escalationBust = Date.now();
+    return req<EscalationIncident>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/keep`, { method: "POST", body: JSON.stringify({ days }) });
+  },
+  expiredIncidents: () => req<{ incidents: EscalationIncident[] }>("/api/live-layers/conflict-escalation/expired"),
   resetIncidentLocation: (id: string) => {
     escalationBust = Date.now();
     return req<{ ok: boolean }>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/location`, { method: "DELETE" });
