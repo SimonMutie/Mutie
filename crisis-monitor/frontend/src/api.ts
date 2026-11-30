@@ -646,7 +646,8 @@ export type WidgetType =
   | "victims"
   // A visual built on the any-data engine (components/viz): its definition
   // lives in the widget's `viz` field, not in dataField/datasetId.
-  | "viz";
+  | "viz"
+  | "poi";
 
 /** Bar/line charts only — one of the pivotable columns the /crosstab
  *  endpoint accepts, matching the backend's PIVOTABLE_FIELDS allowlist
@@ -773,6 +774,11 @@ export interface DashboardWidget {
   mapBasemap?: string;
   /** Map widget: Live OSINT layers laid over it (LiveLayersKit keys). */
   mapLayers?: string[];
+  /** Point-of-interest widget: which point, which view, its rings (the point's own when unset) and period in days (null: all time). */
+  poiId?: string;
+  poiView?: "decomposition" | "rings" | "kpis" | "map" | "trend" | "rose" | "distance" | "when" | "kinds" | "fatalities";
+  poiRings?: number[];
+  poiDays?: number | null;
   /** Victims widget: the actor group whose victims are shown ("Criminal"); empty or absent means everyone. */
   victimGroup?: string;
   calendarGroup?: string;
@@ -2258,6 +2264,15 @@ export { ApiError };
 
 export type AlertChannel = "email" | "signal" | "push";
 /** A point and a distance the user watches; anything that happens inside is sent on their alert channels. */
+/** A place watched with distance rings (backend lib/pois.ts). */
+export interface Poi { id: string; name: string; category: string; lat: number; lng: number; rings: number[]; notes: string | null; alert_km: number | null; created_at: string; updated_at: string }
+export interface PoiIncident {
+  id: string; source: "database" | "lens"; date: string | null; time: string | null; lat: number; lng: number; distance_km: number; ring: number; direction: string;
+  cls: string; category: string; severity: string | null; actor: string | null; place: string; title: string; details: string; deaths: number; injured: number; abducted: number;
+}
+export type PoiClasses = Record<string, { label: string; short: string; color: string }>;
+export interface PoiIncidents { poi: Poi; rings: number[]; days: number | null; incidents: PoiIncident[]; truncated: boolean; classes: PoiClasses }
+export type PoiInput = { name: string; category: string; lat: number; lng: number; rings?: number[]; notes?: string | null; alert_km?: number | null };
 export interface Geofence { id: string; name: string; lat: number; lng: number; radius_km: number; created_at: string; updated_at: string }
 export interface GeofenceHit {
   kind: "incident" | "hybrid";
@@ -2538,6 +2553,12 @@ export const api = {
       `/api/alert-subscriptions?scope=${target.scope}${target.scope === "query" ? `&query_id=${encodeURIComponent(target.queryId)}` : target.scope === "analyses" ? `&query_id=${target.domain}` : target.scope === "geofence" ? `&query_id=${encodeURIComponent(target.fenceId)}` : ""}`
     ),
   listGeofences: () => req<{ geofences: Geofence[] }>("/api/geofences"),
+  listPois: () => req<{ pois: Poi[]; categories: string[]; classes: PoiClasses }>("/api/pois"),
+  createPoi: (body: PoiInput) => req<Poi>("/api/pois", { method: "POST", body: JSON.stringify(body) }),
+  updatePoi: (id: string, body: Partial<PoiInput>) => req<Poi>(`/api/pois/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deletePoi: (id: string) => req<void>(`/api/pois/${id}`, { method: "DELETE" }),
+  poiIncidents: (id: string, opts: { days?: number | null; rings?: number[] } = {}) =>
+    req<PoiIncidents>(`/api/pois/${id}/incidents?${new URLSearchParams({ ...(opts.days ? { days: String(opts.days) } : {}), ...(opts.rings?.length ? { rings: opts.rings.join(",") } : {}) })}`),
   createGeofence: (f: { name: string; lat: number; lng: number; radius_km: number }) => req<Geofence>("/api/geofences", { method: "POST", body: JSON.stringify(f) }),
   updateGeofence: (id: string, f: Partial<{ name: string; lat: number; lng: number; radius_km: number }>) => req<Geofence>(`/api/geofences/${id}`, { method: "PATCH", body: JSON.stringify(f) }),
   deleteGeofence: (id: string) => req<void>(`/api/geofences/${id}`, { method: "DELETE" }),
