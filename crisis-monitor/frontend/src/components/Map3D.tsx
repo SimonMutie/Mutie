@@ -1093,7 +1093,7 @@ export default function Map3D({ points, fitKey, paths, territoryChanges, activeC
         className="lens-compass"
         title="Compass — click to face north"
         onClick={() => mapRef.current?.easeTo({ bearing: 0, pitch: 0 })}
-        style={{ position: "absolute", left: "var(--lens-pad-left, 10px)", transition: "left 0.2s", bottom: 30, zIndex: 1000, width: 46, height: 46, borderRadius: "50%", background: "rgba(8,10,20,0.88)", border: "1px solid rgba(212,175,55,0.25)", boxShadow: "0 4px 18px rgba(0,0,0,0.4)", cursor: "pointer", padding: 0 }}
+        style={{ position: "absolute", left: "var(--lens-pad-left, 10px)", transition: "left 0.2s", bottom: "calc(var(--lens-brand-bottom, 10px) + 40px)", zIndex: 1000, width: 46, height: 46, borderRadius: "50%", background: "rgba(8,10,20,0.88)", border: "1px solid rgba(212,175,55,0.25)", boxShadow: "0 4px 18px rgba(0,0,0,0.4)", cursor: "pointer", padding: 0 }}
       >
         <svg width="37" height="37" viewBox="0 0 32 32" style={{ transform: `rotate(${-bearing}deg)`, transition: "transform 0.15s" }} aria-label="Compass">
           <circle cx="16" cy="16" r="14" fill="none" stroke="#9B978E" strokeWidth="0.6" opacity="0.6" />
