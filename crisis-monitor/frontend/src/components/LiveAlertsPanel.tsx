@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { api, type LiveBroadcast, type LiveLayerFeature, type NewsBloc, type OsintAlertItem, type WatchZone } from "../api";
+import { api, type NewsBloc, type OsintAlertItem, type WatchZone } from "../api";
 import { chip, hairline as line, input, muted, small, tag, text } from "./panelUi";
 
 /**
- * Live Alerts: one place for the reports coming in, the
- * standing warnings, recent earthquakes and the live news channels.
+ * Live Alerts: one place for the reports coming in and the standing warnings.
  *
  *  All       everything below, newest first
  *  News      wire reports, with who carries them (Western, Russian-aligned, regional, independent)
  *  Warnings  watch zones, each with the reports and escalation incidents that fall in it
- *  Quakes    magnitude 4.5 and above
- *  Feeds     live news channels
+ *
+ * Earthquakes and live news channels are not listed here: they are map layers (Earthquakes, Live Broadcasts).
  *
  * Telegram posts are not listed here: they are in the Telegram tool, with who runs each channel.
  *
@@ -40,7 +39,7 @@ export function timeAgo(iso: string | number | null | undefined): string {
   return `${Math.round(m / 1440)}d ago`;
 }
 
-type Tab = "all" | "news" | "warnings" | "quakes" | "feeds";
+type Tab = "all" | "news" | "warnings";
 
 /** Which sides carry a set of reports: both Western and Russian-aligned, one side only, or neither of those two. */
 function perspective(blocs: (NewsBloc | null)[]): { label: string; color: string; title: string } {
@@ -61,8 +60,6 @@ export default function LiveAlertsPanel({ onLocate, pinsOn, onTogglePins, warnin
   const [query, setQuery] = useState("");
   const [alerts, setAlerts] = useState<OsintAlertItem[] | null>(null);
   const [zones, setZones] = useState<WatchZone[] | null>(null);
-  const [quakes, setQuakes] = useState<LiveLayerFeature[] | null>(null);
-  const [feeds, setFeeds] = useState<LiveBroadcast[] | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [openZone, setOpenZone] = useState<string | null>(null);
   const [blocFilter, setBlocFilter] = useState<NewsBloc | "all">("all");
@@ -75,8 +72,6 @@ export default function LiveAlertsPanel({ onLocate, pinsOn, onTogglePins, warnin
       // Telegram posts live in the Telegram tool (and the Telegram Posts layer), so they are not listed twice.
       api.getOsintAlerts().then((r) => setAlerts(r.alerts.filter((a) => !a.source.startsWith("t.me/")))).catch(() => errs.push("reports")),
       api.getWatchZones().then((r) => setZones(r.zones)).catch(() => errs.push("warnings")),
-      api.getLiveEarthquakes().then((r) => setQuakes(r.features)).catch(() => errs.push("earthquakes")),
-      api.getLiveBroadcasts().then((r) => setFeeds(r.broadcasts)).catch(() => errs.push("live channels")),
     ]);
     setErrors(errs);
     setRefreshing(false);
@@ -97,13 +92,6 @@ export default function LiveAlertsPanel({ onLocate, pinsOn, onTogglePins, warnin
         .sort((a, b) => b.published.localeCompare(a.published)),
     [alerts, q, blocFilter]
   );
-  const bigQuakes = useMemo(
-    () =>
-      (quakes ?? [])
-        .filter((f) => !q || f.properties.title.toLowerCase().includes(q))
-        .sort((a, b) => (b.properties.time ?? "").localeCompare(a.properties.time ?? "")),
-    [quakes, q]
-  );
   const shownZones = useMemo(
     () =>
       (zones ?? [])
@@ -111,9 +99,7 @@ export default function LiveAlertsPanel({ onLocate, pinsOn, onTogglePins, warnin
         .sort((a, b) => ["war", "high", "elevated"].indexOf(a.severity) - ["war", "high", "elevated"].indexOf(b.severity) || b.incidents.length + b.headlineCount - (a.incidents.length + a.headlineCount)),
     [zones, q]
   );
-  const shownFeeds = useMemo(() => (feeds ?? []).filter((f) => !q || `${f.name} ${f.city} ${f.country}`.toLowerCase().includes(q)), [feeds, q]);
-
-  const counts = { news: news.length, warnings: shownZones.length, quakes: bigQuakes.length, feeds: shownFeeds.length };
+  const counts = { news: news.length, warnings: shownZones.length };
 
   const newsRow = (a: OsintAlertItem) => {
     const blocs = [a.bloc, ...a.also_reported_by.map((r) => r.bloc)];
@@ -171,53 +157,22 @@ export default function LiveAlertsPanel({ onLocate, pinsOn, onTogglePins, warnin
     );
   };
 
-  const quakeRow = (f: LiveLayerFeature) => {
-    const [lng, lat] = f.geometry.coordinates;
-    return (
-      <div key={`q:${f.properties.id}`} style={{ padding: "8px 0", borderBottom: line }}>
-        <div style={{ display: "flex", gap: 5, alignItems: "center", marginBottom: 3 }}>
-          <span style={tag("#ff5d5d")}>QUAKE</span>
-          <span style={{ color: muted, fontSize: 10.5 }}>{f.properties.intensityLabel} · {timeAgo(f.properties.time)}</span>
-        </div>
-        <div style={{ lineHeight: 1.4 }}>{f.properties.title}</div>
-        <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
-          <button style={small} onClick={() => onLocate(lat, lng, 6)}>Locate</button>
-          {f.properties.url && <a href={f.properties.url} target="_blank" rel="noreferrer" style={{ ...small, textDecoration: "none" }}>USGS</a>}
-        </div>
-      </div>
-    );
-  };
-
-  const feedRow = (f: LiveBroadcast) => (
-    <div key={`f:${f.id}`} style={{ padding: "7px 0", borderBottom: line, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-      <div>
-        <div style={{ fontWeight: 600 }}><span style={{ color: "#FF3D3D" }}>●</span> {f.name}</div>
-        <div style={{ color: muted, fontSize: 10.5 }}>{f.city}, {f.country} · {f.category}</div>
-      </div>
-      <div style={{ display: "flex", gap: 5 }}>
-        <button style={small} onClick={() => onLocate(f.lat, f.lng, 5)}>Locate</button>
-        <a href={f.url.replace("youtube-nocookie.com/embed/live_stream?channel=", "youtube.com/channel/").replace(/&.*$/, "/live")} target="_blank" rel="noreferrer" style={{ ...small, textDecoration: "none" }}>Watch</a>
-      </div>
-    </div>
-  );
-
   const all = useMemo(() => {
     type Row = { at: number; el: () => JSX.Element };
     const rows: Row[] = [
       ...shownZones.filter((z) => z.incidents.length || z.headlineCount).map((z) => ({ at: Date.now() + (z.severity === "war" ? 3 : z.severity === "high" ? 2 : 1), el: () => zoneRow(z) })),
       ...news.slice(0, 80).map((a) => ({ at: Date.parse(a.published) || 0, el: () => newsRow(a) })),
-      ...bigQuakes.slice(0, 15).map((f) => ({ at: Date.parse(f.properties.time ?? "") || 0, el: () => quakeRow(f) })),
     ];
     return rows.sort((a, b) => b.at - a.at);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shownZones, news, bigQuakes, openZone]);
+  }, [shownZones, news, openZone]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 9, color: text, fontSize: 12 }}>
       <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-        {(["all", "news", "warnings", "quakes", "feeds"] as Tab[]).map((t) => (
+        {(["all", "news", "warnings"] as Tab[]).map((t) => (
           <button key={t} style={chip(tab === t)} aria-pressed={tab === t} onClick={() => setTab(t)}>
-            {t === "all" ? "All" : t === "news" ? `News ${counts.news}` : t === "warnings" ? `Warnings ${counts.warnings}` : t === "quakes" ? `Quakes ${counts.quakes}` : `Feeds ${counts.feeds}`}
+            {t === "all" ? "All" : t === "news" ? `News ${counts.news}` : `Warnings ${counts.warnings}`}
           </button>
         ))}
       </div>
@@ -241,8 +196,6 @@ export default function LiveAlertsPanel({ onLocate, pinsOn, onTogglePins, warnin
         {tab === "all" && all.slice(0, 120).map((r) => r.el())}
         {tab === "news" && news.slice(0, 200).map(newsRow)}
         {tab === "warnings" && shownZones.map(zoneRow)}
-        {tab === "quakes" && bigQuakes.map(quakeRow)}
-        {tab === "feeds" && shownFeeds.map(feedRow)}
         {!alerts && !zones && errors.length === 0 && <div style={{ color: muted, fontSize: 11 }}>Loading alerts…</div>}
       </div>
       <div style={{ color: muted, fontSize: 10.5, lineHeight: 1.45 }}>
