@@ -1693,6 +1693,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
 
     await relocateRecentReports(env).catch((err) => console.error("[escalation] relocation failed", err));
     await restoreMovedIncidentsOnce(env).catch((err) => console.error("[escalation] restoring moved incidents failed", err));
+    await restoreRemovedAxumOnce(env).catch((err) => console.error("[escalation] restoring removed incidents failed", err));
     await correctStoredCountries(env).catch((err) => console.error("[escalation] country correction failed", err));
     await assignNewReports(env);
     const incidents = await refreshIncidents(env);
@@ -1926,7 +1927,8 @@ export async function relocateIncident(env: Env, id: string, to: { lat: number; 
 export async function keepIncident(env: Env, id: string, days: number): Promise<IncidentView | null> {
   await ensureTables(env);
   const inc = await first<IncidentDbRow>(env.DB, "SELECT * FROM escalation_incidents WHERE id = ?", [id]);
-  if (!inc || inc.status === "dismissed") return null;
+  // A removed (dismissed) incident can be brought back too: the admin who removed it changed their mind.
+  if (!inc || (inc.status === "dismissed" && days <= 0)) return null;
   const until = days > 0 ? new Date(Date.now() + days * 86_400_000).toISOString() : null;
   await run(env.DB, `UPDATE escalation_incidents SET keep_until = ?, status = CASE WHEN ? IS NOT NULL THEN 'active' ELSE status END, updated_at = ? WHERE id = ?`, [until, until, nowIso(), id]);
   if (until && inc.alert_id) await run(env.DB, "UPDATE alerts SET resolved_at = NULL WHERE id = ?", [inc.alert_id]);
@@ -1934,14 +1936,14 @@ export async function keepIncident(env: Env, id: string, days: number): Promise<
 }
 
 /** Admin: recently expired incidents, newest first, to bring one back with keepIncident. */
-export async function recentlyExpired(env: Env, days = 7): Promise<IncidentView[]> {
+export async function recentlyExpired(env: Env, days = 7): Promise<(IncidentView & { removed: boolean })[]> {
   await ensureTables(env);
   const rows = await all<IncidentDbRow>(
     env.DB,
-    `SELECT * FROM escalation_incidents WHERE status = 'expired' AND headline IS NOT NULL AND level IN ('watch','elevated','critical') AND updated_at >= ? ORDER BY updated_at DESC LIMIT 50`,
+    `SELECT * FROM escalation_incidents WHERE status IN ('expired','dismissed') AND headline IS NOT NULL AND level IN ('watch','elevated','critical') AND updated_at >= ? ORDER BY updated_at DESC LIMIT 80`,
     [new Date(Date.now() - days * 86_400_000).toISOString()]
   );
-  return rows.map(toIncidentView);
+  return rows.map((r) => ({ ...toIncidentView(r), removed: r.status === "dismissed" }));
 }
 
 /** One-off (30 Nov 2026): incidents an admin moved that then left the map — the Aksum incident moved to Badme,
@@ -1962,6 +1964,94 @@ export async function restoreMovedIncidentsOnce(env: Env): Promise<number> {
   await setState(env, RESTORE_MOVED_KEY, "1");
   if (rows.length) console.log(`[escalation] restored ${rows.length} moved incident(s)`);
   return rows.length;
+}
+
+/** One-off (30 Nov 2026, second): the Axum incident had been removed by hand ("Remove from map"), which the first
+ *  restore left alone. Removed incidents in Tigray and on the Eritrean border taken off on 30 November come back,
+ *  corrected under the current border rule and kept for a week. */
+const RESTORE_REMOVED_KEY = "restore_removed_2026_11_30";
+export async function restoreRemovedAxumOnce(env: Env): Promise<number> {
+  await ensureTables(env);
+  if ((await getState(env, RESTORE_REMOVED_KEY)) === "1") return 0;
+  const rows = await all<IncidentDbRow>(
+    env.DB,
+    `SELECT * FROM escalation_incidents WHERE status = 'dismissed' AND updated_at >= '2026-11-30' AND country_code IN ('ET','ER')
+       AND (COALESCE(location_label,'') || ' ' || COALESCE(headline,'') || ' ' || COALESCE(admin1,'') || ' ' || COALESCE(manual_label,'')) LIKE ?
+        OR (status = 'dismissed' AND updated_at >= '2026-11-30' AND country_code IN ('ET','ER') AND (COALESCE(location_label,'') || ' ' || COALESCE(headline,'') || ' ' || COALESCE(admin1,'')) LIKE ?)
+        OR (status = 'dismissed' AND updated_at >= '2026-11-30' AND country_code IN ('ET','ER') AND (COALESCE(location_label,'') || ' ' || COALESCE(headline,'') || ' ' || COALESCE(admin1,'')) LIKE ?)`,
+    ["%ksum%", "%xum%", "%Badme%"]
+  );
+  for (const r of rows) {
+    if (r.country_code === "ER") await run(env.DB, "UPDATE escalation_incidents SET country_code = 'ET', country_name = 'Ethiopia' WHERE id = ?", [r.id]);
+    if (r.manual_lat != null && r.manual_lon != null) await relocateIncident(env, r.id, { lat: r.manual_lat, lon: r.manual_lon, userId: r.manual_by ?? "admin" });
+    await keepIncident(env, r.id, 7);
+  }
+  await setState(env, RESTORE_REMOVED_KEY, "1");
+  if (rows.length) console.log(`[escalation] brought back ${rows.length} removed Tigray incident(s)`);
+  return rows.length;
+}
+
+/**
+ * Admin: why an area's reporting did or did not become incidents. For the terms given (e.g. Tigray and its towns),
+ * over the last `hours`: the articles and posts the pipeline looked at, what became of each (incident, or the reason
+ * it was set aside), and the Telegram posts that never got past the first keyword filter.
+ */
+export const AREA_TERMS: Record<string, string[]> = {
+  tigray: ["Tigray", "Tigrai", "Tigrayan", "ትግራይ", "ትግራይ", "Mekelle", "Mekele", "Mek'ele", "መቐለ", "መቀሌ", "Adigrat", "ዓዲግራት", "Axum", "Aksum", "ኣኽሱም", "አክሱም", "Adwa", "ዓድዋ", "Shire", "ሽረ", "Alamata", "ኣላማጣ", "Raya", "ራያ", "Humera", "ሑመራ", "Badme", "ባድመ", "Zalambessa", "Irob", "Tembien", "Abiy Addi", "Hawzen", "Wukro", "ውቕሮ", "Korem", "Maychew", "Mai Tsebri", "Tselemti", "Welkait", "Wolkait", "ወልቃይት", "TPLF", "ህወሓት", "ሕወሓት", "TDF", "Tigray Peace Force", "Tsimbla"],
+};
+export async function coverageCheck(env: Env, query: string, hours: number) {
+  await ensureTables(env);
+  const preset = AREA_TERMS[query.trim().toLowerCase()];
+  const terms = preset ?? query.split(",").map((t) => t.trim()).filter((t) => t.length >= 3);
+  if (!terms.length) return null;
+  const rx = new RegExp(terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "iu");
+  const since = new Date(Date.now() - hours * 3_600_000).toISOString();
+  const articles = (
+    await all<{ id: string; url: string; domain: string; title: string | null; origin: string; status: string; rejection_reason: string | null; rejection_note: string | null; report_count: number; published_at: string | null; processed_at: string }>(
+      env.DB,
+      "SELECT id, url, domain, title, origin, status, rejection_reason, rejection_note, report_count, published_at, processed_at FROM escalation_articles WHERE processed_at >= ? ORDER BY processed_at DESC LIMIT 20000",
+      [since]
+    )
+  ).filter((a) => a.title && rx.test(a.title));
+  const outcome = (a: (typeof articles)[number]) => (a.report_count > 0 ? "became an incident report" : a.status === "rejected" ? `set aside: ${a.rejection_reason ?? "no reason"}` : a.status);
+  const byOutcome: Record<string, number> = {};
+  for (const a of articles) byOutcome[outcome(a)] = (byOutcome[outcome(a)] ?? 0) + 1;
+  let posts: { title: string; text: string; link: string; published: string | null; channel: string; english?: boolean; regional?: boolean }[] = [];
+  try {
+    posts = (await fetchTelegramPostItems(env.DB)).filter((p) => (!p.published || p.published >= since) && rx.test(`${p.title} ${p.text}`)) as typeof posts;
+  } catch {
+    posts = [];
+  }
+  const allSeen = new Set((await all<{ url: string }>(env.DB, "SELECT url FROM escalation_articles WHERE processed_at >= ?", [since])).map((r) => r.url));
+  // The same filter the pipeline applies to Telegram posts (fetchCandidates): English posts must use conflict words,
+  // and the global channels must mention somewhere in Africa; posts in other languages go straight to reading.
+  const postRows = posts.map((p) => ({
+    channel: p.channel,
+    link: p.link,
+    published: p.published,
+    text: p.text.slice(0, 280),
+    passedFilter: (!p.english || isCandidateText(p.text)) && (!!p.regional || mentionsAfrica(p.text)),
+    read: allSeen.has(p.link) || allSeen.has(canonicalUrl(p.link)),
+  }));
+  const incidents = await all<{ id: string; headline: string | null; location_label: string | null; level: string; status: string }>(
+    env.DB,
+    "SELECT DISTINCT i.id, i.headline, i.location_label, i.level, i.status FROM escalation_incidents i JOIN escalation_reports r ON r.incident_id = i.id JOIN escalation_articles a ON a.id = r.article_id WHERE a.processed_at >= ?",
+    [since]
+  );
+  return {
+    terms,
+    hours,
+    articles: { total: articles.length, byOutcome, examples: articles.slice(0, 60).map((a) => ({ title: a.title, url: a.url, domain: a.domain, outcome: outcome(a), note: a.rejection_note, when: a.published_at ?? a.processed_at })) },
+    telegram: {
+      matching: postRows.length,
+      passedFilter: postRows.filter((p) => p.passedFilter).length,
+      read: postRows.filter((p) => p.read).length,
+      neverRead: postRows.filter((p) => p.passedFilter && !p.read).length,
+      blockedByFilter: postRows.filter((p) => !p.passedFilter).slice(0, 30),
+      waiting: postRows.filter((p) => p.passedFilter && !p.read).slice(0, 30),
+    },
+    incidents: incidents.filter((i) => rx.test(`${i.headline ?? ""} ${i.location_label ?? ""}`)),
+  };
 }
 
 /** Undoes an admin's move: the next refresh places the incident from its reporting again. */
