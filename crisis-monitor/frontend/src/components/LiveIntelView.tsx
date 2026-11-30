@@ -118,7 +118,7 @@ import {
   Grid3x3,
   Search as SearchIcon,
 } from "lucide-react";
-import Map3D, { INCIDENT_MOVED, PICK_INCIDENT_SPOT, Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
+import Map3D, { INCIDENT_DROPPED, INCIDENT_MOVED, INCIDENT_RELOCATED, PICK_INCIDENT_SPOT, Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
 import { liveuamapLink, openLiveuamap } from "../liveuamap";
 import EscalationHoverCard from "./EscalationHoverCard";
 import {
@@ -161,7 +161,7 @@ import ConflictIntensityLegend from "./ConflictIntensityLegend";
 import FireTimeline, { FireMapLayer, fireRangeFrom, unusualFireDays, type FireRangeMode } from "./FireTimeline";
 import { DEFAULT_IMAGERY, IMAGERY_KEYS, ImageryControl, clampImageryDay, compareDay, imageryTemplate, type ImageryKey, type ImageryState } from "./ImageryOverlays";
 import { BeforeAfterLens, FireDownload, SunShadowTool, TerrainProfile, ViewPermalink, readViewParams } from "./MapTools";
-import { IncidentPulseLayer, pulsesAsWaves, useIncidentPulses } from "./IncidentPulses";
+import { IncidentPulseLayer, pulsesAsWaves, SHIFT_PULSES, useIncidentPulses } from "./IncidentPulses";
 import { ConnectivityLayer, ConnectivityPanel, useConnectivity } from "./Connectivity";
 import { RegionBar, HornOutlines, HotspotWaves, RegionFly, hotCellsFrom, type RegionView } from "./RegionControls";
 import { MapSearchPanel } from "./MapSearch";
@@ -1375,6 +1375,8 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const [layers, setLayers] = useState<Record<string, LayerState>>(() =>
     Object.fromEntries(LAYER_DEFS.map((d) => [d.key, { data: null, loading: true, error: null }]))
   );
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
   const [clock, setClock] = useState(() => new Date());
   // Real computed sea-lane geometries (see the file comment above
   // SHIPPING_LANES's old spot) — reference data like /maritime and
@@ -1510,6 +1512,70 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
     return () => {
       window.removeEventListener(PICK_INCIDENT_SPOT, onPick);
       window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  /** Moves an escalation incident's marker, and the waves pulsing round it, to a new spot on screen at once. */
+  const shiftIncident = (incidentId: string, lat: number, lng: number) => {
+    const ids = new Set([`escalation-${incidentId}`, `terror:escalation-${incidentId}`]);
+    const from = layersRef.current["conflict-escalation"]?.data?.find((p) => ids.has(p.id));
+    setLayers((prev) => {
+      const next = { ...prev };
+      for (const key of ["conflict-escalation", "terrorist-attacks"]) {
+        const cur = prev[key];
+        if (cur?.data) next[key] = { ...cur, data: cur.data.map((p) => (ids.has(p.id) ? { ...p, lat, lng } : p)) };
+      }
+      return next;
+    });
+    if (from) {
+      const near = (a: number, b: number, c: number, d: number) => Math.abs(a - c) < 0.05 && Math.abs(b - d) < 0.05;
+      setConflictWaveRows((rows) => rows.map((w) => (near(w.lat, w.lon, from.lat, from.lng) ? { ...w, lat, lon: lng } : w)));
+      window.dispatchEvent(new CustomEvent(SHIFT_PULSES, { detail: { from: { lat: from.lat, lng: from.lng }, to: { lat, lng } } }));
+    }
+  };
+  /** After the server has the new place: reload the markers, waves and pulses without the cache, and tell the panel. */
+  const settleMove = (incidentId: string, inc: EscalationIncident & { active?: boolean }) => {
+    shiftIncident(incidentId, inc.lat, inc.lon);
+    window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" }));
+    window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "terrorist-attacks" }));
+    window.dispatchEvent(new CustomEvent("lens:reload-waves"));
+    window.dispatchEvent(
+      new CustomEvent(INCIDENT_MOVED, {
+        detail: {
+          id: incidentId,
+          label: inc.locationLabel ? `${inc.locationLabel}, ${inc.countryName}` : inc.countryName,
+          note: inc.active === false ? "This incident is no longer active — its reports are older than the active window — so it is not shown on the map. The new place is kept if it comes back." : null,
+        },
+      })
+    );
+  };
+  const moveIncident = (incidentId: string, lat: number, lng: number) => {
+    shiftIncident(incidentId, lat, lng);
+    api.relocateIncident(incidentId, { lat, lon: lng }).then(
+      (inc) => settleMove(incidentId, inc),
+      (e: Error) => {
+        window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" }));
+        window.dispatchEvent(new CustomEvent("lens:reload-waves"));
+        window.dispatchEvent(new CustomEvent(INCIDENT_MOVED, { detail: { id: incidentId, error: e.message } }));
+      }
+    );
+  };
+  const moveRef = useRef({ moveIncident, settleMove });
+  moveRef.current = { moveIncident, settleMove };
+  useEffect(() => {
+    // Dragged and dropped on the globe (Map3D), or moved to a typed place from the panel.
+    const onDrop = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; lat: number; lng: number; label: string }>).detail;
+      moveRef.current.moveIncident(d.id, d.lat, d.lng);
+    };
+    const onRelocated = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; incident: EscalationIncident & { active?: boolean } }>).detail;
+      moveRef.current.settleMove(d.id, d.incident);
+    };
+    window.addEventListener(INCIDENT_DROPPED, onDrop);
+    window.addEventListener(INCIDENT_RELOCATED, onRelocated);
+    return () => {
+      window.removeEventListener(INCIDENT_DROPPED, onDrop);
+      window.removeEventListener(INCIDENT_RELOCATED, onRelocated);
     };
   }, []);
   const [fenceList, setFenceList] = useState<Geofence[]>([]);
@@ -1910,7 +1976,8 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
       }).catch(() => {});
     load();
     const t = setInterval(load, 5 * 60_000);
-    return () => { cancelled = true; clearInterval(t); };
+    window.addEventListener("lens:reload-waves", load);
+    return () => { cancelled = true; clearInterval(t); window.removeEventListener("lens:reload-waves", load); };
   }, []);
   useEffect(() => {
     if (!enabled["active-conflicts"]) {
@@ -2420,13 +2487,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
     if (movingIncident) {
       const id = movingIncident;
       setMovingIncident(null);
-      api.relocateIncident(id, { lat, lon: lng }).then(
-        (inc) => {
-          window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" }));
-          window.dispatchEvent(new CustomEvent(INCIDENT_MOVED, { detail: { id, label: inc.locationLabel ? `${inc.locationLabel}, ${inc.countryName}` : inc.countryName } }));
-        },
-        (e: Error) => window.dispatchEvent(new CustomEvent(INCIDENT_MOVED, { detail: { id, error: e.message } }))
-      );
+      moveIncident(id, lat, lng);
       return;
     }
     if (activeTool === "draw" && drawMode) {
