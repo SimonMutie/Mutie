@@ -5,6 +5,7 @@ import { getIncidentsInBox } from "../escalationIncidents";
 import { effectiveReadScope } from "../routes/incidents";
 import { boxAround, compassFrom, createGeofence, deleteGeofence, distanceKm, getGeofence, updateGeofence } from "./geofences";
 import { CLASS_INFO, classify, type IncidentClass } from "./incidentClass";
+import { incidentDay } from "./incidentDate";
 
 /**
  * Points of interest: a place someone cares about (an office, a warehouse, a guesthouse, a border crossing, a site)
@@ -34,10 +35,43 @@ export interface Poi {
   notes: string | null;
   alert_km: number | null;
   geofence_id: string | null;
+  /** The analyst's assessment, drafted by AfrIntel and edited before saving. */
+  analysis: PoiAnalysis | null;
+  /** Client branding for the dashboard and its shared link. */
+  branding: PoiBranding | null;
+  /** The public link, when shared, and what it shows. */
+  share_token: string | null;
+  share: PoiShareSettings | null;
   created_at: string;
   updated_at: string;
 }
-type PoiRow = Omit<Poi, "rings"> & { rings: string };
+export interface PoiAnalysis {
+  headline: string;
+  risk_level: "Extreme" | "High" | "Moderate" | "Low";
+  trend: "Rising" | "Stable" | "Falling";
+  summary: string;
+  key_points: string[];
+  recommendations: string[];
+  /** Period and rings the analysis was written for. */
+  days: number | null;
+  rings: number[];
+  edited_by: string | null;
+  updated_at: string;
+}
+export interface PoiBranding {
+  client_name: string | null;
+  /** A small image as a data URL. */
+  logo_data: string | null;
+  primary: string;
+  accent: string;
+}
+export interface PoiShareSettings {
+  days: number | null;
+  sources: "all" | "database" | "lens";
+  /** Whether the link shows the incident list (dates, places, details) or only the charts. */
+  show_list: boolean;
+}
+type PoiRow = Omit<Poi, "rings" | "analysis" | "branding" | "share"> & { rings: string; analysis: string | null; branding: string | null; share: string | null; is_public: number | null };
 
 let ready = new WeakSet<object>();
 export function resetPoiTableCache(): void {
@@ -62,6 +96,14 @@ async function ensure(env: Env): Promise<void> {
     )`
   ).run();
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_pois_owner ON pois (owner_id)`).run();
+  // Added after the first release: the analyst's assessment, branding and the public link.
+  for (const col of ["analysis TEXT", "branding TEXT", "share TEXT", "share_token TEXT", "is_public INTEGER"]) {
+    try {
+      await env.DB.prepare(`ALTER TABLE pois ADD COLUMN ${col}`).run();
+    } catch {
+      /* already there */
+    }
+  }
   ready.add(env.DB);
 }
 
@@ -75,15 +117,47 @@ export function cleanRings(rings: unknown): number[] {
   return out.length ? out : [...DEFAULT_RINGS];
 }
 
-const parse = (r: PoiRow): Poi => {
-  let rings: number[] = DEFAULT_RINGS;
+const json = <T,>(s: string | null): T | null => {
+  if (!s) return null;
   try {
-    rings = cleanRings(JSON.parse(r.rings));
+    return JSON.parse(s) as T;
   } catch {
-    /* defaults */
+    return null;
   }
-  return { ...r, rings };
 };
+const parse = (r: PoiRow): Poi => {
+  const { is_public, ...rest } = r;
+  return {
+    ...rest,
+    rings: cleanRings(json<number[]>(r.rings) ?? DEFAULT_RINGS),
+    analysis: json<PoiAnalysis>(r.analysis),
+    branding: json<PoiBranding>(r.branding),
+    share: is_public ? json<PoiShareSettings>(r.share) : null,
+    share_token: is_public ? r.share_token : null,
+  };
+};
+
+export async function saveAnalysis(env: Env, id: string, a: Omit<PoiAnalysis, "updated_at">): Promise<void> {
+  await run(env.DB, "UPDATE pois SET analysis = ?, updated_at = ? WHERE id = ?", [JSON.stringify({ ...a, updated_at: nowIso() }), nowIso(), id]);
+}
+export async function saveBranding(env: Env, id: string, b: PoiBranding | null): Promise<void> {
+  await run(env.DB, "UPDATE pois SET branding = ?, updated_at = ? WHERE id = ?", [b ? JSON.stringify(b) : null, nowIso(), id]);
+}
+/** Turns the public link on (a fresh token each time, so a revoked link never returns) or off. */
+export async function setShare(env: Env, id: string, settings: PoiShareSettings | null): Promise<void> {
+  if (!settings) {
+    await run(env.DB, "UPDATE pois SET is_public = 0, share_token = NULL, updated_at = ? WHERE id = ?", [nowIso(), id]);
+    return;
+  }
+  const cur = await getPoi(env, id);
+  const token = cur?.share_token ?? newId();
+  await run(env.DB, "UPDATE pois SET is_public = 1, share_token = ?, share = ?, updated_at = ? WHERE id = ?", [token, JSON.stringify(settings), nowIso(), id]);
+}
+export async function getPoiByToken(env: Env, token: string): Promise<Poi | null> {
+  await ensure(env);
+  const r = await first<PoiRow>(env.DB, "SELECT * FROM pois WHERE share_token = ? AND is_public = 1", [token]);
+  return r ? parse(r) : null;
+}
 
 export async function listPois(env: Env, ownerId: string): Promise<Poi[]> {
   await ensure(env);
@@ -178,7 +252,7 @@ export interface PoiIncident {
 }
 
 interface DbRow {
-  id: string; occurred_date: string | null; occurred_time: string | null; latitude: number; longitude: number; country: string | null; province: string | null; city: string | null; suburb: string | null; precise_location: string | null;
+  id: string; occurred_date: string | null; occurred_time: string | null; occurred_at: string | null; latitude: number; longitude: number; country: string | null; province: string | null; city: string | null; suburb: string | null; precise_location: string | null;
   sector: string | null; tactic: string | null; actor: string | null; severity: string | null; details: string | null; raw_row: string | null;
   civilian_death_child: number | null; civilian_death_female: number | null; civilian_death_male: number | null; civilian_death_unknown: number | null;
   civilian_injury_female: number | null; civilian_injury_male: number | null; civilian_injury_unknown: number | null; kidnappings_ngo: number | null;
@@ -217,29 +291,29 @@ export async function poiIncidents(env: Env, ownerId: string, p: Pick<Poi, "lat"
     const scope = await effectiveReadScope(env.DB, user?.role ?? "client", ownerId);
     const params: unknown[] = [box.minLat, box.maxLat, box.minLon, box.maxLon];
     let where = "latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?";
-    if (since) {
-      where += " AND occurred_date >= ?";
-      params.push(since);
-    }
+    // The period is applied below, on the day read from occurred_at or occurred_date (lib/incidentDate.ts):
+    // occurred_date is free text, so comparing it here would drop every date not written year first.
     if (scope) {
       where += ` AND owner_id IN (${scope.map(() => "?").join(",")})`;
       params.push(...scope);
     }
     const rows = await all<DbRow>(
       env.DB,
-      `SELECT id, occurred_date, occurred_time, latitude, longitude, country, province, city, suburb, precise_location, sector, tactic, actor, severity, details, raw_row,
+      `SELECT id, occurred_date, occurred_time, occurred_at, latitude, longitude, country, province, city, suburb, precise_location, sector, tactic, actor, severity, details, raw_row,
               civilian_death_child, civilian_death_female, civilian_death_male, civilian_death_unknown, civilian_injury_female, civilian_injury_male, civilian_injury_unknown, kidnappings_ngo
          FROM incidents WHERE ${where} LIMIT 20000`,
       params
     );
     for (const r of rows) {
+      const day = incidentDay(r.occurred_at, r.occurred_date);
+      if (since && (!day || day < since)) continue;
       const d = distanceKm(p.lat, p.lng, r.latitude, r.longitude);
       const ring = ringOf(d);
       if (ring < 0) continue;
       const extra = rawTolls(r.raw_row);
       const cls = classify({ ids: [r.tactic, r.sector], text: [r.tactic, r.sector, r.details] });
       out.push({
-        id: r.id, source: "database", date: r.occurred_date, time: r.occurred_time, lat: r.latitude, lng: r.longitude, distance_km: d, ring,
+        id: r.id, source: "database", date: day, time: r.occurred_time, lat: r.latitude, lng: r.longitude, distance_km: d, ring,
         direction: compassFrom(p.lat, p.lng, r.latitude, r.longitude), cls, category: r.tactic || r.sector || CLASS_INFO[cls].label, severity: r.severity, actor: r.actor,
         place: [r.precise_location, r.suburb, r.city, r.province].filter(Boolean).slice(0, 2).join(", ") || r.country || "",
         title: [r.tactic, r.sector].filter(Boolean).join(" · ") || CLASS_INFO[cls].label,
@@ -277,3 +351,52 @@ export async function poiIncidents(env: Env, ownerId: string, p: Pick<Poi, "lat"
 
 /** The kinds, with labels and colours, for the page's legends and charts. */
 export const POI_CLASSES = Object.fromEntries(Object.entries(CLASS_INFO).map(([k, v]) => [k, { label: v.label, short: v.short, color: v.color }]));
+
+// ── The analyst's assessment ─────────────────────────────────────────────
+
+/** AfrIntel's draft of the assessment, from the incidents around the point; the analyst edits it before saving. */
+export async function draftAnalysis(env: Env, p: Poi, incidents: PoiIncident[], opts: { days: number | null; rings: number[] }): Promise<Omit<PoiAnalysis, "updated_at" | "edited_by">> {
+  const { callStructured } = await import("./llm");
+  const rings = cleanRings(opts.rings);
+  const since = opts.days ? new Date(Date.now() - opts.days * 86_400_000).toISOString().slice(0, 10) : null;
+  const prevSince = opts.days ? new Date(Date.now() - 2 * opts.days * 86_400_000).toISOString().slice(0, 10) : null;
+  const cur = since ? incidents.filter((i) => (i.date ?? "") >= since) : incidents;
+  const prev = since && prevSince ? incidents.filter((i) => (i.date ?? "") < since && (i.date ?? "") >= prevSince) : [];
+  const line = (list: PoiIncident[], r: number) => {
+    const inR = list.filter((i) => i.ring <= r);
+    const kinds = new Map<string, { n: number; d: number }>();
+    for (const i of inR) {
+      const k = kinds.get(i.cls) ?? { n: 0, d: 0 };
+      k.n++;
+      k.d += i.deaths;
+      kinds.set(i.cls, k);
+    }
+    return `within ${rings[r]} km: ${inR.length} incidents, ${inR.reduce((a, i) => a + i.deaths, 0)} killed (${[...kinds.entries()].sort((a, b) => b[1].n - a[1].n).map(([k, v]) => `${CLASS_INFO[k as IncidentClass].label} ${v.n}${v.d ? `/${v.d} killed` : ""}`).join("; ")})`;
+  };
+  const dirs = new Map<string, number>();
+  for (const i of cur) dirs.set(i.direction, (dirs.get(i.direction) ?? 0) + 1);
+  const r = await callStructured<Omit<PoiAnalysis, "updated_at" | "edited_by" | "days" | "rings">>(env, {
+    role: "analyst",
+    feature: "poi analysis",
+    system: "You are a senior security risk analyst writing the assessment for a site security dashboard used by humanitarian and commercial organisations. Use only the incidents given. Be specific (distances, directions, kinds, actors, dates), practical and neutral. Never invent incidents.",
+    user: `SITE: ${p.name} (${p.category}) at ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}${p.notes ? ` — ${p.notes}` : ""}\nPERIOD: ${opts.days ? `past ${opts.days} days` : "all recorded incidents"}\nRINGS: ${rings.join(", ")} km\n\nTHIS PERIOD\n${rings.map((_, i) => line(cur, i)).join("\n")}\n${opts.days ? `\nPREVIOUS PERIOD OF THE SAME LENGTH\n${rings.map((_, i) => line(prev, i)).join("\n")}\n` : ""}\nDIRECTIONS (incidents): ${[...dirs.entries()].sort((a, b) => b[1] - a[1]).map(([d, n]) => `${d} ${n}`).join(", ")}\n\nINCIDENTS (newest first):\n${cur.slice(0, 160).map((i) => `${i.date ?? "-"} | ${i.distance_km.toFixed(1)} km ${i.direction} | ${CLASS_INFO[i.cls].label} | ${i.place} | killed ${i.deaths}${i.actor ? ` | ${i.actor}` : ""} | ${i.title}: ${i.details.slice(0, 200)}`).join("\n") || "(none)"}\n\nWrite: a one-line headline; the risk level for the site (Extreme, High, Moderate or Low) and the trend against the previous period (Rising, Stable, Falling); a summary of 4-6 sentences (what threatens the site, how close, from which side, by whom, and how it is changing); 3-6 key points; and 3-6 practical recommendations for staff movement and site security.`,
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["headline", "risk_level", "trend", "summary", "key_points", "recommendations"],
+      properties: {
+        headline: { type: "string" },
+        risk_level: { type: "string", enum: ["Extreme", "High", "Moderate", "Low"] },
+        trend: { type: "string", enum: ["Rising", "Stable", "Falling"] },
+        summary: { type: "string" },
+        key_points: { type: "array", items: { type: "string" } },
+        recommendations: { type: "array", items: { type: "string" } },
+      },
+    },
+    toolName: "write_site_assessment",
+    toolDescription: "Write the site's security assessment.",
+    maxTokens: 2500,
+  });
+  if (!r?.data) throw new Error("AfrIntel could not draft the assessment just now. Try again, or write it yourself.");
+  return { ...r.data, days: opts.days, rings };
+}
