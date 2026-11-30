@@ -133,7 +133,7 @@ export function GlobeGisOverlay({ map, rings }: { map: MapLibreMap | null; rings
   if (!map) return null;
   // Moved and folded like the map's other floating panels (FloatingPanel).
   return (
-    <FloatingPanel id="gis-coords" title="WGS 84 · cursor" width={300} initial={{ left: "calc(var(--lens-pad-left, 12px) + 4px)", bottom: 78 }}>
+    <FloatingPanel id="gis-coords" title="WGS 84 · cursor" width={300} initial={{ left: "calc(var(--lens-pad-left, 12px) + 4px)", bottom: "calc(var(--lens-brand-bottom, 10px) + 96px)" }}>
     <div style={box} onContextMenu={(e) => e.preventDefault()}>
       {cursor ? (
         <>
