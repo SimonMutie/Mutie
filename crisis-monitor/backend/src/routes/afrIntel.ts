@@ -170,6 +170,13 @@ afrIntelRouter.get("/tasks/:id/map.svg", async (c) => {
   return c.body(svg, 200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "private, max-age=3600" });
 });
 
+/** An analysis task's report: one self-contained page (its map and charts are inline SVG). */
+afrIntelRouter.get("/tasks/:id/report.html", async (c) => {
+  const html = await getTaskSvg(c.env, c.req.param("id"), c.get("userId"));
+  if (!html || !html.startsWith("<!DOCTYPE html>")) return c.json({ error: "Not found" }, 404);
+  return c.body(html, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, max-age=3600", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:", "X-Content-Type-Options": "nosniff" });
+});
+
 afrIntelRouter.delete("/tasks/:id", async (c) => {
   await deleteTask(c.env, c.req.param("id"), c.get("userId"));
   return c.body(null, 204);
