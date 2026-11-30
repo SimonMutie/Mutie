@@ -506,9 +506,10 @@ export default function DashboardEditor({ mode, extraTools, onBack, onSavedNew }
     const widget: DashboardWidget = {
       id: crypto.randomUUID(),
       type: draftType,
-      title: draftType === "victims" ? "Women, men and children killed" : `${draftType === "stat" ? "" : `${draftType[0].toUpperCase()}${draftType.slice(1)}: `}${fieldLabel(draftField)}`,
+      title: draftType === "poi" ? "Point of interest: decomposition" : draftType === "victims" ? "Women, men and children killed" : `${draftType === "stat" ? "" : `${draftType[0].toUpperCase()}${draftType.slice(1)}: `}${fieldLabel(draftField)}`,
       label: draftLabel || undefined,
-      dataField: draftType === "map" || draftType === "victims" ? undefined : draftField,
+      dataField: draftType === "map" || draftType === "victims" || draftType === "poi" ? undefined : draftField,
+      ...(draftType === "poi" ? { poiView: "decomposition" as const } : {}),
       secondaryField: supportsBreakdown ? draftSecondaryField : undefined,
       size: draftSize,
       showDataLabels: draftDataLabels,
@@ -1058,7 +1059,8 @@ export default function DashboardEditor({ mode, extraTools, onBack, onSavedNew }
               ))}
             </select>
           </div>
-          {draftType !== "map" && (
+          {draftType === "poi" && <div style={{ fontSize: 12, color: "var(--text-muted)", maxWidth: 260 }}>Choose the point, the view (decomposition, rings, map, trend…) and the period on the widget once added.</div>}
+          {draftType !== "map" && draftType !== "poi" && (
             <div>
               <div className="eyebrow" style={{ marginBottom: 4 }}>DATA</div>
               <select value={draftField} onChange={(e) => setDraftField(e.target.value as WidgetDataField)} style={selectStyle}>
