@@ -1496,6 +1496,29 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   // A tool's panel is shown only while the right-hand panel is open.
   const rightTool = rightOpen ? activeTool : null;
   const [fencePick, setFencePick] = useState<{ lat: number; lng: number; seq: number } | null>(null);
+  /** Opens a right-side tool, or closes it if it is already open; the rail's groups and the tab bar both use it. */
+  const selectTool = (picked: Exclude<RightTool, null>) =>
+    setActiveTool((prev) => {
+                  // The one Draw button opens the drawing tool last used (Shapes the first time), or closes it.
+                  const tool = picked === "shapes" ? lastDrawTool.current : picked;
+                  const next = prev === tool || (picked === "shapes" && isDrawTool(prev)) ? null : tool;
+                  // Leaving a tool clears its in-progress state, rather than
+                  // leaving a half-drawn shape or a stale route sitting on the
+                  // map invisibly (its panel gone, but its data/click-handling
+                  // still live) the next time some other tool is opened.
+                  if (next !== "draw") {
+                    setDrawMode(null);
+                    setDrawPoints([]);
+                  }
+                  if (next !== "route") {
+                    setRouteOrigin(null);
+                    setRouteDestination(null);
+                    setRouteResult(null);
+                    setRouteError(null);
+                  }
+                  if (next !== "shapes") studio.set({ tool: "select", selectedId: null });
+                  return next;
+                });
   // Admin: an escalation incident waiting for its new spot to be clicked (MoveIncident in Map3D.tsx).
   const [movingIncident, setMovingIncident] = useState<string | null>(null);
   const [showExpired, setShowExpired] = useState(false);
@@ -3004,7 +3027,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
     >
       <div
         // The zoom pad keeps clear of the tool rail, and of a tool's own panel when one is open beside it.
-        style={{ position: "relative", flex: 1, ["--lens-pad-left" as string]: leftOpen ? "284px" : "10px", ["--lens-pad-right" as string]: rightOpen ? (rightTool === "economy" ? "min(648px, 55%)" : rightTool && rightTool !== "analyses" ? "min(488px, 45%)" : "84px") : "12px" }}
+        style={{ position: "relative", flex: 1, ["--lens-pad-left" as string]: leftOpen ? "324px" : "10px", ["--lens-panel-top" as string]: rightOpen && (groupOfTool(rightTool)?.tools.filter((t) => canAfrIntel || t.key !== "afrintel").length ?? 0) > 1 ? "58px" : "12px", ["--lens-pad-right" as string]: rightOpen ? (rightTool === "economy" ? "min(664px, 55%)" : rightTool && rightTool !== "analyses" ? "min(504px, 45%)" : "100px") : "12px" }}
       >
         {/* Both views stay loaded once used, and switching only shows one and hides the other (carrying the view
             across), so it is instant; the hidden globe pauses its animations. */}
@@ -3307,10 +3330,11 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
         )}
 
         <div style={{ position: "absolute", top: 12, left: 12, zIndex: 500, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8, maxHeight: "calc(100% - 24px)" }}>
-          <PanelToggle side="left" open={leftOpen} onClick={() => togglePanel("left")} />
-          {leftOpen && (
+          {(
             <>
               <LayerPanel
+                open={leftOpen}
+                onToggleOpen={() => togglePanel("left")}
                 defs={LAYER_DEFS}
                 enabled={enabled}
                 layers={layers}
@@ -3422,34 +3446,10 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
         <div style={{ position: "absolute", top: 12, right: 12, zIndex: 500, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
           <PanelToggle side="right" open={rightOpen} onClick={() => togglePanel("right")} />
           {rightOpen && (
-            <RightToolRail hide={canAfrIntel ? [] : ["afrintel"]}
-              active={activeTool}
-              onSelect={(picked) =>
-                setActiveTool((prev) => {
-                  // The one Draw button opens the drawing tool last used (Shapes the first time), or closes it.
-                  const tool = picked === "shapes" ? lastDrawTool.current : picked;
-                  const next = prev === tool || (picked === "shapes" && isDrawTool(prev)) ? null : tool;
-                  // Leaving a tool clears its in-progress state, rather than
-                  // leaving a half-drawn shape or a stale route sitting on the
-                  // map invisibly (its panel gone, but its data/click-handling
-                  // still live) the next time some other tool is opened.
-                  if (next !== "draw") {
-                    setDrawMode(null);
-                    setDrawPoints([]);
-                  }
-                  if (next !== "route") {
-                    setRouteOrigin(null);
-                    setRouteDestination(null);
-                    setRouteResult(null);
-                    setRouteError(null);
-                  }
-                  if (next !== "shapes") studio.set({ tool: "select", selectedId: null });
-                  return next;
-                })
-              }
-            />
+            <RightToolRail hide={canAfrIntel ? [] : ["afrintel"]} active={activeTool} onSelect={selectTool} />
           )}
         </div>
+        {rightOpen && <ToolGroupTabs active={rightTool} onSelect={selectTool} hide={canAfrIntel ? [] : ["afrintel"]} width={rightTool === "economy" ? PANEL_WIDE : PANEL_WIDTH} />}
 
         {rightTool === "monitor" && (
           <MonitoringToolPanel
@@ -4216,6 +4216,8 @@ function LayerPanel({
   onToggleDayNight,
   onToggleBuildings,
   onToggleTerrain,
+  open,
+  onToggleOpen,
 }: {
   defs: LayerDef[];
   enabled: Record<string, boolean>;
@@ -4278,64 +4280,76 @@ function LayerPanel({
   onToggleDayNight?: () => void;
   onToggleBuildings?: () => void;
   onToggleTerrain?: () => void;
+  /** Whether the Layers drawer is open, and how to open or close it (remembered by the page). */
+  open: boolean;
+  onToggleOpen: () => void;
 }) {
   const groupedRows = useMemo(() => GROUP_ORDER.map((group) => defs.filter((d) => d.group === group)).filter((rows) => rows.length > 0), [defs]);
   const pinnedListeningQueries = useMemo(() => listeningQueries.filter((q) => q.pinned), [listeningQueries]);
+  const [query, setQuery] = useState("");
+  const [mapOpen, setMapOpen] = useState(false);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("lens.liveIntel.layerGroups") ?? "{}") as Record<string, boolean>;
+    } catch {
+      return {};
+    }
+  });
+  const toggleExpanded = (k: string) =>
+    setExpanded((e) => {
+      const next = { ...e, [k]: !e[k] };
+      try {
+        localStorage.setItem("lens.liveIntel.layerGroups", JSON.stringify(next));
+      } catch {
+        /* private mode */
+      }
+      return next;
+    });
+  const onDefs = defs.filter((d) => enabled[d.key]);
+  const onCount = onDefs.length + (maritimeLinesOn ? 1 : 0) + (submarineCablesOn ? 1 : 0) + (showVehicles ? 1 : 0);
+  const q = query.trim().toLowerCase();
+  const sectionHead = (key: string, title: string, sub: string, color: string, Icon: LucideIcon, extra?: ReactNode) => (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 6px 6px" }}>
+      <button onClick={() => toggleExpanded(key)} aria-expanded={!!expanded[key] || !!q} style={{ flex: 1, display: "flex", alignItems: "center", gap: 8, background: "transparent", border: "none", cursor: "pointer", padding: 0, fontFamily: "inherit", textAlign: "left", color: HUD.textPrimary }}>
+        <Icon size={15} color={color} />
+        <span style={{ fontSize: 12, fontWeight: 700 }}>{title}</span>
+        <span style={{ fontSize: 10.5, color: HUD.textMuted }}>{sub}</span>
+        <span style={{ marginLeft: "auto", color: HUD.textMuted, fontSize: 11 }}>{expanded[key] || q ? "▾" : "▸"}</span>
+      </button>
+      {extra}
+    </div>
+  );
+  const sep = { borderTop: "1px solid rgba(255,255,255,0.06)" };
 
   return (
-    <div style={{ ...glassPanel(), position: "relative", display: "flex", flexDirection: "column", gap: 2, padding: 5 }}>
-      <div style={{ borderBottom: "1px solid rgba(212,175,55,0.12)", paddingBottom: 4, marginBottom: 2 }}>
-        <RailHoverToggle
-          icon={Waypoints}
-          label="Maritime Lines"
-          on={maritimeLinesOn}
-          count={maritimeLinesCount}
-          onToggle={onToggleMaritimeLines}
-        />
-        <RailHoverToggle
-          icon={Cable}
-          label="Submarine Cables"
-          on={submarineCablesOn}
-          count={submarineCablesCount}
-          onToggle={onToggleSubmarineCables}
-        />
-      </div>
-      {groupedRows.map((rows, gi) => (
-        <div
-          key={rows[0].group}
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            ...(gi > 0 ? { borderTop: "1px solid rgba(212,175,55,0.12)", paddingTop: 4, marginTop: 2 } : {}),
-          }}
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start", minHeight: 0, maxHeight: "100%" }}>
+      {/* The two labelled buttons that replace the old icon rail: everything that was on it is behind them. */}
+      <div style={{ display: "flex", gap: 6 }}>
+        <button
+          onClick={() => { onToggleOpen(); setMapOpen(false); }}
+          aria-expanded={open}
+          title={open ? "Hide layers" : "Show layers"}
+          style={{ ...glassPanel({ borderRadius: 10 }), height: 36, display: "flex", alignItems: "center", gap: 8, padding: "0 12px", color: HUD.textPrimary, cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 700, ...(open ? { background: "rgba(212,175,55,0.16)" } : {}) }}
         >
-          <GroupRailButton
-            group={rows[0].group}
-            rows={rows}
-            enabled={enabled}
-            layers={layers}
-            onToggle={onToggle}
-            onToggleAll={(nextOn) => onToggleGroup(rows[0].group, nextOn)}
-          />
-        </div>
-      ))}
-      {false && pinnedListeningQueries.length > 0 && (
-        <div style={{ borderTop: "1px solid rgba(212,175,55,0.12)", paddingTop: 4, marginTop: 2 }}>
-          <ListeningRailButton
-            queries={pinnedListeningQueries}
-            activeIds={activeListeningIds}
-            liveData={listeningLiveData}
-            liveErrors={listeningLiveErrors}
-            liveLoading={listeningLiveLoading}
-            onToggle={onToggleListening}
-            onRefresh={onRefreshListening}
-            onOpenDashboard={onOpenListeningDashboard}
-          />
-        </div>
-      )}
-      {(
-        <div style={{ borderTop: "1px solid rgba(212,175,55,0.12)", paddingTop: 4, marginTop: 2 }}>
+          <Layers size={15} color={HUD.gold} />
+          Layers
+          <span style={{ fontSize: 10.5, fontWeight: 700, color: HUD.gold, background: "rgba(212,175,55,0.14)", padding: "1px 7px", borderRadius: 6 }}>{onCount} on</span>
+        </button>
+        <button
+          onClick={() => { setMapOpen((v) => !v); if (open) onToggleOpen(); }}
+          aria-expanded={mapOpen}
+          title="Map type, basemap, weather, labels, display options"
+          style={{ ...glassPanel({ borderRadius: 10 }), height: 36, display: "flex", alignItems: "center", gap: 7, padding: "0 12px", color: HUD.textPrimary, cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, ...(mapOpen ? { background: "rgba(212,175,55,0.16)" } : {}) }}
+        >
+          <Globe size={14} color={HUD.textSecondary} />
+          Map &amp; display
+          <span style={{ fontSize: 10.5, color: HUD.textMuted }}>{mapMode === "3d" ? "3D" : mapMode ? mapMode.toUpperCase() : ""}</span>
+        </button>
+      </div>
+
+      {mapOpen && (
+        <div style={{ ...glassPanel(), position: "relative", display: "flex", flexDirection: "column", gap: 2, padding: 5 }}>
+          <div style={{ fontSize: 9.5, letterSpacing: "0.12em", color: HUD.textMuted, fontWeight: 700, padding: "2px 4px 4px" }}>HOVER AN ICON</div>
           <DisplayRailGroup
             show3D={!!show3DDisplayGroup}
             nav={!!nav}
@@ -4350,30 +4364,131 @@ function LayerPanel({
             onToggleTerrain={onToggleTerrain!}
           />
           {mapMode && onMapMode && basemap && onBasemap && <MapTypeRailButton mode={mapMode} onChange={onMapMode} basemap={basemap} onBasemap={onBasemap} onSaveImage={onSaveImage} weather={weather ?? null} onWeather={onWeather} labelLang={labelLang} onLabelLang={onLabelLang} overlays={overlays} onOverlays={onOverlays} shownDatasets={shownDatasets} onToggleDataset={onToggleDataset} vehicles={vehicles} showVehicles={showVehicles} onShowVehicles={onShowVehicles} trailHours={trailHours} onTrailHours={onTrailHours} onLocateVehicle={onLocateVehicle} />}
-          {onToggleControl && (
-            <button
-              onClick={onToggleControl}
-              aria-pressed={!!controlOpen}
-              title="Territorial control: armed groups' areas, legend, drawing"
-              style={{ width: 42, height: 38, marginTop: 2, display: "flex", alignItems: "center", justifyContent: "center", background: controlOpen ? "rgba(212,175,55,0.14)" : "transparent", border: "none", borderRadius: 8, cursor: "pointer" }}
-            >
-              <Shield size={17} color={controlOpen ? HUD.gold : HUD.textMuted} strokeWidth={controlOpen ? 2.25 : 1.75} />
-            </button>
+        </div>
+      )}
+
+      {open && (
+        <div style={{ ...glassPanel(), width: 300, display: "flex", flexDirection: "column", minHeight: 0, maxHeight: "calc(100vh - 190px)", overflow: "hidden" }}>
+          <div style={{ padding: "10px 10px 8px" }}>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Find a layer…"
+              aria-label="Find a layer"
+              style={{ width: "100%", boxSizing: "border-box", height: 30, padding: "0 10px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 7, color: HUD.textPrimary, fontSize: 12, fontFamily: "inherit" }}
+            />
+          </div>
+          {onDefs.length > 0 && !q && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5, padding: "0 10px 9px", ...{ borderBottom: "1px solid rgba(255,255,255,0.07)" } }}>
+              {onDefs.map((d) => (
+                <button key={d.key} onClick={() => onToggle(d.key)} title={`Turn off ${d.label}`} style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 10.5, padding: "3px 8px", borderRadius: 12, background: "rgba(255,255,255,0.07)", border: `1px solid ${d.color}55`, color: HUD.textPrimary, cursor: "pointer", fontFamily: "inherit" }}>
+                  <span style={{ width: 7, height: 7, borderRadius: "50%", background: d.color }} />
+                  {d.label}
+                  <span style={{ color: HUD.textMuted }}>✕</span>
+                </button>
+              ))}
+            </div>
           )}
-          {onToggleLibrary && (
-            <button
-              onClick={onToggleLibrary}
-              aria-pressed={!!libraryOpen}
-              title="Boundary library: countries, states, districts as layers; build watch zones from them"
-              style={{ width: 42, height: 38, marginTop: 2, display: "flex", alignItems: "center", justifyContent: "center", background: libraryOpen ? "rgba(212,175,55,0.14)" : "transparent", border: "none", borderRadius: 8, cursor: "pointer" }}
-            >
-              <Landmark size={17} color={libraryOpen ? HUD.gold : HUD.textMuted} strokeWidth={libraryOpen ? 2.25 : 1.75} />
-            </button>
-          )}
-          {onShowVehicles && <VehiclesRailButton on={!!showVehicles} onToggle={() => onShowVehicles(!showVehicles)} vehicles={vehicles ?? []} onLocate={onLocateVehicle} />}
+          <div style={{ overflowY: "auto", padding: "2px 6px 8px", minHeight: 0 }}>
+            {groupedRows.map((rows, gi) => {
+              const group = rows[0].group;
+              const shown = q ? rows.filter((d) => d.label.toLowerCase().includes(q) || group.toLowerCase().includes(q)) : rows;
+              if (!shown.length) return null;
+              const on = rows.filter((d) => enabled[d.key]).length;
+              const meta = GROUP_META[group];
+              const all = on === rows.length;
+              return (
+                <div key={group} style={gi > 0 ? sep : undefined}>
+                  {sectionHead(
+                    group,
+                    group,
+                    on ? `${on} of ${rows.length} on` : "off",
+                    on ? meta.color : HUD.textMuted,
+                    meta.icon,
+                    <button onClick={() => onToggleGroup(group, !all)} title={all ? "Turn all off" : "Turn all on"} style={{ background: "transparent", border: "none", cursor: "pointer", fontSize: 9.5, letterSpacing: "0.1em", fontWeight: 700, color: all ? meta.color : HUD.textMuted, fontFamily: "inherit" }}>
+                      {all ? "ALL" : on ? "SOME" : "NONE"}
+                    </button>
+                  )}
+                  {(expanded[group] || q) && <LayerRows rows={shown} enabled={enabled} layers={layers} onToggle={onToggle} />}
+                </div>
+              );
+            })}
+
+            {(!q || "overlays lines cables maritime territorial control boundary library car tracking vehicles".includes(q)) && (
+              <div style={sep}>
+                {sectionHead("overlays", "Overlays", "lines, cables, control, boundaries, cars", HUD.gold, Waypoints)}
+                {(expanded.overlays || q) && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 3, padding: "0 4px 6px 26px" }}>
+                    <OverlayRow icon={Waypoints} label="Maritime lines" on={maritimeLinesOn} count={maritimeLinesCount} onClick={onToggleMaritimeLines} />
+                    <OverlayRow icon={Cable} label="Submarine cables" on={submarineCablesOn} count={submarineCablesCount} onClick={onToggleSubmarineCables} />
+                    {onToggleControl && <OverlayRow icon={Shield} label="Territorial control" hint="areas, legend, drawing" on={!!controlOpen} onClick={onToggleControl} />}
+                    {onToggleLibrary && <OverlayRow icon={Landmark} label="Boundary library" hint="countries, states, districts" on={!!libraryOpen} onClick={onToggleLibrary} />}
+                    {onShowVehicles && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <VehiclesRailButton on={!!showVehicles} onToggle={() => onShowVehicles(!showVehicles)} vehicles={vehicles ?? []} onLocate={onLocateVehicle} />
+                        <span style={{ fontSize: 11, color: showVehicles ? HUD.textPrimary : HUD.textSecondary }}>Car tracking</span>
+                        <span style={{ fontSize: 10, color: HUD.textMuted }}>hover for vehicles</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+            {false && pinnedListeningQueries.length > 0 && (
+              <ListeningRailButton
+                queries={pinnedListeningQueries}
+                activeIds={activeListeningIds}
+                liveData={listeningLiveData}
+                liveErrors={listeningLiveErrors}
+                liveLoading={listeningLiveLoading}
+                onToggle={onToggleListening}
+                onRefresh={onRefreshListening}
+                onOpenDashboard={onOpenListeningDashboard}
+              />
+            )}
+          </div>
         </div>
       )}
     </div>
+  );
+}
+
+/** One layer group's rows: a switch, the layer's icon and name, and its live count (or ERR). Shared by the Layers
+ *  drawer and the group flyouts. */
+function LayerRows({ rows, enabled, layers, onToggle }: { rows: LayerDef[]; enabled: Record<string, boolean>; layers: Record<string, LayerState>; onToggle: (key: string) => void }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 2, padding: "0 4px 6px 26px" }}>
+      {rows.map((def) => {
+        const state = layers[def.key];
+        const isOn = enabled[def.key];
+        const count = state?.data?.length ?? 0;
+        const Icon = def.icon;
+        return (
+          <button key={def.key} onClick={() => onToggle(def.key)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, background: "transparent", border: "none", cursor: "pointer", padding: "4px 0", fontFamily: "inherit", textAlign: "left" }}>
+            <LayerToggleSwitch on={isOn} />
+            <Icon size={13} color={isOn ? def.color : HUD.textMuted} />
+            <span style={{ flex: 1, fontSize: 11.5, color: isOn ? HUD.textPrimary : HUD.textSecondary }}>{def.label}</span>
+            {state?.error ? (
+              <span title={state.error} style={{ fontSize: 9, fontWeight: 700, color: HUD.alertRed, cursor: "help" }}>ERR</span>
+            ) : (
+              <span style={{ fontSize: 10, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: isOn ? def.color : HUD.textMuted }}>{state?.loading ? "…" : count.toLocaleString()}</span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** An overlay in the Layers drawer: a switch, its name and a count or hint. */
+function OverlayRow({ icon: Icon, label, hint, on, count, onClick }: { icon: LucideIcon; label: string; hint?: string; on: boolean; count?: number; onClick: () => void }) {
+  return (
+    <button onClick={onClick} aria-pressed={on} style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, background: "transparent", border: "none", cursor: "pointer", padding: "4px 0", fontFamily: "inherit", textAlign: "left" }}>
+      <LayerToggleSwitch on={on} />
+      <Icon size={13} color={on ? HUD.gold : HUD.textMuted} />
+      <span style={{ fontSize: 11.5, color: on ? HUD.textPrimary : HUD.textSecondary }}>{label}</span>
+      <span style={{ marginLeft: "auto", fontSize: 10, color: HUD.textMuted }}>{count != null ? count.toLocaleString() : hint}</span>
+    </button>
   );
 }
 
@@ -5344,66 +5459,119 @@ function GlobalStatusTicker() {
  *  mirroring the left LayerPanel's visual language (same dark glass card,
  *  same border color) but icon-only + a short label, since this rail holds
  *  tools rather than a scrollable list of toggles. */
+/** Every right-rail tool, in four groups. Nothing is dropped: each tool is still one click away, as a tab. */
+const TOOL_GROUPS: { key: string; label: string; icon: LucideIcon; color: string; tools: { key: Exclude<RightTool, null>; icon: LucideIcon; label: string }[] }[] = [
+  {
+    key: "watch",
+    label: "Watch",
+    icon: AlertTriangle,
+    color: "#ff6b6b",
+    tools: [
+      { key: "news", icon: Newspaper, label: "Alerts" },
+      { key: "telegram", icon: Send, label: "Telegram" },
+      { key: "monitor", icon: Radar, label: "Monitor" },
+      { key: "listen", icon: Megaphone, label: "Listen" },
+      { key: "events", icon: HeartPulse, label: "Events" },
+    ],
+  },
+  {
+    key: "analyse",
+    label: "Analyse",
+    icon: BrainCircuit,
+    color: "#9d7bff",
+    tools: [
+      { key: "afrintel", icon: BrainCircuit, label: "AfrIntel" },
+      { key: "analyses", icon: HeartHandshake, label: "Analyses" },
+      { key: "incidents", icon: ClipboardList, label: "Incidents" },
+    ],
+  },
+  { key: "tools", label: "Map tools", icon: PenTool, color: "#3fd0ff", tools: [{ key: "shapes", icon: PenTool, label: "Draw" }] },
+  {
+    key: "markets",
+    label: "Markets",
+    icon: LineChart,
+    color: "#4ade80",
+    tools: [
+      { key: "economy", icon: Landmark, label: "Economy" },
+      { key: "markets", icon: LineChart, label: "Markets" },
+      { key: "crypto", icon: Wallet, label: "Crypto" },
+      { key: "space", icon: Rss, label: "Space" },
+    ],
+  },
+];
+/** The group a tool belongs to (Draw's sub-tools — measure, route, GIS, fence — are Map tools). */
+function groupOfTool(tool: RightTool) {
+  if (!tool) return null;
+  const t = isDrawTool(tool) ? "shapes" : tool;
+  return TOOL_GROUPS.find((g) => g.tools.some((x) => x.key === t)) ?? null;
+}
+
+/** Right-side rail: four labelled groups and the alert pop-up switch. A group opens the tool last used in it. */
 function RightToolRail({ active: activeTool, onSelect, hide = [] }: { active: RightTool; onSelect: (tool: Exclude<RightTool, null>) => void; hide?: Exclude<RightTool, null>[] }) {
-  const allTools: { key: Exclude<RightTool, null>; icon: LucideIcon; label: string }[] = [
-    { key: "monitor", icon: Radar, label: "Monitor" },
-    { key: "listen", icon: Megaphone, label: "Listen" },
-    { key: "incidents", icon: ClipboardList, label: "Incidents" },
-    { key: "shapes", icon: PenTool, label: "Draw" },
-    { key: "economy", icon: Landmark, label: "Economy" },
-    { key: "markets", icon: LineChart, label: "Markets" },
-    { key: "space", icon: Rss, label: "Space" },
-    { key: "news", icon: Newspaper, label: "Alerts" },
-    { key: "telegram", icon: Send, label: "Telegram" },
-    { key: "events", icon: HeartPulse, label: "Events" },
-    { key: "afrintel", icon: BrainCircuit, label: "AfrIntel" },
-    { key: "analyses", icon: HeartHandshake, label: "Analyses" },
-    { key: "crypto", icon: Wallet, label: "Crypto" },
-  ];
-  const tools = allTools.filter((t) => !hide.includes(t.key));
-  // Shapes, Measure, Route and GIS share the one Draw button: it lights while any of them is open.
-  const active: RightTool = isDrawTool(activeTool) ? "shapes" : activeTool;
+  const lastInGroup = useRef<Record<string, Exclude<RightTool, null>>>({});
+  const activeGroup = groupOfTool(activeTool);
+  if (activeGroup && activeTool) lastInGroup.current[activeGroup.key] = (isDrawTool(activeTool) ? "shapes" : activeTool) as Exclude<RightTool, null>;
   const alertsPaused = useAlertsPaused();
-  const alertsSwitch = (
-    <button
-      key="alerts-switch"
-      onClick={() => setAlertsPaused(!alertsPaused)}
-      title={alertsPaused ? "Alert pop-ups and sound are paused — click to turn them back on" : "Alert pop-ups and sound are on — click to pause them (peace of mind)"}
-      style={{ width: 54, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "8px 4px", background: alertsPaused ? "rgba(255,61,61,0.16)" : "transparent", border: "none", borderRadius: 8, color: alertsPaused ? HUD.alertRed : HUD.alertGreen, cursor: "pointer", fontFamily: "inherit" }}
-    >
-      {alertsPaused ? <BellOff size={16} color={HUD.alertRed} /> : <Bell size={16} color={HUD.alertGreen} />}
-      <span style={{ fontSize: 9, letterSpacing: "0.06em", textTransform: "uppercase", fontWeight: 700 }}>{alertsPaused ? "Paused" : "Pop-ups"}</span>
-    </button>
-  );
+  const btn = (on: boolean): React.CSSProperties => ({ width: 62, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, padding: "9px 4px", background: on ? "rgba(212,175,55,0.18)" : "transparent", border: "none", borderRadius: 9, color: on ? HUD.gold : HUD.textSecondary, cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s" });
   return (
-    <div style={{ ...glassPanel(), position: "relative", display: "flex", flexDirection: "column", gap: 4, padding: 4 }}>
-      {tools.map((t) => (
-        <Fragment key={t.key}>
-        {t.key === "incidents" && alertsSwitch}
-        <button
-          onClick={() => onSelect(t.key)}
-          title={t.label}
-          style={{
-            width: 54,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            gap: 3,
-            padding: "8px 4px",
-            background: active === t.key ? "rgba(212,175,55,0.18)" : "transparent",
-            border: "none",
-            borderRadius: 8,
-            color: active === t.key ? HUD.gold : HUD.textMuted,
-            cursor: "pointer",
-            fontFamily: "inherit",
-            transition: "all 0.15s",
-          }}
-        >
-          <t.icon size={16} color={active === t.key ? HUD.gold : HUD.textMuted} />
-          <span style={{ fontSize: 9, letterSpacing: "0.06em", textTransform: "uppercase", fontWeight: 700 }}>{t.label}</span>
-        </button>
-        </Fragment>
-      ))}
+    <div style={{ ...glassPanel(), position: "relative", display: "flex", flexDirection: "column", gap: 3, padding: 4 }}>
+      {TOOL_GROUPS.map((g) => {
+        const tools = g.tools.filter((t) => !hide.includes(t.key));
+        if (!tools.length) return null;
+        const on = activeGroup?.key === g.key;
+        return (
+          <button
+            key={g.key}
+            onClick={() => {
+              if (on && activeTool) onSelect((isDrawTool(activeTool) ? "shapes" : activeTool) as Exclude<RightTool, null>); // close
+              else onSelect(lastInGroup.current[g.key] && tools.some((t) => t.key === lastInGroup.current[g.key]) ? lastInGroup.current[g.key] : tools[0].key);
+            }}
+            aria-pressed={on}
+            title={`${g.label}: ${tools.map((t) => t.label).join(", ")}`}
+            style={btn(on)}
+          >
+            <g.icon size={18} color={on ? HUD.gold : g.color} />
+            <span style={{ fontSize: 9.5, letterSpacing: "0.05em", textTransform: "uppercase", fontWeight: 700 }}>{g.label}</span>
+          </button>
+        );
+      })}
+      <div style={{ height: 1, background: "rgba(255,255,255,0.08)", margin: "2px 6px" }} />
+      <button
+        onClick={() => setAlertsPaused(!alertsPaused)}
+        title={alertsPaused ? "Alert pop-ups and sound are paused — click to turn them back on" : "Alert pop-ups and sound are on — click to pause them (peace of mind)"}
+        style={{ ...btn(false), padding: "7px 4px", background: alertsPaused ? "rgba(255,61,61,0.16)" : "transparent", color: alertsPaused ? HUD.alertRed : HUD.alertGreen }}
+      >
+        {alertsPaused ? <BellOff size={15} color={HUD.alertRed} /> : <Bell size={15} color={HUD.alertGreen} />}
+        <span style={{ fontSize: 9, letterSpacing: "0.06em", textTransform: "uppercase", fontWeight: 700 }}>{alertsPaused ? "Paused" : "Pop-ups"}</span>
+      </button>
+    </div>
+  );
+}
+
+/** The open group's tools as tabs, above whichever tool panel is open. */
+function ToolGroupTabs({ active, onSelect, hide = [], width }: { active: RightTool; onSelect: (tool: Exclude<RightTool, null>) => void; hide?: Exclude<RightTool, null>[]; width: number }) {
+  const g = groupOfTool(active);
+  if (!g) return null;
+  const tools = g.tools.filter((t) => !hide.includes(t.key));
+  if (tools.length < 2) return null;
+  const current = isDrawTool(active) ? "shapes" : active;
+  return (
+    <div role="tablist" aria-label={g.label} style={{ ...glassPanel({ borderRadius: 10 }), position: "absolute", top: 12, right: 92, zIndex: 501, width: "max-content", minWidth: `min(${width}px, calc(100% - 116px))`, maxWidth: "calc(100% - 116px)", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 2, padding: "4px 5px", overflowX: "auto" }}>
+      {tools.map((t) => {
+        const on = current === t.key;
+        return (
+          <button
+            key={t.key}
+            role="tab"
+            aria-selected={on}
+            onClick={() => !on && onSelect(t.key)}
+            style={{ display: "flex", alignItems: "center", gap: 5, height: 28, padding: "0 8px", background: on ? "rgba(212,175,55,0.18)" : "transparent", border: "none", borderRadius: 7, color: on ? HUD.gold : HUD.textSecondary, cursor: on ? "default" : "pointer", fontFamily: "inherit", fontSize: 11.5, fontWeight: on ? 700 : 500, whiteSpace: "nowrap" }}
+          >
+            <t.icon size={13} />
+            {t.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -5417,7 +5585,7 @@ function RightToolRail({ active: activeTool, onSelect, hide = [] }: { active: Ri
 const PANEL_WIDTH = 400;
 const PANEL_WIDE = 560;
 function panelFrame(width: number = PANEL_WIDTH): React.CSSProperties {
-  return { ...glassPanel(), position: "absolute", top: 12, right: 76, zIndex: 500, width: `min(${width}px, calc(100% - 100px))`, maxHeight: "calc(100% - 24px)", overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 10 };
+  return { ...glassPanel(), position: "absolute", top: "var(--lens-panel-top, 12px)", right: 92, zIndex: 500, width: `min(${width}px, calc(100% - 116px))`, maxHeight: "calc(100% - var(--lens-panel-top, 12px) - 12px)", overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 10 };
 }
 const PANEL_TITLE: React.CSSProperties = { fontSize: 11, letterSpacing: "0.15em", textTransform: "uppercase", color: HUD.textPrimary, fontWeight: 700 };
 
