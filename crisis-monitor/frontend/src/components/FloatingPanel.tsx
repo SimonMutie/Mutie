@@ -169,7 +169,7 @@ export function FloatingPanel({
 const CORNER_STYLE: Record<Corner, CSSProperties> = {
   tl: { top: 58, left: "calc(var(--lens-pad-left, 10px) + 12px)", alignItems: "flex-start" },
   tr: { top: 58, right: "calc(var(--lens-pad-right, 12px) + 12px)", alignItems: "flex-end" },
-  bl: { bottom: 86, left: "calc(var(--lens-pad-left, 10px) + 12px)", alignItems: "flex-start", flexDirection: "column-reverse" },
+  bl: { bottom: "calc(var(--lens-brand-bottom, 10px) + 96px)", left: "calc(var(--lens-pad-left, 10px) + 12px)", alignItems: "flex-start", flexDirection: "column-reverse" },
   br: { bottom: 40, right: "calc(var(--lens-pad-right, 12px) + 12px)", alignItems: "flex-end", flexDirection: "column-reverse" },
 };
 
