@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getIncident, relocateIncident, resetIncidentLocation } from "../src/escalationIncidents";
+import { getIncident, getMapIncidents, keepIncident, recentlyExpired, relocateIncident, resetIncidentLocation, restoreMovedIncidentsOnce } from "../src/escalationIncidents";
 import type { Env } from "../src/bindings";
 import { fakeD1 } from "./fakeD1";
 
@@ -34,5 +34,27 @@ describe("moving an escalation incident by hand", () => {
     const badme = await relocateIncident(env, "i2", { lat: 14.73, lon: 37.8, userId: "admin" });
     expect(badme).toMatchObject({ countryCode: "ET", active: false });
     expect(badme!.locationLabel).toMatch(/^Badme/);
+
+    // Brought back and kept on the map for a week.
+    expect((await recentlyExpired(env)).map((i) => i.id)).toContain("i2");
+    const kept = await keepIncident(env, "i2", 7);
+    expect(kept?.keptUntil).toBeTruthy();
+    expect((await getMapIncidents(env)).map((i) => i.id)).toContain("i2");
+  });
+
+  it("restores, once, an incident that was moved and then left the map (filed under Eritrea by the first version)", async () => {
+    const d1 = fakeD1();
+    const env = { DB: d1.DB } as unknown as Env;
+    await getIncident(env, "x");
+    d1.db.exec(`CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, geo_lat REAL, geo_lng REAL, geo_label TEXT, resolved_at TEXT); INSERT INTO alerts (id, resolved_at) VALUES ('al9', '2026-11-30');`);
+    d1.db.prepare(`INSERT INTO escalation_incidents (id, country_code, country_name, region_key, location_label, admin1, lat, lon, geo_precision, level, status, headline, detail, alert_id, manual_lat, manual_lon, manual_label, manual_at, created_at, updated_at)
+      VALUES ('ax','ER','Eritrea','et:tigray','Gash Barka','Gash Barka',14.73,37.8,'place','elevated','expired','Clashes near Axum','{}','al9',14.73,37.8,'Gash Barka','2026-11-30T06:30:00Z','2026-11-29','2026-11-30')`).run();
+    expect(await restoreMovedIncidentsOnce(env)).toBe(1);
+    const back = (await getMapIncidents(env)).find((i) => i.id === "ax");
+    expect(back).toMatchObject({ countryCode: "ET", lat: 14.73 });
+    expect(back!.locationLabel).toMatch(/^Badme/);
+    expect(back!.keptUntil).toBeTruthy();
+    expect(d1.db.prepare("SELECT resolved_at FROM alerts WHERE id = 'al9'").get()).toMatchObject({ resolved_at: null });
+    expect(await restoreMovedIncidentsOnce(env)).toBe(0);
   });
 });
