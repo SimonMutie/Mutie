@@ -358,6 +358,8 @@ export default function Map3D({ points, fitKey, paths, territoryChanges, activeC
   const [bearing, setBearing] = useState(0);
   const onClickRef = useRef(onMapClick);
   onClickRef.current = onMapClick;
+  const wavesRef = useRef(conflictWaves);
+  wavesRef.current = conflictWaves;
   const heatRef = useRef({ points: heatPoints, style: heatStyle });
   heatRef.current = { points: heatPoints, style: heatStyle };
   const onReadyRef = useRef(onMapReady);
@@ -827,6 +829,53 @@ export default function Map3D({ points, fitKey, paths, territoryChanges, activeC
       });
       map.on("mouseleave", "lens-incident-pins", () => incidentHover.remove());
 
+      // Admins drag escalation markers to where an incident really happened: press on the marker, drag, release.
+      // The marker and the waves round it follow the pointer; on release the page asks to confirm and saves the move.
+      let drag: { pointId: string; incidentId: string; label: string; x: number; y: number; from: [number, number]; to: [number, number]; moved: boolean } | null = null;
+      map.on("mousedown", "lens-points-warning-icon", (e) => {
+        if (!viewerIsAdmin() || e.originalEvent.button !== 0) return;
+        const f = e.features?.[0];
+        const pid = (f?.properties as { id?: string } | undefined)?.id;
+        const point = pid ? pointsRef.current.find((p) => p.id === pid) : undefined;
+        if (!point?.incident) return;
+        e.preventDefault(); // hold the map still while the marker moves
+        drag = { pointId: point.id, incidentId: point.incident.id, label: point.title, x: e.point.x, y: e.point.y, from: [point.lng, point.lat], to: [point.lng, point.lat], moved: false };
+      });
+      map.on("mousemove", (e) => {
+        if (!drag) return;
+        if (!drag.moved && Math.hypot(e.point.x - drag.x, e.point.y - drag.y) < 6) return;
+        if (!drag.moved) {
+          drag.moved = true;
+          hideHover();
+          map.getCanvas().style.cursor = "grabbing";
+        }
+        drag.to = [e.lngLat.lng, e.lngLat.lat];
+        const d = drag;
+        (map.getSource("lens-points") as GeoJSONSource | undefined)?.setData(toGeoJsonPoints(pointsRef.current.map((p) => (p.id === d.pointId ? { ...p, lng: d.to[0], lat: d.to[1] } : p))));
+        const waves = wavesRef.current;
+        if (waves)
+          (map.getSource("lens-conflict-waves") as GeoJSONSource | undefined)?.setData({
+            ...waves,
+            features: waves.features.map((w) => {
+              const [lon, lat] = (w.geometry as GeoJSON.Point).coordinates;
+              return Math.abs(lon - d.from[0]) < 0.05 && Math.abs(lat - d.from[1]) < 0.05 ? { ...w, geometry: { type: "Point" as const, coordinates: d.to } } : w;
+            }),
+          });
+      });
+      map.on("mouseup", () => {
+        if (!drag) return;
+        const d = drag;
+        drag = null;
+        if (!d.moved) return; // a click: the marker's click handler opens its card
+        map.getCanvas().style.cursor = "";
+        if (window.confirm(`Move "${d.label}" here (${d.to[1].toFixed(4)}, ${d.to[0].toFixed(4)})?`)) {
+          window.dispatchEvent(new CustomEvent(INCIDENT_DROPPED, { detail: { id: d.incidentId, lat: d.to[1], lng: d.to[0], label: d.label } }));
+        } else {
+          (map.getSource("lens-points") as GeoJSONSource | undefined)?.setData(toGeoJsonPoints(pointsRef.current));
+          (map.getSource("lens-conflict-waves") as GeoJSONSource | undefined)?.setData(wavesRef.current ?? { type: "FeatureCollection", features: [] });
+        }
+      });
+
       for (const layerId of POINT_LAYERS) {
         map.on("mousemove", layerId, (e) => {
           const f = e.features?.[0];
@@ -1295,6 +1344,10 @@ function DismissIncident({ id }: { id: string }) {
 /** Events between the incident panel and the map for moving an incident (handled in LiveIntelView). */
 export const PICK_INCIDENT_SPOT = "lens:pick-incident-spot";
 export const INCIDENT_MOVED = "lens:incident-moved";
+/** An admin dropped a dragged escalation marker on the globe: { id, lat, lng, label }. */
+export const INCIDENT_DROPPED = "lens:incident-dropped";
+/** An incident was moved to a typed place from its panel: { id, incident }. */
+export const INCIDENT_RELOCATED = "lens:incident-relocated";
 
 /** Admin: move a mislocated incident — pick the spot on the map, or type a place or coordinates — or undo a move. */
 function MoveIncident({ incident }: { incident: EscalationIncident }) {
@@ -1306,12 +1359,12 @@ function MoveIncident({ incident }: { incident: EscalationIncident }) {
   const [moved, setMoved] = useState(!!incident.movedByAnalyst);
   useEffect(() => {
     const onMoved = (e: Event) => {
-      const d = (e as CustomEvent<{ id: string; label?: string | null; error?: string }>).detail;
+      const d = (e as CustomEvent<{ id: string; label?: string | null; error?: string; note?: string | null }>).detail;
       if (d.id !== incident.id) return;
       setState("");
       if (d.error) setError(d.error);
       else {
-        setDone(`Moved to ${d.label ?? "the new spot"}.`);
+        setDone(`Moved to ${d.label ?? "the new spot"}.${d.note ? ` ${d.note}` : ""}`);
         setMoved(true);
         setOpen(false);
       }
@@ -1319,9 +1372,7 @@ function MoveIncident({ incident }: { incident: EscalationIncident }) {
     window.addEventListener(INCIDENT_MOVED, onMoved);
     return () => window.removeEventListener(INCIDENT_MOVED, onMoved);
   }, [incident.id]);
-  const finish = (inc: EscalationIncident) => {
-    window.dispatchEvent(new CustomEvent(INCIDENT_MOVED, { detail: { id: incident.id, label: inc.locationLabel ? `${inc.locationLabel}, ${inc.countryName}` : inc.countryName } }));
-  };
+  const finish = (inc: EscalationIncident) => window.dispatchEvent(new CustomEvent(INCIDENT_RELOCATED, { detail: { id: incident.id, incident: inc } }));
   const btn = { background: "rgba(96,165,250,0.12)", border: "1px solid rgba(96,165,250,0.45)", color: "#bfdbfe", borderRadius: 6, padding: "3px 9px", fontSize: 11.5, cursor: "pointer" } as const;
   return (
     <div style={{ marginTop: 8 }}>
@@ -1332,7 +1383,7 @@ function MoveIncident({ incident }: { incident: EscalationIncident }) {
             style={{ ...btn, padding: "1px 7px" }}
             onClick={() => {
               if (!window.confirm("Undo the move? The incident goes back to where its reporting places it on the next refresh.")) return;
-              api.resetIncidentLocation(incident.id).then(() => { setMoved(false); setDone("Move undone; it returns to its reported place on the next refresh."); window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" })); }, (e: Error) => setError(e.message));
+              api.resetIncidentLocation(incident.id).then(() => { setMoved(false); setDone("Move undone; it returns to its reported place on the next refresh (within five minutes)."); window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" })); window.dispatchEvent(new CustomEvent("lens:reload-waves")); }, (e: Error) => setError(e.message));
             }}
           >
             Undo move
@@ -1341,7 +1392,10 @@ function MoveIncident({ incident }: { incident: EscalationIncident }) {
       )}
       {done && <div style={{ fontSize: 11.5, color: "#86efac", marginBottom: 4 }}>{done}</div>}
       {!open ? (
-        <button style={btn} onClick={() => { setOpen(true); setError(null); setDone(null); }}>Move marker (wrong place)</button>
+        <>
+          <button style={btn} onClick={() => { setOpen(true); setError(null); setDone(null); }}>Move marker (wrong place)</button>
+          <div style={{ fontSize: 11, color: "#8a93a6", marginTop: 3 }}>Or drag the marker on the globe and drop it where it happened.</div>
+        </>
       ) : (
         <div style={{ border: "1px solid rgba(96,165,250,0.35)", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
           <button
@@ -1361,7 +1415,7 @@ function MoveIncident({ incident }: { incident: EscalationIncident }) {
             <button
               style={btn}
               disabled={!text.trim() || state === "busy"}
-              onClick={() => { setState("busy"); setError(null); api.relocateIncident(incident.id, { place: text.trim() }).then((inc) => { window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" })); finish(inc); }, (e: Error) => { setState(""); setError(e.message); }); }}
+              onClick={() => { setState("busy"); setError(null); api.relocateIncident(incident.id, { place: text.trim() }).then(finish, (e: Error) => { setState(""); setError(e.message); }); }}
             >
               {state === "busy" ? "Moving…" : "Move"}
             </button>
