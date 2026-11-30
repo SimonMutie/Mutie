@@ -771,6 +771,8 @@ export interface DashboardWidget {
   mapViewMode?: "markers" | "heatmap";
   /** Map widget: which base map (a key of mapConstants BASEMAPS). */
   mapBasemap?: string;
+  /** Map widget: Live OSINT layers laid over it (LiveLayersKit keys). */
+  mapLayers?: string[];
   /** Victims widget: the actor group whose victims are shown ("Criminal"); empty or absent means everyone. */
   victimGroup?: string;
   calendarGroup?: string;
