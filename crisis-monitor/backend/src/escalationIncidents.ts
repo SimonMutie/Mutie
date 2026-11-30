@@ -21,6 +21,7 @@ import { codeHeadline, headlineText, isMajorUnlocated, HEADLINE_CODER, HEADLINE_
 import { placeFromEvidence } from "./lib/eventPlace";
 import { datelinePlaces } from "./lib/dateline";
 import { provinceAt } from "./lib/conflictZones";
+import { CONFLICT_GAZETTEER } from "./lib/conflictGazetteer";
 import placesJson from "./data/africaPlaces.json";
 import type { EscalationCandidate } from "./durableObjects/africaWireActor";
 
@@ -1879,19 +1880,22 @@ export async function getIncidentHistoryPoints(env: Env, days: number): Promise<
  * province it falls in, and the label is what the admin typed or the nearest town. Any alert raised for the incident
  * moves with it.
  */
-export async function relocateIncident(env: Env, id: string, to: { lat: number; lon: number; label?: string | null; userId: string }): Promise<IncidentView | null> {
+export async function relocateIncident(env: Env, id: string, to: { lat: number; lon: number; label?: string | null; userId: string }): Promise<(IncidentView & { active: boolean }) | null> {
   await ensureTables(env);
   const inc = await first<IncidentDbRow>(env.DB, "SELECT * FROM escalation_incidents WHERE id = ?", [id]);
   if (!inc) return null;
   const province = provinceAt(to.lat, to.lon);
   // Border towns sit on coarse outlines: the incident keeps its country unless the new point is plainly elsewhere
   // (not in one of its provinces and no town of it within 15 km).
-  const stays = province?.country === inc.country_code || !!nearestTown(to.lat, to.lon, inc.country_code, 15);
+  // Disputed and border places (Badme, Abyei, Mandera) fall on the "wrong" side of coarse outlines, so a move
+  // within 40 km of the incident's own country keeps it there; only a move plainly into another country changes it.
+  const stays = province?.country === inc.country_code || !!nearestTown(to.lat, to.lon, inc.country_code, 40);
   const code = stays ? inc.country_code : countryAt(to.lat, to.lon) ?? province?.country ?? inc.country_code;
-  const admin1 = province && province.country === code ? province.name : null;
+  const admin1 = province && province.country === code ? province.name : stays ? inc.admin1 : null;
   let label = to.label?.trim() || null;
   if (!label) {
-    const town = nearestTown(to.lat, to.lon, code, 25);
+    // The name of the spot itself when there is one within 8 km (whatever side of a border), else the main town near.
+    const town = nearestTown(to.lat, to.lon, null, 8, true) ?? nearestTown(to.lat, to.lon, code, 25);
     label = town ? (admin1 && admin1 !== town ? `${town}, ${admin1}` : town) : admin1;
   }
   const now = nowIso();
@@ -1902,7 +1906,8 @@ export async function relocateIncident(env: Env, id: string, to: { lat: number; 
     [to.lat, to.lon, label, admin1, to.userId, now, to.lat, to.lon, label, admin1, code, countryName(code), now, id]
   );
   if (inc.alert_id) await run(env.DB, "UPDATE alerts SET geo_lat = ?, geo_lng = ?, geo_label = ? WHERE id = ?", [to.lat, to.lon, label ? `${label}, ${countryName(code)}` : countryName(code), inc.alert_id]);
-  return getIncident(env, id);
+  const view = await getIncident(env, id);
+  return view ? { ...view, active: inc.status === "active" } : null;
 }
 
 /** Undoes an admin's move: the next refresh places the incident from its reporting again. */
@@ -1913,14 +1918,16 @@ export async function resetIncidentLocation(env: Env, id: string): Promise<boole
 }
 
 const TOWNS = placesJson as unknown as [string, string, number, number, number][];
-/** The most important town within `km` of a point (larger towns win over slightly nearer villages). */
-function nearestTown(lat: number, lon: number, code: string, km: number): string | null {
+/** The most important town within `km` of a point (larger towns win over slightly nearer villages), or with
+ *  `closest`, simply the nearest. `code` null: any country. Known conflict places count as towns. */
+function nearestTown(lat: number, lon: number, code: string | null, km: number, closest = false): string | null {
   let best: { name: string; score: number } | null = null;
-  for (const t of TOWNS) {
-    if (t[1] !== code || Math.abs(t[2] - lat) > km / 100 || Math.abs(t[3] - lon) > km / 100) continue;
+  const pool: [string, string, number, number, number][] = [...TOWNS, ...CONFLICT_GAZETTEER.map((g) => [g.name, g.country, g.lat, g.lon, 5000] as [string, string, number, number, number])];
+  for (const t of pool) {
+    if ((code && t[1] !== code) || Math.abs(t[2] - lat) > km / 100 || Math.abs(t[3] - lon) > km / 100) continue;
     const d = distanceKm(lat, lon, t[2], t[3]);
     if (d > km) continue;
-    const score = d - Math.log10(Math.max(10, t[4])) * 2;
+    const score = closest ? d : d - Math.log10(Math.max(10, t[4])) * 2;
     if (!best || score < best.score) best = { name: t[0], score };
   }
   return best?.name ?? null;
