@@ -2265,13 +2265,22 @@ export { ApiError };
 export type AlertChannel = "email" | "signal" | "push";
 /** A point and a distance the user watches; anything that happens inside is sent on their alert channels. */
 /** A place watched with distance rings (backend lib/pois.ts). */
-export interface Poi { id: string; name: string; category: string; lat: number; lng: number; rings: number[]; notes: string | null; alert_km: number | null; created_at: string; updated_at: string }
+export interface PoiAnalysis {
+  headline: string; risk_level: "Extreme" | "High" | "Moderate" | "Low"; trend: "Rising" | "Stable" | "Falling"; summary: string; key_points: string[]; recommendations: string[];
+  days: number | null; rings: number[]; edited_by?: string | null; updated_at?: string;
+}
+export interface PoiBranding { client_name: string | null; logo_data: string | null; primary: string; accent: string }
+export interface PoiShare { days: number | null; sources: "all" | "database" | "lens"; show_list: boolean }
+export interface Poi {
+  id: string; name: string; category: string; lat: number; lng: number; rings: number[]; notes: string | null; alert_km: number | null; created_at: string; updated_at: string;
+  analysis?: PoiAnalysis | null; branding?: PoiBranding | null; share_token?: string | null; share?: PoiShare | null;
+}
 export interface PoiIncident {
   id: string; source: "database" | "lens"; date: string | null; time: string | null; lat: number; lng: number; distance_km: number; ring: number; direction: string;
   cls: string; category: string; severity: string | null; actor: string | null; place: string; title: string; details: string; deaths: number; injured: number; abducted: number;
 }
 export type PoiClasses = Record<string, { label: string; short: string; color: string }>;
-export interface PoiIncidents { poi: Poi; rings: number[]; days: number | null; incidents: PoiIncident[]; truncated: boolean; classes: PoiClasses }
+export interface PoiIncidents { poi: Poi; rings: number[]; days: number | null; incidents: PoiIncident[]; truncated: boolean; classes: PoiClasses; analysis?: PoiAnalysis | null; branding?: PoiBranding | null; share?: PoiShare | null }
 export type PoiInput = { name: string; category: string; lat: number; lng: number; rings?: number[]; notes?: string | null; alert_km?: number | null };
 export interface Geofence { id: string; name: string; lat: number; lng: number; radius_km: number; created_at: string; updated_at: string }
 export interface GeofenceHit {
@@ -2557,6 +2566,17 @@ export const api = {
   createPoi: (body: PoiInput) => req<Poi>("/api/pois", { method: "POST", body: JSON.stringify(body) }),
   updatePoi: (id: string, body: Partial<PoiInput>) => req<Poi>(`/api/pois/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deletePoi: (id: string) => req<void>(`/api/pois/${id}`, { method: "DELETE" }),
+  draftPoiAnalysis: (id: string, opts: { days: number | null; rings: number[]; sources: string }) =>
+    req<PoiAnalysis>(`/api/pois/${id}/analysis/draft?${new URLSearchParams({ ...(opts.days ? { days: String(opts.days) } : {}), rings: opts.rings.join(","), sources: opts.sources })}`, { method: "POST" }),
+  savePoiAnalysis: (id: string, a: PoiAnalysis | null) => req<Poi>(`/api/pois/${id}/analysis`, { method: "PUT", body: JSON.stringify(a ?? { clear: true }) }),
+  savePoiBranding: (id: string, b: PoiBranding | null) => req<Poi>(`/api/pois/${id}/branding`, { method: "PUT", body: JSON.stringify(b ?? { reset: true }) }),
+  setPoiShare: (id: string, body: { on: boolean } & Partial<PoiShare>) => req<Poi>(`/api/pois/${id}/share`, { method: "PUT", body: JSON.stringify(body) }),
+  /** A shared point-of-interest dashboard, without signing in. */
+  publicPoi: async (token: string, days?: number | null): Promise<PoiIncidents> => {
+    const res = await fetch(`${API_URL}/api/public/poi/${token}${days ? `?days=${days}` : ""}`);
+    if (!res.ok) throw new Error(res.status === 404 ? "This link is no longer shared." : "The dashboard could not be loaded.");
+    return res.json();
+  },
   poiIncidents: (id: string, opts: { days?: number | null; rings?: number[] } = {}) =>
     req<PoiIncidents>(`/api/pois/${id}/incidents?${new URLSearchParams({ ...(opts.days ? { days: String(opts.days) } : {}), ...(opts.rings?.length ? { rings: opts.rings.join(",") } : {}) })}`),
   createGeofence: (f: { name: string; lat: number; lng: number; radius_km: number }) => req<Geofence>("/api/geofences", { method: "POST", body: JSON.stringify(f) }),
