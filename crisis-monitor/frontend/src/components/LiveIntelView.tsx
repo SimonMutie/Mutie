@@ -31,7 +31,7 @@ import { createShape, DEFAULT_STYLE, studio, useStudio } from "../studio/store";
 import MarkerClusterGroup from "react-leaflet-cluster";
 import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
-import { IncidentMarker, classifyActor, type PopupAnnotation, totalCasualties, MonthQuickFilter } from "./IncidentsMap";
+import { IncidentMarker, classifyActor, type PopupAnnotation, totalCasualties, MonthQuickFilter, distanceToLineKm, isPointNearShapeGeometry, routeBufferRings } from "./IncidentsMap";
 import { classifyIncident } from "./actorTheme";
 import NavPad from "./MapNavPad";
 import { setAlertsPaused, useAlertsPaused } from "../alertPrefs";
@@ -174,6 +174,7 @@ import { BASEMAP_IDS, basemapStyleId, liveBasemap, liveBasemaps, type BasemapId 
 import type { AfrIntelRun } from "../api";
 import LiveAlertsPanel from "./LiveAlertsPanel";
 import { WeatherTiles, useRainViewer } from "./WeatherTiles";
+import { fetchFireView, fireSinkRef, fireViewRef, fromGateway, getMyIncidentsLimit, GROUP_ORDER, incidentRowToPoint, LAYER_DEFS, setMyIncidentsLimit, situationPoints, type FireView, type GlobePoint, type LayerDef, type LayerGroup } from "./liveLayerDefs";
 import FlightCard, { type SelectedAircraft } from "./FlightCard";
 import { AircraftMarkers } from "./AircraftMarkers";
 import { AIRCRAFT_LAYER_KEYS } from "./planeIcon";
@@ -381,55 +382,6 @@ function FollowPoint({ at }: { at: LatLng }) {
   return null;
 }
 
-/** Map points for humanitarian or political events; bigger for higher severity, labelled with their sourcing. */
-function situationPoints(events: SituationEvent[], layerKey: string, color: string): GlobePoint[] {
-  return events.map((e) => ({
-    id: `sit:${e.id}`,
-    layerKey,
-    lat: e.lat,
-    lng: e.lon,
-    color,
-    size: e.severity === 3 ? 0.26 : e.severity === 2 ? 0.18 : 0.12,
-    title: `S${e.severity} · ${e.typeLabel}: ${e.place ? `${e.place}, ` : ""}${e.countryName}`,
-    subtitle: `${e.summary} (${e.confidence === "confirmed" ? `${e.outlets} outlets` : "single source"}${e.precision === "country" ? "; placed at the country's centre" : ""})`,
-    time: e.lastDate,
-    url: e.sources[0]?.url ?? null,
-  }));
-}
-
-interface GlobePoint {
-  id: string;
-  layerKey: string;
-  lat: number;
-  lng: number;
-  color: string;
-  size: number;
-  title: string;
-  subtitle: string;
-  time: string | null;
-  url: string | null;
-  actor?: string;
-  details?: string;
-  /** Conflict Escalation only — see Map3D.tsx's own field of the same name.
-   *  Undefined on every other layer. */
-  escalationLevel?: "watch" | "elevated" | "critical";
-  /** Conflict Escalation only: a terrorist attack, drawn as a black triangle edged in its level's colour. */
-  terrorism?: boolean;
-  /** Aircraft only: heading in degrees from north, to turn the plane symbol. */
-  heading?: number;
-  /** Conflict Escalation only — used to fetch the full evidence/source-link
-   *  list for this country on click. Undefined on every other layer. */
-  countryCode?: string;
-  /** Conflict Escalation only — how many source links the evidence
-   *  endpoint has for this country's current window. Undefined elsewhere. */
-  evidenceCount?: number;
-  /** Conflict Escalation only — the full incident record (criteria,
-   *  indicators with quotes, sources), shown in the detail panel. */
-  incident?: EscalationIncident;
-}
-
-type LayerGroup = "Natural Hazards" | "Threats & Intel" | "Network Intel" | "Aviation" | "Maritime" | "Space Tracking" | "My Data" | "Media";
-
 /** Icon + accent for a group's own rail button — every group renders
  *  through the same flyout treatment now (see LayerPanel/GroupRailButton),
  *  including a group with only one real layer, confirmed directly against
@@ -455,681 +407,6 @@ const GROUP_META: Record<LayerGroup, { icon: LucideIcon; color: string }> = {
   Media: { icon: Tv, color: "#4fd1ff" },
 };
 
-interface LayerDef {
-  key: string;
-  label: string;
-  group: LayerGroup;
-  color: string;
-  icon: LucideIcon;
-  fetcher: () => Promise<GlobePoint[]>;
-}
-
-function fromGateway(color: string, label: string, predicate?: (f: LiveLayerFeature) => boolean) {
-  return (collection: LiveLayerCollection): GlobePoint[] =>
-    collection.features
-      .filter((f) => (predicate ? predicate(f) : true))
-      .map((f: LiveLayerFeature) => ({
-        id: f.properties.id,
-        layerKey: label,
-        lat: f.geometry.coordinates[1],
-        lng: f.geometry.coordinates[0],
-        color,
-        // The reference platform's own points render as tiny flat 2D circles (roughly 3-9px,
-        // via MapLibre) — three-globe's pointsData markers are real 3D
-        // discs, which read as chunky next to that at any size much above
-        // this. Kept small and in a narrow range on purpose to match that
-        // crisp, minimal feel rather than the bigger default scale.
-        size: 0.1 + f.properties.intensity * 0.16,
-        ...(typeof f.properties.heading === "number" ? { heading: f.properties.heading } : {}),
-        title: f.properties.title,
-        subtitle: `${f.properties.intensityLabel}${f.properties.detail ? ` — ${f.properties.detail}` : ""}`,
-        time: f.properties.time,
-        url: f.properties.url,
-      }));
-}
-
-/** What the satellite layer shows: one fire day, or every fire from the range start up to a day. Read by its poll, and set by the timeline. */
-type FireView = { mode: "day"; date: string } | { mode: "range"; from: string; to: string };
-const fireViewRef: { current: FireView | null } = { current: null };
-/** Receives each view's raw collection, so the flat map can draw heat and framed popups from it. */
-const fireSinkRef: { current: ((c: LiveLayerCollection, cells: boolean) => void) | null } = { current: null };
-/** Loads one fire view from the stored history. Range views come back as ~5 km cells. */
-async function fetchFireView(view: FireView): Promise<{ collection: LiveLayerCollection; cells: boolean }> {
-  if (view.mode === "day") return { collection: await api.getFireHistoryDay(view.date), cells: false };
-  return { collection: await api.getFireHistoryRange(view.from, view.to), cells: true };
-}
-
-const LAYER_DEFS: LayerDef[] = [
-  { key: "earthquakes", label: "Earthquakes", group: "Natural Hazards", color: "#ff5d5d", icon: Activity, fetcher: async () => fromGateway("#ff5d5d", "Earthquakes")(await api.getLiveEarthquakes()) },
-  // Both real rows below share NASA EONET's own event feed, split by the
-  // category EONET itself already assigns each event (see the backend's
-  // classifyNaturalEvent()) — matching the reference platform's real "NATURAL HAZARDS"
-  // flyout (EARTHQUAKES / ACTIVE FIRES / SEVERE WEATHER), confirmed
-  // directly from a screenshot of its actual flyout rather than assumed.
-  {
-    key: "active-fires",
-    label: "Wildfires (NASA EONET)",
-    group: "Natural Hazards",
-    color: "#ffb020",
-    icon: Flame,
-    fetcher: async () => fromGateway("#ffb020", "Wildfires (NASA EONET)", (f) => f.properties.naturalHazardCategory === "wildfire")(await api.getLiveNaturalEvents()),
-  },
-  // Rain radar and infrared clouds (RainViewer), drawn as map imagery on the flat map; see WeatherTiles.
-  { key: "rain-radar", label: "Rain Radar", group: "Natural Hazards", color: "#60a5fa", icon: CloudRain, fetcher: async () => [] },
-  { key: "live-clouds", label: "Live Clouds (Infrared)", group: "Natural Hazards", color: "#cbd5e1", icon: Cloud, fetcher: async () => [] },
-  {
-    key: "severe-weather",
-    label: "Severe Weather",
-    group: "Natural Hazards",
-    color: "#4fd1ff",
-    icon: CloudLightning,
-    fetcher: async () => fromGateway("#4fd1ff", "Severe Weather", (f) => f.properties.naturalHazardCategory === "severe-weather")(await api.getLiveNaturalEvents()),
-  },
-  // Four real rows below match the reference platform's own "THREATS & INTEL" flyout
-  // (confirmed directly from a screenshot: NUCLEAR FACILITIES / GLOBAL
-  // INCIDENTS / LIVE ALERT PINS / GDELT EVENTS), each backed by genuinely
-  // real, sourced data rather than a guess at what the reference platform's own numbers
-  // mean:
-  {
-    key: "nuclear-facilities",
-    label: "Nuclear Facilities",
-    group: "Threats & Intel",
-    color: "#7CFC00",
-    icon: Radiation,
-    fetcher: async () => fromGateway("#7CFC00", "Nuclear Facilities")(await api.getLiveNuclearFacilities()),
-  },
-  // ACLED (the obvious real source for a broad "global incidents" feed)
-  // is deliberately not used here — its EULA bars a commercial entity
-  // from using it in the entity's own dashboard without a paid corporate
-  // license (checked directly against acleddata.com/eula), which is
-  // exactly this app's situation. This is a second, differently-scoped
-  // GDELT query instead — see the backend's /global-incidents route
-  // comment for the exact query — still real, still keyless, no
-  // licensing conflict.
-  // Not live data: a curated list of long-running flashpoints (see standingHotspots.ts), so the map shows where to
-  // look on a quiet day. Live, verified escalations are the alert layers; nothing here is an alert.
-  {
-    key: "standing-hotspots",
-    label: "Standing Hotspots",
-    group: "Threats & Intel",
-    color: "#c084fc",
-    icon: Flag,
-    fetcher: async () =>
-      STANDING_HOTSPOTS.map((h) => ({
-        id: `hotspot-${h.id}`,
-        layerKey: "Standing Hotspots",
-        lat: h.lat,
-        lng: h.lon,
-        color: "#c084fc",
-        size: 0.26,
-        title: h.name,
-        subtitle: `Standing hotspot (reference, not a live alert) — ${h.note}`,
-        time: null,
-        url: null,
-      })),
-  },
-  {
-    key: "global-incidents",
-    label: "Threats & Tensions (GDELT)",
-    group: "Threats & Intel",
-    color: "#ff9d4f",
-    icon: Siren,
-    fetcher: async () => fromGateway("#ff9d4f", "Threats & Tensions (GDELT)")(await api.getLiveGlobalIncidents()),
-  },
-  {
-    key: "live-alert-pins",
-    label: "Live Alert Pins",
-    group: "Threats & Intel",
-    color: "#ffd23f",
-    icon: Bell,
-    fetcher: async () => {
-      // Same real per-query alert data "My Alerts" always used (see
-      // below) — regrouped and relabeled here to match the reference platform's real
-      // "Live Alert Pins" row living under Threats & Intel rather than a
-      // separate "My Data" group. Also pulls in the unscoped (query_id
-      // NULL) escalation-incident alerts from escalationIncidents.ts — a
-      // standing Africa-wide watch that isn't tied to any saved query, so
-      // it wouldn't otherwise show up here at all.
-      const queries = await api.getQueries();
-      const perQuery = await Promise.allSettled([
-        ...queries.map((q) => api.getAlerts({ query_id: q.id, status: "open" })),
-        api.getAlerts({ unscoped: "1", status: "open" }),
-      ]);
-      const rows = perQuery.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-      const out: GlobePoint[] = [];
-      for (const r of rows) {
-        if (r.geo_lat == null || r.geo_lng == null) continue;
-        out.push({
-          id: r.id,
-          layerKey: "Live Alert Pins",
-          lat: r.geo_lat,
-          lng: r.geo_lng,
-          color: "#ffd23f",
-          size: 0.18,
-          title: r.title,
-          subtitle: r.geo_label ?? r.level,
-          time: r.created_at,
-          url: null,
-        });
-      }
-      return out;
-    },
-  },
-  { key: "conflict-events", label: "Fighting & Attacks (GDELT)", group: "Threats & Intel", color: "#7c9cff", icon: AlertTriangle, fetcher: async () => fromGateway("#7c9cff", "Fighting & Attacks (GDELT)")(await api.getLiveConflictEvents()) },
-  // Active conflict: countries with organised violence recorded by UCDP in the last 90 days, graded by killed.
-  // Drawn from the active-conflict data (see the active-conflicts effect), so this adds no points of its own.
-  {
-    key: "active-conflicts",
-    label: "Active Conflicts (UCDP)",
-    group: "Threats & Intel",
-    color: "#7e62d0",
-    icon: AlertTriangle,
-    fetcher: async () => [],
-  },
-  // Flagged escalation incidents (backend: escalationIncidents.ts) — one
-  // marker per incident, placed where the reporting says the event happened.
-  // Each one is the product of reports coded against the written codebook
-  // — articles read in full, or, until that happens, headlines matched by
-  // fixed rules (the panel then says "preliminary"); it shows the criteria met, the
-  // indicators with their supporting quotes, the sources, and how precisely
-  // the incident is located.
-  {
-    key: "conflict-escalation",
-    label: "Conflict Escalation",
-    group: "Threats & Intel",
-    color: "#ff9d4f",
-    icon: AlertTriangle,
-    // Built directly rather than through fromGateway() — this is the one
-    // layer that needs a per-point field (escalationLevel) fromGateway's
-    // fixed output shape doesn't carry, since it drives the warning-icon
-    // treatment and severity coloring in Map3D.tsx.
-    fetcher: async () => {
-      const collection = await api.getConflictEscalation();
-      return collection.features.map((f) => {
-        const level = f.properties.escalationLevel ?? "elevated";
-        return {
-          id: f.properties.id,
-          layerKey: "Conflict Escalation",
-          lat: f.geometry.coordinates[1],
-          lng: f.geometry.coordinates[0],
-          color: level === "critical" ? "#ff5d5d" : level === "watch" ? "#c9a227" : "#ff9d4f",
-          // Bigger and pinned to a fixed size per level (not intensity-
-          // scaled like the point layers) — this is meant to read as a
-          // deliberate warning marker, not just another dot in the swarm.
-          size: level === "critical" ? 0.4 : level === "watch" ? 0.24 : 0.3,
-          title: f.properties.title,
-          subtitle: f.properties.detail,
-          time: f.properties.time,
-          url: f.properties.url,
-          escalationLevel: level,
-          countryCode: f.properties.countryCode,
-          evidenceCount: f.properties.evidenceCount,
-          incident: f.properties.incident,
-          terrorism: !!f.properties.incident?.terrorism,
-        };
-      });
-    },
-  },
-  // Terrorist attacks only: the escalation incidents flagged as terrorism (UN-listed groups, or coded as a terrorist
-  // attack), for a map of them alone. They also show among the escalation markers, as black triangles.
-  {
-    key: "terrorist-attacks",
-    label: "Terrorist Attacks",
-    group: "Threats & Intel",
-    color: "#ff3d3d",
-    icon: Skull,
-    fetcher: async () => {
-      const collection = await api.getConflictEscalation();
-      return collection.features
-        .filter((f) => f.properties.incident?.terrorism)
-        .map((f) => {
-          const level = f.properties.escalationLevel ?? "elevated";
-          return {
-            id: `terror:${f.properties.id}`,
-            layerKey: "Terrorist Attacks",
-            lat: f.geometry.coordinates[1],
-            lng: f.geometry.coordinates[0],
-            color: "#ff3d3d",
-            size: level === "critical" ? 0.4 : level === "watch" ? 0.24 : 0.3,
-            title: f.properties.title,
-            subtitle: f.properties.detail,
-            time: f.properties.time,
-            url: f.properties.url,
-            escalationLevel: level,
-            countryCode: f.properties.countryCode,
-            evidenceCount: f.properties.evidenceCount,
-            incident: f.properties.incident,
-            terrorism: true,
-          };
-        });
-    },
-  },
-  // Deliberately separate from GDELT Events above — GDELT is a real-time,
-  // unverified news-mention feed; this is UCDP's own academically-coded
-  // Georeferenced Event Dataset (CC BY 4.0, verified commercial-safe), with
-  // a real best-estimate death toll per event. Needs UCDP_API_TOKEN set
-  // server-side (see bindings.ts) — until then this layer just comes back
-  // empty rather than erroring the whole poll loop.
-  {
-    key: "ucdp-conflict-events",
-    label: "Conflict Events (UCDP)",
-    group: "Threats & Intel",
-    color: "#ff6b6b",
-    icon: Siren,
-    fetcher: async () => fromGateway("#ff6b6b", "Conflict Events (UCDP)")(await api.getLiveUcdpConflictEvents()),
-  },
-  // Satellite fire detections from NASA FIRMS (VIIRS), last 24 hours over the Horn of Africa and Sudan. Unlike the
-  // EONET wildfire list above, these are individual satellite detections, updated every few hours.
-  {
-    key: "firms-fires",
-    label: "Fire Detections (NASA FIRMS)",
-    group: "Natural Hazards",
-    color: "#ff7a1a",
-    icon: Flame,
-    fetcher: async () => {
-      const view = fireViewRef.current;
-      if (!view) return [];
-      const { collection, cells } = await fetchFireView(view);
-      fireSinkRef.current?.(collection, cells);
-      return fromGateway("#ff7a1a", "Fire Detections (NASA FIRMS)")(collection);
-    },
-  },
-  // The reference platform's own real "NETWORK INTEL" group (confirmed from a screenshot:
-  // a dedicated rail icon, separate from Threats & Intel, with rows LIVE
-  // MALWARE and BOTNET C2 SERVERS) — Botnet C2 Servers moves here from
-  // Threats & Intel to match.
-  {
-    key: "malware-infrastructure",
-    label: "Botnet C2 Servers",
-    group: "Network Intel",
-    color: "#ff4fa3",
-    icon: Shield,
-    fetcher: async () => fromGateway("#ff4fa3", "Botnet C2 Infrastructure")(await api.getLiveMalwareInfrastructure()),
-  },
-  // "Live Malware" — real ThreatFox IOC data, geolocated via a
-  // periodically-refreshed GeoLite2 country lookup. Both pieces need a
-  // registered credential (abuse.ch Auth-Key, MaxMind license key) that
-  // can't be fabricated — this fetcher is wired in once those are set as
-  // Worker secrets and the backend route exists; see the backend's
-  // liveLayers.ts for the current status of that route.
-  {
-    key: "live-malware",
-    label: "Live Malware",
-    group: "Network Intel",
-    color: "#ff3d3d",
-    icon: Bug,
-    fetcher: async () => fromGateway("#ff3d3d", "Live Malware")(await api.getLiveMalware()),
-  },
-  // Three real, sourced categories rather than the reference platform's full four — see
-  // classifyAviation() on the backend (liveLayers.ts) for exactly what
-  // each one can and can't actually tell apart, and why "Private Jets"
-  // specifically isn't split out from general aviation (it would need a
-  // per-aircraft type lookup, infeasible at this data volume on an
-  // anonymous, rate-limited OpenSky quota). All three share the same
-  // underlying OpenSky fetch — the backend's own cache (15 min TTL, one
-  // shared entry for every viewer) means three client-side calls to the
-  // same endpoint don't cost three times the upstream credit budget.
-  {
-    key: "air-traffic-commercial",
-    label: "Commercial Airliners",
-    group: "Aviation",
-    color: "#2fe0c8",
-    icon: Plane,
-    fetcher: async () => fromGateway("#2fe0c8", "Commercial Flights", (f) => f.properties.aviationClass === "commercial")(await api.getLiveAirTraffic()),
-  },
-  {
-    key: "air-traffic-private",
-    label: "General Aviation",
-    group: "Aviation",
-    color: "#00E676",
-    icon: Plane,
-    fetcher: async () => fromGateway("#00E676", "Private Aircraft", (f) => f.properties.aviationClass === "private")(await api.getLiveAirTraffic()),
-  },
-  {
-    key: "air-traffic-jets",
-    label: "Business Jets",
-    group: "Aviation",
-    color: "#FF9F1C",
-    icon: Plane,
-    fetcher: async () => fromGateway("#FF9F1C", "Private Jets", (f) => f.properties.aviationClass === "jet")(await api.getLiveAirTraffic()),
-  },
-  {
-    key: "air-traffic-military",
-    label: "Military Aircraft",
-    group: "Aviation",
-    color: "#FF3D3D",
-    icon: Shield,
-    fetcher: async () => fromGateway("#FF3D3D", "Military Aircraft", (f) => f.properties.aviationClass === "military")(await api.getLiveAirTraffic()),
-  },
-  {
-    key: "maritime",
-    // The reference platform's own real label for this layer (a screenshot of its
-    // MARITIME group flyout shows "MARITIME / NAVAL" as the one row) —
-    // this app's data is still the same real static reference set (major
-    // ports, naval bases, shipping chokepoints), just named to match.
-    label: "Maritime / Naval",
-    group: "Maritime",
-    color: "#3fd0ff",
-    icon: Anchor,
-    fetcher: async () => fromGateway("#3fd0ff", "Maritime")(await api.getLiveMaritime()),
-  },
-  {
-    key: "cable-landing-points",
-    // The point half of the submarine-cables layer — the line half
-    // (colored cable routes) is a separate rail toggle above the groups,
-    // matching how "Maritime Lines" works alongside this same group. See
-    // api.getSubmarineCables's comment for the OSM-vs-TeleGeography
-    // sourcing note.
-    label: "Cable Landing Points",
-    group: "Maritime",
-    color: "#e0e0e0",
-    icon: Cable,
-    fetcher: async () => fromGateway("#e0e0e0", "Cable Landing Points")((await api.getSubmarineCables()).landingPoints),
-  },
-  {
-    key: "ais-vessels",
-    // Real live vessel positions from AISstream.io's global AIS feed (see
-    // AISSTREAM_API_KEY's comment in bindings.ts) — distinct from the static
-    // "Maritime / Naval" reference layer above (ports/bases/chokepoints).
-    label: "Live Vessels (AIS)",
-    group: "Maritime",
-    color: "#ffb443",
-    icon: Waypoints,
-    fetcher: async () => fromGateway("#ffb443", "Live Vessels")(await api.getLiveAisVessels()),
-  },
-  // Real satellite positions computed from CelesTrak's own orbital elements
-  // (SGP4 propagation on the backend — see satelliteCategory on
-  // liveLayers.ts's /satellites route for exactly which real CelesTrak
-  // group(s) back each category below). "All Satellites" is every
-  // satellite the shared fetch returns, not a separate larger catalog —
-  // propagating CelesTrak's full active-satellite catalog on every refresh
-  // was judged too expensive for this Worker's CPU budget and too dense to
-  // read on the globe (see the backend comment for the full reasoning), so
-  // this is real, sourced data at an honestly bounded scope rather than a
-  // claim to track every catalogued object in orbit. All six share one
-  // upstream fetch via the backend's own 2-min shared cache.
-  {
-    key: "satellites-all",
-    label: "All Satellites",
-    group: "Space Tracking",
-    color: "#9d7bff",
-    icon: Satellite,
-    fetcher: async () => fromGateway("#9d7bff", "Satellites")(await api.getLiveSatellites()),
-  },
-  {
-    key: "satellites-starlink-comms",
-    label: "Starlink / Comms",
-    group: "Space Tracking",
-    color: "#4fd1ff",
-    icon: Radio,
-    fetcher: async () => fromGateway("#4fd1ff", "Starlink / Comms", (f) => f.properties.satelliteCategory === "starlink-comms")(await api.getLiveSatellites()),
-  },
-  {
-    key: "satellites-military-intel",
-    label: "Military / Intel",
-    group: "Space Tracking",
-    color: "#FF3D3D",
-    icon: Shield,
-    fetcher: async () => fromGateway("#FF3D3D", "Military / Intel", (f) => f.properties.satelliteCategory === "military-intel")(await api.getLiveSatellites()),
-  },
-  {
-    key: "satellites-gps-nav",
-    label: "GPS / Navigation",
-    group: "Space Tracking",
-    color: "#00E676",
-    icon: Navigation,
-    fetcher: async () => fromGateway("#00E676", "GPS / Navigation", (f) => f.properties.satelliteCategory === "gps-nav")(await api.getLiveSatellites()),
-  },
-  {
-    key: "satellites-earth-observation",
-    label: "Earth Observation",
-    group: "Space Tracking",
-    color: "#ffb020",
-    icon: Activity,
-    fetcher: async () => fromGateway("#ffb020", "Earth Observation", (f) => f.properties.satelliteCategory === "earth-observation")(await api.getLiveSatellites()),
-  },
-  {
-    key: "satellites-stations-telescopes",
-    label: "Stations / Telescopes",
-    group: "Space Tracking",
-    color: "#ffd23f",
-    icon: Telescope,
-    fetcher: async () => fromGateway("#ffd23f", "Stations / Telescopes", (f) => f.properties.satelliteCategory === "stations-telescopes")(await api.getLiveSatellites()),
-  },
-  // Humanitarian and political events: what the incident pipeline reads but does not count as armed conflict
-  // (displacement, outbreaks, hunger, disasters, unrest, elections, changes of government). Graded S1 to S3.
-  {
-    key: "humanitarian-events",
-    label: "Humanitarian Events",
-    group: "Threats & Intel",
-    color: "#38bdf8",
-    icon: HeartPulse,
-    fetcher: async () => situationPoints((await api.getSituationEvents()).events.filter((e) => e.category === "humanitarian"), "Humanitarian Events", "#38bdf8"),
-  },
-  {
-    key: "political-events",
-    label: "Political Events",
-    group: "Threats & Intel",
-    color: "#e879f9",
-    icon: Landmark,
-    fetcher: async () => situationPoints((await api.getSituationEvents()).events.filter((e) => e.category === "political"), "Political Events", "#e879f9"),
-  },
-  // Internet outages Cloudflare has confirmed (shutdowns, power and cable cuts), and where network attacks come from.
-  // Both need a Cloudflare API token on the server (CLOUDFLARE_RADAR_TOKEN); without one the layer says so.
-  {
-    key: "cf-outages",
-    label: "Internet Outages",
-    group: "Network Intel",
-    color: "#F38020",
-    icon: WifiOff,
-    fetcher: async () => {
-      const r = await api.getCloudflareRadar();
-      if (!r.configured) throw new Error(r.errors[0] ?? "Cloudflare Radar is not set up");
-      return r.outages.map((o): GlobePoint => ({
-        id: `cfo:${o.id}`,
-        layerKey: "Internet Outages",
-        lat: o.lat,
-        lng: o.lon,
-        color: o.ongoing ? "#FF3D3D" : "#F38020",
-        size: o.ongoing ? 0.26 : 0.16,
-        title: `${o.ongoing ? "Ongoing" : "Ended"} internet outage: ${o.countryName}`,
-        subtitle: `${[o.scope, o.cause.replace(/_/g, " ").toLowerCase()].filter(Boolean).join(" · ")}${o.description ? `. ${o.description}` : ""}. From ${o.start.slice(0, 10)}${o.end ? ` to ${o.end.slice(0, 10)}` : ""}. Source: Cloudflare Radar.`,
-        time: o.start || null,
-        url: o.url || null,
-      }));
-    },
-  },
-  {
-    key: "cf-attacks",
-    label: "Attack Origins",
-    group: "Network Intel",
-    color: "#E11D48",
-    icon: Crosshair,
-    fetcher: async () => {
-      const r = await api.getCloudflareRadar();
-      if (!r.configured) throw new Error(r.errors[0] ?? "Cloudflare Radar is not set up");
-      return r.attackOrigins.map((a): GlobePoint => ({
-        id: `cfa:${a.country}`,
-        layerKey: "Attack Origins",
-        lat: a.lat,
-        lng: a.lon,
-        color: "#E11D48",
-        size: Math.min(0.4, 0.1 + a.share / 40),
-        title: `${a.countryName}: ${a.share}% of network attacks`,
-        subtitle: "Share of network-layer (DDoS) attack traffic Cloudflare saw coming from this country over the last 7 days. Source: Cloudflare Radar.",
-        time: r.fetchedAt,
-        url: "https://radar.cloudflare.com/security",
-      }));
-    },
-  },
-  // Watch zones: standing warning markers over Africa and Middle East theatres (an Afrilens editorial rating, as
-  // The reference platform keeps its conflict zones), each listing the reports and escalation incidents that fall in it.
-  {
-    key: "watch-zones",
-    label: "Watch Zones",
-    group: "Threats & Intel",
-    color: "#FF9500",
-    icon: AlertTriangle,
-    fetcher: async () => {
-      const { zones } = await api.getWatchZones();
-      const colour = { war: "#FF3D3D", high: "#FF9500", elevated: "#FFD23F" } as const;
-      const label = { war: "Active war", high: "High tension", elevated: "Elevated" } as const;
-      return zones.map((z): GlobePoint => ({
-        id: `zone:${z.id}`,
-        layerKey: "Watch Zones",
-        lat: z.lat,
-        lng: z.lng,
-        color: colour[z.severity],
-        size: z.severity === "war" ? 0.34 : z.severity === "high" ? 0.28 : 0.22,
-        title: `⚠ ${z.label} · ${label[z.severity]}`,
-        subtitle: `${z.description} ${z.headlineCount} recent report(s), ${z.incidents.length} escalation incident(s) in the zone.${z.headlines[0] ? ` Latest: ${z.headlines[0].title} (${z.headlines[0].source}).` : ""} Severity is an Afrilens editorial rating, not a live measurement.`,
-        time: null,
-        url: z.headlines[0]?.url ?? null,
-      }));
-    },
-  },
-  // Squares where aircraft report poor satellite-navigation accuracy: a sign of GPS jamming or spoofing.
-  {
-    key: "gps-interference",
-    label: "GPS Interference",
-    group: "Threats & Intel",
-    color: "#f97316",
-    icon: Satellite,
-    fetcher: async () => {
-      const data = await api.getGpsInterference();
-      return data.cells
-        .filter((c) => c.level !== "low")
-        .map((c): GlobePoint => ({
-          id: `gps:${c.lat}:${c.lon}`,
-          layerKey: "GPS Interference",
-          lat: c.lat,
-          lng: c.lon,
-          color: c.level === "high" ? "#ef4444" : "#f59e0b",
-          size: c.level === "high" ? 0.26 : 0.16,
-          title: `${c.level === "high" ? "High" : "Medium"} GPS interference: ${Math.round(c.share * 100)}% of aircraft`,
-          subtitle: `${c.poor} of ${c.aircraft} aircraft in this 55 km square reported poor position accuracy since ${data.since}. A sign of jamming or spoofing, not proof. ${data.attribution}.`,
-          time: data.fetchedAt,
-          url: null,
-        }));
-    },
-  },
-  // Telegram posts that name a place the Lens can put on the map. The point sits at that country's or region's
-  // centre, not at the event: the incident pipeline is what locates events properly, and Telegram posts feed it too.
-  {
-    key: "telegram-posts",
-    label: "Telegram Posts",
-    group: "Threats & Intel",
-    color: "#2aabee",
-    icon: Send,
-    fetcher: async () => {
-      const feed = await api.getOsintAlerts();
-      return feed.alerts
-        .filter((a) => a.coords && a.source.startsWith("t.me/"))
-        .map((a): GlobePoint => ({
-          id: `tg:${a.id}`,
-          layerKey: "Telegram Posts",
-          lat: a.coords![0],
-          lng: a.coords![1],
-          color: "#2aabee",
-          size: a.flag === "BREAKING" ? 0.2 : 0.12,
-          title: `${a.flag === "BREAKING" ? "BREAKING: " : ""}${a.title}`,
-          subtitle: `${a.source_name}${a.lean ? ` (${a.lean})` : ""} · unverified Telegram post, placed at ${a.coords_anchor ?? "the country"}'s centre, not at the event${a.also_reported_by.length ? ` · also on ${a.also_reported_by.length} other channel(s)` : ""}`,
-          time: a.published,
-          url: a.link,
-        }));
-    },
-  },
-  // "News Reports" and "Live Broadcasts" — Media group. Both adapted from
-  // The reference platform MIT license); see the backend
-  // routes (osint-alerts, live-broadcasts) for the full source roster and
-  // what's deliberately different from the reference platform's own version.
-  {
-    key: "osint-alerts",
-    label: "News Reports",
-    group: "Media",
-    color: "#ff9d4f",
-    icon: Radio,
-    // Not fromGateway() — this feed's own shape (bloc/lean labels, risk
-    // score, cross-posting) doesn't fit NormalizedFeature, and every point
-    // needs its own popup fields (bloc-colored, not layer-colored).
-    fetcher: async () => {
-      const feed = await api.getOsintAlerts();
-      // Telegram posts are the Telegram Posts layer's, so they are not pinned twice.
-      return feed.alerts
-        .filter((a) => a.coords && !a.source.startsWith("t.me/"))
-        .map((a): GlobePoint => {
-          const blocColor: Record<string, string> = { western: "#4fd1ff", russian: "#ff5d5d", chinese: "#f59e0b", regional: "#ffd23f", independent: "#00E676" };
-          return {
-            id: a.id,
-            layerKey: "News Reports",
-            lat: a.coords![0],
-            lng: a.coords![1],
-            color: (a.bloc && blocColor[a.bloc]) || "#ff9d4f",
-            size: a.flag === "BREAKING" ? 0.22 : 0.14,
-            title: `${a.flag === "BREAKING" ? "⚠ BREAKING — " : ""}${a.title}`,
-            subtitle: `${a.source_name}${a.lean ? ` (${a.lean})` : ""}${a.coords_default ? " — country-anchor, not precise" : ""}${a.also_reported_by.length ? ` · also carried by ${a.also_reported_by.length} other source(s)` : ""}`,
-            time: a.published,
-            url: a.link,
-          };
-        });
-    },
-  },
-  {
-    key: "live-broadcasts",
-    label: "Live Broadcasts",
-    group: "Media",
-    color: "#7c9cff",
-    icon: Tv,
-    fetcher: async () => {
-      const data = await api.getLiveBroadcasts();
-      return data.broadcasts.map((b): GlobePoint => ({
-        id: `broadcast:${b.id}`,
-        layerKey: "Live Broadcasts",
-        lat: b.lat,
-        lng: b.lng,
-        color: "#7c9cff",
-        size: 0.14,
-        title: b.name,
-        subtitle: `${b.city}, ${b.country} — ${b.category}${b.embedAllowed ? "" : " (opens externally)"}`,
-        time: null,
-        url: b.url,
-      }));
-    },
-  },
-  {
-    key: "my-incidents",
-    label: "My Incidents",
-    group: "My Data",
-    color: "#ff9de2",
-    icon: MapPin,
-    fetcher: async () => {
-      const rows = await api.getIncidents({ limit: myIncidentsLimit });
-      return rows.map(incidentRowToPoint).filter((p): p is GlobePoint => p !== null);
-    },
-  },
-];
-
-/** Shared between the "My Incidents" layer's own poll and the Incidents
- *  tool's live search results, so a filtered search shows exactly the same
- *  marker styling as the unfiltered layer — just a different underlying
- *  row set. */
-function incidentRowToPoint(r: IncidentItem): GlobePoint | null {
-  if (r.latitude == null || r.longitude == null) return null;
-  return {
-    id: r.id,
-    layerKey: "My Incidents",
-    lat: r.latitude,
-    lng: r.longitude,
-    color: classifyIncident(r).color,
-    size: 0.16,
-    title: [r.city, r.province].filter(Boolean).join(", ") || r.district || r.precise_location || r.country || "Incident",
-    subtitle: [r.sector, r.tactic].filter(Boolean).join(" · "),
-    time: r.occurred_date ?? r.occurred_at ?? null,
-    url: null,
-    actor: r.actor ?? undefined,
-    details: r.details ?? undefined,
-  };
-}
 
 /** Saved AOI's outer ring, in this view's own [lat, lng] tuple order —
  *  map_shapes stores a plain GeoJSON Feature ([lng, lat] coordinates), and
@@ -1144,7 +421,6 @@ function shapeRingLatLng(shape: SavedShape): LatLng[] {
   return geom.coordinates[0].map(([lng, lat]) => [lat, lng] as LatLng);
 }
 
-const GROUP_ORDER: LayerGroup[] = ["Natural Hazards", "Threats & Intel", "Network Intel", "Aviation", "Maritime", "Media", "Space Tracking", "My Data"];
 
 /** Real global shipping-lane geometries now come from the backend's
  *  /api/live-layers/maritime-lines (see LayerState below and
@@ -1169,7 +445,6 @@ const POLL_MS = 60_000;
 /** Incidents fetched for the map: the latest 2,000 by default (fast), or everything on demand. */
 const INCIDENT_DEFAULT_LIMIT = 2000;
 const INCIDENT_ALL_LIMIT = 250000;
-let myIncidentsLimit = INCIDENT_DEFAULT_LIMIT;
 
 type LayerState = { data: GlobePoint[] | null; loading: boolean; error: string | null };
 /** The view: the 3D globe or the flat map. The basemap (liveBasemaps.ts) is chosen separately and works with either. */
@@ -1853,7 +1128,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const refreshMyIncidentsRef = useRef<(() => void) | null>(null);
   const [loadAllIncidents, setLoadAllIncidents] = useState(false);
   useEffect(() => {
-    myIncidentsLimit = loadAllIncidents ? INCIDENT_ALL_LIMIT : INCIDENT_DEFAULT_LIMIT;
+    setMyIncidentsLimit(loadAllIncidents ? INCIDENT_ALL_LIMIT : INCIDENT_DEFAULT_LIMIT);
     refreshMyIncidentsRef.current?.();
   }, [loadAllIncidents]);
   const [incidentModalTab, setIncidentModalTab] = useState<"add" | "bulk" | "review" | null>(null);
@@ -1869,7 +1144,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   useEffect(() => {
     let cancelled = false;
     function load() {
-      api.getIncidents({ limit: myIncidentsLimit }).then((rows) => !cancelled && setMyIncidentRows(rows)).catch(() => {});
+      api.getIncidents({ limit: getMyIncidentsLimit() }).then((rows) => !cancelled && setMyIncidentRows(rows)).catch(() => {});
     }
     load();
     const interval = setInterval(load, POLL_MS);
@@ -2063,10 +1338,6 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   // An active search narrows the rich layer exactly like it narrows the
   // generic GlobePoint one above (see `points` memo).
   const incidentPeriod = usePeriod();
-  const incidentRowsForFlatMap = useMemo(
-    () => (incidentSearchResults ?? myIncidentRows).filter((r) => r.latitude != null && r.longitude != null && inPeriod(incidentPeriod, r.occurred_date ?? r.occurred_at)),
-    [incidentSearchResults, myIncidentRows, incidentPeriod]
-  );
 
   // Display options for the rich incident layer — mirrors IncidentsMap.tsx/
   // IncidentSearch.tsx's own view-mode + heatmap controls, session-only.
@@ -2130,6 +1401,11 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   // saved here, so they persist and overlay the map (and any incidents)
   // alongside everything else, rather than vanishing once the tool closes. ---
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
+  const near = useNearOverlays({ savedRoutes, savedShapes, routeResult, drawPoints, drawMode });
+  const incidentRowsForFlatMap = useMemo(
+    () => (incidentSearchResults ?? myIncidentRows).filter((r) => r.latitude != null && r.longitude != null && inPeriod(incidentPeriod, r.occurred_date ?? r.occurred_at) && near.test(r.latitude, r.longitude)),
+    [incidentSearchResults, myIncidentRows, incidentPeriod, near]
+  );
   const [routeNameDraft, setRouteNameDraft] = useState("");
   const [routeSaving, setRouteSaving] = useState(false);
 
@@ -2350,7 +1626,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   function refreshMyIncidents() {
     refreshMyIncidentsRef.current = refreshMyIncidents;
     api
-      .getIncidents({ limit: myIncidentsLimit })
+      .getIncidents({ limit: getMyIncidentsLimit() })
       .then((rows) => {
         setLayers((prev) => ({
           ...prev,
@@ -2640,15 +1916,15 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
           : layers[def.key]?.data ?? [];
         // In heatmap view the globe shows the heat layer instead of the bullets.
         if (incidentViewMode === "heatmap") continue;
-        // Hidden incidents stay off the 3D globe too, not just the flat map.
-        all.push(...(hiddenIncidents.hiddenIds.size ? rows.filter((p) => !hiddenIncidents.hiddenIds.has(p.id)) : rows));
+        // Hidden incidents stay off the 3D globe too, not just the flat map; so do those outside a chosen corridor.
+        all.push(...rows.filter((p) => !hiddenIncidents.hiddenIds.has(p.id) && near.test(p.lat, p.lng)));
         continue;
       }
       const data = layers[def.key]?.data;
       if (data) all.push(...data);
     }
     return all;
-  }, [layers, enabled, incidentSearchResults, hiddenIncidents.hiddenIds, incidentViewMode]);
+  }, [layers, enabled, incidentSearchResults, hiddenIncidents.hiddenIds, incidentViewMode, near]);
 
   // Tool overlays rendered as ordinary GlobePoints — the marker rendering
   // (both the 3D pointsData layer and the flat CircleMarker map) is already
@@ -3025,6 +2301,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
         <div style={{ position: "absolute", inset: 0, visibility: mapMode !== "3d" ? "visible" : "hidden", pointerEvents: mapMode !== "3d" ? "auto" : "none" }}>
           {flatMounted && (
           <FlatMap
+            corridors={near.corridors}
             basemap={basemap}
             onReady={setFlatMap}
             datasets={datasetsShown}
@@ -3576,6 +2853,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
             onIconModeChange={setIncidentIconMode}
             heatmapStyle={incidentHeatmapStyle}
             onHeatmapStyleChange={setIncidentHeatmapStyle}
+            nearSlot={<NearOverlaysControl near={near} shown={incidentRowsForFlatMap.length} />}
           />
         )}
         {rightTool === "economy" && (
@@ -3669,6 +2947,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
  *  both use street-style tiles (2D dark, Map light) — Sat uses satellite
  *  imagery, matching what the three style buttons mean on the reference platform itself. */
 function FlatMap({
+  corridors,
   basemap,
   onReady,
   datasets,
@@ -3778,6 +3057,8 @@ function FlatMap({
    *  tool panel happens to be open. */
   savedShapes?: SavedShape[];
   savedRoutes?: SavedRoute[];
+  /** The "near routes and shapes" corridors chosen in the Incidents tool, drawn faded. */
+  corridors?: LatLng[][];
   /** True while the Map Studio tool is open: its shapes become clickable and its drawing tools run. */
   studioActive?: boolean;
   /** Draggable handles for Drawing Tools points and a route's ends. */
@@ -3920,6 +3201,9 @@ function FlatMap({
       )}
       <StudioLayer shapes={savedShapes ?? []} active={!!studioActive} />
       {editPoints && onEditPoint && <EditablePoints items={editPoints} onMove={onEditPoint} />}
+      {corridors?.map((ring, i) => (
+        <Polygon key={`corridor-${i}`} positions={ring} interactive={false} pathOptions={{ color: "#f59e0b", weight: 1, dashArray: "4 4", fillColor: "#f59e0b", fillOpacity: 0.12 }} />
+      ))}
       {savedRoutes
         ?.filter((r) => r.visible)
         .map((r) => (
@@ -6050,7 +5334,9 @@ function IncidentsToolPanel({
   onIconModeChange,
   heatmapStyle,
   onHeatmapStyleChange,
+  nearSlot,
 }: {
+  nearSlot?: ReactNode;
   filterOptions: IncidentFilterOptions | null;
   draft: IncidentFilterState;
   onDraftChange: (f: IncidentFilterState) => void;
@@ -6156,6 +5442,8 @@ function IncidentsToolPanel({
         <input type="checkbox" checked={loadAll} onChange={(e) => onLoadAll(e.target.checked)} />
         <span>Load all incidents on the map (default is the latest 2,000){loadAll ? ` — ${loadedCount.toLocaleString()} loaded; use Heatmap if it feels slow` : ""}</span>
       </label>
+
+      {nearSlot}
 
       {/* 2D/map/sat modes only — Map3D keeps the generic colored-dot
           rendering, since these bullet icons/popups/heatmap are Leaflet-only. */}
@@ -6846,5 +6134,88 @@ function EscalationFlatMarker({ lat, lng, level, incident, terror = false }: { l
         </div>
       </LeafletPopup>
     </Marker>
+  );
+}
+
+
+// ── Incidents near routes and shapes ─────────────────────────────────────
+
+type NearTarget = { id: string; label: string; kind: "route" | "shape"; line?: [number, number][]; shape?: GeoJSON.Feature | GeoJSON.FeatureCollection };
+interface NearOverlays {
+  targets: NearTarget[];
+  chosen: string[];
+  setChosen: (ids: string[]) => void;
+  km: number;
+  setKm: (km: number) => void;
+  only: boolean;
+  setOnly: (on: boolean) => void;
+  /** Whether a point passes: always true unless "only near" is on with something chosen. */
+  test: (lat: number, lng: number) => boolean;
+  corridors: LatLng[][];
+}
+
+/**
+ * The same overlay filter Trends & Patterns has, for the Live map: pick any saved route or shape, the route just
+ * planned, or the line or area just drawn; set how close counts; and show only the incidents in or near them, with
+ * the corridor drawn faded. Distances are measured exactly as Trends & Patterns measures them (IncidentsMap.tsx).
+ */
+function useNearOverlays({ savedRoutes, savedShapes, routeResult, drawPoints, drawMode }: { savedRoutes: SavedRoute[]; savedShapes: SavedShape[]; routeResult: RouteResult | null; drawPoints: LatLng[]; drawMode: DrawMode }): NearOverlays {
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [km, setKm] = useState(5);
+  const [only, setOnly] = useState(false);
+  const targets = useMemo<NearTarget[]>(() => {
+    const t: NearTarget[] = [];
+    if (routeResult && routeResult.coordinates.length >= 2) t.push({ id: "planned", label: "Route just planned", kind: "route", line: routeResult.coordinates.map(([lng, lat]) => [lat, lng]) });
+    if (drawPoints.length >= 2) {
+      const closed = drawMode === "area" && drawPoints.length >= 3;
+      t.push(
+        closed
+          ? { id: "drawn", label: "Area just drawn", kind: "shape", shape: { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [[...drawPoints, drawPoints[0]].map(([lat, lng]) => [lng, lat])] } } }
+          : { id: "drawn", label: "Line just drawn", kind: "route", line: drawPoints.map(([lat, lng]) => [lat, lng]) }
+      );
+    }
+    for (const r of savedRoutes) if (r.geometry.length >= 2) t.push({ id: `route:${r.id}`, label: r.name, kind: "route", line: r.geometry });
+    for (const sh of savedShapes) t.push({ id: `shape:${sh.id}`, label: sh.name, kind: "shape", shape: sh.geometry });
+    return t;
+  }, [savedRoutes, savedShapes, routeResult, drawPoints, drawMode]);
+  const active = useMemo(() => targets.filter((t) => chosen.includes(t.id)), [targets, chosen]);
+  const test = useMemo(() => {
+    if (!only || !active.length) return () => true;
+    return (lat: number, lng: number) => active.some((t) => (t.line ? distanceToLineKm(lat, lng, t.line) <= km : t.shape ? isPointNearShapeGeometry(lat, lng, t.shape, km) : false));
+  }, [only, active, km]);
+  const corridors = useMemo(() => active.filter((t) => t.line).flatMap((t) => routeBufferRings(t.line!, km) as LatLng[][]), [active, km]);
+  return { targets, chosen, setChosen, km, setKm, only, setOnly, test, corridors };
+}
+
+function NearOverlaysControl({ near, shown }: { near: NearOverlays; shown: number }) {
+  const on = new Set(near.chosen);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 6, borderTop: "1px solid rgba(212,175,55,0.12)" }}>
+      <div style={{ fontSize: 10, letterSpacing: "0.1em", textTransform: "uppercase", color: HUD.textMuted }}>Near routes &amp; shapes</div>
+      {near.targets.length === 0 ? (
+        <div style={{ fontSize: 11, color: HUD.textMuted }}>Plan a route (Map tools → Route), draw a line or area, or save routes and shapes in Trends &amp; Patterns: they appear here to filter incidents by.</div>
+      ) : (
+        <>
+          <div style={{ display: "flex", flexDirection: "column", gap: 2, maxHeight: 150, overflowY: "auto" }}>
+            {near.targets.map((t) => (
+              <label key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: on.has(t.id) ? HUD.textPrimary : HUD.textSecondary, cursor: "pointer" }}>
+                <input type="checkbox" checked={on.has(t.id)} onChange={() => near.setChosen(on.has(t.id) ? near.chosen.filter((x) => x !== t.id) : [...near.chosen, t.id])} />
+                <span style={{ fontSize: 9.5, color: HUD.textMuted, width: 34 }}>{t.kind === "route" ? "ROUTE" : "AREA"}</span>
+                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.label}</span>
+              </label>
+            ))}
+          </div>
+          <label style={{ fontSize: 11, color: HUD.textSecondary }}>
+            Within {near.km} km of a route or line (areas use their own boundary)
+            <input type="range" min={1} max={100} value={near.km} onChange={(e) => near.setKm(Number(e.target.value))} style={{ width: "100%" }} />
+          </label>
+          <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 11.5, color: HUD.textPrimary, cursor: "pointer" }}>
+            <input type="checkbox" checked={near.only} onChange={(e) => near.setOnly(e.target.checked)} disabled={!near.chosen.length} />
+            Only show incidents in or near these
+          </label>
+          {near.only && near.chosen.length > 0 && <div style={{ fontSize: 11, color: HUD.gold }}>{shown.toLocaleString()} incident{shown === 1 ? "" : "s"} in or near the chosen {near.chosen.length === 1 ? "overlay" : "overlays"}</div>}
+        </>
+      )}
+    </div>
   );
 }
