@@ -17,7 +17,7 @@ const input: CSSProperties = { width: "100%", boxSizing: "border-box", padding: 
 const btn: CSSProperties = { padding: "5px 10px", fontSize: 11.5, fontFamily: "inherit", cursor: "pointer", background: "rgba(255,255,255,0.06)", color: C.text, border: `1px solid ${C.border}`, borderRadius: 6 };
 const primary: CSSProperties = { ...btn, background: "rgba(212,175,55,0.18)", borderColor: C.gold, color: C.gold, fontWeight: 700 };
 const label: CSSProperties = { fontSize: 10.5, letterSpacing: "0.07em", textTransform: "uppercase", color: C.muted, fontWeight: 700 };
-const PRESETS = [1, 2, 5, 10, 20, 50];
+const PRESETS = [1, 2, 5, 10, 25, 50, 100, 250];
 const CATEGORIES = ["Office", "Residence", "Warehouse", "Project site", "Health facility", "School", "Hotel", "Airport", "Border crossing", "Checkpoint", "Camp", "Other"];
 
 export interface PoiRingsDraw {
@@ -38,6 +38,7 @@ export default function PoiPanel({ picked, onRings, onFocus }: { picked: { lat: 
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Poi | null>(null);
   const [customKm, setCustomKm] = useState("");
+  const [ringNote, setRingNote] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api.listPois().then((r) => (setPois(r.pois), setError(null))).catch((e) => setError(e instanceof Error ? e.message : "Could not load your points of interest."));
@@ -140,10 +141,11 @@ export default function PoiPanel({ picked, onRings, onFocus }: { picked: { lat: 
             {[...new Set([...PRESETS, ...draft.rings])].sort((a, b) => a - b).map((km) => (
               <button key={km} onClick={() => toggleRing(km)} aria-pressed={draft.rings.includes(km)} style={{ ...btn, padding: "3px 9px", ...(draft.rings.includes(km) ? { borderColor: C.gold, color: C.gold, background: "rgba(212,175,55,0.15)" } : {}) }}>{fmtKm(km)}</button>
             ))}
-            <form onSubmit={(e) => { e.preventDefault(); const v = Number(customKm); if (v > 0 && v <= 200) toggleRing(Math.round(v * 10) / 10); setCustomKm(""); }}>
-              <input value={customKm} onChange={(e) => setCustomKm(e.target.value)} placeholder="+ km" inputMode="decimal" style={{ ...input, width: 60, padding: "3px 6px" }} />
+            <form onSubmit={(e) => { e.preventDefault(); const v = Number(customKm); setRingNote(null); if (v > 0 && v <= 1000) { if (draft.rings.length >= 6 && !draft.rings.includes(v)) setRingNote("Up to six rings: untick one first."); else toggleRing(Math.round(v * 10) / 10); } else setRingNote("Rings go from 0.1 km up to 1,000 km."); setCustomKm(""); }}>
+              <input value={customKm} onChange={(e) => setCustomKm(e.target.value)} placeholder="+ km" inputMode="decimal" title="Type any distance up to 1,000 km and press Enter" style={{ ...input, width: 60, padding: "3px 6px" }} />
             </form>
           </div>
+          {ringNote ? <div style={{ color: C.red, fontSize: 11 }}>{ringNote}</div> : <div style={{ color: C.muted, fontSize: 11 }}>Type any distance up to 1,000 km in "+ km" and press Enter.</div>}
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span style={label}>Alert me</span>
             <select style={input} value={draft.alert_km ?? ""} onChange={(e) => setDraft({ ...draft, alert_km: e.target.value ? Number(e.target.value) : null })}>
