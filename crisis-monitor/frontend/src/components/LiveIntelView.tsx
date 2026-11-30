@@ -87,7 +87,7 @@ import {
   Radio,
   RefreshCw,
   Route as RouteGlyph,
-  Rss,
+
   Ruler,
   Satellite,
   Globe,
@@ -126,7 +126,6 @@ import {
   type LiveLayerCollection,
   type FireHistoryDays,
   type LiveLayerFeature,
-  type IssPosition,
   type RouteProfile,
   type Vehicle,
   type ControlArea,
@@ -1195,7 +1194,7 @@ const TIMED_LAYERS = new Set([
  *  because that's simpler state to reason about and because Drawing Tools
  *  and Route both interpret a map/globe click as their own next action, so
  *  two active together would fight over the same click. */
-type RightTool = "monitor" | "draw" | "gis" | "geofence" | "route" | "space" | "news" | "incidents" | "shapes" | "economy" | "markets" | "listen" | "crypto" | "telegram" | "events" | "afrintel" | "analyses" | null;
+type RightTool = "monitor" | "draw" | "gis" | "geofence" | "route" | "news" | "incidents" | "shapes" | "economy" | "markets" | "listen" | "crypto" | "telegram" | "events" | "afrintel" | "analyses" | null;
 
 /** What Live OSINT needs from the app shell to host Live Monitoring: the
  *  user's monitoring queries, and ways to open a query's dashboard or the
@@ -1729,8 +1728,6 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
 
-  const [issPos, setIssPos] = useState<IssPosition | null>(null);
-  const [issError, setIssError] = useState<string | null>(null);
 
   // Where the map should fly to, from a Locate button in Live Alerts; seq makes a repeat request count.
   const [focus, setFocus] = useState<{ lat: number; lng: number; zoom: number; seq: number } | null>(null);
@@ -2581,28 +2578,6 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   }, [routeOrigin, routeDestination, routeMode]);
 
   useEffect(() => {
-    if (activeTool !== "space") return;
-    let cancelled = false;
-    async function poll() {
-      try {
-        const pos = await api.getLiveIss();
-        if (!cancelled) {
-          setIssPos(pos);
-          setIssError(null);
-        }
-      } catch (err) {
-        if (!cancelled) setIssError(err instanceof Error ? err.message : "ISS feed unavailable");
-      }
-    }
-    poll();
-    const interval = setInterval(poll, 5000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [activeTool]);
-
-  useEffect(() => {
     let cancelled = false;
     const pendingTimeouts: ReturnType<typeof setTimeout>[] = [];
     async function loadLayer(def: LayerDef) {
@@ -2682,20 +2657,6 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   // own renderer per map mode.
   const toolPoints = useMemo(() => {
     const extra: GlobePoint[] = [];
-    if (activeTool === "space" && issPos) {
-      extra.push({
-        id: "iss",
-        layerKey: "ISS",
-        lat: issPos.lat,
-        lng: issPos.lng,
-        color: "#ffffff",
-        size: 0.22,
-        title: "International Space Station",
-        subtitle: `~${issPos.speedKmh.toLocaleString()} km/h orbital ground speed`,
-        time: issPos.timestamp,
-        url: null,
-      });
-    }
     if (activeTool === "route") {
       if (routeOrigin) {
         extra.push({ id: "route-origin", layerKey: "Route", lat: routeOrigin[0], lng: routeOrigin[1], color: "#4dff9e", size: 0.2, title: "Origin", subtitle: "", time: null, url: null });
@@ -2731,7 +2692,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
       }
     }
     return extra;
-  }, [activeTool, issPos, routeOrigin, routeDestination, drawPoints, listenResult]);
+  }, [activeTool, routeOrigin, routeDestination, drawPoints, listenResult]);
 
   // Pinned, toggled-on saved listening queries — a persistent map layer
   // (unlike the ad-hoc search preview above), driven by the same polling
@@ -3553,7 +3514,6 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
           />
           </DrawTabsContext.Provider>
         )}
-        {rightTool === "space" && <LiveSpacePanel pos={issPos} error={issError} />}
         {rightTool === "news" && (
           <ToolPanelShell title="Alerts">
             <LiveAlertsPanel
@@ -5509,7 +5469,6 @@ const TOOL_GROUPS: { key: string; label: string; icon: LucideIcon; color: string
       { key: "economy", icon: Landmark, label: "Economy" },
       { key: "markets", icon: LineChart, label: "Markets" },
       { key: "crypto", icon: Wallet, label: "Crypto" },
-      { key: "space", icon: Rss, label: "Space" },
     ],
   },
 ];
@@ -6033,34 +5992,6 @@ const iconOnlyBtnStyle: React.CSSProperties = {
   alignItems: "center",
 };
 
-function LiveSpacePanel({ pos, error }: { pos: IssPosition | null; error: string | null }) {
-  return (
-    <ToolPanelShell title="Space">
-      {error && <div style={{ fontSize: 11, color: HUD.alertRed }}>{error}</div>}
-      {pos ? (
-        <div style={{ fontSize: 11, color: HUD.textSecondary, lineHeight: 1.6 }}>
-          ISS position: <b style={{ color: HUD.textPrimary }}>{pos.lat.toFixed(2)}, {pos.lng.toFixed(2)}</b>
-          <br />
-          Ground speed: <b style={{ color: HUD.textPrimary }}>~{pos.speedKmh.toLocaleString()} km/h</b>
-          <br />
-          As of {new Date(pos.timestamp).toLocaleTimeString()}
-        </div>
-      ) : (
-        !error && <div style={{ fontSize: 11, color: HUD.textMuted }}>Locating ISS…</div>
-      )}
-      <div style={{ borderRadius: 6, overflow: "hidden", aspectRatio: "16 / 9", background: "#000" }}>
-        <iframe
-          title="NASA live"
-          src="https://www.youtube.com/embed/live_stream?channel=UCLA_DiR1FfKNvjuUpBHmylQ&autoplay=0&mute=1"
-          style={{ width: "100%", height: "100%", border: "none" }}
-          allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
-          allowFullScreen
-        />
-      </div>
-      <div style={{ fontSize: 10, color: HUD.textMuted }}>NASA's public live channel — plays whatever NASA currently has live (ISS views, launches, briefings).</div>
-    </ToolPanelShell>
-  );
-}
 
 
 /** Every categorical field the Incidents tool's search offers, in display
