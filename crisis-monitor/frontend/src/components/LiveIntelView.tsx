@@ -118,7 +118,7 @@ import {
   Grid3x3,
   Search as SearchIcon,
 } from "lucide-react";
-import Map3D, { Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
+import Map3D, { INCIDENT_MOVED, PICK_INCIDENT_SPOT, Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
 import { liveuamapLink, openLiveuamap } from "../liveuamap";
 import EscalationHoverCard from "./EscalationHoverCard";
 import {
@@ -1494,6 +1494,24 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   // A tool's panel is shown only while the right-hand panel is open.
   const rightTool = rightOpen ? activeTool : null;
   const [fencePick, setFencePick] = useState<{ lat: number; lng: number; seq: number } | null>(null);
+  // Admin: an escalation incident waiting for its new spot to be clicked (MoveIncident in Map3D.tsx).
+  const [movingIncident, setMovingIncident] = useState<string | null>(null);
+  useEffect(() => {
+    const onPick = (e: Event) => setMovingIncident((e as CustomEvent<{ id: string | null }>).detail.id);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMovingIncident((cur) => {
+        if (cur) window.dispatchEvent(new CustomEvent(INCIDENT_MOVED, { detail: { id: cur, error: "Move cancelled." } }));
+        return null;
+      });
+    };
+    window.addEventListener(PICK_INCIDENT_SPOT, onPick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener(PICK_INCIDENT_SPOT, onPick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
   const [fenceList, setFenceList] = useState<Geofence[]>([]);
   const [fenceDraft, setFenceDraft] = useState<FenceDraft | null>(null);
   // The drawing tool last open under the Draw button, reopened when the button is pressed again.
@@ -2399,6 +2417,18 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   // whichever of origin/destination isn't picked yet (a third click starts
   // a fresh pair rather than silently doing nothing).
   function handleMapClick(lat: number, lng: number) {
+    if (movingIncident) {
+      const id = movingIncident;
+      setMovingIncident(null);
+      api.relocateIncident(id, { lat, lon: lng }).then(
+        (inc) => {
+          window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" }));
+          window.dispatchEvent(new CustomEvent(INCIDENT_MOVED, { detail: { id, label: inc.locationLabel ? `${inc.locationLabel}, ${inc.countryName}` : inc.countryName } }));
+        },
+        (e: Error) => window.dispatchEvent(new CustomEvent(INCIDENT_MOVED, { detail: { id, error: e.message } }))
+      );
+      return;
+    }
     if (activeTool === "draw" && drawMode) {
       setDrawPoints((prev) => [...prev, [lat, lng]]);
     } else if (activeTool === "geofence") {
@@ -2517,10 +2547,17 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
     }
     loadAllLayersStaggered();
     const interval = setInterval(loadAllLayersStaggered, POLL_MS);
+    // Reload one layer at once (e.g. after an admin moves an escalation incident).
+    const onReload = (e: Event) => {
+      const def = LAYER_DEFS.find((d) => d.key === (e as CustomEvent<string>).detail);
+      if (def) void loadLayer(def);
+    };
+    window.addEventListener("lens:reload-layer", onReload);
     return () => {
       cancelled = true;
       clearInterval(interval);
       pendingTimeouts.forEach(clearTimeout);
+      window.removeEventListener("lens:reload-layer", onReload);
     };
   }, []);
 
@@ -3000,7 +3037,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
               for (const k of ["redsea", "piracy"] as const) if (keys.includes(`mrisk-${k}`) && !maritimeRiskOn[k]) toggleMaritimeRisk(k);
               setEnabled((prev) => ({ ...prev, ...Object.fromEntries(keys.filter((k) => !k.startsWith("mrisk-")).map((k) => [k, true])) }));
             }}
-            onMapClick={activeTool === "draw" || activeTool === "route" || activeTool === "geofence" ? handleMapClick : undefined}
+            onMapClick={movingIncident || activeTool === "draw" || activeTool === "route" || activeTool === "geofence" ? handleMapClick : undefined}
             studioActive={activeTool === "shapes"}
             editPoints={editPoints}
             onEditPoint={moveEditPoint}
@@ -3131,6 +3168,11 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
 
         {mapMode === "3d" && (
           <Map3DDetailPanel feature={map3DSelectedFeature} onClose={() => setMap3DSelectedFeature(null)} />
+        )}
+        {movingIncident && (
+            <div style={{ position: "absolute", top: 70, left: "50%", transform: "translateX(-50%)", zIndex: 1200, background: "rgba(29,78,216,0.95)", color: "#fff", padding: "8px 16px", borderRadius: 8, fontSize: 13, fontWeight: 600, boxShadow: "0 6px 18px rgba(0,0,0,0.4)", pointerEvents: "none" }}>
+              📍 Click where this incident really happened · Esc to cancel
+            </div>
         )}
 
         {selectedAircraft && (
