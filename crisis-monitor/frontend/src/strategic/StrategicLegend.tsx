@@ -23,7 +23,7 @@ export function StrategicLegend() {
   const head = (t: string) => <div style={{ fontSize: 9.5, letterSpacing: "0.1em", fontWeight: 800, color: "#8fa3bf", margin: "8px 0 4px" }}>{t}</div>;
   const when = period ? "in the period shown" : "since January 2025";
   return (
-    <FloatingPanel id="strategic-legend" title="Strategic picture" width={262} initial={{ left: "calc(var(--lens-pad-left, 10px) + 60px)", bottom: on.circles || on.timeline ? 112 : 30 }}>
+    <FloatingPanel id="strategic-legend" title="Strategic picture" width={262} initial={{ left: "calc(var(--lens-pad-left, 10px) + 60px)", bottom: on.circles || on.timeline ? 112 : "calc(var(--lens-brand-bottom, 10px) + 96px)" }}>
     <div style={{ padding: "8px 12px 10px", fontSize: 11, lineHeight: 1.45 }}>
       <div style={{ fontSize: 11.5, lineHeight: 1.5 }}>
         {on.status && rows && (
