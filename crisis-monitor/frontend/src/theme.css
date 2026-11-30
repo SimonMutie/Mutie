@@ -289,9 +289,10 @@ details[open] > summary::before {
   background: rgba(8, 10, 20, 0.82);
   border: 1px solid rgba(212, 175, 55, 0.35);
   border-top: none;
-  color: var(--text-primary, #e6edf7);
+  color: #e6edf7;
   font-family: var(--font-mono);
   font-size: 10px;
+  font-weight: 600;
   line-height: 14px;
   padding: 0 5px;
 }
