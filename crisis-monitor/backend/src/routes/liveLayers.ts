@@ -11,7 +11,7 @@ import type { Env } from "../bindings";
 import { REAL_SHIPPING_LANES } from "../data/maritimeLanes";
 import { COUNTRY_CENTROIDS as GDELT_SOURCE_COUNTRY_CENTROIDS } from "../connectors/gdelt";
 import { queryBulkEvents, TONE_OVERRIDE_THRESHOLD, type BulkEventPoint } from "../connectors/gdeltBulk";
-import { getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
+import { getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, coverageCheck, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
 import { isGeocodeContradictedBySlug } from "../lib/gdeltGeoSanity";
 import { countryName, resolveCountryCode } from "../lib/africaGeo";
 import { roadRoute, type RoadRoute, type RouteMode } from "../lib/routing";
@@ -706,6 +706,13 @@ liveLayersRouter.post("/conflict-escalation/incidents/:id/keep", requireAdmin, a
   const days = Math.max(0, Math.min(30, Math.round(Number(body.days ?? 7))));
   const inc = await keepIncident(c.env, c.req.param("id") ?? "", days);
   return inc ? c.json(inc) : c.json({ error: "Incident not found or removed." }, 404);
+});
+
+/** Admin: why an area's reporting did or did not become incidents. ?q=tigray (or comma-separated terms)&hours=72 */
+liveLayersRouter.get("/conflict-escalation/coverage", requireAdmin, async (c) => {
+  const hours = Math.max(6, Math.min(168, Number(c.req.query("hours")) || 72));
+  const r = await coverageCheck(c.env, c.req.query("q") ?? "tigray", hours);
+  return r ? c.json(r) : c.json({ error: "Give an area or some place names." }, 400);
 });
 
 /** Admin: incidents that left the map in the last week, to bring one back. */
