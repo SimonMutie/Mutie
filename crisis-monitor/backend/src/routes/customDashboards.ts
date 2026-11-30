@@ -129,6 +129,8 @@ const widgetSchema = z.object({
   mapViewMode: z.enum(["markers", "heatmap"]).optional(),
   /** Which base map the map widget draws on (a key of the frontend's BASEMAPS). */
   mapBasemap: z.string().max(30).optional(),
+  /** Live OSINT layers laid over the map widget (frontend LiveLayersKit keys: a layer key or "ds:<dataset id>"). */
+  mapLayers: z.array(z.string().max(60)).max(60).optional(),
   /** Victims widget: the group whose victims are shown ("Criminal", "Security Forces"…); empty means everyone. */
   victimGroup: z.string().max(60).optional(),
   /** Calendar widget: count only incidents by this kind of actor ("Terrorism / Extremist"…); empty means all. */
