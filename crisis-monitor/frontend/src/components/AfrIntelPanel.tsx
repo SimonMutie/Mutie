@@ -132,7 +132,7 @@ function Assist(props: AfrIntelMapHooks & { onForecast: (q: string) => void }) {
         did.push(`marked ${a.marks.length} item${a.marks.length === 1 ? "" : "s"} in cyan`);
       } else if (a.type === "forecast" && a.question) forecast = a.question;
       else if (a.type === "task" && a.taskId) {
-        did.push("started the map; it will arrive under the bell 🔔");
+        did.push("started on it; it will arrive under the bell 🔔");
         const id = a.taskId;
         void api
           .afrIntelRunTask(id)
@@ -141,11 +141,13 @@ function Assist(props: AfrIntelMapHooks & { onForecast: (q: string) => void }) {
             setMsgs((x) => [
               ...x,
               t.status === "done"
-                ? { who: "afrintel", text: `The map is ready: ${t.result?.title ?? ""}. ${t.result?.counts.total ?? 0} incidents mapped. Open it from the bell 🔔 beside your name.` }
-                : { who: "afrintel", text: `I couldn't finish the map: ${t.error ?? "unknown error"}` },
+                ? t.result?.kind === "analysis"
+                  ? { who: "afrintel", text: `The analysis is ready: ${t.result.title}. ${t.result.subtitle}${t.result.risk ? `; risk outlook ${t.result.risk.level.toLowerCase()}` : ""}. Open it from the bell 🔔 beside your name.` }
+                  : { who: "afrintel", text: `The map is ready: ${t.result?.title ?? ""}. ${t.result?.counts.total ?? 0} incidents mapped${t.result?.risk ? `, overall risk ${t.result.risk.level.toLowerCase()}` : ""}. Open it from the bell 🔔 beside your name.` }
+                : { who: "afrintel", text: `I couldn't finish it: ${t.error ?? "unknown error"}` },
             ]);
           })
-          .catch(() => setMsgs((x) => [...x, { who: "afrintel", text: "The map is still being made; it will arrive under the bell 🔔 when ready." }]));
+          .catch(() => setMsgs((x) => [...x, { who: "afrintel", text: "It is still being made; it will arrive under the bell 🔔 when ready." }]));
       }
     }
     return { did, forecast };
