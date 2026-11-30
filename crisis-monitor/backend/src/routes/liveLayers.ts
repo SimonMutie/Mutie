@@ -1,4 +1,5 @@
 import { analysisDiagnostics, collectStrategicAnalyses, domainOf, DOMAINS, domainSummary, listAnalyses, REGIONS, sourceStatus } from "../lib/strategicAnalysis";
+import { locate } from "../lib/afrIntelTasks";
 import { Hono } from "hono";
 import { twoline2satrec, propagate, gstime, eciToGeodetic, degreesLong, degreesLat } from "satellite.js";
 import { Reader as MmdbReader, type CountryResponse } from "mmdb-lib";
@@ -10,7 +11,7 @@ import type { Env } from "../bindings";
 import { REAL_SHIPPING_LANES } from "../data/maritimeLanes";
 import { COUNTRY_CENTROIDS as GDELT_SOURCE_COUNTRY_CENTROIDS } from "../connectors/gdelt";
 import { queryBulkEvents, TONE_OVERRIDE_THRESHOLD, type BulkEventPoint } from "../connectors/gdeltBulk";
-import { getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
+import { getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
 import { isGeocodeContradictedBySlug } from "../lib/gdeltGeoSanity";
 import { countryName, resolveCountryCode } from "../lib/africaGeo";
 import { roadRoute, type RoadRoute, type RouteMode } from "../lib/routing";
@@ -659,6 +660,44 @@ liveLayersRouter.get("/conflict-escalation/audit", async (c) => {
 liveLayersRouter.post("/conflict-escalation/incidents/:id/dismiss", requireAdmin, async (c) => {
   const ok = await dismissIncident(c.env, c.req.param("id") ?? "");
   return ok ? c.json({ ok: true }) : c.json({ error: "Incident not found or already removed." }, 404);
+});
+
+/** Admin: move a mislocated incident. Body: { lat, lon, label? } or { place } (a town or place name in the
+ *  incident's country, or "lat, lon"). */
+liveLayersRouter.put("/conflict-escalation/incidents/:id/location", requireAdmin, async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { lat?: unknown; lon?: unknown; label?: unknown; place?: unknown };
+  const id = c.req.param("id") ?? "";
+  let lat = typeof body.lat === "number" ? body.lat : NaN;
+  let lon = typeof body.lon === "number" ? body.lon : NaN;
+  let label = typeof body.label === "string" ? body.label.slice(0, 120) : null;
+  if (typeof body.place === "string" && body.place.trim()) {
+    const text = body.place.trim();
+    const m = text.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (m) {
+      lat = Number(m[1]);
+      lon = Number(m[2]);
+    } else {
+      const inc = await getIncident(c.env, id);
+      if (!inc) return c.json({ error: "Incident not found" }, 404);
+      try {
+        const found = locate({ name: text, country: inc.countryCode, lat: null, lng: null });
+        lat = found.lat;
+        lon = found.lon;
+        label = label ?? text.replace(/,.*$/, "");
+      } catch {
+        return c.json({ error: `Could not find "${text}" in ${inc.countryName}. Pick the spot on the map or give coordinates.` }, 400);
+      }
+    }
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return c.json({ error: "Give a place, or a latitude and longitude." }, 400);
+  const moved = await relocateIncident(c.env, id, { lat, lon, label, userId: c.get("userId") });
+  return moved ? c.json(moved) : c.json({ error: "Incident not found" }, 404);
+});
+
+/** Admin: undo a move; the incident is placed from its reporting again on the next refresh. */
+liveLayersRouter.delete("/conflict-escalation/incidents/:id/location", requireAdmin, async (c) => {
+  const ok = await resetIncidentLocation(c.env, c.req.param("id") ?? "");
+  return ok ? c.json({ ok: true }) : c.json({ error: "This incident was not moved by hand." }, 404);
 });
 
 liveLayersRouter.get("/conflict-escalation/incidents/:id", async (c) => {
