@@ -4378,6 +4378,19 @@ function LayerPanel({
               style={{ width: "100%", boxSizing: "border-box", height: 30, padding: "0 10px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 7, color: HUD.textPrimary, fontSize: 12, fontFamily: "inherit" }}
             />
           </div>
+          {(() => {
+            // When many layers fail together the cause is shared (sign-in, server, network): say what it is once.
+            const failed = defs.filter((d) => layers[d.key]?.error);
+            if (failed.length < 4) return null;
+            const reason = layers[failed[0].key]!.error!;
+            const hint = /401|unauthor|sign/i.test(reason) ? "Your sign-in may have expired: sign out and in again." : /429|limit|quota/i.test(reason) ? "The server's request limit was reached; it resets automatically." : /fetch|network|load failed/i.test(reason) ? "The server could not be reached: check the connection, then refresh." : "Refresh the page; if it persists, tell support this message.";
+            return (
+              <div role="alert" style={{ margin: "0 10px 9px", padding: "8px 10px", borderRadius: 7, background: "rgba(239,68,68,0.10)", border: "1px solid rgba(239,68,68,0.35)", fontSize: 11, lineHeight: 1.45, color: HUD.textPrimary }}>
+                <b style={{ color: HUD.alertRed }}>{failed.length} layers could not load.</b> {hint}
+                <div style={{ color: HUD.textMuted, marginTop: 3, wordBreak: "break-word" }}>Reason: {reason.slice(0, 160)}</div>
+              </div>
+            );
+          })()}
           {onDefs.length > 0 && !q && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 5, padding: "0 10px 9px", ...{ borderBottom: "1px solid rgba(255,255,255,0.07)" } }}>
               {onDefs.map((d) => (
