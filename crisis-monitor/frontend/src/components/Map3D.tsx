@@ -1357,6 +1357,7 @@ function MoveIncident({ incident }: { incident: EscalationIncident }) {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [moved, setMoved] = useState(!!incident.movedByAnalyst);
+  const [kept, setKept] = useState<string | null>(incident.keptUntil ?? null);
   useEffect(() => {
     const onMoved = (e: Event) => {
       const d = (e as CustomEvent<{ id: string; label?: string | null; error?: string; note?: string | null }>).detail;
@@ -1391,6 +1392,21 @@ function MoveIncident({ incident }: { incident: EscalationIncident }) {
         </div>
       )}
       {done && <div style={{ fontSize: 11.5, color: "#86efac", marginBottom: 4 }}>{done}</div>}
+      <div style={{ fontSize: 11.5, color: "#93c5fd", marginBottom: 6 }}>
+        {kept ? `📌 Kept on the map until ${new Date(kept).toLocaleDateString(undefined, { day: "numeric", month: "short" })}. ` : ""}
+        <button
+          style={{ ...btn, padding: "1px 7px" }}
+          onClick={() => {
+            const days = kept ? 0 : 7;
+            api.keepIncident(incident.id, days).then(
+              (inc) => { setKept(inc.keptUntil ?? null); setDone(days ? "Kept on the map for 7 days, whatever the age of its reports." : "It will leave the map when its reports age out."); window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" })); },
+              (e: Error) => setError(e.message)
+            );
+          }}
+        >
+          {kept ? "Let it expire normally" : "Keep on map for 7 days"}
+        </button>
+      </div>
       {!open ? (
         <>
           <button style={btn} onClick={() => { setOpen(true); setError(null); setDone(null); }}>Move marker (wrong place)</button>
@@ -1424,6 +1440,50 @@ function MoveIncident({ incident }: { incident: EscalationIncident }) {
         </div>
       )}
       {error && <div style={{ fontSize: 11.5, color: "#fca5a5", marginTop: 4 }}>{error}</div>}
+    </div>
+  );
+}
+
+/** Admin: escalation incidents that left the map in the last week, each with a button to bring it back. */
+export function ExpiredIncidents({ onClose }: { onClose: () => void }) {
+  const [items, setItems] = useState<EscalationIncident[] | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    api.expiredIncidents().then((r) => setItems(r.incidents), (e: Error) => setMsg(e.message));
+  }, []);
+  return (
+    <div style={{ background: "rgba(10,14,26,0.97)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 10, padding: 12, width: 380, maxHeight: 420, overflowY: "auto", color: "#e8e6e0", boxShadow: "0 12px 32px rgba(0,0,0,0.5)" }}>
+      <div style={{ display: "flex", alignItems: "center", marginBottom: 8 }}>
+        <b style={{ flex: 1, fontSize: 13 }}>Incidents that left the map (last 7 days)</b>
+        <button onClick={onClose} style={{ background: "none", border: "none", color: "#aaa", cursor: "pointer" }}>✕</button>
+      </div>
+      {msg && <div style={{ fontSize: 12, color: "#86efac", marginBottom: 6 }}>{msg}</div>}
+      {items === null && <div style={{ fontSize: 12, color: "#999" }}>Loading…</div>}
+      {items?.length === 0 && <div style={{ fontSize: 12, color: "#999" }}>None.</div>}
+      {items?.map((i) => (
+        <div key={i.id} style={{ borderTop: "1px solid rgba(255,255,255,0.08)", padding: "7px 0", display: "flex", gap: 8, alignItems: "flex-start" }}>
+          <div style={{ flex: 1, fontSize: 12 }}>
+            <div style={{ fontWeight: 700 }}>{i.headline}</div>
+            <div style={{ color: "#9b978e" }}>{i.locationLabel ? `${i.locationLabel}, ${i.countryName}` : i.countryName} · {i.level} · last event {i.lastEventDate ?? "—"}</div>
+          </div>
+          <button
+            style={{ background: "rgba(96,165,250,0.15)", border: "1px solid rgba(96,165,250,0.5)", color: "#bfdbfe", borderRadius: 6, padding: "3px 8px", fontSize: 11.5, cursor: "pointer", whiteSpace: "nowrap" }}
+            onClick={() =>
+              api.keepIncident(i.id, 7).then(
+                () => {
+                  setItems((xs) => (xs ?? []).filter((x) => x.id !== i.id));
+                  setMsg(`Brought back for 7 days: ${i.headline}`);
+                  window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" }));
+                  window.dispatchEvent(new CustomEvent("lens:reload-waves"));
+                },
+                (e: Error) => setMsg(e.message)
+              )
+            }
+          >
+            Bring back
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
