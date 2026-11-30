@@ -1292,6 +1292,88 @@ function DismissIncident({ id }: { id: string }) {
   );
 }
 
+/** Events between the incident panel and the map for moving an incident (handled in LiveIntelView). */
+export const PICK_INCIDENT_SPOT = "lens:pick-incident-spot";
+export const INCIDENT_MOVED = "lens:incident-moved";
+
+/** Admin: move a mislocated incident — pick the spot on the map, or type a place or coordinates — or undo a move. */
+function MoveIncident({ incident }: { incident: EscalationIncident }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [state, setState] = useState<"" | "busy" | "picking">("");
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [moved, setMoved] = useState(!!incident.movedByAnalyst);
+  useEffect(() => {
+    const onMoved = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; label?: string | null; error?: string }>).detail;
+      if (d.id !== incident.id) return;
+      setState("");
+      if (d.error) setError(d.error);
+      else {
+        setDone(`Moved to ${d.label ?? "the new spot"}.`);
+        setMoved(true);
+        setOpen(false);
+      }
+    };
+    window.addEventListener(INCIDENT_MOVED, onMoved);
+    return () => window.removeEventListener(INCIDENT_MOVED, onMoved);
+  }, [incident.id]);
+  const finish = (inc: EscalationIncident) => {
+    window.dispatchEvent(new CustomEvent(INCIDENT_MOVED, { detail: { id: incident.id, label: inc.locationLabel ? `${inc.locationLabel}, ${inc.countryName}` : inc.countryName } }));
+  };
+  const btn = { background: "rgba(96,165,250,0.12)", border: "1px solid rgba(96,165,250,0.45)", color: "#bfdbfe", borderRadius: 6, padding: "3px 9px", fontSize: 11.5, cursor: "pointer" } as const;
+  return (
+    <div style={{ marginTop: 8 }}>
+      {moved && (
+        <div style={{ fontSize: 11.5, color: "#93c5fd", marginBottom: 4 }}>
+          📍 Placed by an analyst.{" "}
+          <button
+            style={{ ...btn, padding: "1px 7px" }}
+            onClick={() => {
+              if (!window.confirm("Undo the move? The incident goes back to where its reporting places it on the next refresh.")) return;
+              api.resetIncidentLocation(incident.id).then(() => { setMoved(false); setDone("Move undone; it returns to its reported place on the next refresh."); window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" })); }, (e: Error) => setError(e.message));
+            }}
+          >
+            Undo move
+          </button>
+        </div>
+      )}
+      {done && <div style={{ fontSize: 11.5, color: "#86efac", marginBottom: 4 }}>{done}</div>}
+      {!open ? (
+        <button style={btn} onClick={() => { setOpen(true); setError(null); setDone(null); }}>Move marker (wrong place)</button>
+      ) : (
+        <div style={{ border: "1px solid rgba(96,165,250,0.35)", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+          <button
+            style={{ ...btn, background: state === "picking" ? "rgba(96,165,250,0.35)" : btn.background }}
+            onClick={() => { setState("picking"); setError(null); window.dispatchEvent(new CustomEvent(PICK_INCIDENT_SPOT, { detail: { id: incident.id } })); }}
+          >
+            {state === "picking" ? "Click the spot on the map… (Esc to cancel)" : "Pick the spot on the map"}
+          </button>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={`Town in ${incident.countryName}, or lat, lon`}
+              style={{ flex: 1, padding: "4px 7px", fontSize: 12, borderRadius: 5, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(0,0,0,0.3)", color: "inherit" }}
+              onKeyDown={(e) => e.key === "Enter" && text.trim() && (e.currentTarget.nextElementSibling as HTMLButtonElement | null)?.click()}
+            />
+            <button
+              style={btn}
+              disabled={!text.trim() || state === "busy"}
+              onClick={() => { setState("busy"); setError(null); api.relocateIncident(incident.id, { place: text.trim() }).then((inc) => { window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" })); finish(inc); }, (e: Error) => { setState(""); setError(e.message); }); }}
+            >
+              {state === "busy" ? "Moving…" : "Move"}
+            </button>
+          </div>
+          <button style={{ ...btn, background: "transparent", borderColor: "rgba(255,255,255,0.2)", color: "#aaa" }} onClick={() => { setOpen(false); setState(""); window.dispatchEvent(new CustomEvent(PICK_INCIDENT_SPOT, { detail: { id: null } })); }}>Cancel</button>
+        </div>
+      )}
+      {error && <div style={{ fontSize: 11.5, color: "#fca5a5", marginTop: 4 }}>{error}</div>}
+    </div>
+  );
+}
+
 function EscalationIncidentCard({ incident }: { incident: EscalationIncident }) {
   const where = incident.locationLabel ? `${incident.locationLabel}, ${incident.countryName}` : incident.countryName;
   const dates = incident.firstEventDate && incident.lastEventDate && incident.firstEventDate !== incident.lastEventDate
@@ -1310,6 +1392,7 @@ function EscalationIncidentCard({ incident }: { incident: EscalationIncident }) 
       <div className={`lens-incident-precision lens-incident-precision--${incident.geoPrecision}`}>{PRECISION_NOTE[incident.geoPrecision]}</div>
       {incident.preliminary && <div className="lens-incident-preliminary">PRELIMINARY · FROM HEADLINES · NOT YET READ IN FULL</div>}
       <EscalationMap incidentId={incident.id} />
+      {viewerIsAdmin() && <MoveIncident key={incident.id} incident={incident} />}
       {viewerIsAdmin() && <DismissIncident id={incident.id} />}
       <a className="lens-popup-link" href={liveuamap.url} target="_blank" rel="noopener noreferrer" style={{ display: "inline-block", marginTop: 8 }}>
         [ OPEN {liveuamap.mapName.toUpperCase()} ON LIVEUAMAP ↗ ]
