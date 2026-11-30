@@ -2280,7 +2280,7 @@ export interface PoiIncident {
   cls: string; category: string; severity: string | null; actor: string | null; place: string; title: string; details: string; deaths: number; injured: number; abducted: number;
 }
 export type PoiClasses = Record<string, { label: string; short: string; color: string }>;
-export interface PoiIncidents { poi: Poi; rings: number[]; days: number | null; incidents: PoiIncident[]; truncated: boolean; classes: PoiClasses; analysis?: PoiAnalysis | null; branding?: PoiBranding | null; share?: PoiShare | null }
+export interface PoiIncidents { poi: Poi; rings: number[]; days: number | null; incidents: PoiIncident[]; truncated: boolean; classes: PoiClasses; nearest?: PoiIncident[]; analysis?: PoiAnalysis | null; branding?: PoiBranding | null; share?: PoiShare | null }
 export type PoiInput = { name: string; category: string; lat: number; lng: number; rings?: number[]; notes?: string | null; alert_km?: number | null };
 export interface Geofence { id: string; name: string; lat: number; lng: number; radius_km: number; created_at: string; updated_at: string }
 export interface GeofenceHit {
