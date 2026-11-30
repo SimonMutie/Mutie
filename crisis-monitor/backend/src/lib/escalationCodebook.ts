@@ -247,6 +247,12 @@ export const COMMS_RESTRICTED_AREAS: { country: string; region: string; terms: s
     note: "Mobile internet cut in Amhara since the Fano insurgency began in August 2023; reports of clashes and strikes routinely surface days late.",
   },
   {
+    country: "ET",
+    region: "Tigray",
+    terms: ["tigray", "tigrai", "mekelle", "mekele", "mek'ele", "adigrat", "axum", "aksum", "adwa", "shire", "inda selassie", "alamata", "raya", "humera", "badme", "zalambessa", "wukro", "abiy addi", "hawzen", "korem", "maychew", "mai tsebri", "sheraro", "enticho", "edaga hamus", "samre", "hagere selam", "atsbi", "tembien", "irob", "welkait", "wolkait", "tselemti", "ትግራይ", "መቐለ"],
+    note: "Telecoms and internet cut across Tigray since 25 September 2026, when fighting resumed between federal and Tigrayan forces; reports of clashes and strikes surface days late.",
+  },
+  {
     country: "SD",
     region: "Darfur",
     terms: ["darfur", "el fasher", "al fashir", "nyala", "geneina", "el geneina", "zalingei", "ed daein", "el daein", "tawila", "kutum", "mellit", "kabkabiya"],
