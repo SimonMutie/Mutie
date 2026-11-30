@@ -11,7 +11,7 @@ import type { Env } from "../bindings";
 import { REAL_SHIPPING_LANES } from "../data/maritimeLanes";
 import { COUNTRY_CENTROIDS as GDELT_SOURCE_COUNTRY_CENTROIDS } from "../connectors/gdelt";
 import { queryBulkEvents, TONE_OVERRIDE_THRESHOLD, type BulkEventPoint } from "../connectors/gdeltBulk";
-import { getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
+import { getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
 import { isGeocodeContradictedBySlug } from "../lib/gdeltGeoSanity";
 import { countryName, resolveCountryCode } from "../lib/africaGeo";
 import { roadRoute, type RoadRoute, type RouteMode } from "../lib/routing";
@@ -699,6 +699,17 @@ liveLayersRouter.delete("/conflict-escalation/incidents/:id/location", requireAd
   const ok = await resetIncidentLocation(c.env, c.req.param("id") ?? "");
   return ok ? c.json({ ok: true }) : c.json({ error: "This incident was not moved by hand." }, 404);
 });
+
+/** Admin: keep an incident on the map for { days } more days (0 lets it expire), or bring back an expired one. */
+liveLayersRouter.post("/conflict-escalation/incidents/:id/keep", requireAdmin, async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { days?: unknown };
+  const days = Math.max(0, Math.min(30, Math.round(Number(body.days ?? 7))));
+  const inc = await keepIncident(c.env, c.req.param("id") ?? "", days);
+  return inc ? c.json(inc) : c.json({ error: "Incident not found or removed." }, 404);
+});
+
+/** Admin: incidents that left the map in the last week, to bring one back. */
+liveLayersRouter.get("/conflict-escalation/expired", requireAdmin, async (c) => c.json({ incidents: await recentlyExpired(c.env) }));
 
 liveLayersRouter.get("/conflict-escalation/incidents/:id", async (c) => {
   const incident = await getIncident(c.env, c.req.param("id"));
