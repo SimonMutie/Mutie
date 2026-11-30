@@ -34,6 +34,7 @@ import { HeatmapLayer } from "./HeatmapLayer";
 import { FastMarkers, type FastPoint } from "./FastMarkers";
 import LeafletMapControls from "./LeafletMapControls";
 import { BASEMAPS, basemapKeys, resolveBasemap, type BasemapKey } from "./mapConstants";
+import { LiveLayersOverlay, LiveLayersPicker, useLiveLayers } from "./LiveLayersKit";
 import { useMapTilerKey, tileOptions } from "../mapProvider";
 import VictimsWidget, { groupOfVictimRow } from "./VictimsWidget";
 import { ComposableMap, Geographies, Geography, Marker, ZoomableGroup } from "react-simple-maps";
@@ -4642,6 +4643,10 @@ function WidgetMap({ widget, incidents, onUpdate, showFullControls }: { widget: 
         : [],
     [list, mode],
   );
+  // Live OSINT layers chosen for this widget, saved with it.
+  const layerKeys = useMemo(() => widget.mapLayers ?? [], [widget.mapLayers]);
+  const layerState = useLiveLayers(layerKeys);
+  const [pickLayers, setPickLayers] = useState(false);
   const heat = useMemo(() => (mode === "heatmap" ? list.slice(0, 40000).map((i) => [i.latitude, i.longitude, 1] as [number, number, number]) : []), [list, mode]);
   return (
     <div style={{ height: "100%", borderRadius: 6, overflow: "hidden", position: "relative" }}>
@@ -4655,6 +4660,7 @@ function WidgetMap({ widget, incidents, onUpdate, showFullControls }: { widget: 
         preferCanvas
       >
         <TileLayer key={`${key}:${base.url}`} url={base.url} attribution={base.attribution} maxZoom={19} {...tileOptions(base.url)} />
+        <LiveLayersOverlay keys={layerKeys} state={layerState} />
         {mode === "heatmap" ? <HeatmapLayer points={heat} style={{ gradient: "classic", radius: 16, blur: 14, max: Math.min(30, Math.max(1.5, heat.length / 120)), fade: 0.1 }} /> : <FastMarkers points={points} />}
         {list.length > 0 && !widget.mapView && <FitIncidents incidents={list} />}
         <LeafletMapControls wheelOnClick />
@@ -4674,6 +4680,28 @@ function WidgetMap({ widget, incidents, onUpdate, showFullControls }: { widget: 
                 <option key={k} value={k}>{BASEMAPS[k].label}</option>
               ))}
             </select>
+            <button
+              onClick={() => setPickLayers((v) => !v)}
+              onMouseDown={(e) => e.stopPropagation()}
+              title="Live OSINT layers on this map"
+              style={{ position: "absolute", top: 88, right: 6, zIndex: 1000, padding: "2px 7px", fontSize: 10.5, borderRadius: 4, border: "1px solid rgba(255,255,255,0.3)", background: layerKeys.length ? "rgba(13,148,136,0.85)" : "rgba(0,0,0,0.55)", color: "#fff", cursor: "pointer" }}
+            >
+              Layers{layerKeys.length ? ` · ${layerKeys.length}` : ""}
+            </button>
+            {pickLayers && (
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                style={{ position: "absolute", top: 112, right: 6, zIndex: 1001, width: 250, maxHeight: "calc(100% - 124px)", overflowY: "auto", padding: 10, borderRadius: 8, background: "var(--bg-elevated, #fff)", boxShadow: "0 4px 16px rgba(19,23,34,0.2)", border: "1px solid var(--border-soft, #e5e7eb)" }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                  <b style={{ fontSize: 12 }}>Live OSINT layers</b>
+                  <button onClick={() => setPickLayers(false)} style={{ border: "none", background: "none", cursor: "pointer", fontSize: 14, color: "var(--text-muted, #6b7280)" }} aria-label="Close">×</button>
+                </div>
+                <LiveLayersPicker value={layerKeys} onChange={(k) => onUpdate({ mapLayers: k })} state={layerState} />
+              </div>
+            )}
           </>
         )}
       </MapContainer>
