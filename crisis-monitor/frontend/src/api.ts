@@ -437,12 +437,16 @@ export interface AppNotification { id: string; kind: string; title: string; body
 export type TaskSeverity = "Critical" | "High" | "Medium" | "Low";
 export interface AfrTaskIncident {
   n: number | null; source: "database" | "lens"; id: string; date: string | null; lat: number; lon: number; distanceKm: number; chainageKm: number | null; side: "left" | "right" | null;
-  severity: TaskSeverity; place: string; type: string; description: string; deaths: number; injured: number; abducted: number; url: string | null;
+  severity: TaskSeverity; cls?: string; place: string; type: string; description: string; deaths: number; injured: number; abducted: number; url: string | null;
 }
 export interface AfrTask {
   id: string; request: string; status: "queued" | "running" | "done" | "failed"; error: string | null; created_at: string; finished_at: string | null;
-  spec: { kind: "route_corridor" | "area"; bufferKm: number; radiusKm: number; days: number | null };
-  result: null | { title: string; subtitle: string; summary: string; stats: string[]; routeKm: number | null; incidents: AfrTaskIncident[]; counts: { total: number; database: number; lens: number } };
+  spec: { kind: "route_corridor" | "area" | "analysis"; bufferKm: number; radiusKm: number; days: number | null; countries?: string[]; focus?: string | null };
+  result: null | {
+    kind?: "map" | "analysis"; title: string; subtitle: string; summary: string; stats: string[]; routeKm: number | null; incidents: AfrTaskIncident[];
+    counts: { total: number; database: number; lens: number; byKind?: Record<string, number> };
+    risk?: { level: "Extreme" | "High" | "Moderate" | "Low"; rationale: string } | null;
+  };
 }
 
 export interface ReviewExtras {
@@ -2815,6 +2819,12 @@ export const api = {
   afrIntelTaskSvg: async (id: string): Promise<string> => {
     const res = await fetch(`${API_URL}/api/afrintel/tasks/${id}/map.svg`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
     if (!res.ok) throw new Error("The map could not be loaded.");
+    return res.text();
+  },
+  /** An analysis task's report page as HTML text. */
+  afrIntelTaskReport: async (id: string): Promise<string> => {
+    const res = await fetch(`${API_URL}/api/afrintel/tasks/${id}/report.html`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
+    if (!res.ok) throw new Error("The report could not be loaded.");
     return res.text();
   },
   afrIntelAssist: (message: string, layers: { key: string; label: string; group: string }[], view: { lat: number; lng: number; zoom: number } | null) =>
