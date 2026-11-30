@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { Circle, CircleMarker, MapContainer, Marker, TileLayer, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { api, type Poi, type PoiClasses, type PoiIncident } from "../../api";
+import { api, type Poi, type PoiAnalysis, type PoiBranding, type PoiClasses, type PoiIncident, type PoiShare } from "../../api";
+import { AnalysisSection, BrandPanel, DEFAULT_BRAND, SharePanel } from "./PoiDashboardParts";
 import { BASEMAPS, type BasemapKey } from "../mapConstants";
 import { maptilerKey, tileOptions, useMapTilerKey } from "../../mapProvider";
 import MapBrand from "../MapBrand";
@@ -23,21 +24,20 @@ export const PERIODS: { days: number | null; label: string }[] = [
 ];
 
 /** The point's incidents for a period, plus the period before it (for the changes). */
-export function usePoiData(poiId: string | null, rings: number[], days: number | null) {
-  const [state, setState] = useState<{ cur: PoiIncident[]; prev: PoiIncident[]; classes: PoiClasses; poi: Poi | null; loading: boolean; error: string | null }>({ cur: [], prev: [], classes: {}, poi: null, loading: true, error: null });
-  const key = `${poiId}|${rings.join(",")}|${days}`;
+export function usePoiData(poiId: string | null, rings: number[], days: number | null, sharedToken?: string) {
+  const [state, setState] = useState<{ cur: PoiIncident[]; prev: PoiIncident[]; classes: PoiClasses; poi: Poi | null; loading: boolean; error: string | null; analysis?: PoiAnalysis | null; branding?: PoiBranding | null; share?: PoiShare | null }>({ cur: [], prev: [], classes: {}, poi: null, loading: true, error: null });
+  const key = `${poiId}|${rings.join(",")}|${days}|${sharedToken ?? ""}`;
   useEffect(() => {
-    if (!poiId) return;
+    if (!poiId && !sharedToken) return;
     let live = true;
     setState((s) => ({ ...s, loading: true, error: null }));
-    api
-      .poiIncidents(poiId, { days: days ? days * 2 : null, rings })
+    (sharedToken ? api.publicPoi(sharedToken, days ? days * 2 : null) : api.poiIncidents(poiId!, { days: days ? days * 2 : null, rings }))
       .then((r) => {
         if (!live) return;
         const since = days ? new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10) : null;
         const cur = since ? r.incidents.filter((i) => (i.date ?? "") >= since) : r.incidents;
         const prev = since ? r.incidents.filter((i) => (i.date ?? "") < since) : [];
-        setState({ cur, prev, classes: r.classes, poi: r.poi, loading: false, error: null });
+        setState({ cur, prev, classes: r.classes, poi: r.poi, loading: false, error: null, analysis: r.analysis, branding: r.branding, share: r.share });
       })
       .catch((e) => live && setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : "Could not load the incidents." })));
     return () => {
@@ -126,14 +126,25 @@ function Kpi({ label, value, delta, tone = INK, sub }: { label: string; value: s
   );
 }
 
-const chip = (on: boolean) => ({ padding: "6px 11px", fontSize: 12.5, borderRadius: 999, cursor: "pointer", border: `1px solid ${on ? "#d4af37" : "rgba(255,255,255,0.22)"}`, background: on ? "rgba(212,175,55,0.2)" : "transparent", color: on ? "#f3e3a6" : "#d9dde6", fontWeight: 600, fontFamily: "inherit" }) as const;
+const chip = (on: boolean) => ({ padding: "6px 11px", fontSize: 12.5, borderRadius: 999, cursor: "pointer", border: `1px solid ${on ? "var(--poi-accent)" : "rgba(255,255,255,0.22)"}`, background: on ? "color-mix(in srgb, var(--poi-accent) 24%, transparent)" : "transparent", color: on ? "#fff" : "#d9dde6", fontWeight: 600, fontFamily: "inherit" }) as const;
 
 /** The full-screen dashboard of one point of interest. */
-export default function PoiDashboard({ poi, onClose }: { poi: Poi; onClose: () => void }) {
-  const [days, setDays] = useState<number | null>(365);
-  const [rings, setRings] = useState<number[]>(poi.rings);
+export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { poi: Poi; onClose?: () => void; sharedToken?: string }) {
+  const shared = !!sharedToken;
+  // The point as last saved: the assessment, branding and link change it.
+  const [poi, setPoi] = useState<Poi>(initial);
+  const [days, setDays] = useState<number | null>(shared ? initial.share?.days ?? 365 : 365);
+  const [rings, setRings] = useState<number[]>(initial.rings);
   const [ringDraft, setRingDraft] = useState("");
-  const data = usePoiData(poi.id, rings, days);
+  const [sources, setSources] = useState<"all" | "database" | "lens">("all");
+  const [panel, setPanel] = useState<"brand" | "share" | null>(null);
+  const raw = usePoiData(shared ? null : poi.id, rings, days, sharedToken);
+  // Which incidents count: your own (entered by hand or uploaded), the Lens's monitoring, or both.
+  const bySource = useMemo(() => ({ database: raw.cur.filter((i) => i.source === "database").length, lens: raw.cur.filter((i) => i.source === "lens").length }), [raw.cur]);
+  const data = useMemo(() => (sources === "all" ? raw : { ...raw, cur: raw.cur.filter((i) => i.source === sources), prev: raw.prev.filter((i) => i.source === sources) }), [raw, sources]);
+  const analysis = shared ? raw.analysis ?? null : poi.analysis ?? null;
+  const brand: PoiBranding = (shared ? raw.branding : poi.branding) ?? DEFAULT_BRAND;
+  const showList = !shared || (raw.share?.show_list ?? true);
   const agg = useMemo(() => aggregate(data.cur, rings), [data.cur, rings]);
   const prevAgg = useMemo(() => aggregate(data.prev, rings), [data.prev, rings]);
   const hasPrev = days != null;
@@ -162,10 +173,11 @@ export default function PoiDashboard({ poi, onClose }: { poi: Poi; onClose: () =
   }, [agg]);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    if (!onClose) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !panel && onClose();
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
+  }, [onClose, panel]);
 
   const addRing = () => {
     const v = Number(ringDraft);
@@ -185,7 +197,7 @@ export default function PoiDashboard({ poi, onClose }: { poi: Poi; onClose: () =
   const periodLabel = PERIODS.find((p) => p.days === days)?.label.toLowerCase() ?? "";
 
   return createPortal(
-    <div className="poi-dash" role="dialog" aria-label={`${poi.name} dashboard`} style={{ position: "fixed", inset: 0, zIndex: 4500, background: "#f4f6f9", overflowY: "auto", fontFamily: "Inter, Helvetica, Arial, sans-serif", color: INK }}>
+    <div className="poi-dash" role="dialog" aria-label={`${poi.name} dashboard`} style={{ position: shared ? "relative" : "fixed", inset: 0, minHeight: "100vh", zIndex: 4500, background: "#f4f6f9", overflowY: "auto", fontFamily: "Inter, Helvetica, Arial, sans-serif", color: INK, ["--poi-primary" as string]: brand.primary, ["--poi-accent" as string]: brand.accent }}>
       <style>{`
         .poi-grid{display:grid;gap:16px;grid-template-columns:repeat(12,minmax(0,1fr))}
         .s12{grid-column:span 12}.s8{grid-column:span 8}.s7{grid-column:span 7}.s6{grid-column:span 6}.s5{grid-column:span 5}.s4{grid-column:span 4}.s3{grid-column:span 3}
@@ -196,26 +208,43 @@ export default function PoiDashboard({ poi, onClose }: { poi: Poi; onClose: () =
         .poi-table td,.poi-table th{padding:8px 10px;border-bottom:1px solid #eef0f4;text-align:left;font-size:12.5px;vertical-align:top}
         .poi-table th{font-size:11px;color:${MUTED};font-weight:700;letter-spacing:.04em;text-transform:uppercase;background:#fafbfc;position:sticky;top:0}
       `}</style>
-      <header style={{ background: "linear-gradient(120deg,#0b1a33,#14213d 60%,#1b2d52)", color: "#fff", padding: "22px 28px 18px", borderBottom: "4px solid #d4af37" }}>
+      <header style={{ background: `linear-gradient(120deg, color-mix(in srgb, ${brand.primary} 78%, #000), ${brand.primary} 60%, color-mix(in srgb, ${brand.primary} 85%, #fff))`, color: "#fff", padding: "22px 28px 18px", borderBottom: `4px solid ${brand.accent}`, WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
           <div style={{ flex: 1, minWidth: 260 }}>
-            <div style={{ fontSize: 11, letterSpacing: "0.16em", color: "#d4af37", fontWeight: 800 }}>POINT OF INTEREST · {poi.category.toUpperCase()}</div>
+            <div style={{ fontSize: 11, letterSpacing: "0.16em", color: brand.accent, fontWeight: 800 }}>{brand.client_name ? `${brand.client_name.toUpperCase()} · ` : ""}POINT OF INTEREST · {poi.category.toUpperCase()}</div>
             <h1 style={{ margin: "4px 0 2px", fontSize: 26, letterSpacing: "-0.02em" }}>{poi.name}</h1>
             <div style={{ fontSize: 13, color: "#c3cadb" }}>
-              {poi.lat.toFixed(4)}, {poi.lng.toFixed(4)} · incidents of every kind within {fmtKm(reach)}{poi.notes ? ` · ${poi.notes}` : ""}
+              {poi.lat.toFixed(4)}, {poi.lng.toFixed(4)} · incidents of every kind within {fmtKm(reach)}{poi.notes && !shared ? ` · ${poi.notes}` : ""}
             </div>
           </div>
-          <div className="poi-noprint" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <button style={chip(false)} onClick={csv}>Incidents (CSV)</button>
-            <button style={chip(false)} onClick={() => window.print()}>Print / PDF</button>
-            <button style={{ ...chip(false), borderColor: "#fff" }} onClick={onClose}>Close</button>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10 }}>
+            {brand.logo_data ? (
+              <img src={brand.logo_data} alt={brand.client_name ?? "Client logo"} style={{ maxHeight: 46, maxWidth: 180, background: "rgba(255,255,255,0.06)", borderRadius: 6, padding: 4 }} />
+            ) : (
+              <div style={{ textAlign: "right" }}><b style={{ color: brand.accent, letterSpacing: "0.12em", fontSize: 13 }}>THE LENS</b><div style={{ fontSize: 11, color: "#c3cadb" }}>Afrilens Consulting</div></div>
+            )}
+            <div className="poi-noprint" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end" }}>
+              {!shared && <button style={chip(false)} onClick={() => setPanel("share")}>{poi.share_token ? "Shared · link" : "Publish & share"}</button>}
+              {!shared && <button style={chip(false)} onClick={() => setPanel("brand")}>Branding</button>}
+              {showList && <button style={chip(false)} onClick={csv}>Incidents (CSV)</button>}
+              <button style={chip(false)} onClick={() => window.print()}>Print / PDF</button>
+              {onClose && <button style={{ ...chip(false), borderColor: "#fff" }} onClick={onClose}>Close</button>}
+            </div>
           </div>
         </div>
         <div className="poi-noprint" style={{ display: "flex", gap: 18, flexWrap: "wrap", alignItems: "center", marginTop: 14 }}>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {PERIODS.map((p) => <button key={p.label} style={chip(days === p.days)} onClick={() => setDays(p.days)}>{p.label}</button>)}
+            {PERIODS.filter((p) => !shared || !raw.share?.days || (p.days != null && p.days <= raw.share.days)).map((p) => <button key={p.label} style={chip(days === p.days)} onClick={() => setDays(p.days)}>{p.label}</button>)}
           </div>
-          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          {!shared && (
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ fontSize: 11, letterSpacing: "0.12em", color: "#9aa5bd", fontWeight: 700 }}>INCIDENTS</span>
+              <button style={chip(sources === "all")} onClick={() => setSources("all")}>All {(bySource.database + bySource.lens).toLocaleString()}</button>
+              <button style={chip(sources === "database")} onClick={() => setSources("database")} title="Incidents you or your team entered by hand or uploaded">Yours {bySource.database.toLocaleString()}</button>
+              <button style={chip(sources === "lens")} onClick={() => setSources("lens")} title="Incidents from the Lens's own monitoring">Lens monitoring {bySource.lens.toLocaleString()}</button>
+            </div>
+          )}
+          <div style={{ display: shared ? "none" : "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
             <span style={{ fontSize: 11, letterSpacing: "0.12em", color: "#9aa5bd", fontWeight: 700 }}>RINGS</span>
             {rings.map((km, r) => (
               <span key={km} style={{ ...chip(true), display: "inline-flex", alignItems: "center", gap: 6, background: RING_COLORS[r], borderColor: "rgba(255,255,255,0.35)", color: "#fff" }}>
@@ -246,6 +275,12 @@ export default function PoiDashboard({ poi, onClose }: { poi: Poi; onClose: () =
               <Kpi label="Nearest incident" value={nearest ? fmtKm(nearest.distance_km) : "—"} sub={nearest ? `${nearest.direction} · ${nearest.date ?? "date unknown"} · ${data.classes[nearest.cls]?.short ?? ""}` : "None in the period"} />
               <Kpi label="Most common" value={agg.kinds[0] ? data.classes[agg.kinds[0]]?.short ?? agg.kinds[0] : "—"} sub={agg.kinds[0] ? `${agg.within[agg.within.length - 1].kinds[0].n} of ${agg.total} incidents` : ""} />
             </div>
+
+            {(!shared || analysis) && (
+              <ChartCard title="Analysis" subtitle={shared ? undefined : "AfrIntel drafts it from the incidents below; you review and change it before saving. The saved version is what a shared link shows."} style={{ borderTop: `3px solid ${brand.accent}` }}>
+                <AnalysisSection poi={poi} analysis={analysis} onSaved={setPoi} days={days} rings={rings} sources={sources} accent={brand.primary} readOnly={shared} />
+              </ChartCard>
+            )}
 
             <div className="poi-grid">
               <ChartCard title="Decomposition: ring → kind → fatalities" subtitle={`Every incident within ${fmtKm(reach)} in the ${periodLabel || "period"}, broken down by ring, then by kind, then fatalities. Click a ring to decompose it.`} style={{ gridColumn: "span 12" }}>
@@ -280,7 +315,7 @@ export default function PoiDashboard({ poi, onClose }: { poi: Poi; onClose: () =
               <div className="s3"><ChartCard title="Who" subtitle="Actors most named"><RankBars items={actors} /></ChartCard></div>
               <div className="s3"><ChartCard title="Where most" subtitle="Places with most incidents"><RankBars items={places} color="#1b6f8a" /></ChartCard></div>
 
-              <div className="s12"><ChartCard title="Latest incidents" subtitle={`${data.cur.length.toLocaleString()} in the period · newest first`}>
+              {showList && <div className="s12"><ChartCard title="Latest incidents" subtitle={`${data.cur.length.toLocaleString()} in the period · newest first`}>
                 <div style={{ maxHeight: 420, overflow: "auto", border: "1px solid #eef0f4", borderRadius: 8 }}>
                   <table className="poi-table" style={{ width: "100%", borderCollapse: "collapse" }}>
                     <thead><tr><th>Date</th><th>Kind</th><th>What happened</th><th>Where</th><th style={{ textAlign: "right" }}>Distance</th><th style={{ textAlign: "right" }}>Killed</th><th>Source</th></tr></thead>
@@ -300,14 +335,16 @@ export default function PoiDashboard({ poi, onClose }: { poi: Poi; onClose: () =
                   </table>
                   {!data.cur.length && <Empty text="No incidents around this point in the period." />}
                 </div>
-              </ChartCard></div>
+              </ChartCard></div>}
             </div>
             <div style={{ fontSize: 11.5, color: MUTED }}>
-              Sources: your incident database (as your incident list shows it) and the Lens's own monitoring of open sources. Distances are measured from the point to where each incident is recorded; incidents located only to a country are left out.
+              {shared ? `Prepared by Afrilens Consulting with The Lens${brand.client_name ? ` for ${brand.client_name}` : ""}. ` : ""}Sources: {sources === "lens" ? "the Lens's own monitoring of open sources" : sources === "database" ? "incidents entered and uploaded to the incident database" : "the incident database (incidents entered and uploaded) and the Lens's own monitoring of open sources"}. Distances are measured from the point to where each incident is recorded; incidents located only to a country are left out.
             </div>
           </>
         )}
       </main>
+      {panel === "brand" && <BrandPanel poi={poi} branding={poi.branding ?? null} onSaved={setPoi} onClose={() => setPanel(null)} />}
+      {panel === "share" && <SharePanel poi={poi} onSaved={setPoi} onClose={() => setPanel(null)} defaults={{ days: days ?? 365, sources, show_list: true }} accent={brand.primary} />}
     </div>,
     document.body
   );
