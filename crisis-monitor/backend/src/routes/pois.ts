@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
 import { first } from "../db";
-import { cleanRings, createPoi, deletePoi, draftAnalysis, getPoi, getPoiByToken, saveAnalysis, saveBranding, setShare, listPois, MAX_POIS, MAX_RING_KM, POI_CATEGORIES, POI_CLASSES, poiIncidents, updatePoi, type Poi } from "../lib/pois";
+import { cleanRings, createPoi, deletePoi, draftAnalysis, getPoi, getPoiByToken, nearestBeyond, saveAnalysis, saveBranding, setShare, listPois, MAX_POIS, MAX_RING_KM, POI_CATEGORIES, POI_CLASSES, poiIncidents, updatePoi, type Poi } from "../lib/pois";
 
 /** Each person's points of interest and the incidents around them (lib/pois.ts). */
 export const poisRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }>();
@@ -61,7 +61,9 @@ poisRouter.get("/:id/incidents", async (c) => {
   const ringsQ = c.req.query("rings");
   const rings = cleanRings(ringsQ ? ringsQ.split(",").map(Number) : p.rings);
   const incidents = await poiIncidents(c.env, c.get("userId"), { lat: p.lat, lng: p.lng, rings }, { days });
-  return c.json({ poi: present(p), rings, days, incidents: incidents.slice(0, 15000), truncated: incidents.length > 15000, classes: POI_CLASSES });
+  // Few or none inside the rings: say where the nearest ones are.
+  const nearest = incidents.length < 5 ? await nearestBeyond(c.env, c.get("userId"), { lat: p.lat, lng: p.lng, rings }, { days }) : [];
+  return c.json({ poi: present(p), rings, days, incidents: incidents.slice(0, 15000), truncated: incidents.length > 15000, classes: POI_CLASSES, nearest });
 });
 
 // ── The analyst's assessment ─────────────────────────────────────────────
