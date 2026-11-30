@@ -32,6 +32,7 @@ const SettingsPanel = lazyView(() => import("./components/SettingsPanel"));
 const IncidentsDashboard = lazyView(() => import("./components/IncidentsDashboard"));
 const DueDiligenceView = lazyView(() => import("./components/DueDiligenceView"));
 const PublicDashboardView = lazyView(() => import("./components/PublicDashboardView"));
+const SharedPoiView = lazyView(() => import("./components/poi/SharedPoiView"));
 const LiveIntelView = lazyView(() => import("./components/LiveIntelView"));
 const RegionalSpotlight = lazyView(() => import("./components/RegionalSpotlight"));
 const PublicSpotlightView = lazyView(() => import("./components/PublicSpotlightView"));
@@ -80,6 +81,12 @@ function usePublicShareToken(): string | null {
   return match ? match[1] : null;
 }
 
+/** A point-of-interest dashboard shared by link (/shared-poi/<token>). */
+function usePublicPoiToken(): string | null {
+  const match = /^\/shared-poi\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
+  return match ? match[1] : null;
+}
+
 /** The other path that works without signing in: a Regional Spotlight
  *  publication opened from its public link (/spotlight/<id>). */
 function usePublicSpotlightId(): string | null {
@@ -92,8 +99,9 @@ export default function App() {
   const sharedDashboardToken = usePublicShareToken();
   const sharedReportToken = usePublicReportToken();
   const sharedVisualToken = usePublicVisualToken();
+  const sharedPoiToken = usePublicPoiToken();
   // Either public path skips the whole sign-in flow below.
-  const shareToken = sharedReportToken ?? sharedVisualToken ?? sharedDashboardToken ?? publicSpotlightId;
+  const shareToken = sharedReportToken ?? sharedVisualToken ?? sharedDashboardToken ?? sharedPoiToken ?? publicSpotlightId;
   const [bootState, setBootState] = useState<BootState>("checking");
   const [bootError, setBootError] = useState<string | null>(null);
   const [bootTry, setBootTry] = useState(0);
@@ -218,6 +226,14 @@ export default function App() {
     return (
       <Suspense fallback={viewLoadingFallback}>
         <SharedReport token={sharedReportToken} />
+      </Suspense>
+    );
+  }
+
+  if (sharedPoiToken) {
+    return (
+      <Suspense fallback={viewLoadingFallback}>
+        <SharedPoiView token={sharedPoiToken} />
       </Suspense>
     );
   }
