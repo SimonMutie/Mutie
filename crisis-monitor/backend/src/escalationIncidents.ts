@@ -20,6 +20,8 @@ import { proposeElectionEntries } from "./lib/electionTimeline";
 import { codeHeadline, headlineText, isMajorUnlocated, HEADLINE_CODER, HEADLINE_TEXT_BASIS } from "./lib/headlineCoder";
 import { placeFromEvidence } from "./lib/eventPlace";
 import { datelinePlaces } from "./lib/dateline";
+import { provinceAt } from "./lib/conflictZones";
+import placesJson from "./data/africaPlaces.json";
 import type { EscalationCandidate } from "./durableObjects/africaWireActor";
 
 /**
@@ -197,6 +199,15 @@ async function ensureTables(env: Env): Promise<void> {
     `CREATE TABLE IF NOT EXISTS escalation_pipeline_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   ];
   for (const sql of stmts) await env.DB.prepare(sql).run();
+  // Where an admin has moved an incident by hand (relocateIncident). Added to tables made before this existed;
+  // the statement fails harmlessly when the column is already there.
+  for (const col of ["manual_lat REAL", "manual_lon REAL", "manual_label TEXT", "manual_admin1 TEXT", "manual_by TEXT", "manual_at TEXT"]) {
+    try {
+      await env.DB.prepare(`ALTER TABLE escalation_incidents ADD COLUMN ${col}`).run();
+    } catch {
+      // already there
+    }
+  }
   tablesReady = true;
 }
 
@@ -1146,6 +1157,7 @@ interface IncidentDbRow {
   geo_precision: GeoPrecision; level: EscalationLevel; status: string; headline: string | null; summary: string | null; assessment: string | null;
   outlook: string | null; caveats: string | null; detail: string; content_hash: string | null; state_hash: string | null; synthesis_model: string | null; alerted_level: string | null;
   alert_id: string | null; first_event_date: string | null; last_event_date: string | null; created_at: string; updated_at: string;
+  manual_lat?: number | null; manual_lon?: number | null; manual_label?: string | null; manual_admin1?: string | null; manual_by?: string | null; manual_at?: string | null;
 }
 
 /**
@@ -1437,7 +1449,9 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
     };
     await run(
       env.DB,
-      `UPDATE escalation_incidents SET location_label = ?, admin1 = ?, lat = ?, lon = ?, geo_precision = ?, level = ?, headline = ?, summary = ?, assessment = ?, outlook = ?, caveats = ?,
+      // A position an admin set by hand stands until they undo it; the reports only move incidents nobody has moved.
+      `UPDATE escalation_incidents SET location_label = COALESCE(manual_label, ?), admin1 = COALESCE(manual_admin1, ?), lat = COALESCE(manual_lat, ?), lon = COALESCE(manual_lon, ?),
+         geo_precision = CASE WHEN manual_lat IS NOT NULL THEN 'place' ELSE ? END, level = ?, headline = ?, summary = ?, assessment = ?, outlook = ?, caveats = ?,
          detail = ?, content_hash = ?, state_hash = ?, synthesis_model = ?, first_event_date = ?, last_event_date = ?, updated_at = ? WHERE id = ?`,
       [
         label, c.location.admin1, c.location.lat, c.location.lon, c.location.precision, c.level,
@@ -1690,6 +1704,8 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
 
 export interface IncidentView {
   id: string;
+  /** An admin placed this incident by hand; the reporting no longer moves it. */
+  movedByAnalyst?: boolean;
   countryCode: string;
   countryName: string;
   /** "Mekelle, Tigray" — null when reporting names no place below the country. */
@@ -1747,7 +1763,8 @@ function toIncidentView(r: IncidentDbRow): IncidentView {
     lat: r.lat,
     lon: r.lon,
     geoPrecision: r.geo_precision,
-    geoMethod: d.geoMethod ?? null,
+    geoMethod: r.manual_at ? "moved by an analyst" : d.geoMethod ?? null,
+    movedByAnalyst: !!r.manual_at,
     level: r.level as "watch" | "elevated" | "critical",
     headline: r.headline ?? "",
     summary: r.summary ?? "",
@@ -1854,6 +1871,59 @@ export async function getIncidentHistoryPoints(env: Env, days: number): Promise<
      WHERE headline IS NOT NULL AND geo_precision IN ('place','approximate','region') AND COALESCE(last_event_date, substr(updated_at, 1, 10)) >= ?`,
     [since]
   );
+}
+
+/**
+ * An admin moves a mislocated incident to where it really happened. The position is kept apart from the one the
+ * reporting gives, so the next refresh does not put it back; the country follows the new point, the region is the
+ * province it falls in, and the label is what the admin typed or the nearest town. Any alert raised for the incident
+ * moves with it.
+ */
+export async function relocateIncident(env: Env, id: string, to: { lat: number; lon: number; label?: string | null; userId: string }): Promise<IncidentView | null> {
+  await ensureTables(env);
+  const inc = await first<IncidentDbRow>(env.DB, "SELECT * FROM escalation_incidents WHERE id = ?", [id]);
+  if (!inc) return null;
+  const province = provinceAt(to.lat, to.lon);
+  // Border towns sit on coarse outlines: the incident keeps its country unless the new point is plainly elsewhere
+  // (not in one of its provinces and no town of it within 15 km).
+  const stays = province?.country === inc.country_code || !!nearestTown(to.lat, to.lon, inc.country_code, 15);
+  const code = stays ? inc.country_code : countryAt(to.lat, to.lon) ?? province?.country ?? inc.country_code;
+  const admin1 = province && province.country === code ? province.name : null;
+  let label = to.label?.trim() || null;
+  if (!label) {
+    const town = nearestTown(to.lat, to.lon, code, 25);
+    label = town ? (admin1 && admin1 !== town ? `${town}, ${admin1}` : town) : admin1;
+  }
+  const now = nowIso();
+  await run(
+    env.DB,
+    `UPDATE escalation_incidents SET manual_lat = ?, manual_lon = ?, manual_label = ?, manual_admin1 = ?, manual_by = ?, manual_at = ?,
+       lat = ?, lon = ?, location_label = ?, admin1 = ?, geo_precision = 'place', country_code = ?, country_name = ?, updated_at = ? WHERE id = ?`,
+    [to.lat, to.lon, label, admin1, to.userId, now, to.lat, to.lon, label, admin1, code, countryName(code), now, id]
+  );
+  if (inc.alert_id) await run(env.DB, "UPDATE alerts SET geo_lat = ?, geo_lng = ?, geo_label = ? WHERE id = ?", [to.lat, to.lon, label ? `${label}, ${countryName(code)}` : countryName(code), inc.alert_id]);
+  return getIncident(env, id);
+}
+
+/** Undoes an admin's move: the next refresh places the incident from its reporting again. */
+export async function resetIncidentLocation(env: Env, id: string): Promise<boolean> {
+  await ensureTables(env);
+  const r = await env.DB.prepare("UPDATE escalation_incidents SET manual_lat = NULL, manual_lon = NULL, manual_label = NULL, manual_admin1 = NULL, manual_by = NULL, manual_at = NULL, state_hash = NULL, updated_at = ? WHERE id = ? AND manual_at IS NOT NULL").bind(nowIso(), id).run();
+  return (r.meta?.changes ?? 0) > 0;
+}
+
+const TOWNS = placesJson as unknown as [string, string, number, number, number][];
+/** The most important town within `km` of a point (larger towns win over slightly nearer villages). */
+function nearestTown(lat: number, lon: number, code: string, km: number): string | null {
+  let best: { name: string; score: number } | null = null;
+  for (const t of TOWNS) {
+    if (t[1] !== code || Math.abs(t[2] - lat) > km / 100 || Math.abs(t[3] - lon) > km / 100) continue;
+    const d = distanceKm(lat, lon, t[2], t[3]);
+    if (d > km) continue;
+    const score = d - Math.log10(Math.max(10, t[4])) * 2;
+    if (!best || score < best.score) best = { name: t[0], score };
+  }
+  return best?.name ?? null;
 }
 
 /** An admin takes a wrongly placed or out-of-date incident off the map. It is kept, marked "dismissed": it no
