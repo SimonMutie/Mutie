@@ -5487,6 +5487,8 @@ const TOOL_GROUPS: { key: string; label: string; icon: LucideIcon; color: string
       { key: "events", icon: HeartPulse, label: "Events" },
     ],
   },
+  // Its own button: adding, bulk-loading and the daily review of incidents are everyday work, not a tab to hunt for.
+  { key: "incidents", label: "Incidents", icon: ClipboardList, color: "#f59e0b", tools: [{ key: "incidents", icon: ClipboardList, label: "Incidents" }] },
   {
     key: "analyse",
     label: "Analyse",
@@ -5495,7 +5497,6 @@ const TOOL_GROUPS: { key: string; label: string; icon: LucideIcon; color: string
     tools: [
       { key: "afrintel", icon: BrainCircuit, label: "AfrIntel" },
       { key: "analyses", icon: HeartHandshake, label: "Analyses" },
-      { key: "incidents", icon: ClipboardList, label: "Incidents" },
     ],
   },
   { key: "tools", label: "Map tools", icon: PenTool, color: "#3fd0ff", tools: [{ key: "shapes", icon: PenTool, label: "Draw" }] },
@@ -5519,7 +5520,7 @@ function groupOfTool(tool: RightTool) {
   return TOOL_GROUPS.find((g) => g.tools.some((x) => x.key === t)) ?? null;
 }
 
-/** Right-side rail: four labelled groups and the alert pop-up switch. A group opens the tool last used in it. */
+/** Right-side rail: five labelled groups and the alert pop-up switch. A group opens the tool last used in it. */
 function RightToolRail({ active: activeTool, onSelect, hide = [] }: { active: RightTool; onSelect: (tool: Exclude<RightTool, null>) => void; hide?: Exclude<RightTool, null>[] }) {
   const lastInGroup = useRef<Record<string, Exclude<RightTool, null>>>({});
   const activeGroup = groupOfTool(activeTool);
