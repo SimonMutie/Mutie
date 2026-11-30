@@ -118,7 +118,7 @@ import {
   Grid3x3,
   Search as SearchIcon,
 } from "lucide-react";
-import Map3D, { ExpiredIncidents, INCIDENT_DROPPED, INCIDENT_MOVED, INCIDENT_RELOCATED, PICK_INCIDENT_SPOT, Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
+import Map3D, { CoverageCheck, ExpiredIncidents, INCIDENT_DROPPED, INCIDENT_MOVED, INCIDENT_RELOCATED, PICK_INCIDENT_SPOT, Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
 import { liveuamapLink, openLiveuamap } from "../liveuamap";
 import EscalationHoverCard from "./EscalationHoverCard";
 import {
@@ -1499,6 +1499,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   // Admin: an escalation incident waiting for its new spot to be clicked (MoveIncident in Map3D.tsx).
   const [movingIncident, setMovingIncident] = useState<string | null>(null);
   const [showExpired, setShowExpired] = useState(false);
+  const [showCoverage, setShowCoverage] = useState(false);
   useEffect(() => {
     const onPick = (e: Event) => setMovingIncident((e as CustomEvent<{ id: string | null }>).detail.id);
     const onKey = (e: KeyboardEvent) => {
@@ -3234,13 +3235,23 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
         {viewerIsAdmin() && enabled["conflict-escalation"] && mapMode === "3d" && (
           <div style={{ position: "absolute", bottom: 46, left: "50%", transform: "translateX(-50%)", zIndex: 1100, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
             {showExpired && <ExpiredIncidents onClose={() => setShowExpired(false)} />}
-            <button
-              onClick={() => setShowExpired((v) => !v)}
-              title="Escalation incidents that left the map recently — bring one back"
-              style={{ background: "rgba(10,14,26,0.85)", border: "1px solid rgba(255,255,255,0.18)", color: "#cbd5e1", borderRadius: 14, padding: "3px 10px", fontSize: 11.5, cursor: "pointer" }}
-            >
-              ↺ Expired incidents
-            </button>
+            {showCoverage && <CoverageCheck onClose={() => setShowCoverage(false)} />}
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                onClick={() => { setShowExpired((v) => !v); setShowCoverage(false); }}
+                title="Escalation incidents that left the map or were removed recently — bring one back"
+                style={{ background: "rgba(10,14,26,0.85)", border: "1px solid rgba(255,255,255,0.18)", color: "#cbd5e1", borderRadius: 14, padding: "3px 10px", fontSize: 11.5, cursor: "pointer" }}
+              >
+                ↺ Expired / removed
+              </button>
+              <button
+                onClick={() => { setShowCoverage((v) => !v); setShowExpired(false); }}
+                title="Why an area's reporting did or did not become incidents"
+                style={{ background: "rgba(10,14,26,0.85)", border: "1px solid rgba(255,255,255,0.18)", color: "#cbd5e1", borderRadius: 14, padding: "3px 10px", fontSize: 11.5, cursor: "pointer" }}
+              >
+                🔎 Coverage check
+              </button>
+            </div>
           </div>
         )}
         {movingIncident && (
