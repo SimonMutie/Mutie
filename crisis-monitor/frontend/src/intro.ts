@@ -72,7 +72,8 @@ export function markIntroShown(): void {
  *  publication or dashboard opened from a shared link, and never to a
  *  dashboard shown inside an article. */
 export function introAppliesHere(): boolean {
-  if (/^\/(shared|shared-report|visual|spotlight)\//.test(window.location.pathname)) return false;
+  // Links opened by people outside the Lens (any /shared…/ link, a visual or a Spotlight) go straight to what was shared.
+  if (/^\/(shared(-[a-z]+)?|visual|spotlight)\//.test(window.location.pathname)) return false;
   try {
     return window.self === window.top;
   } catch {
