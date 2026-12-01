@@ -2587,8 +2587,9 @@ export const api = {
   savePoiBranding: (id: string, b: PoiBranding | null) => req<Poi>(`/api/pois/${id}/branding`, { method: "PUT", body: JSON.stringify(b ?? { reset: true }) }),
   setPoiShare: (id: string, body: { on: boolean } & Partial<PoiShare>) => req<Poi>(`/api/pois/${id}/share`, { method: "PUT", body: JSON.stringify(body) }),
   /** A shared point-of-interest dashboard, without signing in. */
+  /** days: a number of days, null for all time, or left out for the period the link was saved on. */
   publicPoi: async (token: string, days?: number | null): Promise<PoiIncidents> => {
-    const res = await fetch(`${API_URL}/api/public/poi/${token}${days ? `?days=${days}` : ""}`);
+    const res = await fetch(`${API_URL}/api/public/poi/${token}${days === undefined ? "" : `?days=${days ?? "all"}`}`);
     if (!res.ok) throw new Error(res.status === 404 ? "This link is no longer shared." : "The dashboard could not be loaded.");
     return res.json();
   },
