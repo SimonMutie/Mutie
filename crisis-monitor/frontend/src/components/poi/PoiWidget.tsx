@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type DashboardWidget, type Poi } from "../../api";
-import { aggregate, DecompositionTree, DirectionRose, DistanceProfile, Empty, FATAL, fmtKm, INK, KindDonut, KindLegend, MUTED, RING_COLORS, RingKindBars, TrendChart, WhenHeat } from "./PoiCharts";
+import { aggregate, PoiDecomposition, PoiThemeContext, DirectionRose, DistanceProfile, Empty, FATAL, fmtKm, INK, KindDonut, KindLegend, MUTED, RING_COLORS, RingKindBars, TrendChart, WhenHeat } from "./PoiCharts";
 import { PERIODS, PoiMap, usePoiData } from "./PoiDashboard";
+import { chartTheme } from "./PoiBoard";
+import { useVizTheme } from "../viz/context";
 
 /**
  * A dashboard widget showing one point of interest in one view: the decomposition (ring → kind → fatalities), the
@@ -27,6 +29,8 @@ const sel = { fontSize: 11.5, padding: "3px 6px", borderRadius: 6, border: "1px 
 
 export default function PoiWidget({ widget, onUpdate }: { widget: DashboardWidget; onUpdate?: (patch: Partial<DashboardWidget>) => void }) {
   const [pois, setPois] = useState<Poi[] | null>(null);
+  // The dashboard's theme carries over to the widget's charts.
+  const dashTheme = useVizTheme();
   useEffect(() => {
     api.listPois().then((r) => setPois(r.pois)).catch(() => setPois([]));
   }, []);
@@ -64,7 +68,7 @@ export default function PoiWidget({ widget, onUpdate }: { widget: DashboardWidge
 
   let body: React.ReactNode;
   if (data.loading && !data.cur.length) body = <Empty text="Gathering incidents…" />;
-  else if (view === "decomposition") body = <DecompositionTree agg={agg} classes={data.classes} />;
+  else if (view === "decomposition") body = <PoiDecomposition incidents={data.cur} rings={rings} classes={data.classes} path={widget.decompPath} onPathChange={onUpdate ? (p) => onUpdate({ decompPath: p }) : undefined} />;
   else if (view === "rings") body = <RingKindBars agg={agg} classes={data.classes} />;
   else if (view === "map") body = <PoiMap poi={poi} rings={rings} incidents={data.cur} classes={data.classes} height="100%" />;
   else if (view === "trend") body = <TrendChart incidents={data.cur} rings={rings} days={days} />;
@@ -90,6 +94,7 @@ export default function PoiWidget({ widget, onUpdate }: { widget: DashboardWidge
     );
 
   return (
+    <PoiThemeContext.Provider value={chartTheme(dashTheme?.key)}>
     <div style={{ height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }}>
       {controls}
       <div style={{ fontSize: 11.5, color: MUTED, marginBottom: 4 }}>
@@ -97,7 +102,8 @@ export default function PoiWidget({ widget, onUpdate }: { widget: DashboardWidge
       </div>
       {/* Charts scale to the widget's box (both ways), so a wide or short widget never crops them. */}
       <style>{`.poi-fit>svg,.poi-fit>div>svg{width:100%;height:100%;max-height:100%}`}</style>
-      <div className="poi-fit" style={{ flex: 1, minHeight: 0, overflow: view === "map" ? "hidden" : "auto" }}>{body}</div>
+      <div className={view === "decomposition" ? undefined : "poi-fit"} style={{ flex: 1, minHeight: 0, overflow: view === "map" ? "hidden" : "auto" }}>{body}</div>
     </div>
+    </PoiThemeContext.Provider>
   );
 }
