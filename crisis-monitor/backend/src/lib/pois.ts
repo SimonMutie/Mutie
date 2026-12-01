@@ -43,6 +43,8 @@ export interface Poi {
   /** The public link, when shared, and what it shows. */
   share_token: string | null;
   share: PoiShareSettings | null;
+  /** The dashboard's arrangement of cards, their colours, the theme and the decomposition path (frontend poi/PoiBoard.tsx). */
+  layout: unknown | null;
   created_at: string;
   updated_at: string;
 }
@@ -72,7 +74,7 @@ export interface PoiShareSettings {
   /** Whether the link shows the incident list (dates, places, details) or only the charts. */
   show_list: boolean;
 }
-type PoiRow = Omit<Poi, "rings" | "analysis" | "branding" | "share"> & { rings: string; analysis: string | null; branding: string | null; share: string | null; is_public: number | null };
+type PoiRow = Omit<Poi, "rings" | "analysis" | "branding" | "share" | "layout"> & { rings: string; analysis: string | null; branding: string | null; share: string | null; layout: string | null; is_public: number | null };
 
 let ready = new WeakSet<object>();
 export function resetPoiTableCache(): void {
@@ -98,7 +100,7 @@ async function ensure(env: Env): Promise<void> {
   ).run();
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_pois_owner ON pois (owner_id)`).run();
   // Added after the first release: the analyst's assessment, branding and the public link.
-  for (const col of ["analysis TEXT", "branding TEXT", "share TEXT", "share_token TEXT", "is_public INTEGER"]) {
+  for (const col of ["analysis TEXT", "branding TEXT", "share TEXT", "share_token TEXT", "is_public INTEGER", "layout TEXT"]) {
     try {
       await env.DB.prepare(`ALTER TABLE pois ADD COLUMN ${col}`).run();
     } catch {
@@ -133,6 +135,7 @@ const parse = (r: PoiRow): Poi => {
     rings: cleanRings(json<number[]>(r.rings) ?? DEFAULT_RINGS),
     analysis: json<PoiAnalysis>(r.analysis),
     branding: json<PoiBranding>(r.branding),
+    layout: json<unknown>(r.layout),
     share: is_public ? json<PoiShareSettings>(r.share) : null,
     share_token: is_public ? r.share_token : null,
   };
@@ -140,6 +143,9 @@ const parse = (r: PoiRow): Poi => {
 
 export async function saveAnalysis(env: Env, id: string, a: Omit<PoiAnalysis, "updated_at">): Promise<void> {
   await run(env.DB, "UPDATE pois SET analysis = ?, updated_at = ? WHERE id = ?", [JSON.stringify({ ...a, updated_at: nowIso() }), nowIso(), id]);
+}
+export async function saveLayout(env: Env, id: string, layout: unknown): Promise<void> {
+  await run(env.DB, "UPDATE pois SET layout = ? WHERE id = ?", [JSON.stringify(layout), id]);
 }
 export async function saveBranding(env: Env, id: string, b: PoiBranding | null): Promise<void> {
   await run(env.DB, "UPDATE pois SET branding = ?, updated_at = ? WHERE id = ?", [b ? JSON.stringify(b) : null, nowIso(), id]);
