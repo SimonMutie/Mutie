@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
 import { first } from "../db";
-import { cleanRings, createPoi, deletePoi, draftAnalysis, getPoi, getPoiByToken, nearestBeyond, saveAnalysis, saveBranding, setShare, listPois, MAX_POIS, MAX_RING_KM, POI_CATEGORIES, POI_CLASSES, poiIncidents, updatePoi, type Poi } from "../lib/pois";
+import { cleanRings, createPoi, deletePoi, draftAnalysis, getPoi, getPoiByToken, nearestBeyond, saveAnalysis, saveLayout, saveBranding, setShare, listPois, MAX_POIS, MAX_RING_KM, POI_CATEGORIES, POI_CLASSES, poiIncidents, updatePoi, type Poi } from "../lib/pois";
 
 /** Each person's points of interest and the incidents around them (lib/pois.ts). */
 export const poisRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }>();
@@ -23,7 +23,7 @@ const patchSchema = z.object(fields).partial();
 
 const present = (p: Poi) => ({
   id: p.id, name: p.name, category: p.category, lat: p.lat, lng: p.lng, rings: p.rings, notes: p.notes, alert_km: p.alert_km,
-  analysis: p.analysis, branding: p.branding, share_token: p.share_token, share: p.share, created_at: p.created_at, updated_at: p.updated_at,
+  analysis: p.analysis, branding: p.branding, share_token: p.share_token, share: p.share, layout: p.layout, created_at: p.created_at, updated_at: p.updated_at,
 });
 
 async function own(c: { env: Env; get: (k: "userId") => string }, id: string): Promise<Poi | null> {
@@ -114,6 +114,23 @@ poisRouter.put("/:id/analysis", async (c) => {
   return c.json(present((await getPoi(c.env, p.id))!));
 });
 
+// ── The dashboard's arrangement ──────────────────────────────────────────
+
+const views = ["decomposition", "map", "kinds", "rings", "rose", "trend", "when", "distance", "actors", "places", "list"] as const;
+const layoutSchema = z.object({
+  cards: z.array(z.object({ id: z.string().max(60), view: z.enum(views), span: z.union([z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(12)]), title: z.string().max(80).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() })).max(30),
+  theme: z.string().max(40).optional(),
+  decomp: z.object({ dims: z.array(z.string().max(30)).max(10), picks: z.array(z.string().max(200).nullable()).max(10), measure: z.string().max(30).optional() }).optional(),
+});
+poisRouter.put("/:id/layout", async (c) => {
+  const p = await own(c, c.req.param("id"));
+  if (!p) return c.json({ error: "Not found" }, 404);
+  const parsed = layoutSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+  await saveLayout(c.env, p.id, parsed.data);
+  return c.json({ ok: true });
+});
+
 // ── Branding ─────────────────────────────────────────────────────────────
 
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
@@ -175,7 +192,7 @@ publicPoisRouter.get("/:token", async (c) => {
   return c.json({
     poi: { id: p.id, name: p.name, category: p.category, lat: p.lat, lng: p.lng, rings: p.rings, notes: null, alert_km: null, created_at: p.created_at, updated_at: p.updated_at },
     rings: p.rings, days, incidents: incidents.slice(0, 15000), truncated: incidents.length > 15000, classes: POI_CLASSES,
-    analysis: p.analysis, branding: p.branding, share: p.share,
+    analysis: p.analysis, branding: p.branding, share: p.share, layout: p.layout,
   });
 });
 const CLASS_INFO_LABEL = (cls: string) => (POI_CLASSES as Record<string, { label: string }>)[cls]?.label ?? "Incident";
