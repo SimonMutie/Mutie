@@ -61,12 +61,12 @@ async function ensureReportTable(env: Env) {
 }
 
 const runSchema = z.object({
-  name: z.string().trim().min(2).max(200),
+  name: z.string().trim().min(2).max(100_000),
   subject_type: z.enum(["person", "entity"]),
   country: z.string().trim().max(80).optional(),
-  aliases: z.array(z.string().trim().min(1).max(200)).max(4).optional(),
-  identifiers: z.string().trim().max(500).optional(),
-  reference: z.string().trim().max(120).optional(),
+  aliases: z.array(z.string().trim().min(1).max(100_000)).max(4).optional(),
+  identifiers: z.string().trim().max(100_000).optional(),
+  reference: z.string().trim().max(100_000).optional(),
 });
 
 const newId = () => `dd_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
