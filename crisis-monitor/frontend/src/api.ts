@@ -2240,9 +2240,18 @@ async function send(path: string, init: RequestInit | undefined, headers: Record
   }
 }
 
+/** On a published link's page (no account): its token, sent so the server serves the read-only feeds that page
+ *  needs — map layers, the basemap key, boundaries, its points of interest (backend lib/shareViewer.ts). */
+let shareViewToken: string | null = null;
+export function setShareViewToken(t: string | null): void {
+  shareViewToken = t;
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  // A published page shows what its owner published, whoever opens it (signed in or not).
+  if (shareViewToken) headers["X-Lens-Share"] = shareViewToken;
+  else if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
   const res = await (HEAVY_PATH.test(path) && (init?.method ?? "GET").toUpperCase() === "GET" ? heavySlot(() => send(path, init, headers)) : send(path, init, headers));
   if (!res.ok) {
