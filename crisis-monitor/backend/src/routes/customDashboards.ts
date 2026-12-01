@@ -133,7 +133,7 @@ const widgetSchema = z.object({
   mapLayers: z.array(z.string().max(60)).max(60).optional(),
   /** Point-of-interest widget (frontend poi/PoiWidget.tsx): the point, the view, its rings and the period. */
   poiId: z.string().max(60).optional(),
-  poiView: z.enum(["decomposition", "rings", "kpis", "map", "trend", "rose", "distance", "when", "kinds", "fatalities"]).optional(),
+  poiView: z.enum(["decomposition", "rings", "kpis", "map", "trend", "rose", "distance", "when", "kinds", "fatalities", "radar", "gauge", "calendar", "cumulative", "change", "approach", "toll", "lethality", "treemap", "clock", "weekday", "closest", "quiet", "matrix", "severity", "sources", "multiples", "cloud"]).optional(),
   poiRings: z.array(z.number().positive().max(1000)).max(6).optional(),
   poiDays: z.number().int().positive().max(3650).nullable().optional(),
   /** Decomposition trees: the dimension chosen at each level, the node followed, and the measure. */
