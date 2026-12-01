@@ -120,6 +120,7 @@ const views = ["decomposition", "map", "kinds", "rings", "rose", "trend", "when"
 const layoutSchema = z.object({
   cards: z.array(z.object({ id: z.string().max(60), view: z.enum(views), span: z.union([z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(12)]), title: z.string().max(80).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() })).max(30),
   theme: z.string().max(40).optional(),
+  ink: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   decomp: z.object({ dims: z.array(z.string().max(30)).max(10), picks: z.array(z.string().max(200).nullable()).max(10), measure: z.string().max(30).optional() }).optional(),
 });
 poisRouter.put("/:id/layout", async (c) => {
