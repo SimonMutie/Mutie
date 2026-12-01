@@ -262,6 +262,8 @@ export function BrandPanel({ poi, branding, onSaved, onClose }: { poi: Poi; bran
   );
 }
 
+const periodName = (d: number | null | undefined) => (d == null ? "All time" : d === 30 ? "30 days" : d === 90 ? "90 days" : d === 182 || d === 180 ? "6 months" : d === 365 ? "12 months" : `${d} days`);
+
 export const shareUrl = (token: string) => `${window.location.origin}/shared-poi/${token}`;
 
 export function SharePanel({ poi, onSaved, onClose, defaults, accent }: { poi: Poi; onSaved: (p: Poi) => void; onClose: () => void; defaults: PoiShare; accent: string }) {
@@ -284,12 +286,9 @@ export function SharePanel({ poi, onSaved, onClose, defaults, accent }: { poi: P
   return (
     <Drawer title="Publish and share" onClose={onClose}>
       <div style={{ fontSize: 13, color: MUTED, lineHeight: 1.5 }}>Anyone with the link sees this dashboard read-only, in your branding, with the saved assessment. They cannot edit anything or see your other data.</div>
-      <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={small}>Period shown</span>
-        <select value={opts.days ?? ""} onChange={(e) => setOpts({ ...opts, days: e.target.value ? Number(e.target.value) : null })} style={field}>
-          {[30, 90, 182, 365].map((d) => <option key={d} value={d}>{d === 182 ? "6 months" : d === 365 ? "12 months" : `${d} days`}</option>)}
-          <option value="">All time</option>
-        </select>
-      </label>
+      <div style={{ fontSize: 13, lineHeight: 1.5, background: "#f4f6fb", borderRadius: 8, padding: "10px 12px" }}>
+        <b>Opens on:</b> {periodName(poi.layout?.days !== undefined ? poi.layout.days : opts.days)}, with the rings you saved. To change it, pick the period and rings on the dashboard and press <b>Save this view</b>. Viewers can switch to any period, All time included.
+      </div>
       <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={small}>Incidents from</span>
         <select value={opts.sources} onChange={(e) => setOpts({ ...opts, sources: e.target.value as PoiShare["sources"] })} style={field}>
           <option value="all">Your incidents and Lens monitoring</option>
