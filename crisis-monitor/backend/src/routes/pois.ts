@@ -131,6 +131,8 @@ const layoutSchema = z.object({
   cards: z.array(z.object({ id: z.string().max(60), view: z.enum(views), span: z.union([z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(12)]), title: z.string().max(80).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() })).max(30),
   theme: z.string().max(40).optional(),
   ink: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  /** The period the dashboard, and its shared link, open on (null: all time). */
+  days: z.number().int().positive().max(36500).nullable().optional(),
   decomp: z.object({ dims: z.array(z.string().max(30)).max(10), picks: z.array(z.string().max(200).nullable()).max(10), measure: z.string().max(30).optional() }).optional(),
 });
 poisRouter.put("/:id/layout", async (c) => {
@@ -185,7 +187,7 @@ poisRouter.put("/:id/share", async (c) => {
     const client = me?.client_id ? await first<{ can_share_publicly: number }>(c.env.DB, "SELECT can_share_publicly FROM clients WHERE id = ?", [me.client_id]) : null;
     if (!client?.can_share_publicly) return c.json({ error: "Public sharing isn't switched on for your account. Ask your Afrilens contact to enable it." }, 403);
   }
-  await setShare(c.env, p.id, parsed.data.on ? { days: parsed.data.days ?? 365, sources: parsed.data.sources ?? "all", show_list: parsed.data.show_list ?? true } : null);
+  await setShare(c.env, p.id, parsed.data.on ? { days: parsed.data.days === undefined ? 365 : parsed.data.days, sources: parsed.data.sources ?? "all", show_list: parsed.data.show_list ?? true } : null);
   return c.json(present((await getPoi(c.env, p.id))!));
 });
 
@@ -194,9 +196,10 @@ export const publicPoisRouter = new Hono<{ Bindings: Env }>();
 publicPoisRouter.get("/:token", async (c) => {
   const p = await getPoiByToken(c.env, c.req.param("token"));
   if (!p || !p.share) return c.json({ error: "This link is no longer shared." }, 404);
-  // The link shows what its owner sees, for the period and sources the owner chose; a viewer may narrow the period.
-  const asked = Number(c.req.query("days")) || null;
-  const days = p.share.days && asked ? Math.min(asked, p.share.days) : asked ?? p.share.days;
+  // The link shows what its owner sees, from the sources the owner chose.
+  // The link opens on the period its owner saved; the viewer can then move to any period, "all" included.
+  const q = c.req.query("days");
+  const days = q === "all" ? null : Number(q) > 0 ? Math.min(Number(q), 36500) : savedDays(p);
   let incidents = await poiIncidents(c.env, p.owner_id, { lat: p.lat, lng: p.lng, rings: p.rings }, { days: days ? days * 2 : null });
   if (p.share.sources !== "all") incidents = incidents.filter((i) => i.source === p.share!.sources);
   if (!p.share.show_list) incidents = incidents.map((i) => ({ ...i, title: CLASS_INFO_LABEL(i.cls), details: "", actor: null, place: "" }));
@@ -206,4 +209,9 @@ publicPoisRouter.get("/:token", async (c) => {
     analysis: p.analysis, branding: p.branding, share: p.share, layout: p.layout,
   });
 });
+/** The period the owner saved the dashboard on, else the one chosen when it was published. */
+const savedDays = (p: Poi): number | null => {
+  const d = (p.layout as { days?: number | null } | null)?.days;
+  return d !== undefined ? d : p.share ? p.share.days : 365;
+};
 const CLASS_INFO_LABEL = (cls: string) => (POI_CLASSES as Record<string, { label: string }>)[cls]?.label ?? "Incident";
