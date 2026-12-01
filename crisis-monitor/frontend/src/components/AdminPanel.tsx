@@ -721,7 +721,7 @@ function PauseSection({ client, onChanged }: { client: ClientOrg; onChanged: () 
           </div>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11.5, color: "var(--text-muted)", marginBottom: 12 }}>
             Reason (shown to the client's logins)
-            <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="e.g. Subscription renewal pending" style={inputStyle} />
+            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Subscription renewal pending" style={inputStyle} />
           </label>
           <button onClick={() => void act(true)} disabled={busy} style={dangerBtnStyle}>
             {busy ? "Pausing…" : "Pause access"}
