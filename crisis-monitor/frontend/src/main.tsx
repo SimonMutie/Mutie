@@ -10,7 +10,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ErrorBoundary
       fallback={(error, retry) => (
-        <div style={{ height: "100vh", display: "grid", placeItems: "center", color: "#e8e6e0", font: "14px system-ui, sans-serif", padding: 24, textAlign: "center" }}>
+        <div style={{ height: "100vh", display: "grid", placeItems: "center", color: "#e8e6e0", background: "#0b1220", font: "14px system-ui, sans-serif", padding: 24, textAlign: "center" }}>
           <div style={{ maxWidth: 560 }}>
             <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>Something went wrong loading The Lens</div>
             <pre style={{ opacity: 0.75, whiteSpace: "pre-wrap", textAlign: "left", marginBottom: 14 }}>{error.message}</pre>
