@@ -5,6 +5,8 @@ import type { PoiClasses, PoiIncident } from "../../api";
 import type { DecompPath } from "../DecompTree";
 import { THEMES, type DashTheme } from "../viz/themes";
 import { GALLERY, type GalleryData, type GalleryView } from "./PoiGallery";
+import { ImageCard, NoteCard, pickPoiImage } from "./PoiBoardExtras";
+import { api } from "../../api";
 import { ChartCard, DirectionRose, DistanceProfile, Empty, fmtKm, KindDonut, KindLegend, LENS_THEME, mix, PoiDecomposition, PoiThemeContext, RankBars, RingKindBars, TrendChart, usePoiTheme, WhenHeat, type PoiAgg, type PoiChartTheme } from "./PoiCharts";
 
 /**
@@ -14,7 +16,7 @@ import { ChartCard, DirectionRose, DistanceProfile, Empty, fmtKm, KindDonut, Kin
  * shared link shows it the same way.
  */
 
-export type PoiView = "decomposition" | "map" | "kinds" | "rings" | "rose" | "trend" | "when" | "distance" | "actors" | "places" | "list" | GalleryView;
+export type PoiView = "decomposition" | "map" | "kinds" | "rings" | "rose" | "trend" | "when" | "distance" | "actors" | "places" | "list" | GalleryView | "note" | "image";
 export interface PoiCard {
   id: string;
   view: PoiView;
@@ -26,6 +28,14 @@ export interface PoiCard {
   h?: number;
   title?: string;
   color?: string;
+  /** A text box's reflection points. */
+  text?: string;
+  /** An image card's picture (stored with the point) and caption; "cover" fills the card, "contain" shows it whole. */
+  imageId?: string;
+  caption?: string;
+  fit?: "cover" | "contain";
+  /** Cards with the same group move together. */
+  group?: string;
 }
 export interface PoiLayout {
   cards: PoiCard[];
@@ -51,12 +61,17 @@ export const CATALOGUE: Record<PoiView, { title: string; blurb: string; span: nu
   list: { title: "Latest incidents", blurb: "The incidents themselves, newest first", span: 12 },
   // The gallery (PoiGallery.tsx): more ways to see the same incidents.
   ...Object.fromEntries(Object.entries(GALLERY).map(([k, g]) => [k, { title: g.title, blurb: g.blurb, span: g.span }])),
+  // The analyst's own cards: as many as wanted.
+  note: { title: "Reflection points", blurb: "Your own text", span: 4 },
+  image: { title: "Picture", blurb: "A picture of something that happened, with a caption", span: 6 },
 };
+/** Cards the analyst writes or adds a picture to; there can be any number of them. */
+const OWN = new Set<PoiView>(["note", "image"]);
 /** How tall each visual starts, in rows of the board (a row is 26 px plus a 16 px gap). */
 export const HEIGHT: Partial<Record<PoiView, number>> = {
   kpis: 6, decomposition: 11, map: 18, gauge: 8, radar: 13, approach: 13, kinds: 10, rings: 9, rose: 10, trend: 9, change: 9, when: 7, distance: 7,
   actors: 8, places: 8, list: 12, calendar: 7, cumulative: 9, toll: 9, lethality: 8, treemap: 9, clock: 10, weekday: 8, closest: 10, quiet: 6,
-  matrix: 8, severity: 7, sources: 9, multiples: 6, cloud: 7,
+  matrix: 8, severity: 7, sources: 9, multiples: 6, cloud: 7, note: 6, image: 10,
 };
 const heightOf = (v: PoiView) => HEIGHT[v] ?? 9;
 /** Visuals that are a single drawing: they shrink or grow to fill their card both ways. */
@@ -121,6 +136,9 @@ const SPANS: { span: number; label: string }[] = [
 ];
 
 export interface BoardData {
+  /** For pictures: the point, and on a shared page its link. */
+  poiId: string;
+  sharedToken?: string;
   incidents: PoiIncident[];
   rings: number[];
   days: number | null;
@@ -153,7 +171,41 @@ function KindsCard({ agg, classes }: { agg: PoiAgg; classes: PoiClasses }) {
   );
 }
 
-function CardMenu({ card, layout, onChange, onClose }: { card: PoiCard; layout: PoiLayout; onChange: (l: PoiLayout) => void; onClose: () => void }) {
+/** A card's name in lists: its title, else its kind (a text box shows how it starts). */
+const cardName = (c: PoiCard) => c.title || (c.view === "note" && c.text ? `Text: ${c.text.trim().split("\n")[0].slice(0, 40)}` : c.view === "image" && c.caption ? `Picture: ${c.caption.slice(0, 40)}` : CATALOGUE[c.view].title);
+/** Another card this one is grouped with (for the menu). */
+const partnerOf = (l: PoiLayout, card: PoiCard) => (card.group ? l.cards.find((c) => c.id !== card.id && c.group === card.group)?.id : undefined);
+/** Groups a card with another (joining its group), or takes it out of its group; groups of one are dissolved. */
+function groupWith(l: PoiLayout, id: string, otherId: string | null): PoiLayout {
+  let cards = l.cards;
+  if (id) {
+    const other = otherId ? cards.find((c) => c.id === otherId) : undefined;
+    const g = other ? other.group ?? `g${Date.now().toString(36)}` : undefined;
+    cards = cards.map((c) => (c.id === id ? { ...c, group: g } : other && c.id === other.id ? { ...c, group: g } : c));
+  }
+  const count = new Map<string, number>();
+  for (const c of cards) if (c.group) count.set(c.group, (count.get(c.group) ?? 0) + 1);
+  return { ...l, cards: cards.map((c) => (c.group && (count.get(c.group) ?? 0) < 2 ? { ...c, group: undefined } : c)) };
+}
+/** A colour for each group, so its cards can be told apart. */
+const GROUP_COLORS = ["#d4af37", "#1b6f8a", "#b5452a", "#6a1b9a", "#2e7d32", "#ef6c00"];
+const groupColor = (l: PoiLayout, g: string) => GROUP_COLORS[[...new Set(l.cards.map((c) => c.group).filter(Boolean))].indexOf(g) % GROUP_COLORS.length];
+
+/** Closes the gaps: each card moves up as far as it can without overlapping another. */
+function tidy(cards: PoiCard[]): PoiCard[] {
+  const pos = placed(cards);
+  const items = cards.map((c, k) => ({ c, x: pos[k].x, y: pos[k].y, w: Math.max(2, Math.min(12, c.span)), h: pos[k].h })).sort((a, b) => a.y - b.y || a.x - b.x);
+  const done: typeof items = [];
+  for (const it of items) {
+    let y = 0;
+    while (done.some((d) => d.x < it.x + it.w && it.x < d.x + d.w && d.y < y + it.h && y < d.y + d.h)) y++;
+    done.push({ ...it, y });
+  }
+  const by = new Map(done.map((d) => [d.c.id, d]));
+  return cards.map((c) => ({ ...c, x: by.get(c.id)!.x, y: by.get(c.id)!.y, h: by.get(c.id)!.h }));
+}
+
+function CardMenu({ card, layout, onChange, onClose, poiId }: { card: PoiCard; layout: PoiLayout; onChange: (l: PoiLayout) => void; onClose: () => void; poiId?: string }) {
   const th = usePoiTheme();
   const i = layout.cards.findIndex((c) => c.id === card.id);
   const used = new Set(layout.cards.map((c) => c.view));
@@ -180,14 +232,14 @@ function CardMenu({ card, layout, onChange, onClose }: { card: PoiCard; layout: 
     <>
       <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 60 }} />
       <div role="dialog" aria-label="Card settings" style={{ position: "absolute", right: 0, top: 30, zIndex: 61, width: 270, background: th.surface, color: th.ink, border: `1px solid ${th.border}`, borderRadius: 10, boxShadow: "0 12px 32px rgba(16,24,40,0.22)", padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        {!OWN.has(card.view) && <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span style={label}>Visual</span>
           <select value={card.view} onChange={(e) => update({ view: e.target.value as PoiView, title: undefined })} style={{ padding: "6px 8px", borderRadius: 6, border: `1px solid ${th.border}`, background: th.surface, color: th.ink, fontFamily: "inherit" }}>
-            {(Object.keys(CATALOGUE) as PoiView[]).map((v) => (
+            {(Object.keys(CATALOGUE) as PoiView[]).filter((v) => !OWN.has(v)).map((v) => (
               <option key={v} value={v} disabled={v !== card.view && used.has(v)}>{CATALOGUE[v].title}{v !== card.view && used.has(v) ? " (already shown)" : ""}</option>
             ))}
           </select>
-        </label>
+        </label>}
         <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span style={label}>Title</span>
           <input value={card.title ?? ""} placeholder={CATALOGUE[card.view].title} onChange={(e) => update({ title: e.target.value || undefined })} style={{ padding: "6px 8px", borderRadius: 6, border: `1px solid ${th.border}`, background: th.surface, color: th.ink, fontFamily: "inherit" }} />
@@ -205,10 +257,22 @@ function CardMenu({ card, layout, onChange, onClose }: { card: PoiCard; layout: 
             <input type="color" value={card.color ?? th.accent} onChange={(e) => update({ color: e.target.value })} title="Any colour" style={{ width: 26, height: 24, padding: 0, border: "none", background: "none" }} />
           </div>
         </div>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <span style={label}>Group with</span>
+          <select value={partnerOf(layout, card) ?? ""} onChange={(e) => onChange(groupWith(layout, card.id, e.target.value || null))} style={{ padding: "6px 8px", borderRadius: 6, border: `1px solid ${th.border}`, background: th.surface, color: th.ink, fontFamily: "inherit" }}>
+            <option value="">Not grouped</option>
+            {layout.cards.filter((c) => c.id !== card.id).map((c) => <option key={c.id} value={c.id}>{cardName(c)}{c.group && c.group === card.group ? " ✓" : ""}</option>)}
+          </select>
+          <span style={{ fontSize: 11, color: th.muted }}>Grouped cards move together when you drag one.</span>
+        </label>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <button style={btn()} onClick={() => move(-1)} disabled={i === 0} title="Or drag the card by its title">↑ Earlier</button>
           <button style={btn()} onClick={() => move(1)} disabled={i === layout.cards.length - 1} title="Or drag the card by its title">↓ Later</button>
-          <button style={{ ...btn(), color: th.fatal }} onClick={() => (onChange({ ...layout, cards: layout.cards.filter((c) => c.id !== card.id) }), onClose())}>Remove</button>
+          <button style={{ ...btn(), color: th.fatal }} onClick={() => {
+            if (card.view === "image" && card.imageId && poiId) void api.deletePoiImage(poiId, card.imageId).catch(() => undefined);
+            onChange(groupWith({ ...layout, cards: layout.cards.filter((c) => c.id !== card.id) }, "", null));
+            onClose();
+          }}>Remove</button>
         </div>
       </div>
     </>
@@ -219,10 +283,36 @@ export default function PoiBoard({ layout, onChange, data, editable, subtitleFor
   const th = usePoiTheme();
   const [menu, setMenu] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const unused = useMemo(() => (Object.keys(CATALOGUE) as PoiView[]).filter((v) => !layout.cards.some((c) => c.view === v)), [layout.cards]);
+  const unused = useMemo(() => (Object.keys(CATALOGUE) as PoiView[]).filter((v) => !OWN.has(v) && !layout.cards.some((c) => c.view === v)), [layout.cards]);
+  // A text box or picture goes in at the top left, pushing the cards there down; drag it anywhere, even into empty space.
+  const [ownError, setOwnError] = useState<string | null>(null);
+  const addOwn = async (view: "note" | "image") => {
+    if (!onChange) return;
+    setOwnError(null);
+    let imageId: string | undefined;
+    if (view === "image") {
+      try {
+        imageId = (await pickPoiImage(data.poiId)) ?? undefined;
+      } catch (e) {
+        setOwnError(e instanceof Error ? e.message : "The picture could not be saved.");
+        return;
+      }
+      if (!imageId) return;
+    }
+    const h = heightOf(view);
+    const card: PoiCard = { id: `${view}-${Date.now().toString(36)}`, view, span: CATALOGUE[view].span, x: 0, y: 0, h, ...(imageId ? { imageId } : {}) };
+    const pos = placed(layout.cards);
+    onChange({ ...layout, cards: [card, ...layout.cards.map((c, k) => ({ ...c, ...pos[k], y: pos[k].y + h }))] });
+  };
+  const ownBtn = { padding: "8px 14px", fontSize: 13, fontWeight: 700, borderRadius: 8, border: `1px dashed ${th.accent}`, background: th.surface, color: th.accent, cursor: "pointer", fontFamily: "inherit" } as const;
+  const patchCard = (id: string, patch: Partial<PoiCard>) => onChange?.({ ...layout, cards: layout.cards.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
 
   const body = (c: PoiCard): ReactNode => {
     switch (c.view) {
+      case "note":
+        return <NoteCard card={c} editable={editable && !!onChange} onPatch={(p) => patchCard(c.id, p)} />;
+      case "image":
+        return <ImageCard card={c} poiId={data.poiId} sharedToken={data.sharedToken} editable={editable && !!onChange} onPatch={(p) => patchCard(c.id, p)} />;
       case "decomposition":
         return <PoiDecomposition incidents={data.incidents} rings={data.rings} classes={data.classes} path={layout.decomp} onPathChange={editable && onChange ? (p) => onChange({ ...layout, decomp: p }) : undefined} />;
       case "map":
@@ -265,8 +355,19 @@ export default function PoiBoard({ layout, onChange, data, editable, subtitleFor
   const pos = useMemo(() => placed(layout.cards), [layout.cards]);
   const gridLayout: Layout[] = layout.cards.map((c, k) => ({ i: c.id, x: pos[k].x, y: pos[k].y, w: Math.max(2, Math.min(12, c.span)), h: pos[k].h, minW: 2, minH: 3 }));
   const wide = width >= 900;
-  const commit = (l: Layout[]) => {
+  const commit = (l: Layout[], from?: Layout, to?: Layout) => {
     if (!onChange) return;
+    // Dragging one card of a group moves the rest of its group by the same amount.
+    const moved = from && to ? layout.cards.find((c) => c.id === to.i) : undefined;
+    if (moved?.group && from && to && (from.x !== to.x || from.y !== to.y)) {
+      const dx = to.x - from.x, dy = to.y - from.y;
+      l = l.map((g) => {
+        const c = layout.cards.find((k) => k.id === g.i);
+        if (!c || c.id === moved.id || c.group !== moved.group) return g;
+        const old = gridLayout.find((o) => o.i === g.i)!;
+        return { ...g, x: Math.max(0, Math.min(12 - g.w, old.x + dx)), y: Math.max(0, old.y + dy) };
+      });
+    }
     const by = new Map(l.map((g) => [g.i, g]));
     const next = layout.cards.map((c) => {
       const g = by.get(c.id);
@@ -280,16 +381,17 @@ export default function PoiBoard({ layout, onChange, data, editable, subtitleFor
     <PoiThemeContext.Provider value={withColor(th, c.color)}>
       <ChartCard
         title={c.title || CATALOGUE[c.view].title}
-        subtitle={subtitleFor(c.view)}
-        style={{ height: "100%", overflow: "hidden" }}
+        subtitle={OWN.has(c.view) ? undefined : subtitleFor(c.view)}
+        style={{ height: "100%", ...(c.group && editable ? { outline: `2px dashed ${groupColor(layout, c.group)}`, outlineOffset: -2 } : {}), ...(c.view === "note" && c.color ? { borderLeft: `4px solid ${c.color}` } : {}) }}
         headerClass={editable && wide ? "poi-drag" : undefined}
         right={
           <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
             {c.view === "map" && <KindLegend kinds={data.agg.kinds.slice(0, 6)} classes={data.classes} />}
+            {c.group && editable && <span title="Moves with the other cards outlined in the same colour" style={{ fontSize: 10.5, fontWeight: 700, color: groupColor(layout, c.group), border: `1px solid ${groupColor(layout, c.group)}`, borderRadius: 999, padding: "2px 7px", whiteSpace: "nowrap" }}>🔗 Grouped</span>}
             {editable && (
               <div className="poi-noprint poi-nodrag" style={{ position: "relative" }}>
                 <button onClick={() => setMenu(menu === c.id ? null : c.id)} aria-label="Card settings" title="Change visual, size, colour…" style={{ width: 28, height: 26, borderRadius: 6, border: `1px solid ${th.border}`, background: th.surface, color: th.muted, cursor: "pointer", fontSize: 15, lineHeight: 1 }}>⋯</button>
-                {menu === c.id && <CardMenu card={c} layout={layout} onChange={onChange!} onClose={() => setMenu(null)} />}
+                {menu === c.id && <CardMenu card={c} layout={layout} onChange={onChange!} onClose={() => setMenu(null)} poiId={data.poiId} />}
               </div>
             )}
           </div>
@@ -329,11 +431,11 @@ export default function PoiBoard({ layout, onChange, data, editable, subtitleFor
             resizeHandles={["se", "e", "s", "w", "sw"]}
             draggableHandle=".poi-drag"
             draggableCancel=".poi-nodrag,button,select,input,a,.leaflet-container"
-            onDragStop={commit}
-            onResizeStop={commit}
-            compactType="vertical"
+            onDragStop={(l, from, to) => commit(l, from, to)}
+            onResizeStop={(l) => commit(l)}
+            compactType={null}
           >
-            {layout.cards.map((c) => <div key={c.id}>{cardView(c, true)}</div>)}
+            {layout.cards.map((c) => <div key={c.id} style={menu === c.id ? { zIndex: 50 } : undefined}>{cardView(c, true)}</div>)}
           </GridLayout>
         ) : (
           <div className="poi-grid">
@@ -350,6 +452,12 @@ export default function PoiBoard({ layout, onChange, data, editable, subtitleFor
           <button onClick={() => setAdding((v) => !v)} disabled={!unused.length} style={{ padding: "8px 14px", fontSize: 13, fontWeight: 700, borderRadius: 8, border: `1px dashed ${th.accent}`, background: th.surface, color: th.accent, cursor: unused.length ? "pointer" : "default", fontFamily: "inherit" }}>
             + Add a visual{unused.length ? "" : " (all are on the board)"}
           </button>
+          <button onClick={() => addOwn("note")} style={ownBtn}>＋ Text box</button>
+          <button onClick={() => addOwn("image")} style={ownBtn}>＋ Picture</button>
+          <button onClick={() => onChange({ ...layout, cards: tidy(layout.cards) })} title="Move every card up to close the gaps" style={{ padding: "8px 14px", fontSize: 13, borderRadius: 8, border: `1px solid ${th.border}`, background: th.surface, color: th.muted, cursor: "pointer", fontFamily: "inherit" }}>
+            Close the gaps
+          </button>
+          {ownError && <span style={{ color: th.fatal, fontSize: 12.5 }}>{ownError}</span>}
           <button onClick={() => onChange({ ...DEFAULT_LAYOUT, theme: layout.theme })} style={{ padding: "8px 14px", fontSize: 13, borderRadius: 8, border: `1px solid ${th.border}`, background: th.surface, color: th.muted, cursor: "pointer", fontFamily: "inherit" }}>
             Reset the arrangement
           </button>
