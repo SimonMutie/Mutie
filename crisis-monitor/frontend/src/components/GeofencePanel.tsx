@@ -165,7 +165,7 @@ export default function GeofencePanel({
       {editing ? (
         <div style={{ border: `1px solid ${C.gold}`, borderRadius: 8, padding: 10, display: "flex", flexDirection: "column", gap: 8, background: "rgba(212,175,55,0.05)" }}>
           <div style={label}>{editing.id ? "Edit geofence" : "New geofence"}</div>
-          <input style={input} placeholder="Name, e.g. Nairobi office" value={editing.name} maxLength={80} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+          <input style={input} placeholder="Name, e.g. Nairobi office" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
           <div>
             <div style={{ ...label, marginBottom: 4 }}>Centre</div>
             <input style={input} placeholder="Click the map, or type -1.2864, 36.8172 or an MGRS grid" value={coordText} onChange={(e) => typed(e.target.value)} />
