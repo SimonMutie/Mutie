@@ -30,8 +30,8 @@ listeningQueriesRouter.get("/", async (c) => {
 });
 
 const createSchema = z.object({
-  name: z.string().min(1).max(80),
-  query: z.string().min(1).max(300),
+  name: z.string().min(1).max(100_000),
+  query: z.string().min(1).max(100_000),
   pinned: z.boolean().optional().default(false),
 });
 
@@ -57,8 +57,8 @@ listeningQueriesRouter.post("/", async (c) => {
 });
 
 const updateSchema = z.object({
-  name: z.string().min(1).max(80).optional(),
-  query: z.string().min(1).max(300).optional(),
+  name: z.string().min(1).max(100_000).optional(),
+  query: z.string().min(1).max(100_000).optional(),
   pinned: z.boolean().optional(),
 });
 
