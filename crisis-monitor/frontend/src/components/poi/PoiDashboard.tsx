@@ -284,7 +284,9 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
   const reach = rings[rings.length - 1];
   const periodLabel = PERIODS.find((p) => p.days === days)?.label.toLowerCase() ?? "";
 
-  return createPortal(
+  // In the app the dashboard opens over everything; on a shared link it is the page itself, so it starts at the top.
+  const mount = (el: React.ReactElement) => (shared ? el : createPortal(el, document.body));
+  return mount(
     <div className="poi-dash" role="dialog" aria-label={`${poi.name} dashboard`} style={{ position: shared ? "relative" : "fixed", inset: 0, minHeight: "100vh", zIndex: 4500, background: th.page, overflowY: "auto", fontFamily: th.font, color: th.ink, ["--poi-primary" as string]: brand.primary, ["--poi-accent" as string]: brand.accent }}>
       <style>{`
         .poi-grid{display:grid;gap:16px;grid-template-columns:repeat(12,minmax(0,1fr))}
@@ -469,7 +471,6 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
       </PoiThemeContext.Provider>
       {panel === "brand" && <BrandPanel poi={poi} branding={poi.branding ?? null} onSaved={setPoi} onClose={() => setPanel(null)} />}
       {panel === "share" && <SharePanel poi={poi} onSaved={setPoi} onClose={() => setPanel(null)} defaults={{ days: days ?? 365, sources, show_list: true }} accent={brand.primary} />}
-    </div>,
-    document.body
+    </div>
   );
 }
