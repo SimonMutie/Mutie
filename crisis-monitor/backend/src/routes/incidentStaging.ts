@@ -209,13 +209,13 @@ incidentStagingRouter.put("/taxonomies/:name", async (c) => {
 });
 
 const scriptSchema = z.object({
-  script: z.string().min(1).max(20_000),
+  script: z.string().min(1).max(100_000),
   apply: z.boolean().default(false),
   batch_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 const aiCommandSchema = z.object({
-  prompt: z.string().min(1).max(2000),
+  prompt: z.string().min(1).max(100_000),
   row_ids: z.array(z.string().min(1).max(64)).min(1).max(50),
   taxonomy: z.string().min(1).max(80).nullable().optional(),
   apply: z.boolean().default(false),
