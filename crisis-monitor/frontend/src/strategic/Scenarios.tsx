@@ -223,7 +223,7 @@ export function ScenarioEditor({ canEdit, center }: { canEdit: boolean; center: 
       <div onClick={(e) => e.stopPropagation()} style={{ width: "min(520px, 92%)", maxHeight: "88%", overflow: "auto", background: "#0b1626", border: "1px solid rgba(159,200,240,0.25)", borderRadius: 12, padding: "14px 16px", color: "#e6edf7", boxShadow: "0 16px 48px rgba(0,0,0,0.5)" }}>
         <div style={{ fontSize: 14, fontWeight: 800 }}>{draft.id ? `Scenario ${draft.num}` : "New scenario"}</div>
         <span style={label}>QUESTION</span>
-        <input style={field} value={draft.question} maxLength={300} placeholder="Will Al-Shabaab retake Mogadishu's outskirts in 2027?" onChange={(e) => set({ question: e.target.value })} />
+        <input style={field} value={draft.question} placeholder="Will Al-Shabaab retake Mogadishu's outskirts in 2027?" onChange={(e) => set({ question: e.target.value })} />
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.4fr 70px", gap: 8 }}>
           <div>
             <span style={label}>LATITUDE</span>
@@ -235,7 +235,7 @@ export function ScenarioEditor({ canEdit, center }: { canEdit: boolean; center: 
           </div>
           <div>
             <span style={label}>PLACE</span>
-            <input style={field} value={draft.place ?? ""} maxLength={120} placeholder="Mogadishu" onChange={(e) => set({ place: e.target.value })} />
+            <input style={field} value={draft.place ?? ""} placeholder="Mogadishu" onChange={(e) => set({ place: e.target.value })} />
           </div>
           <div>
             <span style={label}>NUMBER</span>
@@ -256,15 +256,15 @@ export function ScenarioEditor({ canEdit, center }: { canEdit: boolean; center: 
           </div>
           <div>
             <span style={label}>TIME HORIZON</span>
-            <input style={field} value={draft.horizon ?? ""} maxLength={80} placeholder="By end-2027" onChange={(e) => set({ horizon: e.target.value })} />
+            <input style={field} value={draft.horizon ?? ""} placeholder="By end-2027" onChange={(e) => set({ horizon: e.target.value })} />
           </div>
         </div>
         <span style={label}>ASSESSMENT</span>
-        <textarea style={{ ...field, minHeight: 90, resize: "vertical" }} value={draft.assessment ?? ""} maxLength={4000} onChange={(e) => set({ assessment: e.target.value })} />
+        <textarea style={{ ...field, minHeight: 90, resize: "vertical" }} value={draft.assessment ?? ""} onChange={(e) => set({ assessment: e.target.value })} />
         <span style={label}>INDICATORS TO WATCH (ONE PER LINE)</span>
         <textarea style={{ ...field, minHeight: 64, resize: "vertical" }} value={draft.indicatorsText} onChange={(e) => set({ indicatorsText: e.target.value })} />
         <span style={label}>OUTLOOK</span>
-        <textarea style={{ ...field, minHeight: 56, resize: "vertical" }} value={draft.outlook ?? ""} maxLength={2000} onChange={(e) => set({ outlook: e.target.value })} />
+        <textarea style={{ ...field, minHeight: 56, resize: "vertical" }} value={draft.outlook ?? ""} onChange={(e) => set({ outlook: e.target.value })} />
         {err && <div style={{ marginTop: 8, color: "#ff8f7a", fontSize: 12 }}>{err}</div>}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>
           <button onClick={() => setDraft(null)} style={{ ...field, width: "auto", cursor: "pointer" }}>
