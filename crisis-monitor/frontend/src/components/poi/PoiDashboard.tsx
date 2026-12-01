@@ -476,6 +476,7 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
                 : undefined
               }
               data={{
+                poiId: poi.id, sharedToken,
                 incidents: data.cur, rings, days, classes: data.classes, agg, actors, places,
                 gallery: { incidents: data.cur, prev: data.prev, rings, days, classes: data.classes, center: { lat: poi.lat, lng: poi.lng }, analysis },
                 map: <PoiMap poi={poi} rings={rings} incidents={data.cur} classes={data.classes} height="100%" />,
