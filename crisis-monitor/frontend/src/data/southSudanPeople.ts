@@ -16,7 +16,7 @@ export interface Person {
 }
 
 export const PEOPLE: Person[] = [
-  { name: "Salva Kiir Mayardit", wiki: "Salva Kiir Mayardit", guard: "Kiir", role: "President since 2011. Declared a candidate for December 2026 (Jul 2026)." },
+  { name: "Salva Kiir Mayardit", wiki: "Salva Kiir Mayardit", guard: "Kiir", role: "President since 2011. Declared a candidate for the election (Jul 2026), now set for 11 February 2027." },
   { name: "Riek Machar", wiki: "Riek Machar", guard: "Machar", role: "SPLM-IO leader and First Vice-President under the agreement. Detained since March 2025 and on trial." },
   { name: "Benjamin Bol Mel", wiki: "Benjamin Bol Mel", guard: "Mel", role: "Vice-President (economic cluster), Feb to Nov 2025. Dismissed, seen as Kiir’s likely successor." },
   { name: "James Wani Igga", wiki: "James Wani Igga", guard: "Igga", role: "Vice-President. Out in Feb 2025, returned Nov 2025. SPLM First Deputy Chairman." },
