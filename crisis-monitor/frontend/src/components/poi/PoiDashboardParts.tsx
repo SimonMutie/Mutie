@@ -266,7 +266,7 @@ const periodName = (d: number | null | undefined) => (d == null ? "All time" : d
 
 export const shareUrl = (token: string) => `${window.location.origin}/shared-poi/${token}`;
 
-export function SharePanel({ poi, onSaved, onClose, defaults, accent }: { poi: Poi; onSaved: (p: Poi) => void; onClose: () => void; defaults: PoiShare; accent: string }) {
+export function SharePanel({ poi, onSaved, onClose, defaults, accent, beforeApply }: { poi: Poi; onSaved: (p: Poi) => void; onClose: () => void; defaults: PoiShare; accent: string; beforeApply?: () => Promise<void> }) {
   const [opts, setOpts] = useState<PoiShare>(poi.share ?? defaults);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -276,6 +276,8 @@ export function SharePanel({ poi, onSaved, onClose, defaults, accent }: { poi: P
     setBusy(true);
     setError(null);
     try {
+      // Publishing (or updating) takes the dashboard as it is on screen: its period and rings.
+      if (on && beforeApply) await beforeApply();
       onSaved(await api.setPoiShare(poi.id, { on, ...opts }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not change the link.");
@@ -287,7 +289,7 @@ export function SharePanel({ poi, onSaved, onClose, defaults, accent }: { poi: P
     <Drawer title="Publish and share" onClose={onClose}>
       <div style={{ fontSize: 13, color: MUTED, lineHeight: 1.5 }}>Anyone with the link sees this dashboard read-only, in your branding, with the saved assessment. They cannot edit anything or see your other data.</div>
       <div style={{ fontSize: 13, lineHeight: 1.5, background: "#f4f6fb", borderRadius: 8, padding: "10px 12px" }}>
-        <b>Opens on:</b> {periodName(poi.layout?.days !== undefined ? poi.layout.days : opts.days)}, with the rings you saved. To change it, pick the period and rings on the dashboard and press <b>Save this view</b>. Viewers can switch to any period, All time included.
+        <b>Opens on:</b> {periodName(poi.layout?.days !== undefined ? poi.layout.days : opts.days)}, with the rings you saved. Publishing or <b>Update what it shows</b> takes the period and rings on your screen now; so does <b>Save this view</b>. Charts, layout, theme, colours and the assessment always match what you see. Viewers can switch to any period, All time included.
       </div>
       <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={small}>Incidents from</span>
         <select value={opts.sources} onChange={(e) => setOpts({ ...opts, sources: e.target.value as PoiShare["sources"] })} style={field}>
