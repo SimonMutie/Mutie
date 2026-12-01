@@ -40,7 +40,7 @@ async function save(env: Env, r: AfrIntelRun, busyUntil: string | null = null) {
 }
 
 const createSchema = z.object({
-  question: z.string().trim().min(8).max(500),
+  question: z.string().trim().min(8).max(100_000),
   material: z.string().max(100_000).optional().default(""),
   worlds: z.number().int().min(1).max(5).optional().default(3),
   periods: z.number().int().min(2).max(6).optional().default(3),
@@ -132,7 +132,7 @@ afrIntelRouter.post("/runs/:id/ask", async (c) => {
 });
 
 const assistSchema = z.object({
-  message: z.string().trim().min(1).max(1000),
+  message: z.string().trim().min(1).max(100_000),
   layers: z.array(z.object({ key: z.string(), label: z.string(), group: z.string() })).max(200),
   view: z.object({ lat: z.number(), lng: z.number(), zoom: z.number() }).nullable().optional(),
 });
