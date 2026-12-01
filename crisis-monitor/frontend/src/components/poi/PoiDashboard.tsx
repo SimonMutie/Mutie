@@ -8,7 +8,9 @@ import { AnalysisSection, BrandPanel, DEFAULT_BRAND, SharePanel } from "./PoiDas
 import { BASEMAPS, basemapKeys, isMapTiler, resolveBasemap, type BasemapKey } from "../mapConstants";
 import { maptilerKey, tileOptions, useMapTilerKey } from "../../mapProvider";
 import MapBrand from "../MapBrand";
-import { aggregate, ChartCard, DecompositionTree, DirectionRose, DistanceProfile, Empty, FATAL, fmtKm, INK, KindDonut, KindLegend, MUTED, RankBars, RING_COLORS, RingKindBars, TrendChart, WhenHeat } from "./PoiCharts";
+import { aggregate, ChartCard, Empty, FATAL, fmtKm, INK, KindLegend, MUTED, PoiThemeContext, RING_COLORS, usePoiTheme } from "./PoiCharts";
+import PoiBoard, { chartTheme, DEFAULT_LAYOUT, type PoiLayout, type PoiView } from "./PoiBoard";
+import { THEMES } from "../viz/themes";
 
 /**
  * A point of interest's dashboard: everything that happened around it, ring by ring. The period's figures are set
@@ -25,7 +27,7 @@ export const PERIODS: { days: number | null; label: string }[] = [
 
 /** The point's incidents for a period, plus the period before it (for the changes). */
 export function usePoiData(poiId: string | null, rings: number[], days: number | null, sharedToken?: string) {
-  const [state, setState] = useState<{ cur: PoiIncident[]; prev: PoiIncident[]; classes: PoiClasses; poi: Poi | null; loading: boolean; error: string | null; nearest?: PoiIncident[]; analysis?: PoiAnalysis | null; branding?: PoiBranding | null; share?: PoiShare | null }>({ cur: [], prev: [], classes: {}, poi: null, loading: true, error: null });
+  const [state, setState] = useState<{ cur: PoiIncident[]; prev: PoiIncident[]; classes: PoiClasses; poi: Poi | null; loading: boolean; error: string | null; nearest?: PoiIncident[]; layout?: PoiLayout | null; analysis?: PoiAnalysis | null; branding?: PoiBranding | null; share?: PoiShare | null }>({ cur: [], prev: [], classes: {}, poi: null, loading: true, error: null });
   const key = `${poiId}|${rings.join(",")}|${days}|${sharedToken ?? ""}`;
   useEffect(() => {
     if (!poiId && !sharedToken) return;
@@ -37,7 +39,7 @@ export function usePoiData(poiId: string | null, rings: number[], days: number |
         const since = days ? new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10) : null;
         const cur = since ? r.incidents.filter((i) => (i.date ?? "") >= since) : r.incidents;
         const prev = since ? r.incidents.filter((i) => (i.date ?? "") < since) : [];
-        setState({ cur, prev, classes: r.classes, poi: r.poi, loading: false, error: null, nearest: r.nearest ?? [], analysis: r.analysis, branding: r.branding, share: r.share });
+        setState({ cur, prev, classes: r.classes, poi: r.poi, loading: false, error: null, nearest: r.nearest ?? [], layout: (r.layout as PoiLayout | null | undefined) ?? null, analysis: r.analysis, branding: r.branding, share: r.share });
       })
       .catch((e) => live && setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : "Could not load the incidents." })));
     return () => {
@@ -172,14 +174,16 @@ export function PoiMap({ poi, rings, incidents, classes, height = 420, interacti
   );
 }
 
-function Kpi({ label, value, delta, tone = INK, sub }: { label: string; value: string; delta?: number | null; tone?: string; sub?: string }) {
+function Kpi({ label, value, delta, tone, sub }: { label: string; value: string; delta?: number | null; tone?: string; sub?: string }) {
+  const th = usePoiTheme();
+  tone = tone ?? th.ink;
   const up = delta != null && delta > 0, down = delta != null && delta < 0;
   return (
-    <div style={{ background: "#fff", border: "1px solid #e6e8ee", borderRadius: 12, padding: "14px 16px", minWidth: 0 }}>
-      <div style={{ fontSize: 11.5, color: MUTED, fontWeight: 600, letterSpacing: "0.02em" }}>{label}</div>
+    <div style={{ background: th.surface, border: `1px solid ${th.border}`, borderRadius: 12, padding: "14px 16px", minWidth: 0 }}>
+      <div style={{ fontSize: 11.5, color: th.muted, fontWeight: 600, letterSpacing: "0.02em" }}>{label}</div>
       <div style={{ fontSize: 28, fontWeight: 800, color: tone, letterSpacing: "-0.02em", lineHeight: 1.15, marginTop: 4, fontVariantNumeric: "tabular-nums" }}>{value}</div>
-      <div style={{ fontSize: 12, marginTop: 4, color: MUTED, minHeight: 16 }}>
-        {delta != null && <b style={{ color: up ? FATAL : down ? "#2e7d32" : MUTED }}>{up ? "▲ +" : down ? "▼ " : "= "}{delta}</b>}
+      <div style={{ fontSize: 12, marginTop: 4, color: th.muted, minHeight: 16 }}>
+        {delta != null && <b style={{ color: up ? th.fatal : down ? "#2e7d32" : th.muted }}>{up ? "▲ +" : down ? "▼ " : "= "}{delta}</b>}
         {delta != null && " vs previous period"}
         {sub && <span>{sub}</span>}
       </div>
@@ -207,6 +211,22 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
   const analysis = shared ? raw.analysis ?? null : poi.analysis ?? null;
   const brand: PoiBranding = (shared ? raw.branding : poi.branding) ?? DEFAULT_BRAND;
   const showList = !shared || (raw.share?.show_list ?? true);
+  // The board: which visuals, in what order, size and colour, and the theme; saved with the point.
+  const [layoutLocal, setLayoutLocal] = useState<PoiLayout | null>(null);
+  const layout: PoiLayout = layoutLocal ?? (shared ? raw.layout : poi.layout) ?? DEFAULT_LAYOUT;
+  const saveTimer = useMemo(() => ({ t: 0 as unknown as ReturnType<typeof setTimeout> }), []);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const changeLayout = (l: PoiLayout) => {
+    setLayoutLocal(l);
+    if (shared) return;
+    clearTimeout(saveTimer.t);
+    setSaveState("saving");
+    saveTimer.t = setTimeout(() => {
+      api.savePoiLayout(poi.id, l).then(() => setSaveState("saved"), () => setSaveState("error"));
+    }, 700);
+  };
+  const th = chartTheme(layout.theme);
+  const boardLayout: PoiLayout = showList ? layout : { ...layout, cards: layout.cards.filter((c) => c.view !== "list") };
   const agg = useMemo(() => aggregate(data.cur, rings), [data.cur, rings]);
   const prevAgg = useMemo(() => aggregate(data.prev, rings), [data.prev, rings]);
   const hasPrev = days != null;
@@ -264,16 +284,16 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
   const periodLabel = PERIODS.find((p) => p.days === days)?.label.toLowerCase() ?? "";
 
   return createPortal(
-    <div className="poi-dash" role="dialog" aria-label={`${poi.name} dashboard`} style={{ position: shared ? "relative" : "fixed", inset: 0, minHeight: "100vh", zIndex: 4500, background: "#f4f6f9", overflowY: "auto", fontFamily: "Inter, Helvetica, Arial, sans-serif", color: INK, ["--poi-primary" as string]: brand.primary, ["--poi-accent" as string]: brand.accent }}>
+    <div className="poi-dash" role="dialog" aria-label={`${poi.name} dashboard`} style={{ position: shared ? "relative" : "fixed", inset: 0, minHeight: "100vh", zIndex: 4500, background: th.page, overflowY: "auto", fontFamily: th.font, color: th.ink, ["--poi-primary" as string]: brand.primary, ["--poi-accent" as string]: brand.accent }}>
       <style>{`
         .poi-grid{display:grid;gap:16px;grid-template-columns:repeat(12,minmax(0,1fr))}
         .s12{grid-column:span 12}.s8{grid-column:span 8}.s7{grid-column:span 7}.s6{grid-column:span 6}.s5{grid-column:span 5}.s4{grid-column:span 4}.s3{grid-column:span 3}
         .kpis{display:grid;gap:12px;grid-template-columns:repeat(6,minmax(0,1fr))}
-        @media (max-width:1100px){.s8,.s7,.s6,.s5,.s4{grid-column:span 12}.s3{grid-column:span 6}.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
-        @media (max-width:640px){.s3{grid-column:span 12}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+        @media (max-width:1100px){.s8,.s7,.s6,.s5,.s4,.span-4,.span-5,.span-6,.span-7,.span-8{grid-column:span 12!important}.s3,.span-3{grid-column:span 6!important}.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+        @media (max-width:640px){.s3,.span-3{grid-column:span 12!important}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
         @media print{.poi-dash{position:static!important;overflow:visible!important}.poi-noprint{display:none!important}section{break-inside:avoid}}
-        .poi-table td,.poi-table th{padding:8px 10px;border-bottom:1px solid #eef0f4;text-align:left;font-size:12.5px;vertical-align:top}
-        .poi-table th{font-size:11px;color:${MUTED};font-weight:700;letter-spacing:.04em;text-transform:uppercase;background:#fafbfc;position:sticky;top:0}
+        .poi-table td,.poi-table th{padding:8px 10px;border-bottom:1px solid ${th.grid};text-align:left;font-size:12.5px;vertical-align:top}
+        .poi-table th{font-size:11px;color:${th.muted};font-weight:700;letter-spacing:.04em;text-transform:uppercase;background:${th.surface};position:sticky;top:0}
       `}</style>
       <header style={{ background: `linear-gradient(120deg, color-mix(in srgb, ${brand.primary} 78%, #000), ${brand.primary} 60%, color-mix(in srgb, ${brand.primary} 85%, #fff))`, color: "#fff", padding: "22px 28px 18px", borderBottom: `4px solid ${brand.accent}`, WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
@@ -329,7 +349,21 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
         </div>
       </header>
 
+      <PoiThemeContext.Provider value={th}>
       <main style={{ padding: "20px 28px 40px", maxWidth: 1480, margin: "0 auto", display: "flex", flexDirection: "column", gap: 16 }}>
+        {!shared && (
+          <div className="poi-noprint" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: 12.5, color: th.muted }}>
+            <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+              <b style={{ fontSize: 11, letterSpacing: "0.08em" }}>THEME</b>
+              <select value={layout.theme ?? ""} onChange={(e) => changeLayout({ ...layout, theme: e.target.value || undefined })} style={{ maxWidth: 340, padding: "5px 8px", borderRadius: 6, border: `1px solid ${th.border}`, background: th.surface, color: th.ink, fontFamily: "inherit" }}>
+                <option value="">The Lens</option>
+                {THEMES.map((t) => <option key={t.key} value={t.key}>{t.name}: {t.blurb}</option>)}
+              </select>
+            </label>
+            <span>Use ⋯ on any card to change its visual, size, title or colour; + Add a visual at the bottom.</span>
+            <span style={{ marginLeft: "auto" }}>{saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved" : saveState === "error" ? "Not saved — check the connection" : ""}</span>
+          </div>
+        )}
         {data.error && <div style={{ background: "#fdecea", color: "#8a1c1c", padding: 12, borderRadius: 8 }}>{data.error}</div>}
         {data.loading && !data.cur.length ? (
           <Empty text="Gathering the incidents around this point…" />
@@ -337,9 +371,9 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
           <>
             <div className="kpis">
               {agg.within.map((w, r) => (
-                <Kpi key={w.km} label={`Within ${fmtKm(w.km)}`} value={w.n.toLocaleString()} delta={hasPrev ? w.n - (prevAgg.within[r]?.n ?? 0) : null} tone={RING_COLORS[r]} />
+                <Kpi key={w.km} label={`Within ${fmtKm(w.km)}`} value={w.n.toLocaleString()} delta={hasPrev ? w.n - (prevAgg.within[r]?.n ?? 0) : null} tone={th.rings[r]} />
               )).slice(0, 3)}
-              <Kpi label={`Killed within ${fmtKm(reach)}`} value={agg.deaths.toLocaleString()} delta={hasPrev ? agg.deaths - prevAgg.deaths : null} tone={FATAL} />
+              <Kpi label={`Killed within ${fmtKm(reach)}`} value={agg.deaths.toLocaleString()} delta={hasPrev ? agg.deaths - prevAgg.deaths : null} tone={th.fatal} />
               <Kpi label="Nearest incident" value={nearest ? fmtKm(nearest.distance_km) : "—"} sub={nearest ? `${nearest.direction} · ${nearest.date ?? "date unknown"} · ${data.classes[nearest.cls]?.short ?? ""}` : "None in the period"} />
               <Kpi label="Most common" value={agg.kinds[0] ? data.classes[agg.kinds[0]]?.short ?? agg.kinds[0] : "—"} sub={agg.kinds[0] ? `${agg.within[agg.within.length - 1].kinds[0].n} of ${agg.total} incidents` : ""} />
             </div>
@@ -383,67 +417,50 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
               </ChartCard>
             )}
 
-            <div className="poi-grid">
-              <ChartCard title="Decomposition: ring → kind → fatalities" subtitle={`Every incident within ${fmtKm(reach)} in the ${periodLabel || "period"}, broken down by ring, then by kind, then fatalities. Click a ring to decompose it.`} style={{ gridColumn: "span 12" }}>
-                <DecompositionTree agg={agg} classes={data.classes} />
-              </ChartCard>
-
-              <div className="s8"><ChartCard title="Where it happened" subtitle="Colour shows the kind, size the toll. Hover for details." right={<KindLegend kinds={agg.kinds.slice(0, 6)} classes={data.classes} />}>
-                <PoiMap poi={poi} rings={rings} incidents={data.cur} classes={data.classes} height={640} />
-              </ChartCard></div>
-              <div className="s4" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <ChartCard title="Incidents by kind" subtitle={`Within ${fmtKm(reach)}`}><KindDonut kinds={allKinds} classes={data.classes} centerLabel="incidents" /><KindLegend kinds={agg.kinds} classes={data.classes} /></ChartCard>
-                <ChartCard title="Fatalities by kind"><KindDonut kinds={[...allKinds].sort((a, b) => b.deaths - a.deaths)} classes={data.classes} metric="deaths" centerLabel="killed" /></ChartCard>
-              </div>
-
-              <div className="s7"><ChartCard title="Ring by ring" subtitle="What lies in each band around the point, by kind; fatalities on the right">
-                <RingKindBars agg={agg} classes={data.classes} />
-              </ChartCard></div>
-              <div className="s5"><ChartCard title="Which side" subtitle="Incidents by direction from the point; the busiest side in red">
-                <DirectionRose incidents={data.cur} rings={rings} />
-              </ChartCard></div>
-
-              <div className="s7"><ChartCard title="Over time" subtitle={`Incidents per ${days != null && days <= 120 ? "week" : "month"} by ring; red line: killed`}>
-                <TrendChart incidents={data.cur} rings={rings} days={days} />
-              </ChartCard></div>
-              <div className="s5"><ChartCard title="When incidents happen" subtitle="Day of the week against hour (or month, where times are not recorded)">
-                <WhenHeat incidents={data.cur} />
-              </ChartCard></div>
-
-              <div className="s6"><ChartCard title="How far away" subtitle="Incidents by distance from the point, ring edges marked">
-                <DistanceProfile incidents={data.cur} rings={rings} />
-              </ChartCard></div>
-              <div className="s3"><ChartCard title="Who" subtitle="Actors most named"><RankBars items={actors} /></ChartCard></div>
-              <div className="s3"><ChartCard title="Where most" subtitle="Places with most incidents"><RankBars items={places} color="#1b6f8a" /></ChartCard></div>
-
-              {showList && <div className="s12"><ChartCard title="Latest incidents" subtitle={`${data.cur.length.toLocaleString()} in the period · newest first`}>
-                <div style={{ maxHeight: 420, overflow: "auto", border: "1px solid #eef0f4", borderRadius: 8 }}>
-                  <table className="poi-table" style={{ width: "100%", borderCollapse: "collapse" }}>
-                    <thead><tr><th>Date</th><th>Kind</th><th>What happened</th><th>Where</th><th style={{ textAlign: "right" }}>Distance</th><th style={{ textAlign: "right" }}>Killed</th><th>Source</th></tr></thead>
-                    <tbody>
-                      {data.cur.slice(0, 300).map((i) => (
-                        <tr key={i.id}>
-                          <td style={{ whiteSpace: "nowrap" }}>{i.date ?? "—"}</td>
-                          <td><span style={{ display: "inline-flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" }}><i style={{ width: 8, height: 8, borderRadius: "50%", background: data.classes[i.cls]?.color }} />{data.classes[i.cls]?.short ?? i.category}</span></td>
-                          <td><b style={{ fontWeight: 600 }}>{i.title}</b>{i.details && <div style={{ color: MUTED, marginTop: 2 }}>{i.details.slice(0, 180)}{i.details.length > 180 ? "…" : ""}</div>}</td>
-                          <td>{i.place}</td>
-                          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}><span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: RING_COLORS[i.ring], marginRight: 6 }} />{fmtKm(i.distance_km)} {i.direction}</td>
-                          <td style={{ textAlign: "right", color: i.deaths ? FATAL : MUTED, fontWeight: i.deaths ? 700 : 400 }}>{i.deaths || "—"}</td>
-                          <td style={{ color: MUTED, whiteSpace: "nowrap" }}>{i.source === "lens" ? "Lens" : "Your data"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {!data.cur.length && <Empty text="No incidents around this point in the period." />}
-                </div>
-              </ChartCard></div>}
-            </div>
-            <div style={{ fontSize: 11.5, color: MUTED }}>
+            <PoiBoard
+              layout={boardLayout}
+              onChange={shared ? undefined : (l) => changeLayout(showList ? l : { ...l, cards: [...l.cards, ...layout.cards.filter((c) => c.view === "list")] })}
+              editable={!shared}
+              subtitleFor={(v: PoiView) =>
+                v === "decomposition" ? `Every incident within ${fmtKm(reach)} in the ${periodLabel || "period"}. Press + at any tip to break it down further; click a node to follow it.`
+                : v === "map" ? "Colour shows the kind, size the toll. Hover for details."
+                : v === "trend" ? `Per ${days != null && days <= 120 ? "week" : "month"} by ring; line: killed`
+                : v === "list" ? `${data.cur.length.toLocaleString()} in the period · newest first`
+                : undefined
+              }
+              data={{
+                incidents: data.cur, rings, days, classes: data.classes, agg, actors, places,
+                map: <PoiMap poi={poi} rings={rings} incidents={data.cur} classes={data.classes} height={640} />,
+                list: (
+                  <div style={{ maxHeight: 420, overflow: "auto", border: `1px solid ${th.grid}`, borderRadius: 8 }}>
+                    <table className="poi-table" style={{ width: "100%", borderCollapse: "collapse", color: th.ink }}>
+                      <thead><tr><th>Date</th><th>Kind</th><th>What happened</th><th>Where</th><th style={{ textAlign: "right" }}>Distance</th><th style={{ textAlign: "right" }}>Killed</th><th>Source</th></tr></thead>
+                      <tbody>
+                        {data.cur.slice(0, 300).map((i) => (
+                          <tr key={i.id}>
+                            <td style={{ whiteSpace: "nowrap" }}>{i.date ?? "—"}</td>
+                            <td><span style={{ display: "inline-flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" }}><i style={{ width: 8, height: 8, borderRadius: "50%", background: data.classes[i.cls]?.color }} />{data.classes[i.cls]?.short ?? i.category}</span></td>
+                            <td><b style={{ fontWeight: 600 }}>{i.title}</b>{i.details && <div style={{ color: th.muted, marginTop: 2 }}>{i.details.slice(0, 180)}{i.details.length > 180 ? "…" : ""}</div>}</td>
+                            <td>{i.place}</td>
+                            <td style={{ textAlign: "right", whiteSpace: "nowrap" }}><span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: th.rings[i.ring], marginRight: 6 }} />{fmtKm(i.distance_km)} {i.direction}</td>
+                            <td style={{ textAlign: "right", color: i.deaths ? th.fatal : th.muted, fontWeight: i.deaths ? 700 : 400 }}>{i.deaths || "—"}</td>
+                            <td style={{ color: th.muted, whiteSpace: "nowrap" }}>{i.source === "lens" ? "Lens" : "Your data"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {!data.cur.length && <Empty text="No incidents around this point in the period." />}
+                  </div>
+                ),
+              }}
+            />
+            <div style={{ fontSize: 11.5, color: th.muted }}>
               {shared ? `Prepared by Afrilens Consulting with The Lens${brand.client_name ? ` for ${brand.client_name}` : ""}. ` : ""}Sources: {sources === "lens" ? "the Lens's own monitoring of open sources" : sources === "database" ? "incidents entered and uploaded to the incident database" : "the incident database (incidents entered and uploaded) and the Lens's own monitoring of open sources"}. Distances are measured from the point to where each incident is recorded; incidents located only to a country are left out.
             </div>
           </>
         )}
       </main>
+      </PoiThemeContext.Provider>
       {panel === "brand" && <BrandPanel poi={poi} branding={poi.branding ?? null} onSaved={setPoi} onClose={() => setPanel(null)} />}
       {panel === "share" && <SharePanel poi={poi} onSaved={setPoi} onClose={() => setPanel(null)} defaults={{ days: days ?? 365, sources, show_list: true }} accent={brand.primary} />}
     </div>,
