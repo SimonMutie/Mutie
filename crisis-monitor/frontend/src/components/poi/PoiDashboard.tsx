@@ -243,6 +243,15 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
       setViewState("error");
     }
   };
+  // Rings are part of the point: adding or removing one is saved (after a moment), so the shared link shows them too.
+  useEffect(() => {
+    if (shared || rings.join(",") === poi.rings.join(",")) return;
+    const t = setTimeout(() => {
+      api.updatePoi(poi.id, { rings }).then((p) => setPoi((cur) => ({ ...cur, rings: p.rings })), () => undefined);
+    }, 600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rings.join(","), shared]);
   const base = chartTheme(layout.theme);
   const th = layout.ink ? { ...base, ink: layout.ink, muted: mix(layout.ink, base.surface, 0.35) } : base;
   const boardLayout: PoiLayout = showList ? layout : { ...layout, cards: layout.cards.filter((c) => c.view !== "list") };
@@ -499,7 +508,7 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
       </main>
       </PoiThemeContext.Provider>
       {panel === "brand" && <BrandPanel poi={poi} branding={poi.branding ?? null} onSaved={setPoi} onClose={() => setPanel(null)} />}
-      {panel === "share" && <SharePanel poi={poi} onSaved={setPoi} onClose={() => setPanel(null)} defaults={{ days, sources, show_list: true }} accent={brand.primary} />}
+      {panel === "share" && <SharePanel poi={poi} beforeApply={viewChanged ? saveView : undefined} onSaved={(p) => setPoi((cur) => ({ ...p, layout: cur.layout }))} onClose={() => setPanel(null)} defaults={{ days, sources, show_list: true }} accent={brand.primary} />}
     </div>
   );
 }
