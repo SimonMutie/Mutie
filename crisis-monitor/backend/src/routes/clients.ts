@@ -82,11 +82,11 @@ clientsRouter.get("/", async (c) => {
 });
 
 const createClientSchema = z.object({
-  name: z.string().min(1).max(200),
+  name: z.string().min(1).max(100_000),
   max_accounts: z.number().int().min(1).max(50).default(3),
   username: z.string().min(3).max(64),
   password: passwordSchema,
-  display_name: z.string().max(120).optional(),
+  display_name: z.string().max(100_000).optional(),
   /** Set when the account is created to answer an access request: that request is then marked approved. */
   access_request_id: z.string().max(64).optional(),
 });
@@ -157,7 +157,7 @@ clientsRouter.post("/", async (c) => {
 });
 
 const updateClientSchema = z.object({
-  name: z.string().min(1).max(200).optional(),
+  name: z.string().min(1).max(100_000).optional(),
   max_accounts: z.number().int().min(1).max(50).optional(),
   can_view_all_incidents: z.boolean().optional(),
   can_share_publicly: z.boolean().optional(),
@@ -166,10 +166,10 @@ const updateClientSchema = z.object({
   can_live_osint: z.boolean().optional(),
   can_trends: z.boolean().optional(),
   can_afrintel: z.boolean().optional(),
-  contact_name: z.string().max(200).optional(),
+  contact_name: z.string().max(100_000).optional(),
   contact_email: z.string().max(200).optional(),
   contact_phone: z.string().max(60).optional(),
-  notes: z.string().max(4000).optional(),
+  notes: z.string().max(100_000).optional(),
   /** Space/comma separated: the email domains this client's alerts may go to. */
   alert_email_domains: z.string().max(500).optional(),
   /** Space/comma separated: Signal numbers approved for this client's alerts. */
@@ -352,7 +352,7 @@ clientsRouter.get("/:id/accounts", async (c) => {
 const accountSchema = z.object({
   username: z.string().min(3).max(64),
   password: passwordSchema,
-  display_name: z.string().max(120).optional(),
+  display_name: z.string().max(100_000).optional(),
   /** Viewer login: can look at everything it's allowed to see, can't change or export anything. */
   read_only: z.boolean().optional(),
 });
@@ -391,7 +391,7 @@ clientsRouter.post("/:id/accounts", async (c) => {
 
 const updateAccountSchema = z.object({
   is_client_admin: z.boolean().optional(),
-  display_name: z.string().max(120).optional(),
+  display_name: z.string().max(100_000).optional(),
   read_only: z.boolean().optional(),
   /** Switch a login off (and end its sessions) without deleting its history. */
   disabled: z.boolean().optional(),
