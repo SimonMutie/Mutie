@@ -32,13 +32,13 @@ const createSchema = z.object({
   scope: z.enum(["query", "escalations", "analyses", "geofence"]),
   query_id: z.string().min(1).optional(),
   channel: z.enum(["email", "signal", "push"]),
-  destination: z.string().min(1).max(2000),
+  destination: z.string().min(1).max(100_000),
   min_level: z.enum(["any", "alert", "elevated", "critical"]).optional(),
   frequency_minutes: frequency.optional(),
 });
 
 const patchSchema = z.object({
-  destination: z.string().min(1).max(2000).optional(),
+  destination: z.string().min(1).max(100_000).optional(),
   min_level: z.enum(["any", "alert", "elevated", "critical"]).optional(),
   frequency_minutes: frequency.optional(),
   enabled: z.boolean().optional(),
