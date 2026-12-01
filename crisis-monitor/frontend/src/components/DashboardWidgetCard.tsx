@@ -36,6 +36,7 @@ import LeafletMapControls from "./LeafletMapControls";
 import { BASEMAPS, basemapKeys, resolveBasemap, type BasemapKey } from "./mapConstants";
 import { LiveLayersOverlay, LiveLayersPicker, useLiveLayers } from "./LiveLayersKit";
 const PoiWidget = lazy(() => import("./poi/PoiWidget"));
+const IncidentDecomp = lazy(() => import("./IncidentDecomp"));
 import { useMapTilerKey, tileOptions } from "../mapProvider";
 import VictimsWidget, { groupOfVictimRow } from "./VictimsWidget";
 import { ComposableMap, Geographies, Geography, Marker, ZoomableGroup } from "react-simple-maps";
@@ -144,6 +145,8 @@ export const FIELDS_FOR_TYPE: Record<WidgetType, WidgetDataField[]> = {
   victims: [],
   // A point of interest's own incidents (poi/PoiWidget.tsx).
   poi: [],
+  // Every field at once: the user picks what to break down by, level by level (IncidentDecomp.tsx).
+  decomposition: [],
 };
 export const WIDGET_TYPES: { value: WidgetType; label: string }[] = [
   { value: "stat", label: "Stat card" },
@@ -162,6 +165,7 @@ export const WIDGET_TYPES: { value: WidgetType; label: string }[] = [
   { value: "heatmap_table", label: "Heatmap table (2 fields)" },
   { value: "bullet", label: "Bullet chart (value vs. thresholds)" },
   { value: "victims", label: "Women, men & children killed (hemicycle)" },
+  { value: "decomposition", label: "Decomposition tree (press + to break down by any field)" },
   { value: "poi", label: "Point of interest: rings, decomposition, map…" },
 ];
 
@@ -1317,6 +1321,12 @@ export default function DashboardWidgetCard({
 
         {widget.type === "victims" && <VictimsWidget rows={victimGroups} group={widget.victimGroup} />}
 
+        {widget.type === "decomposition" && (
+          <Suspense fallback={null}>
+            <IncidentDecomp rows={(incidents ?? []) as unknown as Record<string, unknown>[]} widget={widget} onUpdate={onUpdate} />
+          </Suspense>
+        )}
+
         {widget.type === "poi" && (
           <Suspense fallback={null}>
             <PoiWidget widget={widget} onUpdate={onUpdate} />
@@ -1324,7 +1334,7 @@ export default function DashboardWidgetCard({
         )}
 
         {widget.type === "map" && (
-          <WidgetMap widget={widget} incidents={incidents} onUpdate={onUpdate} showFullControls={showFullControls} />
+          <WidgetMap widget={widget} incidents={incidents?.filter((i) => i.latitude != null && i.longitude != null)} onUpdate={onUpdate} showFullControls={showFullControls} />
         )}
       </div>
 
