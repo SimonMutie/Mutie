@@ -58,6 +58,18 @@ const PIN = L.divIcon({
   html: `<svg width="30" height="40" viewBox="0 0 30 40"><path d="M15 39s13-13.6 13-23A13 13 0 0 0 2 16c0 9.4 13 23 13 23z" fill="#14213d" stroke="#fff" stroke-width="2.5"/><circle cx="15" cy="16" r="5.5" fill="#d4af37"/></svg>`,
 });
 
+/** Keeps the map filling its card when the card is resized or moved. */
+function FollowSize() {
+  const map = useMap();
+  useEffect(() => {
+    const el = map.getContainer();
+    const ro = new ResizeObserver(() => map.invalidateSize({ animate: false }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [map]);
+  return null;
+}
+
 function FitRings({ lat, lng, km }: { lat: number; lng: number; km: number }) {
   const map = useMap();
   useEffect(() => {
@@ -133,6 +145,7 @@ export function PoiMap({ poi, rings, incidents, classes, height = 420, interacti
       <MapContainer center={[poi.lat, poi.lng]} zoom={12} style={{ height: "100%", width: "100%" }} preferCanvas zoomSnap={0.25} scrollWheelZoom={interactive} dragging={interactive} zoomControl={interactive} attributionControl>
         <TileLayer key={base.url} url={base.url} attribution={base.attribution} maxZoom={19} {...tileOptions(base.url)} />
         <FitRings lat={poi.lat} lng={poi.lng} km={reach} />
+        <FollowSize />
         <RadarRings lat={poi.lat} lng={poi.lng} rings={rings} dark={dark} />
         {[...incidents].sort((a, b) => a.deaths - b.deaths).map((i) => (
           <CircleMarker key={i.id} center={[i.lat, i.lng]} radius={4 + Math.min(10, Math.sqrt(i.deaths) * 2.2)} pathOptions={{ color: "#fff", weight: 1.2, fillColor: classes[i.cls]?.color ?? "#888", fillOpacity: 0.92 }}
@@ -465,7 +478,7 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
               data={{
                 incidents: data.cur, rings, days, classes: data.classes, agg, actors, places,
                 gallery: { incidents: data.cur, prev: data.prev, rings, days, classes: data.classes, center: { lat: poi.lat, lng: poi.lng }, analysis },
-                map: <PoiMap poi={poi} rings={rings} incidents={data.cur} classes={data.classes} height={640} />,
+                map: <PoiMap poi={poi} rings={rings} incidents={data.cur} classes={data.classes} height="100%" />,
                 list: (
                   <div style={{ maxHeight: 420, overflow: "auto", border: `1px solid ${th.grid}`, borderRadius: 8 }}>
                     <table className="poi-table" style={{ width: "100%", borderCollapse: "collapse", color: th.ink }}>
