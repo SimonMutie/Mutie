@@ -35,15 +35,15 @@ import type { Env } from "../bindings";
 const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;
 const SECTION_KINDS = ["narrative", "figures", "map", "trend", "categories"] as const;
 const SaveBody = z.object({
-  title: z.string().min(1).max(200),
+  title: z.string().min(1).max(100_000),
   theme: z.enum(THEMES).optional(),
   sections: z
     .array(
       z.object({
         id: z.string().min(1).max(60),
         kind: z.enum(SECTION_KINDS),
-        title: z.string().min(1).max(200),
-        body: z.string().max(20_000).optional(),
+        title: z.string().min(1).max(100_000),
+        body: z.string().max(100_000).optional(),
         carried: z.boolean().optional(),
         hidden: z.boolean().optional(),
         style: z
