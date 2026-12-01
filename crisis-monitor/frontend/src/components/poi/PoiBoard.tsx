@@ -129,7 +129,7 @@ function CardMenu({ card, layout, onChange, onClose }: { card: PoiCard; layout: 
         </label>
         <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span style={label}>Title</span>
-          <input value={card.title ?? ""} placeholder={CATALOGUE[card.view].title} onChange={(e) => update({ title: e.target.value || undefined })} maxLength={80} style={{ padding: "6px 8px", borderRadius: 6, border: `1px solid ${th.border}`, background: th.surface, color: th.ink, fontFamily: "inherit" }} />
+          <input value={card.title ?? ""} placeholder={CATALOGUE[card.view].title} onChange={(e) => update({ title: e.target.value || undefined })} style={{ padding: "6px 8px", borderRadius: 6, border: `1px solid ${th.border}`, background: th.surface, color: th.ink, fontFamily: "inherit" }} />
         </label>
         <div>
           <div style={{ ...label, marginBottom: 4 }}>Width</div>
