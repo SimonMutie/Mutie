@@ -107,7 +107,35 @@ async function ensure(env: Env): Promise<void> {
       /* already there */
     }
   }
+  // Pictures placed on a point's dashboard (an image card): kept apart from the layout so it stays small.
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS poi_images (id TEXT PRIMARY KEY, poi_id TEXT NOT NULL, mime TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL)`
+  ).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_poi_images_poi ON poi_images (poi_id)`).run();
   ready.add(env.DB);
+}
+
+/** A picture for a point's dashboard, from a data URL (png, jpeg, webp or gif). */
+export async function savePoiImage(env: Env, poiId: string, dataUrl: string): Promise<string> {
+  await ensure(env);
+  const m = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  if (!m) throw new Error("That is not a picture the dashboard can show (PNG, JPEG, WebP or GIF).");
+  const id = newId();
+  await run(env.DB, "INSERT INTO poi_images (id, poi_id, mime, data, created_at) VALUES (?, ?, ?, ?, ?)", [id, poiId, m[1], m[2], nowIso()]);
+  return id;
+}
+export async function getPoiImage(env: Env, poiId: string, id: string): Promise<{ mime: string; bytes: Uint8Array } | null> {
+  await ensure(env);
+  const r = await first<{ mime: string; data: string }>(env.DB, "SELECT mime, data FROM poi_images WHERE id = ? AND poi_id = ?", [id, poiId]);
+  if (!r) return null;
+  const bin = atob(r.data);
+  const bytes = new Uint8Array(bin.length);
+  for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+  return { mime: r.mime, bytes };
+}
+export async function deletePoiImage(env: Env, poiId: string, id: string): Promise<void> {
+  await ensure(env);
+  await run(env.DB, "DELETE FROM poi_images WHERE id = ? AND poi_id = ?", [id, poiId]);
 }
 
 /** Rings sorted, distinct, within limits; the defaults when none are usable. */
@@ -231,6 +259,7 @@ export async function deletePoi(env: Env, id: string): Promise<void> {
   if (!p) return;
   if (p.geofence_id) await deleteGeofence(env, p.geofence_id);
   await run(env.DB, "DELETE FROM pois WHERE id = ?", [id]);
+  await run(env.DB, "DELETE FROM poi_images WHERE poi_id = ?", [id]).catch(() => undefined);
 }
 
 // ── Incidents around a point ─────────────────────────────────────────────
