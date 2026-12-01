@@ -96,12 +96,12 @@ const nice = (v: number) => {
   return 40 * p;
 };
 
-export function ChartCard({ title, subtitle, children, right, style }: { title: string; subtitle?: string; children: ReactNode; right?: ReactNode; style?: CSSProperties }) {
+export function ChartCard({ title, subtitle, children, right, style, headerClass }: { title: string; subtitle?: string; children: ReactNode; right?: ReactNode; style?: CSSProperties; headerClass?: string }) {
   const th = usePoiTheme();
   return (
     <section style={{ background: th.surface, border: `1px solid ${th.border}`, borderRadius: 12, padding: "16px 18px 14px", boxShadow: "0 1px 2px rgba(16,24,40,0.04)", display: "flex", flexDirection: "column", gap: 10, minWidth: 0, ...style }}>
       <header style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className={headerClass} style={{ flex: 1, minWidth: 0 }} title={headerClass ? "Drag to move this card" : undefined}>
           <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: th.ink, letterSpacing: "-0.01em" }}>{title}</h3>
           {subtitle && <div style={{ fontSize: 12, color: th.muted, marginTop: 2 }}>{subtitle}</div>}
         </div>
