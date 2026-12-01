@@ -91,7 +91,7 @@ export default function SouthSudanElection({ onBack, isAdmin = false }: { onBack
             <button type="button" className="el-back" onClick={onBack}>← South Sudan</button>
             <p className="el-kicker">Regional Spotlight · Africa · South Sudan</p>
             <h1>Transition and Conflict Watch</h1>
-            <p className="el-lede">The December 2026 election, the Revitalised Agreement (R-ARCSS) and the fighting around them: the government record, the agreement’s benchmarks, and conflict reported as it happens.</p>
+            <p className="el-lede">The 11 February 2027 election (moved from 22 December 2026), the Revitalised Agreement (R-ARCSS) and the fighting around them: the government record, the agreement’s benchmarks, and conflict reported as it happens.</p>
             <Overview live={live} />
           </div>
         </header>
@@ -110,7 +110,7 @@ export default function SouthSudanElection({ onBack, isAdmin = false }: { onBack
           <Section id="report" kicker="Live monitoring and monthly report" title="Conflict monitor" intro={<p>Live: fighting, attacks on civilians, sexual violence, abductions, displacement, ceasefire and agreement breaches, and political detention, collected from the platform’s feeds every 15 minutes and coded by state. Counts are of events, not articles, and they undercount: they measure what is reported. Month: scrub or play through the months to watch the figures, map and trend move, and read the written analysis for each month. Figures are frozen when a month is published.</p>}>
             <MonthlyReport country="ss" isAdmin={isAdmin} liveExtra={<BreachTimeline />} />
           </Section>
-          <Section id="calendar" kicker="Calendar" title="The road to 22 December 2026" intro={<p>Dates come from NEC, the agreement and UN and RJMEC reporting. Dates that the sources do not give exactly are marked “c.”.</p>}>
+          <Section id="calendar" kicker="Calendar" title="The road to 11 February 2027" intro={<p>Dates come from NEC, the agreement and UN and RJMEC reporting. Dates that the sources do not give exactly are marked “c.”.</p>}>
             <CalendarVisual showAdded={showAdded} />
             <details className="ss-more">
               <summary>Read the calendar as a list</summary>
@@ -211,7 +211,7 @@ function Overview({ live }: { live: SsLive }) {
         <div className="el-stat el-stat--lead">
           <strong>{days > 0 ? days : 0}</strong>
           <span>days to polling day</span>
-          <small>Tuesday 22 December 2026, as set by NEC</small>
+          <small>Thursday 11 February 2027: moved by NEC on 14 November from 22 December 2026</small>
         </div>
         <div className="el-stat">
           <strong>{usd(FUNDING_NEED_USD)}</strong>
@@ -236,7 +236,7 @@ function Overview({ live }: { live: SsLive }) {
         </p>
       )}
       <p className="el-flag">
-        <b>The date is set, the conditions are not.</b> NEC has given the six months’ notice the law requires for 22 December. Kiir amended the election law on 21 September, removing the link to a permanent constitution and a census, and on 22 September he dissolved the transitional government. The money is mostly unfound, and the voter register has not been published. Treat the date as the working plan, not a certainty.
+        <b>The date has moved once already; the conditions are still not in place.</b> On 14 November NEC moved polling from 22 December 2026 to 11 February 2027, 11 days before the transitional period ends. The same day it opened the first voter registration, done by hand, and has since extended it to 5 December. The law as amended in September still refers to a December vote, and a party has challenged the new date in court. The money is mostly unfound, and no voter register has been published. Treat 11 February as the working plan, not a certainty.
       </p>
       <LatestCoverage />
       <p className="el-asof">Data as of {fmtDate(AS_OF)}. Sources are listed at the foot of the page.</p>
