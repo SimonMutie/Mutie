@@ -18,17 +18,17 @@ sourceRegisterRouter.use("*", requireAuth, requireAdmin);
 const kinds = Object.keys(KINDS) as [SourceKind, ...SourceKind[]];
 
 const entrySchema = z.object({
-  name: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1).max(100_000),
   url: z.string().trim().url().max(500).refine((u) => /^https?:\/\//i.test(u), "Use a web link starting with http:// or https://"),
   country: z.string().trim().min(2).max(5).transform((s) => s.toUpperCase()),
   kind: z.enum(kinds),
   role: z.enum(["pulled", "reference"]),
-  notes: z.string().trim().max(500).nullable().optional(),
+  notes: z.string().trim().max(100_000).nullable().optional(),
   active: z.boolean().optional(),
   reliability: z.enum(["A", "B", "C", "D", "E", "F"]).optional(),
   ownership: z.enum(Object.keys(OWNERSHIP_LABEL) as [string, ...string[]]).optional(),
-  orientation: z.string().trim().max(200).nullable().optional(),
-  rating_note: z.string().trim().max(500).nullable().optional(),
+  orientation: z.string().trim().max(100_000).nullable().optional(),
+  rating_note: z.string().trim().max(100_000).nullable().optional(),
   language: z.string().trim().max(60).nullable().optional(),
 });
 
