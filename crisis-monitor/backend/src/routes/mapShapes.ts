@@ -25,9 +25,9 @@ const styleSchema = z.object({
   icon: z.string().max(40).optional(),
   iconColor: z.string().optional(),
   iconSize: z.number().min(16).max(72).optional(),
-  label: z.string().max(120).optional(),
+  label: z.string().max(100_000).optional(),
   labelOn: z.boolean().optional(),
-  notes: z.string().max(2000).optional(),
+  notes: z.string().max(100_000).optional(),
 });
 
 const createSchema = z.object({
