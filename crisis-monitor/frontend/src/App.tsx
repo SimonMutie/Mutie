@@ -143,7 +143,11 @@ export default function App() {
       const existingToken = getToken();
       if (existingToken) {
         try {
-          const me = await api.me();
+          // A server that does not answer must not leave an empty page: give up after 20 s and say so.
+          const me = await Promise.race([
+            api.me(),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("The server did not answer within 20 seconds.")), 20_000)),
+          ]);
           setUser(me);
           setBootState("authed");
           return;
@@ -255,7 +259,7 @@ export default function App() {
   if (bootState === "checking") {
     if (bootError) {
       return (
-        <div style={{ height: "100vh", display: "grid", placeItems: "center", color: "#e8e6e0", font: "14px system-ui, sans-serif", padding: 24, textAlign: "center" }}>
+        <div style={{ height: "100vh", display: "grid", placeItems: "center", color: "#e8e6e0", background: "#0b1220", font: "14px system-ui, sans-serif", padding: 24, textAlign: "center" }}>
           <div style={{ maxWidth: 420 }}>
             <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>The Lens can't reach its server</div>
             <div style={{ opacity: 0.7, marginBottom: 14 }}>{bootError}</div>
@@ -264,7 +268,13 @@ export default function App() {
         </div>
       );
     }
-    return <div style={{ height: "100vh" }} />;
+    // Shown only if the server is slow to answer (normally the opening globe covers this moment).
+    return (
+      <div style={{ height: "100vh", display: "grid", placeItems: "center", background: "#0b1220", color: "#9aa5bd", font: "14px system-ui, sans-serif" }}>
+        <div className="lens-boot-wait" style={{ animation: "lensBootFade 1.6s ease-in-out infinite alternate" }}>Connecting to The Lens…</div>
+        <style>{"@keyframes lensBootFade{from{opacity:.35}to{opacity:1}}"}</style>
+      </div>
+    );
   }
 
   if (bootState === "bootstrap" || bootState === "login") {
