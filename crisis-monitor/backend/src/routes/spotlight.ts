@@ -139,8 +139,8 @@ const optionalUrl = z.union([webUrl, z.literal(""), z.null(), z.undefined()]).tr
 
 const entryFields = {
   region: z.enum(SPOTLIGHT_REGION_SLUGS),
-  title: z.string().trim().min(1, "is required").max(300),
-  product_type: z.string().trim().min(1, "is required").max(60),
+  title: z.string().trim().min(1, "is required").max(100_000),
+  product_type: z.string().trim().min(1, "is required").max(100_000),
   countries: optionalText(300),
   summary: optionalText(1500),
   // Either a formatting-editor document (JSON, checked by bodyProblem below)
