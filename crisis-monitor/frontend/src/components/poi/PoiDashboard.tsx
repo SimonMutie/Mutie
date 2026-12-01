@@ -198,7 +198,9 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
   const shared = !!sharedToken;
   // The point as last saved: the assessment, branding and link change it.
   const [poi, setPoi] = useState<Poi>(initial);
-  const [days, setDays] = useState<number | null>(shared ? initial.share?.days ?? 365 : 365);
+  // Opens on the view the analyst saved; a link's viewer can then move to any period.
+  const savedDays = (p: Poi): number | null => (p.layout?.days !== undefined ? p.layout.days : p.share ? p.share.days : 365);
+  const [days, setDays] = useState<number | null>(savedDays(initial));
   const [rings, setRings] = useState<number[]>(initial.rings);
   const [ringDraft, setRingDraft] = useState("");
   const [ringError, setRingError] = useState<string | null>(null);
@@ -224,6 +226,22 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
     saveTimer.t = setTimeout(() => {
       api.savePoiLayout(poi.id, l).then(() => setSaveState("saved"), () => setSaveState("error"));
     }, 700);
+  };
+  // "Save this view": the period (with the layout) and the rings, so the dashboard and its link open on them.
+  const viewChanged = !shared && (days !== (layout.days !== undefined ? layout.days : savedDays(poi)) || rings.join(",") !== poi.rings.join(","));
+  const [viewState, setViewState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const saveView = async () => {
+    setViewState("saving");
+    try {
+      const l = { ...layout, days };
+      setLayoutLocal(l);
+      await api.savePoiLayout(poi.id, l);
+      const next = rings.join(",") !== poi.rings.join(",") ? await api.updatePoi(poi.id, { rings }) : poi;
+      setPoi({ ...next, layout: l });
+      setViewState("saved");
+    } catch {
+      setViewState("error");
+    }
   };
   const base = chartTheme(layout.theme);
   const th = layout.ink ? { ...base, ink: layout.ink, muted: mix(layout.ink, base.surface, 0.35) } : base;
@@ -324,7 +342,17 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
         </div>
         <div className="poi-noprint" style={{ display: "flex", gap: 18, flexWrap: "wrap", alignItems: "center", marginTop: 14 }}>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {PERIODS.filter((p) => !shared || !raw.share?.days || (p.days != null && p.days <= raw.share.days)).map((p) => <button key={p.label} style={chip(days === p.days)} onClick={() => setDays(p.days)}>{p.label}</button>)}
+            {PERIODS.map((p) => <button key={p.label} style={chip(days === p.days)} onClick={() => (setDays(p.days), setViewState("idle"))}>{p.label}</button>)}
+            {!shared && (
+              <button
+                onClick={saveView}
+                disabled={!viewChanged || viewState === "saving"}
+                title={poi.share_token ? "The dashboard and its shared link will open on this period and these rings. Viewers can still change the period." : "The dashboard will open on this period and these rings."}
+                style={{ ...chip(viewChanged), background: viewChanged ? brand.accent : "transparent", borderColor: brand.accent, color: viewChanged ? "#14213d" : "#9aa5bd", cursor: viewChanged ? "pointer" : "default" }}
+              >
+                {viewState === "saving" ? "Saving…" : viewState === "error" ? "Not saved, try again" : viewChanged ? (poi.share_token ? "Save this view to the link" : "Save this view") : viewState === "saved" ? "View saved ✓" : "View saved"}
+              </button>
+            )}
           </div>
           {!shared && (
             <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
@@ -470,7 +498,7 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
       </main>
       </PoiThemeContext.Provider>
       {panel === "brand" && <BrandPanel poi={poi} branding={poi.branding ?? null} onSaved={setPoi} onClose={() => setPanel(null)} />}
-      {panel === "share" && <SharePanel poi={poi} onSaved={setPoi} onClose={() => setPanel(null)} defaults={{ days: days ?? 365, sources, show_list: true }} accent={brand.primary} />}
+      {panel === "share" && <SharePanel poi={poi} onSaved={setPoi} onClose={() => setPanel(null)} defaults={{ days, sources, show_list: true }} accent={brand.primary} />}
     </div>
   );
 }
