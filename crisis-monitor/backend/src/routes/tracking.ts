@@ -446,7 +446,7 @@ authed.get("/vehicles", async (c) => {
 });
 
 const vehicleSchema = z.object({
-  name: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(100_000),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#f5a524"),
   speedLimitKmh: z.number().min(10).max(250).nullable().optional(),
   zone: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), radiusM: z.number().min(50).max(500000) }).nullable().optional(),
