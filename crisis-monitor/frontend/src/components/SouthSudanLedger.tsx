@@ -96,7 +96,7 @@ export default function SouthSudanLedger() {
         <Kpi n={yc ? yc.c : h.contested} label={yc ? `contested seats in ${year}` : "contested seats"} note="SPLM-IO seats refilled from the Par Kuol splinter" />
         <Kpi n={h.reinstatements} label="reinstatements" note="same person, same post, returned (all years)" />
         <Kpi n={h.caretakerPosts} label="caretaker posts" note="from 22 Sep 2026" />
-        <Kpi n={daysToVote} label="days to the 22 Dec vote" note="from the data cut-off" />
+        <Kpi n={daysToVote} label="days to the 11 Feb 2027 vote" note="from the data cut-off" />
       </div>
       {year !== null && <FilterBar label={`Showing ${year}`} onClear={() => setYear(null)} />}
 
@@ -206,7 +206,7 @@ export default function SouthSudanLedger() {
       />
 
       <h3 className="el-subhead">The break: 22 September 2026</h3>
-      <p className="el-muted el-small">A Republican Order under the National Elections Act 2012, as amended in 2026, dissolved the transitional institutions ahead of the 22 December vote. Reported by allAfrica from the SSBC reading. Drag the slider to see the state of the government on any day from 1 September.</p>
+      <p className="el-muted el-small">A Republican Order under the National Elections Act 2012, as amended in 2026, dissolved the transitional institutions ahead of the vote then set for 22 December (since moved to 11 February 2027). Reported by allAfrica from the SSBC reading. Drag the slider to see the state of the government on any day from 1 September.</p>
       <HBars
         label="Posts before and after the order"
         max={35}
