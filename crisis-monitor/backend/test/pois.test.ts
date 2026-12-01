@@ -6,6 +6,8 @@ import { cleanRings, nearestBeyond, poiIncidents, resetPoiTableCache } from "../
 import { resetGeofenceTableCache } from "../src/lib/geofences";
 import type { Env } from "../src/bindings";
 import { fakeD1 } from "./fakeD1";
+import { Hono } from "hono";
+import { resetShareViewerCache } from "../src/lib/shareViewer";
 
 const today = new Date().toISOString().slice(0, 10);
 // Nairobi CBD (-1.2864, 36.8172). Westlands ~3.5 km NW, Eastleigh ~3 km NE, Kibera ~5.5 km SW, Ruiru ~19 km NE.
@@ -123,5 +125,27 @@ describe("when the rings hold nothing", () => {
     expect(near.length).toBeGreaterThan(2);
     expect(near[0].distance_km).toBeLessThanOrEqual(near[1].distance_km);
     expect(near.every((i) => i.distance_km > 2)).toBe(true);
+  });
+
+  it("lets a published link's viewer, without an account, read only the shared point's feeds and nothing else", async () => {
+    const { env } = setup();
+    resetShareViewerCache();
+    const db = (env.DB as unknown as { prepare: (s: string) => { bind: (...a: unknown[]) => { run: () => Promise<unknown> } } });
+    await db.prepare("INSERT INTO users VALUES ('boss','admin',NULL)").bind().run();
+    const admin = { Authorization: `Bearer ${await createSessionToken("boss", "admin", "s")}`, "Content-Type": "application/json" };
+    const app = new Hono<{ Bindings: Env }>().route("/api/pois", poisRouter);
+    const make = async (name: string) => (await (await app.request("/api/pois", { method: "POST", headers: admin, body: JSON.stringify({ name, category: "Office", lat: -1.2864, lng: 36.8172 }) }, env)).json()) as { id: string };
+    const shown = await make("Shown office");
+    const hidden = await make("Private office");
+    const { share_token } = (await (await app.request(`/api/pois/${shown.id}/share`, { method: "PUT", headers: admin, body: JSON.stringify({ on: true }) }, env)).json()) as { share_token: string };
+    const viewer = { "X-Lens-Share": share_token, "Content-Type": "application/json" };
+
+    const list = (await (await app.request("/api/pois", { headers: viewer }, env)).json()) as { pois: { id: string; share_token: string | null }[] };
+    expect(list.pois.map((p) => p.id)).toEqual([shown.id]);
+    expect(list.pois[0].share_token).toBeNull();
+    expect((await app.request(`/api/pois/${shown.id}/incidents`, { headers: viewer }, env)).status).toBe(200);
+    expect((await app.request(`/api/pois/${hidden.id}/incidents`, { headers: viewer }, env)).status).toBe(404);
+    expect((await app.request(`/api/pois/${shown.id}`, { method: "DELETE", headers: viewer }, env)).status).toBe(401);
+    expect((await app.request("/api/pois", { headers: { "X-Lens-Share": "not-a-real-token" } }, env)).status).toBe(401);
   });
 });
