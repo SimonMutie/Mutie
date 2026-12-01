@@ -202,7 +202,7 @@ const extrasSchema = z.object({
     .array(
       z.object({
         id: z.string().trim().regex(/^[A-Za-z0-9_-]{3,80}$/, "That does not look like a MapTiler dataset id."),
-        label: z.string().trim().min(1).max(60),
+        label: z.string().trim().min(1).max(100_000),
         color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
       })
     )
