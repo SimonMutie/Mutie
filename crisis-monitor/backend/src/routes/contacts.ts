@@ -16,11 +16,11 @@ const MAX_CONTACTS = 5000;
 
 const groupSchema = z.object({ name: z.string().trim().min(2).max(80), description: z.string().trim().max(300).nullable().optional() });
 const contactSchema = z.object({
-  name: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(100_000),
   organisation: z.string().trim().max(120).nullable().optional(),
   email: z.string().trim().max(254).nullable().optional(),
   phone: z.string().trim().max(40).nullable().optional(),
-  notes: z.string().trim().max(300).nullable().optional(),
+  notes: z.string().trim().max(100_000).nullable().optional(),
   active: z.boolean().optional(),
   group_ids: z.array(z.string()).max(50).optional(),
 });
