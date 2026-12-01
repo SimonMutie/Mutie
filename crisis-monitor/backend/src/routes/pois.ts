@@ -128,7 +128,7 @@ poisRouter.put("/:id/analysis", async (c) => {
 
 const views = ["decomposition", "map", "kinds", "rings", "rose", "trend", "when", "distance", "actors", "places", "list", "kpis", "radar", "gauge", "calendar", "cumulative", "change", "approach", "toll", "lethality", "treemap", "clock", "weekday", "closest", "quiet", "matrix", "severity", "sources", "multiples", "cloud"] as const;
 const layoutSchema = z.object({
-  cards: z.array(z.object({ id: z.string().max(60), view: z.enum(views), span: z.union([z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(12)]), title: z.string().max(80).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() })).max(30),
+  cards: z.array(z.object({ id: z.string().max(60), view: z.enum(views), span: z.union([z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(12)]), title: z.string().max(100_000).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() })).max(60),
   theme: z.string().max(40).optional(),
   ink: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** The period the dashboard, and its shared link, open on (null: all time). */
