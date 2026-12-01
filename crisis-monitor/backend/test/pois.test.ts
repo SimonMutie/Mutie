@@ -164,4 +164,25 @@ describe("when the rings hold nothing", () => {
     expect(await open("?days=all")).toBeNull();
     expect(await open("?days=365")).toBe(365);
   });
+
+  it("keeps pictures for image cards: the owner adds and reads them, the shared link shows them, nobody else can", async () => {
+    const { env } = setup();
+    const db = (env.DB as unknown as { prepare: (s: string) => { bind: (...a: unknown[]) => { run: () => Promise<unknown> } } });
+    await db.prepare("INSERT INTO users VALUES ('boss','admin',NULL)").bind().run();
+    const admin = { Authorization: `Bearer ${await createSessionToken("boss", "admin", "s")}`, "Content-Type": "application/json" };
+    const p = (await (await poisRouter.request("/", { method: "POST", headers: admin, body: JSON.stringify({ name: "Office", category: "Office", lat: -1.2864, lng: 36.8172 }) }, env)).json()) as { id: string };
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    expect((await poisRouter.request(`/${p.id}/images`, { method: "POST", headers: admin, body: JSON.stringify({ data: "data:text/html;base64,PGI+" }) }, env)).status).toBe(400);
+    const { id } = (await (await poisRouter.request(`/${p.id}/images`, { method: "POST", headers: admin, body: JSON.stringify({ data: png }) }, env)).json()) as { id: string };
+    const mine = await poisRouter.request(`/${p.id}/images/${id}`, { headers: admin }, env);
+    expect(mine.headers.get("Content-Type")).toBe("image/png");
+    expect((await mine.arrayBuffer()).byteLength).toBeGreaterThan(50);
+    const other = { Authorization: `Bearer ${await createSessionToken("other", "client", "s")}` };
+    expect((await poisRouter.request(`/${p.id}/images/${id}`, { headers: other }, env)).status).toBe(404);
+    const { share_token } = (await (await poisRouter.request(`/${p.id}/share`, { method: "PUT", headers: admin, body: JSON.stringify({ on: true }) }, env)).json()) as { share_token: string };
+    expect((await publicPoisRouter.request(`/${share_token}/images/${id}`, {}, env)).status).toBe(200);
+    expect((await publicPoisRouter.request(`/not-a-token/images/${id}`, {}, env)).status).toBe(404);
+    const layout = { cards: [{ id: "n1", view: "note", span: 4, x: 0, y: 0, h: 6, text: "- point", group: "g1" }, { id: "i1", view: "image", span: 6, x: 4, y: 0, h: 10, imageId: id, caption: "Market", fit: "contain", group: "g1" }] };
+    expect((await poisRouter.request(`/${p.id}/layout`, { method: "PUT", headers: admin, body: JSON.stringify(layout) }, env)).status).toBe(200);
+  });
 });
