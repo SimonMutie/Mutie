@@ -2593,6 +2593,16 @@ export const api = {
     if (!res.ok) throw new Error(res.status === 404 ? "This link is no longer shared." : "The dashboard could not be loaded.");
     return res.json();
   },
+  /** A picture for an image card on a point's dashboard (a data URL, kept under about 2 MB). */
+  uploadPoiImage: (id: string, data: string) => req<{ id: string }>(`/api/pois/${id}/images`, { method: "POST", body: JSON.stringify({ data }) }),
+  deletePoiImage: (id: string, img: string) => req<void>(`/api/pois/${id}/images/${img}`, { method: "DELETE" }),
+  /** The picture as a local address the page can show (it needs the sign-in, which an <img> cannot send). */
+  poiImageObjectUrl: async (id: string, img: string): Promise<string> => {
+    const res = await fetch(`${API_URL}/api/pois/${id}/images/${img}`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
+    if (!res.ok) throw new Error("The picture could not be loaded.");
+    return URL.createObjectURL(await res.blob());
+  },
+  publicPoiImageUrl: (token: string, img: string) => `${API_URL}/api/public/poi/${token}/images/${img}`,
   poiIncidents: (id: string, opts: { days?: number | null; rings?: number[] } = {}) =>
     req<PoiIncidents>(`/api/pois/${id}/incidents?${new URLSearchParams({ ...(opts.days ? { days: String(opts.days) } : {}), ...(opts.rings?.length ? { rings: opts.rings.join(",") } : {}) })}`),
   createGeofence: (f: { name: string; lat: number; lng: number; radius_km: number }) => req<Geofence>("/api/geofences", { method: "POST", body: JSON.stringify(f) }),
