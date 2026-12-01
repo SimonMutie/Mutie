@@ -185,8 +185,8 @@ export default function BroadcastAlerts({ onBack }: { onBack: () => void }) {
           </select>
           <input placeholder="Country code (optional), e.g. ET" value={country} onChange={(e) => setCountry(e.target.value)} style={{ ...field, width: 240 }} />
         </div>
-        <input placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={150} style={{ ...field, marginTop: 8 }} />
-        <textarea placeholder="What recipients need to know. Plain text; blank lines make paragraphs." value={message} onChange={(e) => setMessage(e.target.value)} maxLength={4000} rows={7} style={{ ...field, marginTop: 8, resize: "vertical" }} />
+        <input placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} style={{ ...field, marginTop: 8 }} />
+        <textarea placeholder="What recipients need to know. Plain text; blank lines make paragraphs." value={message} onChange={(e) => setMessage(e.target.value)} rows={7} style={{ ...field, marginTop: 8, resize: "vertical" }} />
         <input placeholder="Link (optional), e.g. a dashboard or report" value={link} onChange={(e) => setLink(e.target.value)} style={{ ...field, marginTop: 8 }} />
 
         <div style={label}>2. WHO RECEIVES IT</div>
