@@ -9,7 +9,7 @@ export default function SharedPoiView({ token }: { token: string }) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     api.publicPoi(token).then((r) => {
-      setPoi({ ...r.poi, share: r.share ?? null, analysis: r.analysis ?? null, branding: r.branding ?? null });
+      setPoi({ ...r.poi, share: r.share ?? null, analysis: r.analysis ?? null, branding: r.branding ?? null, layout: (r.layout as Poi["layout"]) ?? null });
       document.title = `${r.poi.name} · security dashboard`;
     }).catch((e) => setError(e instanceof Error ? e.message : "The dashboard could not be loaded."));
   }, [token]);
