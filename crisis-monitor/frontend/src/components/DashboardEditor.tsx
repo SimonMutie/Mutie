@@ -262,11 +262,13 @@ export default function DashboardEditor({ mode, extraTools, onBack, onSavedNew }
   // The incidents behind a map widget, read a page at a time in the compact form (no bulky original upload), so a map
   // can show tens of thousands of dots and the first ones appear while the rest are still arriving.
   const hasMap = widgets.some((w) => w.type === "map");
+  // A decomposition tree breaks down every incident, located or not.
+  const hasDecomp = widgets.some((w) => w.type === "decomposition");
   useEffect(() => {
-    if (!hasMap) { setIncidents([]); return; }
+    if (!hasMap && !hasDecomp) { setIncidents([]); return; }
     let live = true;
     const all: IncidentItem[] = [];
-    const filt = { from: dateRangeFrom, to: dateRangeTo, located: "1", ...dataFilters } as Record<string, string | undefined>;
+    const filt = { from: dateRangeFrom, to: dateRangeTo, ...(hasDecomp ? {} : { located: "1" }), ...dataFilters } as Record<string, string | undefined>;
     (async () => {
       let after = 0;
       let shownAt = 0;
@@ -287,7 +289,7 @@ export default function DashboardEditor({ mode, extraTools, onBack, onSavedNew }
     })().catch(() => {});
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasMap, dateRangeFrom, dateRangeTo, JSON.stringify(dataFilters)]);
+  }, [hasMap, hasDecomp, dateRangeFrom, dateRangeTo, JSON.stringify(dataFilters)]);
 
   const hasVictims = widgets.some((w) => w.type === "victims");
   useEffect(() => {
@@ -506,9 +508,9 @@ export default function DashboardEditor({ mode, extraTools, onBack, onSavedNew }
     const widget: DashboardWidget = {
       id: crypto.randomUUID(),
       type: draftType,
-      title: draftType === "poi" ? "Point of interest: decomposition" : draftType === "victims" ? "Women, men and children killed" : `${draftType === "stat" ? "" : `${draftType[0].toUpperCase()}${draftType.slice(1)}: `}${fieldLabel(draftField)}`,
+      title: draftType === "decomposition" ? "Decomposition tree" : draftType === "poi" ? "Point of interest: decomposition" : draftType === "victims" ? "Women, men and children killed" : `${draftType === "stat" ? "" : `${draftType[0].toUpperCase()}${draftType.slice(1)}: `}${fieldLabel(draftField)}`,
       label: draftLabel || undefined,
-      dataField: draftType === "map" || draftType === "victims" || draftType === "poi" ? undefined : draftField,
+      dataField: draftType === "map" || draftType === "victims" || draftType === "poi" || draftType === "decomposition" ? undefined : draftField,
       ...(draftType === "poi" ? { poiView: "decomposition" as const } : {}),
       secondaryField: supportsBreakdown ? draftSecondaryField : undefined,
       size: draftSize,
@@ -1060,7 +1062,8 @@ export default function DashboardEditor({ mode, extraTools, onBack, onSavedNew }
             </select>
           </div>
           {draftType === "poi" && <div style={{ fontSize: 12, color: "var(--text-muted)", maxWidth: 260 }}>Choose the point, the view (decomposition, rings, map, trend…) and the period on the widget once added.</div>}
-          {draftType !== "map" && draftType !== "poi" && (
+          {draftType === "decomposition" && <div style={{ fontSize: 12, color: "var(--text-muted)", maxWidth: 280 }}>Once added, press + on the tree to choose what to break incidents down by, level by level.</div>}
+          {draftType !== "map" && draftType !== "poi" && draftType !== "decomposition" && (
             <div>
               <div className="eyebrow" style={{ marginBottom: 4 }}>DATA</div>
               <select value={draftField} onChange={(e) => setDraftField(e.target.value as WidgetDataField)} style={selectStyle}>
@@ -1357,7 +1360,7 @@ export default function DashboardEditor({ mode, extraTools, onBack, onSavedNew }
                   <DashboardWidgetCard
                     widget={w}
                     stats={stats}
-                    incidents={located}
+                    incidents={w.type === "decomposition" ? (incidents as unknown as MapIncidentRow[]) : located}
                     victimGroups={victimGroups}
                     monthlyGroups={monthlyGroups}
                     crosstabs={crosstabs}
