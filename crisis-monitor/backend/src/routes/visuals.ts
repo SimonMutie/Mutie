@@ -21,8 +21,8 @@ const MAX_CONTENT = CHUNK * MAX_CHUNKS;
 const GIF_PREFIX = "data:image/gif;base64,";
 
 const publishSchema = z.object({
-  title: z.string().trim().min(1).max(160),
-  kicker: z.string().trim().max(80).default(""),
+  title: z.string().trim().min(1).max(100_000),
+  kicker: z.string().trim().max(100_000).default(""),
   kind: z.enum(["html", "gif"]),
   content: z.string().min(1).max(MAX_CONTENT + GIF_PREFIX.length + 10),
   width: z.number().int().min(1).max(4000).default(800),
