@@ -566,7 +566,7 @@ liveLayersRouter.post("/country-status/:code/assess", requireAdmin, async (c) =>
 const countryStatusSchema = zod.object({
   status: zod.enum(COUNTRY_STATUSES as [string, ...string[]]).nullable().optional(),
   trend: zod.enum(COUNTRY_TRENDS as [string, ...string[]]).nullable().optional(),
-  note: zod.string().max(400).nullable().optional(),
+  note: zod.string().max(100_000).nullable().optional(),
 });
 
 /** An admin rates a country: status, trend (null: from the data) and note. Fields left out keep their value. */
@@ -593,15 +593,15 @@ liveLayersRouter.put("/country-status/:code", requireAdmin, async (c) => {
 liveLayersRouter.get("/scenarios", async (c) => c.json({ scenarios: await listScenarios(c.env) }));
 
 const scenarioSchema = zod.object({
-  question: zod.string().trim().min(3).max(300),
+  question: zod.string().trim().min(3).max(100_000),
   lat: zod.number().min(-90).max(90),
   lng: zod.number().min(-180).max(180),
-  place: zod.string().max(120).nullable().optional(),
+  place: zod.string().max(100_000).nullable().optional(),
   likelihood: zod.enum(LIKELIHOODS).nullable().optional(),
-  horizon: zod.string().max(80).nullable().optional(),
-  assessment: zod.string().max(4000).nullable().optional(),
-  indicators: zod.array(zod.string().max(300)).max(20).optional(),
-  outlook: zod.string().max(2000).nullable().optional(),
+  horizon: zod.string().max(100_000).nullable().optional(),
+  assessment: zod.string().max(100_000).nullable().optional(),
+  indicators: zod.array(zod.string().max(100_000)).max(200).optional(),
+  outlook: zod.string().max(100_000).nullable().optional(),
   num: zod.number().int().min(1).max(999).optional(),
 });
 
@@ -669,7 +669,7 @@ liveLayersRouter.put("/conflict-escalation/incidents/:id/location", requireAdmin
   const id = c.req.param("id") ?? "";
   let lat = typeof body.lat === "number" ? body.lat : NaN;
   let lon = typeof body.lon === "number" ? body.lon : NaN;
-  let label = typeof body.label === "string" ? body.label.slice(0, 120) : null;
+  let label = typeof body.label === "string" ? body.label : null;
   if (typeof body.place === "string" && body.place.trim()) {
     const text = body.place.trim();
     const m = text.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
@@ -914,9 +914,9 @@ const zoneEditSchema = zod.object({
   color: zod.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   /** Fill pattern (frontend components/fillPatterns.ts). */
   pattern: zod.enum(["solid", "outline", "diagonal", "reverse", "horizontal", "vertical", "net", "grid", "dots", "checks"]).nullable().optional(),
-  label: zod.string().trim().min(1).max(80).nullable().optional(),
+  label: zod.string().trim().min(1).max(100_000).nullable().optional(),
   severity: zod.enum(["war", "high", "elevated"]).nullable().optional(),
-  description: zod.string().trim().max(800).nullable().optional(),
+  description: zod.string().trim().max(100_000).nullable().optional(),
   /** Boundary areas in the zone: { key, iso, level, id, name } each. */
   units: zod.array(zod.object({ key: zod.string().max(120), iso: zod.string().max(8), level: zod.string().max(8), id: zod.string().max(80), name: zod.string().max(120) })).max(400).nullable().optional(),
   unitsGeometry: zod.object({ type: zod.literal("MultiPolygon"), coordinates: zod.array(zod.array(zoneRing).min(1)).max(3000) }).nullable().optional(),
