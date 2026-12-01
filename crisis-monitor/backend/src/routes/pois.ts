@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
 import { first } from "../db";
-import { cleanRings, createPoi, deletePoi, draftAnalysis, getPoi, getPoiByToken, nearestBeyond, saveAnalysis, saveLayout, saveBranding, setShare, listPois, MAX_POIS, MAX_RING_KM, POI_CATEGORIES, POI_CLASSES, poiIncidents, updatePoi, type Poi } from "../lib/pois";
+import { cleanRings, createPoi, deletePoi, deletePoiImage, getPoiImage, savePoiImage, draftAnalysis, getPoi, getPoiByToken, nearestBeyond, saveAnalysis, saveLayout, saveBranding, setShare, listPois, MAX_POIS, MAX_RING_KM, POI_CATEGORIES, POI_CLASSES, poiIncidents, updatePoi, type Poi } from "../lib/pois";
 
 /** Each person's points of interest and the incidents around them (lib/pois.ts). */
 export const poisRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }>();
@@ -55,6 +55,33 @@ poisRouter.patch("/:id", async (c) => {
   const parsed = patchSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
   return c.json(present((await updatePoi(c.env, c.req.param("id"), parsed.data))!));
+});
+
+/** Pictures for image cards: added by the owner, read by the owner and by the point's shared link. */
+const imageSchema = z.object({ data: z.string().max(3_000_000) });
+poisRouter.post("/:id/images", async (c) => {
+  const p = await own(c, c.req.param("id"));
+  if (!p) return c.json({ error: "Not found" }, 404);
+  const parsed = imageSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: "The picture is too large (keep it under about 2 MB)." }, 400);
+  try {
+    return c.json({ id: await savePoiImage(c.env, p.id, parsed.data.data) }, 201);
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : "Could not save the picture." }, 400);
+  }
+});
+const sendImage = (img: { mime: string; bytes: Uint8Array }) =>
+  new Response(img.bytes, { headers: { "Content-Type": img.mime, "Cache-Control": "private, max-age=86400" } });
+poisRouter.get("/:id/images/:img", async (c) => {
+  const p = await own(c, c.req.param("id"));
+  const img = p ? await getPoiImage(c.env, p.id, c.req.param("img")) : null;
+  return img ? sendImage(img) : c.json({ error: "Not found" }, 404);
+});
+poisRouter.delete("/:id/images/:img", async (c) => {
+  const p = await own(c, c.req.param("id"));
+  if (!p) return c.json({ error: "Not found" }, 404);
+  await deletePoiImage(c.env, p.id, c.req.param("img"));
+  return c.body(null, 204);
 });
 
 poisRouter.delete("/:id", async (c) => {
@@ -126,9 +153,10 @@ poisRouter.put("/:id/analysis", async (c) => {
 
 // ── The dashboard's arrangement ──────────────────────────────────────────
 
-const views = ["decomposition", "map", "kinds", "rings", "rose", "trend", "when", "distance", "actors", "places", "list", "kpis", "radar", "gauge", "calendar", "cumulative", "change", "approach", "toll", "lethality", "treemap", "clock", "weekday", "closest", "quiet", "matrix", "severity", "sources", "multiples", "cloud"] as const;
+const views = ["decomposition", "map", "kinds", "rings", "rose", "trend", "when", "distance", "actors", "places", "list", "kpis", "radar", "gauge", "calendar", "cumulative", "change", "approach", "toll", "lethality", "treemap", "clock", "weekday", "closest", "quiet", "matrix", "severity", "sources", "multiples", "cloud", "note", "image"] as const;
 const layoutSchema = z.object({
-  cards: z.array(z.object({ id: z.string().max(60), view: z.enum(views), span: z.number().int().min(1).max(12), x: z.number().int().min(0).max(11).optional(), y: z.number().int().min(0).max(10_000).optional(), h: z.number().int().min(1).max(200).optional(), title: z.string().max(100_000).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() })).max(60),
+  cards: z.array(z.object({ id: z.string().max(60), view: z.enum(views), span: z.number().int().min(1).max(12), x: z.number().int().min(0).max(11).optional(), y: z.number().int().min(0).max(10_000).optional(), h: z.number().int().min(1).max(200).optional(), title: z.string().max(100_000).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+    text: z.string().max(100_000).optional(), imageId: z.string().max(64).optional(), caption: z.string().max(100_000).optional(), fit: z.enum(["contain", "cover"]).optional(), group: z.string().max(64).optional(), bg: z.boolean().optional() })).max(60),
   theme: z.string().max(40).optional(),
   ink: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** The period the dashboard, and its shared link, open on (null: all time). */
@@ -193,6 +221,11 @@ poisRouter.put("/:id/share", async (c) => {
 
 /** A shared point-of-interest dashboard, opened by its link without signing in (/shared-poi/<token>). */
 export const publicPoisRouter = new Hono<{ Bindings: Env }>();
+publicPoisRouter.get("/:token/images/:img", async (c) => {
+  const p = await getPoiByToken(c.env, c.req.param("token"));
+  const img = p ? await getPoiImage(c.env, p.id, c.req.param("img")) : null;
+  return img ? sendImage(img) : c.json({ error: "Not found" }, 404);
+});
 publicPoisRouter.get("/:token", async (c) => {
   const p = await getPoiByToken(c.env, c.req.param("token"));
   if (!p || !p.share) return c.json({ error: "This link is no longer shared." }, 404);
