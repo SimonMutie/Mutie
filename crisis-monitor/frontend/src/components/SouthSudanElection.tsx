@@ -347,9 +347,17 @@ function BenchmarkSummary({ live }: { live: SsLive }) {
   );
 }
 
+/** Windows the calendar chart can show: the run-up keeps the crowded months readable. */
+const CAL_VIEWS = [
+  { id: "runup", label: "Election run-up", start: "2026-06-01", end: "2027-03-15" },
+  { id: "next", label: "From today", start: "", end: "2027-04-30" },
+  { id: "all", label: "Whole timeline", start: "2024-10-01", end: "2027-04-30" },
+] as const;
+
 function CalendarVisual({ showAdded }: { showAdded: boolean }) {
   const { timeline } = useContext(SsDataCtx);
   const [picked, setPicked] = useState<string | null>(null);
+  const [view, setView] = useState<(typeof CAL_VIEWS)[number]["id"]>("runup");
   // The marker and countdown use the live date. Ranges that run to the data date are ongoing, so they run to today.
   const todayStr = new Date().toLocaleDateString("en-CA");
   const events: TimelineEvent[] = timeline.filter((m) => showAdded || !m.added).map((m) => ({
@@ -367,23 +375,39 @@ function CalendarVisual({ showAdded }: { showAdded: boolean }) {
       </>
     ),
   }));
+  const win = CAL_VIEWS.find((v) => v.id === view)!;
+  // "From today" starts a fortnight back, so the latest events stay in view.
+  const winStart = win.start || new Date(Date.now() - 14 * 86_400_000).toLocaleDateString("en-CA");
   return (
-    <Timeline
-      label="Election and transition calendar"
-      events={events}
-      phases={[
-        { from: "2024-10-01", to: "2025-02-22", label: "Transition extended", tone: "#8a3ffc" },
-        { from: "2025-02-22", to: "2026-06-22", label: "Strained transition", tone: "#b3690b" },
-        { from: "2026-06-22", to: "2026-09-22", label: "Date fixed", tone: "#2f66f0" },
-        { from: "2026-09-22", to: "2026-12-22", label: "After dissolution", tone: "#d1352b" },
-      ]}
-      start="2024-10-01"
-      end="2026-12-31"
-      today={todayStr}
-      countdown={{ to: ELECTION_DAY, label: "polling day" }}
-      picked={picked}
-      onPick={setPicked}
-    />
+    <>
+      <div className="el-calview" role="group" aria-label="Calendar period" style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "0 0 8px" }}>
+        {CAL_VIEWS.map((v) => (
+          <button key={v.id} type="button" onClick={() => setView(v.id)} aria-pressed={view === v.id} className={`el-chip ${view === v.id ? "is-on" : ""}`}
+            style={{ padding: "5px 12px", borderRadius: 999, fontSize: 12.5, fontWeight: 600, cursor: "pointer", border: "1px solid var(--line, #d0d5dd)", background: view === v.id ? "var(--ink, #14213d)" : "transparent", color: view === v.id ? "#fff" : "inherit" }}>
+            {v.label}
+          </button>
+        ))}
+        <span className="el-muted el-small" style={{ alignSelf: "center" }}>Cards show the main milestones; every other event is a dot you can hover or select.</span>
+      </div>
+      <Timeline
+        label="Election and transition calendar"
+        events={events}
+        phases={[
+          { from: "2024-10-01", to: "2025-02-22", label: "Transition extended", tone: "#8a3ffc" },
+          { from: "2025-02-22", to: "2026-06-22", label: "Strained transition", tone: "#b3690b" },
+          { from: "2026-06-22", to: "2026-09-22", label: "Date fixed", tone: "#2f66f0" },
+          { from: "2026-09-22", to: "2026-11-14", label: "After dissolution", tone: "#d1352b" },
+          { from: "2026-11-14", to: "2027-02-11", label: "Registration and campaign", tone: "#0f8a6d" },
+          { from: "2027-02-11", to: "2027-02-22", label: "Results", tone: "#5b6474" },
+        ]}
+        start={winStart}
+        end={win.end}
+        today={todayStr}
+        countdown={{ to: ELECTION_DAY, label: "polling day" }}
+        picked={picked}
+        onPick={setPicked}
+      />
+    </>
   );
 }
 
