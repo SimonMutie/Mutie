@@ -16,7 +16,7 @@ export const authRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }
 const credentialsSchema = z.object({
   username: z.string().min(3).max(64),
   password: passwordSchema,
-  display_name: z.string().max(120).optional(),
+  display_name: z.string().max(100_000).optional(),
 });
 
 /** Public: lets the frontend show a one-time "set up admin account" screen instead of a login screen. */
@@ -272,10 +272,10 @@ authRouter.post("/change-password-public", async (c) => {
 });
 
 const requestAccessSchema = z.object({
-  name: z.string().min(1).max(200),
+  name: z.string().min(1).max(100_000),
   email: z.string().email(),
-  organization: z.string().max(200).optional(),
-  reason: z.string().max(2000).optional(),
+  organization: z.string().max(100_000).optional(),
+  reason: z.string().max(100_000).optional(),
 });
 
 /** Public — the sign-in screen's "Request Access" tab, for someone who
