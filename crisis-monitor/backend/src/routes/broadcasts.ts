@@ -20,8 +20,8 @@ const audienceSchema = z.object({
 });
 
 const messageSchema = z.object({
-  subject: z.string().trim().min(3).max(150),
-  message: z.string().trim().min(5).max(4000),
+  subject: z.string().trim().min(3).max(100_000),
+  message: z.string().trim().min(5).max(100_000),
   severity: z.enum(SEVERITIES),
   country: z.string().trim().min(2).max(5).transform((s) => s.toUpperCase()).nullable().optional(),
   link: z.string().trim().url().max(500).refine((u) => /^https?:\/\//i.test(u), "Use a link starting with http:// or https://").nullable().optional(),
