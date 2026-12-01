@@ -69,8 +69,8 @@ const geometry = z.union([
 const areaSchema = z.object({
   layerId: z.string().min(1),
   status: z.enum(STATUSES),
-  label: z.string().trim().max(120).nullable().optional(),
-  notes: z.string().trim().max(2000).nullable().optional(),
+  label: z.string().trim().max(100_000).nullable().optional(),
+  notes: z.string().trim().max(100_000).nullable().optional(),
   asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   geometry,
 });
@@ -186,7 +186,7 @@ controlMapsRouter.delete("/areas/:id", requireAdmin, async (c) => {
 
 const bounds = { north: z.number().min(-90).max(90), south: z.number().min(-90).max(90), east: z.number().min(-540).max(540), west: z.number().min(-540).max(540) };
 const overlaySchema = z.object({
-  name: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(100_000),
   // A data address (the browser shrinks the image first); D1 keeps a row up to 2 MB.
   image: z.string().regex(/^data:image\/(png|jpeg|webp);base64,/).max(1_900_000),
   opacity: z.number().min(0.05).max(1).default(0.6),
