@@ -22,6 +22,8 @@ export interface PoiCard {
 export interface PoiLayout {
   cards: PoiCard[];
   theme?: string;
+  /** The analyst's own text colour, over the theme's (secondary text is shaded from it). */
+  ink?: string;
   decomp?: DecompPath;
 }
 
