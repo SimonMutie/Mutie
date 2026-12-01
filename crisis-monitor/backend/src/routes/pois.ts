@@ -10,12 +10,12 @@ export const poisRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }
 poisRouter.use("*", requireAuth);
 
 const fields = {
-  name: z.string().trim().min(1).max(80),
-  category: z.string().trim().min(1).max(40),
+  name: z.string().trim().min(1).max(100_000),
+  category: z.string().trim().min(1).max(100_000),
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
   rings: z.array(z.number().positive().max(MAX_RING_KM)).min(1).max(6).optional(),
-  notes: z.string().max(1000).nullish(),
+  notes: z.string().max(100_000).nullish(),
   alert_km: z.number().min(0.1).max(MAX_RING_KM).nullish(),
 };
 const createSchema = z.object(fields);
@@ -89,12 +89,12 @@ poisRouter.post("/:id/analysis/draft", async (c) => {
 });
 
 const analysisSchema = z.object({
-  headline: z.string().trim().max(200),
+  headline: z.string().trim().max(100_000),
   risk_level: z.enum(["Extreme", "High", "Moderate", "Low"]),
   trend: z.enum(["Rising", "Stable", "Falling"]),
-  summary: z.string().max(6000),
-  key_points: z.array(z.string().max(600)).max(12),
-  recommendations: z.array(z.string().max(600)).max(12),
+  summary: z.string().max(100_000),
+  key_points: z.array(z.string().max(100_000)).max(200),
+  recommendations: z.array(z.string().max(100_000)).max(200),
   days: z.number().int().positive().max(3650).nullable(),
   rings: z.array(z.number().positive().max(MAX_RING_KM)).max(6),
 });
@@ -136,7 +136,7 @@ poisRouter.put("/:id/layout", async (c) => {
 
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const brandingSchema = z.object({
-  client_name: z.string().trim().max(80).nullable(),
+  client_name: z.string().trim().max(100_000).nullable(),
   // A small image (the page shrinks it before upload); 400 KB of data URL at most.
   logo_data: z.string().max(400_000).regex(/^data:image\/(png|jpeg|webp|svg\+xml);base64,/).nullable(),
   primary: hex,
