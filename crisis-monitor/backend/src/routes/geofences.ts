@@ -10,7 +10,7 @@ export const geofencesRouter = new Hono<{ Bindings: Env; Variables: AuthedVariab
 geofencesRouter.use("*", requireAuth);
 
 const fields = {
-  name: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1).max(100_000),
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
   radius_km: z.number().min(MIN_RADIUS_KM).max(MAX_RADIUS_KM),
