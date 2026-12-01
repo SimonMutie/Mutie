@@ -148,4 +148,20 @@ describe("when the rings hold nothing", () => {
     expect((await app.request(`/api/pois/${shown.id}`, { method: "DELETE", headers: viewer }, env)).status).toBe(401);
     expect((await app.request("/api/pois", { headers: { "X-Lens-Share": "not-a-real-token" } }, env)).status).toBe(401);
   });
+
+  it("publishes All time as All time, opens the link on the saved view, and lets the viewer change the period", async () => {
+    const { env } = setup();
+    const db = (env.DB as unknown as { prepare: (s: string) => { bind: (...a: unknown[]) => { run: () => Promise<unknown> } } });
+    await db.prepare("INSERT INTO users VALUES ('boss','admin',NULL)").bind().run();
+    const admin = { Authorization: `Bearer ${await createSessionToken("boss", "admin", "s")}`, "Content-Type": "application/json" };
+    const p = (await (await poisRouter.request("/", { method: "POST", headers: admin, body: JSON.stringify({ name: "Office", category: "Office", lat: -1.2864, lng: 36.8172 }) }, env)).json()) as { id: string };
+    const shared = (await (await poisRouter.request(`/${p.id}/share`, { method: "PUT", headers: admin, body: JSON.stringify({ on: true, days: null }) }, env)).json()) as { share_token: string; share: { days: number | null } };
+    expect(shared.share.days).toBeNull();
+    const open = async (q = "") => ((await (await publicPoisRouter.request(`/${shared.share_token}${q}`, {}, env)).json()) as { days: number | null }).days;
+    expect(await open()).toBeNull();
+    await poisRouter.request(`/${p.id}/layout`, { method: "PUT", headers: admin, body: JSON.stringify({ cards: [], days: 90 }) }, env);
+    expect(await open()).toBe(90);
+    expect(await open("?days=all")).toBeNull();
+    expect(await open("?days=365")).toBe(365);
+  });
 });
