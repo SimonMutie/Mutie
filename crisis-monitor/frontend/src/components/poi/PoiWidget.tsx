@@ -3,6 +3,7 @@ import { api, type DashboardWidget, type Poi } from "../../api";
 import { aggregate, PoiDecomposition, PoiThemeContext, DirectionRose, DistanceProfile, Empty, FATAL, fmtKm, INK, KindDonut, KindLegend, MUTED, RING_COLORS, RingKindBars, TrendChart, WhenHeat } from "./PoiCharts";
 import { PERIODS, PoiMap, usePoiData } from "./PoiDashboard";
 import { chartTheme } from "./PoiBoard";
+import { GALLERY } from "./PoiGallery";
 import { useVizTheme } from "../viz/context";
 
 /**
@@ -23,6 +24,7 @@ export const POI_VIEWS: { value: NonNullable<DashboardWidget["poiView"]>; label:
   { value: "when", label: "When incidents happen" },
   { value: "kinds", label: "Incidents by kind" },
   { value: "fatalities", label: "Fatalities by kind" },
+  ...Object.entries(GALLERY).filter(([k]) => k !== "kpis").map(([k, g]) => ({ value: k as NonNullable<DashboardWidget["poiView"]>, label: g.title })),
 ];
 
 const sel = { fontSize: 11.5, padding: "3px 6px", borderRadius: 6, border: "1px solid var(--border-soft, #e5e7eb)", background: "var(--bg-elevated, #fff)", color: "var(--text, #1f2937)", maxWidth: 210 } as const;
@@ -77,6 +79,7 @@ export default function PoiWidget({ widget, onUpdate }: { widget: DashboardWidge
   else if (view === "when") body = <WhenHeat incidents={data.cur} />;
   else if (view === "kinds") body = <><KindDonut kinds={outer?.kinds ?? []} classes={data.classes} centerLabel="incidents" /><KindLegend kinds={agg.kinds} classes={data.classes} /></>;
   else if (view === "fatalities") body = <KindDonut kinds={[...(outer?.kinds ?? [])].sort((a, b) => b.deaths - a.deaths)} classes={data.classes} metric="deaths" centerLabel="killed" />;
+  else if (GALLERY[view]) body = GALLERY[view].draw({ incidents: data.cur, prev: data.prev, rings, days, classes: data.classes, center: { lat: poi.lat, lng: poi.lng }, analysis: poi.analysis });
   else
     body = (
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))", gap: 8 }}>
