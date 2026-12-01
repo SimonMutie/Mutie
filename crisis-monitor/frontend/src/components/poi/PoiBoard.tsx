@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { PoiClasses, PoiIncident } from "../../api";
 import type { DecompPath } from "../DecompTree";
 import { THEMES, type DashTheme } from "../viz/themes";
+import { GALLERY, type GalleryData, type GalleryView } from "./PoiGallery";
 import { ChartCard, DirectionRose, DistanceProfile, Empty, fmtKm, KindDonut, KindLegend, LENS_THEME, mix, PoiDecomposition, PoiThemeContext, RankBars, RingKindBars, TrendChart, usePoiTheme, WhenHeat, type PoiAgg, type PoiChartTheme } from "./PoiCharts";
 
 /**
@@ -11,7 +12,7 @@ import { ChartCard, DirectionRose, DistanceProfile, Empty, fmtKm, KindDonut, Kin
  * shared link shows it the same way.
  */
 
-export type PoiView = "decomposition" | "map" | "kinds" | "rings" | "rose" | "trend" | "when" | "distance" | "actors" | "places" | "list";
+export type PoiView = "decomposition" | "map" | "kinds" | "rings" | "rose" | "trend" | "when" | "distance" | "actors" | "places" | "list" | GalleryView;
 export interface PoiCard {
   id: string;
   view: PoiView;
@@ -41,10 +42,13 @@ export const CATALOGUE: Record<PoiView, { title: string; blurb: string; span: Po
   actors: { title: "Who", blurb: "Actors most named", span: 3 },
   places: { title: "Where most", blurb: "Places with most incidents", span: 3 },
   list: { title: "Latest incidents", blurb: "The incidents themselves, newest first", span: 12 },
+  // The gallery (PoiGallery.tsx): more ways to see the same incidents.
+  ...Object.fromEntries(Object.entries(GALLERY).map(([k, g]) => [k, { title: g.title, blurb: g.blurb, span: g.span }])),
 };
 /** The opening arrangement: each visual once, the strongest first. */
 export const DEFAULT_LAYOUT: PoiLayout = {
-  cards: (["decomposition", "map", "kinds", "rings", "rose", "trend", "when", "distance", "actors", "places", "list"] as PoiView[]).map((v) => ({ id: v, view: v, span: CATALOGUE[v].span })),
+  // Rows add up to the full width.
+  cards: ([["kpis", 12], ["decomposition", 12], ["map", 8], ["gauge", 4], ["radar", 6], ["approach", 6], ["kinds", 4], ["rings", 8], ["rose", 5], ["trend", 7], ["change", 6], ["when", 6], ["distance", 6], ["actors", 3], ["places", 3], ["list", 12]] as [PoiView, PoiCard["span"]][]).map(([v, span]) => ({ id: v, view: v, span })),
 };
 
 /** A dashboard theme (components/viz/themes.ts) in the charts' terms; null keeps The Lens look. */
@@ -81,6 +85,8 @@ export interface BoardData {
   places: { label: string; value: number; sub?: string }[];
   map: ReactNode;
   list: ReactNode;
+  /** For the gallery's visuals: the period before, the point itself and the saved assessment. */
+  gallery: GalleryData;
 }
 
 function KindsCard({ agg, classes }: { agg: PoiAgg; classes: PoiClasses }) {
@@ -187,7 +193,7 @@ export default function PoiBoard({ layout, onChange, data, editable, subtitleFor
       case "list":
         return data.list;
       default:
-        return <Empty text="This visual is no longer available." />;
+        return GALLERY[c.view] ? GALLERY[c.view].draw(data.gallery) : <Empty text="This visual is no longer available." />;
     }
   };
 
@@ -228,7 +234,7 @@ export default function PoiBoard({ layout, onChange, data, editable, subtitleFor
             Reset the arrangement
           </button>
           {adding && unused.length > 0 && (
-            <div style={{ position: "absolute", top: 42, left: 0, zIndex: 40, width: 340, background: th.surface, border: `1px solid ${th.border}`, borderRadius: 10, boxShadow: "0 12px 32px rgba(16,24,40,0.2)", padding: 6 }}>
+            <div style={{ position: "absolute", top: 42, left: 0, zIndex: 40, width: "min(640px, 92vw)", maxHeight: 460, overflowY: "auto", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 2, background: th.surface, border: `1px solid ${th.border}`, borderRadius: 10, boxShadow: "0 12px 32px rgba(16,24,40,0.2)", padding: 6 }}>
               {unused.map((v) => (
                 <button key={v} onClick={() => (onChange({ ...layout, cards: [...layout.cards, { id: `${v}-${Date.now().toString(36)}`, view: v, span: CATALOGUE[v].span }] }), setAdding(false))}
                   style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 10px", border: "none", background: "transparent", cursor: "pointer", borderRadius: 6, color: th.ink, fontFamily: "inherit" }}>
