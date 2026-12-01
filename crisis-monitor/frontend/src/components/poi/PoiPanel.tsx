@@ -119,7 +119,7 @@ export default function PoiPanel({ picked, onRings, onFocus }: { picked: { lat: 
       {draft ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 10, borderRadius: 8, border: `1px solid ${C.gold}55`, background: "rgba(212,175,55,0.05)" }}>
           <div style={label}>{draft.id ? "Edit point" : "New point"}</div>
-          <input style={input} placeholder="Name (e.g. Nairobi office)" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} maxLength={80} />
+          <input style={input} placeholder="Name (e.g. Nairobi office)" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
           <select style={input} value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })}>
             {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
           </select>
@@ -154,7 +154,7 @@ export default function PoiPanel({ picked, onRings, onFocus }: { picked: { lat: 
             </select>
           </label>
           {draft.alert_km && <div style={{ color: C.muted, fontSize: 11 }}>Alerts go to the channels you set in the Fence tab (this device, email, Signal), for "{draft.name || "this point"} (point of interest)".</div>}
-          <textarea style={{ ...input, minHeight: 44, resize: "vertical" }} placeholder="Notes (optional)" value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} maxLength={1000} />
+          <textarea style={{ ...input, minHeight: 44, resize: "vertical" }} placeholder="Notes (optional)" value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
           <div style={{ display: "flex", gap: 6 }}>
             <button style={primary} disabled={busy || draft.lat === null} onClick={save}>{busy ? "Saving…" : draft.id ? "Save" : "Add point"}</button>
             <button style={btn} onClick={() => setDraft(null)}>Cancel</button>
