@@ -90,7 +90,7 @@ export function AnalysisSection({ poi, analysis, onSaved, days, rings, sources, 
         <div style={{ fontSize: 12.5, color: th.muted, background: mix("#f9a825", th.surface, 0.85), border: `1px solid ${mix("#f9a825", th.surface, 0.55)}`, borderRadius: 8, padding: "8px 12px" }}>
           Draft — review and change anything below. It is saved to the dashboard (and any shared link) only when you press <b>Save assessment</b>.
         </div>
-        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={ui.small}>Headline</span><input value={draft.headline} onChange={(e) => setDraft({ ...draft, headline: e.target.value })} style={{ ...ui.field, fontWeight: 700, fontSize: 15 }} maxLength={200} /></label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={ui.small}>Headline</span><input value={draft.headline} onChange={(e) => setDraft({ ...draft, headline: e.target.value })} style={{ ...ui.field, fontWeight: 700, fontSize: 15 }} /></label>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={ui.small}>Risk level</span>
             <select value={draft.risk_level} onChange={(e) => setDraft({ ...draft, risk_level: e.target.value as PoiAnalysis["risk_level"] })} style={{ ...ui.field, width: 160 }}>{(["Extreme", "High", "Moderate", "Low"] as const).map((l) => <option key={l}>{l}</option>)}</select>
@@ -219,7 +219,7 @@ export function BrandPanel({ poi, branding, onSaved, onClose }: { poi: Poi; bran
   };
   return (
     <Drawer title="Client branding" onClose={onClose}>
-      <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={small}>Client name</span><input value={b.client_name ?? ""} onChange={(e) => setB({ ...b, client_name: e.target.value || null })} placeholder="e.g. Acme Relief" style={field} maxLength={80} /></label>
+      <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={small}>Client name</span><input value={b.client_name ?? ""} onChange={(e) => setB({ ...b, client_name: e.target.value || null })} placeholder="e.g. Acme Relief" style={field} /></label>
       <div>
         <div style={{ ...small, marginBottom: 6 }}>Logo</div>
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
