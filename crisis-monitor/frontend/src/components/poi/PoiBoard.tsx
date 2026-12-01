@@ -25,6 +25,8 @@ export interface PoiLayout {
   /** The analyst's own text colour, over the theme's (secondary text is shaded from it). */
   ink?: string;
   decomp?: DecompPath;
+  /** The period the dashboard and its shared link open on (null: all time); set with "Save this view". */
+  days?: number | null;
 }
 
 export const CATALOGUE: Record<PoiView, { title: string; blurb: string; span: PoiCard["span"] }> = {
