@@ -777,7 +777,7 @@ export interface DashboardWidget {
   mapLayers?: string[];
   /** Point-of-interest widget: which point, which view, its rings (the point's own when unset) and period in days (null: all time). */
   poiId?: string;
-  poiView?: "decomposition" | "rings" | "kpis" | "map" | "trend" | "rose" | "distance" | "when" | "kinds" | "fatalities";
+  poiView?: "decomposition" | "rings" | "kpis" | "map" | "trend" | "rose" | "distance" | "when" | "kinds" | "fatalities" | "radar" | "gauge" | "calendar" | "cumulative" | "change" | "approach" | "toll" | "lethality" | "treemap" | "clock" | "weekday" | "closest" | "quiet" | "matrix" | "severity" | "sources" | "multiples" | "cloud";
   poiRings?: number[];
   poiDays?: number | null;
   /** Decomposition widgets: the dimensions chosen at each level, the node followed, and the measure. */
