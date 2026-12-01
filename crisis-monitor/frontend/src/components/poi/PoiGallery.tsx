@@ -545,7 +545,7 @@ export function ThreatGauge(d: GalleryData) {
   const th = usePoiTheme();
   const v = threatIndex(d);
   const band = v >= 75 ? { l: "Extreme", c: "#7a0c0c" } : v >= 50 ? { l: "High", c: th.fatal } : v >= 25 ? { l: "Moderate", c: "#ef8f00" } : { l: "Low", c: "#2e7d32" };
-  const W = 300, H = 180, C = W / 2, Y = 150, R = 120;
+  const W = 300, H = 212, C = W / 2, Y = 140, R = 120;
   const pt = (f: number, r: number) => [C - r * Math.cos(Math.PI * f), Y - r * Math.sin(Math.PI * f)];
   const seg = (f0: number, f1: number, color: string) => {
     const [x0, y0] = pt(f0, R), [x1, y1] = pt(f1, R), [x2, y2] = pt(f1, R - 22), [x3, y3] = pt(f0, R - 22);
@@ -560,8 +560,8 @@ export function ThreatGauge(d: GalleryData) {
         {seg(0, 0.25, "#2e7d32")}{seg(0.25, 0.5, "#ef8f00")}{seg(0.5, 0.75, th.fatal)}{seg(0.75, 1, "#7a0c0c")}
         <line x1={C} y1={Y} x2={nx} y2={ny} stroke={th.ink} strokeWidth={4} strokeLinecap="round" />
         <circle cx={C} cy={Y} r={8} fill={th.ink} />
-        <text x={C} y={Y - 40} fontSize={30} fontWeight={800} fill={ink} textAnchor="middle">{v}</text>
-        <text x={C} y={Y + 22} fontSize={13} fontWeight={800} fill={ink} textAnchor="middle">{band.l.toUpperCase()}</text>
+        <text x={C} y={Y + 42} fontSize={30} fontWeight={800} fill={ink} textAnchor="middle">{v}</text>
+        <text x={C} y={Y + 64} fontSize={13} fontWeight={800} fill={ink} textAnchor="middle">{band.l.toUpperCase()}</text>
       </svg>
       <div style={{ fontSize: 11.5, color: th.muted, lineHeight: 1.4 }}>
         Incidents a month around the point, weighted by how close and how deadly they were.
