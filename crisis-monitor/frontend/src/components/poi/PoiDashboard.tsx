@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Circle, CircleMarker, MapContainer, Marker, TileLayer, Tooltip, useMap } from "react-leaflet";
+import { CircleMarker, MapContainer, Marker, TileLayer, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { api, type Poi, type PoiAnalysis, type PoiBranding, type PoiClasses, type PoiIncident, type PoiShare } from "../../api";
@@ -9,6 +9,7 @@ import { BASEMAPS, basemapKeys, isMapTiler, resolveBasemap, type BasemapKey } fr
 import { maptilerKey, tileOptions, useMapTilerKey } from "../../mapProvider";
 import MapBrand from "../MapBrand";
 import { aggregate, ChartCard, Empty, FATAL, fmtKm, INK, KindLegend, mix, MUTED, PoiThemeContext, RING_COLORS, usePoiTheme } from "./PoiCharts";
+import RadarRings from "./RadarRings";
 import PoiBoard, { chartTheme, DEFAULT_LAYOUT, type PoiLayout, type PoiView } from "./PoiBoard";
 import { THEMES } from "../viz/themes";
 
@@ -60,7 +61,7 @@ const PIN = L.divIcon({
 function FitRings({ lat, lng, km }: { lat: number; lng: number; km: number }) {
   const map = useMap();
   useEffect(() => {
-    map.fitBounds(L.latLng(lat, lng).toBounds(km * 2000 * 1.12), { animate: false });
+    map.fitBounds(L.latLng(lat, lng).toBounds(km * 2000 * 1.3), { animate: false });
   }, [map, lat, lng, km]);
   return null;
 }
@@ -129,22 +130,10 @@ export function PoiMap({ poi, rings, incidents, classes, height = 420, interacti
   const keys = basemapKeys();
   return (
     <div style={{ height, borderRadius: 10, overflow: "hidden", position: "relative", border: "1px solid #e6e8ee" }}>
-      <MapContainer center={[poi.lat, poi.lng]} zoom={12} style={{ height: "100%", width: "100%" }} preferCanvas scrollWheelZoom={interactive} dragging={interactive} zoomControl={interactive} attributionControl>
+      <MapContainer center={[poi.lat, poi.lng]} zoom={12} style={{ height: "100%", width: "100%" }} preferCanvas zoomSnap={0.25} scrollWheelZoom={interactive} dragging={interactive} zoomControl={interactive} attributionControl>
         <TileLayer key={base.url} url={base.url} attribution={base.attribution} maxZoom={19} {...tileOptions(base.url)} />
         <FitRings lat={poi.lat} lng={poi.lng} km={reach} />
-        {[...rings].reverse().map((km) => {
-          const r = rings.indexOf(km);
-          return (
-            <Circle key={km} center={[poi.lat, poi.lng]} radius={km * 1000} interactive={false} pathOptions={{ color: dark ? "#ffffff" : RING_COLORS[r], opacity: dark ? 0.75 : 1, weight: 1.6, dashArray: r === rings.length - 1 ? undefined : "5 5", fillColor: RING_COLORS[r], fillOpacity: dark ? 0.08 : 0.05 }} />
-          );
-        })}
-        {rings.map((km, r) => (
-          <CircleMarker key={`lbl${km}`} center={[poi.lat + km / 111.32, poi.lng]} radius={0} pathOptions={{ opacity: 0 }}>
-            <Tooltip permanent direction="center" className="poi-ring-label">
-              <span style={{ fontWeight: 800, color: RING_COLORS[r] }}>{fmtKm(km)}</span>
-            </Tooltip>
-          </CircleMarker>
-        ))}
+        <RadarRings lat={poi.lat} lng={poi.lng} rings={rings} dark={dark} />
         {[...incidents].sort((a, b) => a.deaths - b.deaths).map((i) => (
           <CircleMarker key={i.id} center={[i.lat, i.lng]} radius={4 + Math.min(10, Math.sqrt(i.deaths) * 2.2)} pathOptions={{ color: "#fff", weight: 1.2, fillColor: classes[i.cls]?.color ?? "#888", fillOpacity: 0.92 }}
             eventHandlers={{ mouseover: (e) => e.target.setStyle({ weight: 3, color: "#111" }), mouseout: (e) => e.target.setStyle({ weight: 1.2, color: "#fff" }) }}>
