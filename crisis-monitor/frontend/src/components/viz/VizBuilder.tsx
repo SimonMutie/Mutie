@@ -518,12 +518,11 @@ export default function VizBuilder({ initial, datasets, theme, dateFrom, dateTo,
                   setTitle(e.target.value);
                   setTitleTouched(true);
                 }}
-                maxLength={120}
               />
               <label className="vzb-label" htmlFor="vzb-caption">
                 Note under the title (optional)
               </label>
-              <input id="vzb-caption" className="vzb-select" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="A source, a caveat, the period covered" maxLength={160} />
+              <input id="vzb-caption" className="vzb-select" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="A source, a caveat, the period covered" />
             </div>
             <div className="vzb-stage" data-viz-theme={theme.key} style={themeStyle(theme)}>
               <div className="panel vz-card vzb-stage__card">
@@ -712,11 +711,11 @@ function Options({ viz, fields, setOption, patch }: { viz: VizSpec; fields: VizF
     parts.push(
       <label key="h" className="vzb-opt vzb-opt--block">
         <span>Heading</span>
-        <input className="vzb-select" value={o.heading ?? ""} maxLength={160} onChange={(e) => setOption({ heading: e.target.value })} />
+        <input className="vzb-select" value={o.heading ?? ""} onChange={(e) => setOption({ heading: e.target.value })} />
       </label>,
       <label key="t" className="vzb-opt vzb-opt--block">
         <span>Text (leave an empty line between paragraphs)</span>
-        <textarea className="vzb-select" rows={6} value={o.text ?? ""} maxLength={4000} onChange={(e) => setOption({ text: e.target.value })} />
+        <textarea className="vzb-select" rows={6} value={o.text ?? ""} onChange={(e) => setOption({ text: e.target.value })} />
       </label>,
       <Seg
         key="align"
@@ -736,7 +735,6 @@ function Options({ viz, fields, setOption, patch }: { viz: VizSpec; fields: VizF
         <input
           className="vzb-select vzb-select--short"
           value={o.prefix ?? ""}
-          maxLength={6}
           placeholder="before: $"
           aria-label="Text before each figure"
           onChange={(e) => setOption({ prefix: e.target.value || undefined })}
@@ -744,7 +742,6 @@ function Options({ viz, fields, setOption, patch }: { viz: VizSpec; fields: VizF
         <input
           className="vzb-select vzb-select--short"
           value={o.suffix ?? ""}
-          maxLength={8}
           placeholder="after: %"
           aria-label="Text after each figure"
           onChange={(e) => setOption({ suffix: e.target.value || undefined })}
@@ -761,7 +758,6 @@ function Options({ viz, fields, setOption, patch }: { viz: VizSpec; fields: VizF
             key={i}
             className="vzb-select"
             value={m.label ?? ""}
-            maxLength={60}
             placeholder={measureLabel(viz, { ...m, label: undefined }, fields)}
             aria-label={`Name for ${measureLabel(viz, { ...m, label: undefined }, fields)}`}
             onChange={(e) => patch({ values: viz.values.map((x, j) => (j === i ? { ...x, label: e.target.value || undefined } : x)) })}
@@ -866,7 +862,6 @@ function FilterEditor({
         <input
           className="vzb-select"
           value={String(main?.values[0] ?? "")}
-          maxLength={40}
           placeholder="a word or part of one"
           aria-label="Text to look for"
           onChange={(e) => onChange([{ field: field.name, op: "contains", values: e.target.value ? [e.target.value] : [] }])}
