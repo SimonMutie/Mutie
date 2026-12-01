@@ -8,7 +8,7 @@ import { AnalysisSection, BrandPanel, DEFAULT_BRAND, SharePanel } from "./PoiDas
 import { BASEMAPS, basemapKeys, isMapTiler, resolveBasemap, type BasemapKey } from "../mapConstants";
 import { maptilerKey, tileOptions, useMapTilerKey } from "../../mapProvider";
 import MapBrand from "../MapBrand";
-import { aggregate, ChartCard, Empty, FATAL, fmtKm, INK, KindLegend, MUTED, PoiThemeContext, RING_COLORS, usePoiTheme } from "./PoiCharts";
+import { aggregate, ChartCard, Empty, FATAL, fmtKm, INK, KindLegend, mix, MUTED, PoiThemeContext, RING_COLORS, usePoiTheme } from "./PoiCharts";
 import PoiBoard, { chartTheme, DEFAULT_LAYOUT, type PoiLayout, type PoiView } from "./PoiBoard";
 import { THEMES } from "../viz/themes";
 
@@ -225,7 +225,8 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
       api.savePoiLayout(poi.id, l).then(() => setSaveState("saved"), () => setSaveState("error"));
     }, 700);
   };
-  const th = chartTheme(layout.theme);
+  const base = chartTheme(layout.theme);
+  const th = layout.ink ? { ...base, ink: layout.ink, muted: mix(layout.ink, base.surface, 0.35) } : base;
   const boardLayout: PoiLayout = showList ? layout : { ...layout, cards: layout.cards.filter((c) => c.view !== "list") };
   const agg = useMemo(() => aggregate(data.cur, rings), [data.cur, rings]);
   const prevAgg = useMemo(() => aggregate(data.prev, rings), [data.prev, rings]);
@@ -359,6 +360,11 @@ export default function PoiDashboard({ poi: initial, onClose, sharedToken }: { p
                 <option value="">The Lens</option>
                 {THEMES.map((t) => <option key={t.key} value={t.key}>{t.name}: {t.blurb}</option>)}
               </select>
+            </label>
+            <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }} title="Text colour for the whole dashboard">
+              <b style={{ fontSize: 11, letterSpacing: "0.08em" }}>TEXT</b>
+              <input type="color" value={th.ink} onChange={(e) => changeLayout({ ...layout, ink: e.target.value })} aria-label="Text colour" style={{ width: 32, height: 26, padding: 0, border: `1px solid ${th.border}`, borderRadius: 6, background: th.surface, cursor: "pointer" }} />
+              {layout.ink && <button onClick={() => changeLayout({ ...layout, ink: undefined })} style={{ padding: "3px 8px", fontSize: 11.5, borderRadius: 6, border: `1px solid ${th.border}`, background: th.surface, color: th.ink, cursor: "pointer", fontFamily: "inherit" }}>Theme's own</button>}
             </label>
             <span>Use ⋯ on any card to change its visual, size, title or colour; + Add a visual at the bottom.</span>
             <span style={{ marginLeft: "auto" }}>{saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved" : saveState === "error" ? "Not saved — check the connection" : ""}</span>
