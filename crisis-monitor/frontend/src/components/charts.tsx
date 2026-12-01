@@ -455,7 +455,18 @@ export interface TimelinePhase {
  */
 const TL = { axis: 190, card: 44, gap: 52, band: 14, lead: 40, stage: 408, cardW: 132, minGap: 21, rise: 56 };
 
-export function Timeline({ events, start, end, label, today, countdown, onPick, picked, phases = [] }: { events: TimelineEvent[]; start: string; end: string; label: string; today?: string; countdown?: { to: string; label: string }; onPick?: (id: string) => void; picked?: string | null; phases?: TimelinePhase[] }) {
+export function Timeline({ events: allEvents, start, end, label, today, countdown, onPick, picked, phases: allPhases = [] }: { events: TimelineEvent[]; start: string; end: string; label: string; today?: string; countdown?: { to: string; label: string }; onPick?: (id: string) => void; picked?: string | null; phases?: TimelinePhase[] }) {
+  // Only what falls inside the window is drawn. A period that began before the window keeps its bar but not its
+  // card (its card would sit at the edge, far from where it began); ranges and phases are cut at the edges.
+  const events = useMemo(
+    () =>
+      allEvents
+        .filter((e) => e.date <= end && (e.until ?? e.date) >= start)
+        .map((e) => (e.date < start ? { ...e, date: start, key: false } : e))
+        .map((e) => (e.until && e.until > end ? { ...e, until: end } : e)),
+    [allEvents, start, end]
+  );
+  const phases = allPhases.filter((p) => p.to > start && p.from < end).map((p) => ({ ...p, from: p.from < start ? start : p.from, to: p.to > end ? end : p.to }));
   const ref = useRef<HTMLDivElement>(null);
   const seen = useInView(ref, 0.15);
   const [hi, setHi] = useState<string | null>(null);
@@ -516,7 +527,8 @@ export function Timeline({ events, start, end, label, today, countdown, onPick, 
       return far.x >= near.lo - M && far.x <= near.hi + M;
     };
     // Every way a card can sit, in order of preference: its own side, centred, then nearer the axis.
-    const options = keys.map((e, i) => {
+    // Crowded stretches get more levels (up to six) rather than cards piled on top of each other.
+    const optionsFor = (levels: number) => keys.map((e, i) => {
       const x = centre(e);
       const pref = (i % 2) as 0 | 1;
       const anchors: ("center" | "left" | "right")[] = [];
@@ -525,12 +537,13 @@ export function Timeline({ events, start, end, label, today, countdown, onPick, 
       if (x - W >= 0) anchors.push("right");
       const out: Slot[] = [];
       for (const side of [pref, (1 - pref) as 0 | 1])
-        for (let level = 0; level < 3; level++)
+        for (let level = 0; level < levels; level++)
           for (const anchor of anchors) out.push({ side, level, x, anchor, ...spanOf(x, anchor) });
       return out;
     });
     // Backtracking search for a placement with no clashes; a fixed budget keeps it quick.
-    const chosen: Slot[] = [];
+    let chosen: Slot[] = [];
+    let options = optionsFor(3);
     let budget = 50000;
     const place = (i: number): boolean => {
       if (i === keys.length) return true;
@@ -543,7 +556,13 @@ export function Timeline({ events, start, end, label, today, countdown, onPick, 
       }
       return false;
     };
-    const found = place(0);
+    let found = place(0);
+    for (let levels = 4; !found && levels <= 6; levels++) {
+      chosen = [];
+      options = optionsFor(levels);
+      budget = 50000;
+      found = place(0);
+    }
     const out = new Map<string, Slot>();
     keys.forEach((e, i) => {
       if (found) out.set(e.id, chosen[i]);
@@ -562,15 +581,15 @@ export function Timeline({ events, start, end, label, today, countdown, onPick, 
   // Cards never sit on the axis: each one hangs off a visible leader line.
   // Each level is as tall as its tallest card, so taller cards push the next level out.
   const offsets = useMemo(() => {
-    const maxH: number[][] = [[0, 0, 0], [0, 0, 0]];
+    const maxH: number[][] = [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
     events.forEach((e) => {
       const sl = slots.get(e.id);
       if (sl) maxH[sl.side][sl.level] = Math.max(maxH[sl.side][sl.level], cardH(e));
     });
-    const off: number[][] = [[0, 0, 0], [0, 0, 0]];
+    const off: number[][] = [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
     for (const side of [0, 1] as const) {
       let acc = 0;
-      for (let L = 0; L < 3; L++) {
+      for (let L = 0; L < 6; L++) {
         off[side][L] = acc;
         acc += maxH[side][L] + 10;
       }
