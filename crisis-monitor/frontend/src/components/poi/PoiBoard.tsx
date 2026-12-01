@@ -1,4 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import GridLayout, { type Layout } from "react-grid-layout";
+import "react-grid-layout/css/styles.css";
 import type { PoiClasses, PoiIncident } from "../../api";
 import type { DecompPath } from "../DecompTree";
 import { THEMES, type DashTheme } from "../viz/themes";
@@ -16,7 +18,12 @@ export type PoiView = "decomposition" | "map" | "kinds" | "rings" | "rose" | "tr
 export interface PoiCard {
   id: string;
   view: PoiView;
-  span: 3 | 4 | 5 | 6 | 7 | 8 | 12;
+  /** Width in twelfths of the board. */
+  span: number;
+  /** Where the card sits (column, row) and how tall it is, in rows; set by dragging. Older layouts have none. */
+  x?: number;
+  y?: number;
+  h?: number;
   title?: string;
   color?: string;
 }
@@ -30,7 +37,7 @@ export interface PoiLayout {
   days?: number | null;
 }
 
-export const CATALOGUE: Record<PoiView, { title: string; blurb: string; span: PoiCard["span"] }> = {
+export const CATALOGUE: Record<PoiView, { title: string; blurb: string; span: number }> = {
   decomposition: { title: "Decomposition tree", blurb: "Break incidents down by ring, kind, direction, actor, place, time… press + at any tip", span: 12 },
   map: { title: "Where it happened", blurb: "The point, its rings and every incident, coloured by kind", span: 8 },
   kinds: { title: "By kind", blurb: "Share of incidents or of the killed, by kind", span: 4 },
@@ -45,10 +52,48 @@ export const CATALOGUE: Record<PoiView, { title: string; blurb: string; span: Po
   // The gallery (PoiGallery.tsx): more ways to see the same incidents.
   ...Object.fromEntries(Object.entries(GALLERY).map(([k, g]) => [k, { title: g.title, blurb: g.blurb, span: g.span }])),
 };
+/** How tall each visual starts, in rows of the board (a row is 26 px plus a 16 px gap). */
+export const HEIGHT: Partial<Record<PoiView, number>> = {
+  kpis: 6, decomposition: 11, map: 18, gauge: 8, radar: 13, approach: 13, kinds: 10, rings: 9, rose: 10, trend: 9, change: 9, when: 7, distance: 7,
+  actors: 8, places: 8, list: 12, calendar: 7, cumulative: 9, toll: 9, lethality: 8, treemap: 9, clock: 10, weekday: 8, closest: 10, quiet: 6,
+  matrix: 8, severity: 7, sources: 9, multiples: 6, cloud: 7,
+};
+const heightOf = (v: PoiView) => HEIGHT[v] ?? 9;
+/** Visuals that are a single drawing: they shrink or grow to fill their card both ways. */
+const FIT = new Set<PoiView>(["rings", "trend", "rose", "distance", "when", "radar", "clock", "weekday", "treemap"]);
+
+/** Cards from older layouts (no position) are flowed left to right, row by row, as the board used to show them. */
+export function placed(cards: PoiCard[]): Required<Pick<PoiCard, "x" | "y" | "h">>[] {
+  let x = 0, y = 0, rowH = 0;
+  return cards.map((c) => {
+    const w = Math.max(2, Math.min(12, c.span));
+    if (c.x != null && c.y != null) return { x: c.x, y: c.y, h: c.h ?? heightOf(c.view) };
+    if (x + w > 12) {
+      y += rowH;
+      x = 0;
+      rowH = 0;
+    }
+    const h = c.h ?? heightOf(c.view);
+    const at = { x, y, h };
+    x += w;
+    rowH = Math.max(rowH, h);
+    return at;
+  });
+}
+
 /** The opening arrangement: each visual once, the strongest first. */
 export const DEFAULT_LAYOUT: PoiLayout = {
-  // Rows add up to the full width.
-  cards: ([["kpis", 12], ["decomposition", 12], ["map", 8], ["gauge", 4], ["radar", 6], ["approach", 6], ["kinds", 4], ["rings", 8], ["rose", 5], ["trend", 7], ["change", 6], ["when", 6], ["distance", 6], ["actors", 3], ["places", 3], ["list", 12]] as [PoiView, PoiCard["span"]][]).map(([v, span]) => ({ id: v, view: v, span })),
+  // Placed so every row is full and nothing is left empty beside a tall card.
+  cards: ([
+    ["kpis", 0, 0, 12, 6], ["decomposition", 0, 6, 12, 11],
+    ["map", 0, 17, 8, 18], ["gauge", 8, 17, 4, 8], ["kinds", 8, 25, 4, 10],
+    ["radar", 0, 35, 6, 13], ["approach", 6, 35, 6, 13],
+    ["rings", 0, 48, 7, 10], ["rose", 7, 48, 5, 10],
+    ["trend", 0, 58, 7, 9], ["change", 7, 58, 5, 9],
+    ["when", 0, 67, 6, 7], ["distance", 6, 67, 6, 7],
+    ["actors", 0, 74, 6, 8], ["places", 6, 74, 6, 8],
+    ["list", 0, 82, 12, 12],
+  ] as [PoiView, number, number, number, number][]).map(([v, x, y, span, h]) => ({ id: v, view: v, x, y, span, h })),
 };
 
 /** A dashboard theme (components/viz/themes.ts) in the charts' terms; null keeps The Lens look. */
@@ -67,7 +112,7 @@ function withColor(th: PoiChartTheme, color?: string): PoiChartTheme {
   return { ...th, accent: color, palette: [color, ...th.palette], rings: [0, 0.22, 0.4, 0.55, 0.68, 0.8].map((k) => mix(color, th.surface, k)) };
 }
 
-const SPANS: { span: PoiCard["span"]; label: string }[] = [
+const SPANS: { span: number; label: string }[] = [
   { span: 3, label: "¼" },
   { span: 4, label: "⅓" },
   { span: 6, label: "½" },
@@ -113,12 +158,20 @@ function CardMenu({ card, layout, onChange, onClose }: { card: PoiCard; layout: 
   const i = layout.cards.findIndex((c) => c.id === card.id);
   const used = new Set(layout.cards.map((c) => c.view));
   const update = (patch: Partial<PoiCard>) => onChange({ ...layout, cards: layout.cards.map((c) => (c.id === card.id ? { ...c, ...patch } : c)) });
+  /** Swaps places with the card before or after it in reading order (left to right, top to bottom). */
   const move = (d: number) => {
-    const cards = [...layout.cards];
-    const j = i + d;
-    if (j < 0 || j >= cards.length) return;
-    [cards[i], cards[j]] = [cards[j], cards[i]];
-    onChange({ ...layout, cards });
+    const pos = placed(layout.cards);
+    const order = layout.cards.map((c, k) => ({ c, k, ...pos[k] })).sort((a, b) => a.y - b.y || a.x - b.x);
+    const me = order.findIndex((o) => o.c.id === card.id);
+    const other = order[me + d];
+    if (!other) return;
+    const mine = order[me];
+    onChange({
+      ...layout,
+      cards: layout.cards.map((c, k) =>
+        c.id === card.id ? { ...c, x: other.x, y: other.y, h: pos[k].h } : c.id === other.c.id ? { ...c, x: mine.x, y: mine.y, h: pos[k].h } : { ...c, ...pos[k] }
+      ),
+    });
   };
   const swatches = [undefined, ...th.palette.slice(0, 7), "#14213d", "#7a0c0c", "#1b4332"];
   const label = { fontSize: 10.5, fontWeight: 700, letterSpacing: "0.08em", color: th.muted, textTransform: "uppercase" } as const;
@@ -153,8 +206,8 @@ function CardMenu({ card, layout, onChange, onClose }: { card: PoiCard; layout: 
           </div>
         </div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <button style={btn()} onClick={() => move(-1)} disabled={i === 0}>↑ Move up</button>
-          <button style={btn()} onClick={() => move(1)} disabled={i === layout.cards.length - 1}>↓ Move down</button>
+          <button style={btn()} onClick={() => move(-1)} disabled={i === 0} title="Or drag the card by its title">↑ Earlier</button>
+          <button style={btn()} onClick={() => move(1)} disabled={i === layout.cards.length - 1} title="Or drag the card by its title">↓ Later</button>
           <button style={{ ...btn(), color: th.fatal }} onClick={() => (onChange({ ...layout, cards: layout.cards.filter((c) => c.id !== card.id) }), onClose())}>Remove</button>
         </div>
       </div>
@@ -197,33 +250,100 @@ export default function PoiBoard({ layout, onChange, data, editable, subtitleFor
     }
   };
 
+  // The board's width decides the layout: wide enough, cards sit where they were placed and can be dragged and
+  // resized; on a narrow screen they stack in reading order.
+  const wrap = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const pos = useMemo(() => placed(layout.cards), [layout.cards]);
+  const gridLayout: Layout[] = layout.cards.map((c, k) => ({ i: c.id, x: pos[k].x, y: pos[k].y, w: Math.max(2, Math.min(12, c.span)), h: pos[k].h, minW: 2, minH: 3 }));
+  const wide = width >= 900;
+  const commit = (l: Layout[]) => {
+    if (!onChange) return;
+    const by = new Map(l.map((g) => [g.i, g]));
+    const next = layout.cards.map((c) => {
+      const g = by.get(c.id);
+      return g ? { ...c, x: g.x, y: g.y, span: g.w, h: g.h } : c;
+    });
+    if (next.some((c, k) => c.x !== layout.cards[k].x || c.y !== layout.cards[k].y || c.span !== layout.cards[k].span || c.h !== layout.cards[k].h)) onChange({ ...layout, cards: next });
+  };
+  const order = layout.cards.map((c, k) => ({ c, ...pos[k] })).sort((a, b) => a.y - b.y || a.x - b.x).map((o) => o.c);
+
+  const cardView = (c: PoiCard, fill: boolean) => (
+    <PoiThemeContext.Provider value={withColor(th, c.color)}>
+      <ChartCard
+        title={c.title || CATALOGUE[c.view].title}
+        subtitle={subtitleFor(c.view)}
+        style={{ height: "100%", overflow: "hidden" }}
+        headerClass={editable && wide ? "poi-drag" : undefined}
+        right={
+          <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+            {c.view === "map" && <KindLegend kinds={data.agg.kinds.slice(0, 6)} classes={data.classes} />}
+            {editable && (
+              <div className="poi-noprint poi-nodrag" style={{ position: "relative" }}>
+                <button onClick={() => setMenu(menu === c.id ? null : c.id)} aria-label="Card settings" title="Change visual, size, colour…" style={{ width: 28, height: 26, borderRadius: 6, border: `1px solid ${th.border}`, background: th.surface, color: th.muted, cursor: "pointer", fontSize: 15, lineHeight: 1 }}>⋯</button>
+                {menu === c.id && <CardMenu card={c} layout={layout} onChange={onChange!} onClose={() => setMenu(null)} />}
+              </div>
+            )}
+          </div>
+        }
+      >
+        <div className={FIT.has(c.view) && fill ? "poi-cell poi-fit" : "poi-cell"} style={fill ? { flex: 1, minHeight: 0, overflow: c.view === "map" ? "hidden" : "auto", display: "flex", flexDirection: "column", gap: 8 } : undefined}>
+          {!fill && c.view === "map" ? <div style={{ height: 520 }}>{body(c)}</div> : body(c)}
+        </div>
+      </ChartCard>
+    </PoiThemeContext.Provider>
+  );
+
   return (
     <>
-      <div className="poi-grid">
-        {layout.cards.map((c) => (
-          <div key={c.id} style={{ gridColumn: `span ${c.span}`, position: "relative", minWidth: 0 }} className={`span-${c.span}`}>
-            <PoiThemeContext.Provider value={withColor(th, c.color)}>
-              <ChartCard
-                title={c.title || CATALOGUE[c.view].title}
-                subtitle={subtitleFor(c.view)}
-                style={{ height: "100%" }}
-                right={
-                  <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                    {c.view === "map" && <KindLegend kinds={data.agg.kinds.slice(0, 6)} classes={data.classes} />}
-                    {editable && (
-                      <div className="poi-noprint" style={{ position: "relative" }}>
-                        <button onClick={() => setMenu(menu === c.id ? null : c.id)} aria-label="Card settings" title="Change visual, size, colour…" style={{ width: 28, height: 26, borderRadius: 6, border: `1px solid ${th.border}`, background: th.surface, color: th.muted, cursor: "pointer", fontSize: 15, lineHeight: 1 }}>⋯</button>
-                        {menu === c.id && <CardMenu card={c} layout={layout} onChange={onChange!} onClose={() => setMenu(null)} />}
-                      </div>
-                    )}
-                  </div>
-                }
-              >
-                {body(c)}
-              </ChartCard>
-            </PoiThemeContext.Provider>
+      <style>{`
+        .poi-board .react-grid-item.react-grid-placeholder{background:${th.accent};opacity:.15;border-radius:12px}
+        .poi-board .react-grid-item>.react-resizable-handle{z-index:5;opacity:.0;transition:opacity .15s}
+        .poi-board .react-grid-item:hover>.react-resizable-handle{opacity:.85}
+        .poi-board .react-grid-item>.react-resizable-handle::after{border-color:${th.muted}}
+        .poi-board .poi-drag{cursor:grab}
+        .poi-board .react-draggable-dragging .poi-drag{cursor:grabbing}
+        .poi-board .react-draggable-dragging{box-shadow:0 18px 40px rgba(16,24,40,.25);border-radius:12px}
+        .poi-fit>svg,.poi-fit>div>svg{width:100%;height:100%;max-height:100%;min-height:0}
+        @media print{.poi-board .react-resizable-handle{display:none}}
+      `}</style>
+      <div ref={wrap} className="poi-board" style={{ minWidth: 0 }}>
+        {wide ? (
+          <GridLayout
+            width={width}
+            layout={gridLayout}
+            cols={12}
+            rowHeight={26}
+            margin={[16, 16]}
+            containerPadding={[0, 0]}
+            isDraggable={editable}
+            isResizable={editable}
+            resizeHandles={["se", "e", "s", "w", "sw"]}
+            draggableHandle=".poi-drag"
+            draggableCancel=".poi-nodrag,button,select,input,a,.leaflet-container"
+            onDragStop={commit}
+            onResizeStop={commit}
+            compactType="vertical"
+          >
+            {layout.cards.map((c) => <div key={c.id}>{cardView(c, true)}</div>)}
+          </GridLayout>
+        ) : (
+          <div className="poi-grid">
+            {order.map((c) => (
+              <div key={c.id} style={{ gridColumn: `span ${Math.max(3, Math.min(12, c.span))}`, position: "relative", minWidth: 0 }} className={`span-${c.span}`}>
+                {cardView(c, false)}
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
       {editable && onChange && (
         <div className="poi-noprint" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", position: "relative" }}>
@@ -236,7 +356,12 @@ export default function PoiBoard({ layout, onChange, data, editable, subtitleFor
           {adding && unused.length > 0 && (
             <div style={{ position: "absolute", top: 42, left: 0, zIndex: 40, width: "min(640px, 92vw)", maxHeight: 460, overflowY: "auto", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 2, background: th.surface, border: `1px solid ${th.border}`, borderRadius: 10, boxShadow: "0 12px 32px rgba(16,24,40,0.2)", padding: 6 }}>
               {unused.map((v) => (
-                <button key={v} onClick={() => (onChange({ ...layout, cards: [...layout.cards, { id: `${v}-${Date.now().toString(36)}`, view: v, span: CATALOGUE[v].span }] }), setAdding(false))}
+                <button key={v} onClick={() => {
+                  // A new card goes in at the bottom, full size for its kind; drag it wherever it should be.
+                  const bottom = pos.reduce((m, p) => Math.max(m, p.y + p.h), 0);
+                  onChange({ ...layout, cards: [...layout.cards.map((c, k) => ({ ...c, ...pos[k] })), { id: `${v}-${Date.now().toString(36)}`, view: v, span: CATALOGUE[v].span, x: 0, y: bottom, h: heightOf(v) }] });
+                  setAdding(false);
+                }}
                   style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 10px", border: "none", background: "transparent", cursor: "pointer", borderRadius: 6, color: th.ink, fontFamily: "inherit" }}>
                   <b style={{ fontSize: 13 }}>{CATALOGUE[v].title}</b>
                   <div style={{ fontSize: 12, color: th.muted }}>{CATALOGUE[v].blurb}</div>
