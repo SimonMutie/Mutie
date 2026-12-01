@@ -139,14 +139,14 @@ export function watchRouter(W: Watch) {
   });
 
   const itemSchema = z.object({
-    title: z.string().min(5).max(300),
+    title: z.string().min(5).max(100_000),
     url: z.string().url().max(600),
     category: z.enum(cats).refine((v) => v !== "coverage", "Use a violence or rhetoric category"),
     county_code: z.string().nullable().optional(),
     published_at: z.string().min(10).max(40),
     fatalities: z.number().int().min(0).max(1000).nullable().optional(),
     severity: z.number().int().min(1).max(3).optional(),
-    summary: z.string().max(500).optional(),
+    summary: z.string().max(100_000).optional(),
   });
 
   r.post("/items", async (c) => {
@@ -183,7 +183,7 @@ export function watchRouter(W: Watch) {
     county_code: z.string().nullable().optional(),
     fatalities: z.number().int().min(0).max(1000).nullable().optional(),
     severity: z.number().int().min(1).max(3).optional(),
-    note: z.string().max(500).nullable().optional(),
+    note: z.string().max(100_000).nullable().optional(),
   });
 
   r.patch("/items/:id", async (c) => {
@@ -285,8 +285,8 @@ export function watchRouter(W: Watch) {
           ticket: z.enum(["A", "B", "C", "D"]).nullable(),
           role: z.enum(["head", "deputy", "backer"]),
           date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-          note: z.string().max(400).default(""),
-          source: z.string().max(400).default(""),
+          note: z.string().max(100_000).default(""),
+          source: z.string().max(100_000).default(""),
         })
         .safeParse(await c.req.json().catch(() => null));
       if (!body.success) return c.json({ error: "Check the candidate, ticket, role and date" }, 400);
