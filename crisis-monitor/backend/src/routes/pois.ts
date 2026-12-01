@@ -26,12 +26,22 @@ const present = (p: Poi) => ({
   analysis: p.analysis, branding: p.branding, share_token: p.share_token, share: p.share, layout: p.layout, created_at: p.created_at, updated_at: p.updated_at,
 });
 
-async function own(c: { env: Env; get: (k: "userId") => string }, id: string): Promise<Poi | null> {
+async function own(c: { env: Env; get: <K extends "userId" | "sharePoiIds">(k: K) => AuthedVariables[K] }, id: string): Promise<Poi | null> {
   const p = await getPoi(c.env, id);
+  // Someone viewing a published dashboard sees only the points that dashboard shows.
+  const shared = c.get("sharePoiIds");
+  if (shared && !shared.includes(id)) return null;
   return p && p.owner_id === c.get("userId") ? p : null;
 }
 
-poisRouter.get("/", async (c) => c.json({ pois: (await listPois(c.env, c.get("userId"))).map(present), categories: POI_CATEGORIES, classes: POI_CLASSES }));
+/** What a published link's viewer may see of a point: no notes, no share or alert settings. */
+const presentShared = (p: Poi) => ({ ...present(p), notes: null, alert_km: null, share_token: null, share: null });
+
+poisRouter.get("/", async (c) => {
+  const shared = c.get("sharePoiIds");
+  const pois = await listPois(c.env, c.get("userId"));
+  return c.json({ pois: shared ? pois.filter((p) => shared.includes(p.id)).map(presentShared) : pois.map(present), categories: POI_CATEGORIES, classes: POI_CLASSES });
+});
 
 poisRouter.post("/", async (c) => {
   const parsed = createSchema.safeParse(await c.req.json().catch(() => ({})));
