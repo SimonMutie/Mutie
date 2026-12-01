@@ -97,7 +97,7 @@ export default function StreamPanel({ queryId, queryName, selection, periodLabel
           Filter: {topic.label} ✕
         </button>
       ) : (
-        <input className="qd-search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search the stream" aria-label="Search the stream" maxLength={40} />
+        <input className="qd-search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search the stream" aria-label="Search the stream" />
       )}
       <DownloadMenu queryId={queryId} queryName={queryName} selection={params} description={description} total={total ?? 0} />
     </div>
