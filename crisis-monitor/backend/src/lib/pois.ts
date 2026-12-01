@@ -193,7 +193,7 @@ async function syncFence(env: Env, p: Poi): Promise<string | null> {
     if (fence) await deleteGeofence(env, fence.id);
     return null;
   }
-  const name = `${p.name} (point of interest)`.slice(0, 80);
+  const name = `${p.name} (point of interest)`;
   if (fence) {
     await updateGeofence(env, fence.id, { name, lat: p.lat, lng: p.lng, radius_km: p.alert_km });
     return fence.id;
