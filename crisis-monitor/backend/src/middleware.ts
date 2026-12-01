@@ -3,11 +3,14 @@ import type { Env } from "./bindings";
 import type { UserRole } from "./types";
 import { verifySessionToken } from "./auth";
 import { rateLimited } from "./lib/quota";
+import { resolveShareViewer, shareMayRead } from "./lib/shareViewer";
 
 export interface AuthedVariables {
   userId: string;
   role: UserRole;
   readOnly?: boolean;
+  /** Set when the request comes from a published link's page (lib/shareViewer.ts): the points of interest it may see. */
+  sharePoiIds?: string[];
 }
 
 type AuthedContext = Context<{ Bindings: Env; Variables: AuthedVariables }>;
@@ -107,7 +110,26 @@ async function loadGate(env: Env, userId: string): Promise<Gate | null | "unknow
 
 export async function requireAuth(c: AuthedContext, next: Next) {
   const token = extractToken(c);
-  if (!token) return c.json({ error: "Authentication required" }, 401);
+  if (!token) {
+    // A published dashboard or point of interest, opened by someone without an account: read-only, a few feeds only.
+    const share = c.req.header("X-Lens-Share");
+    const path = new URL(c.req.url).pathname;
+    if (share && shareMayRead(c.req.method, path)) {
+      const viewer = await resolveShareViewer(c.env, share);
+      if (viewer) {
+        if (rateLimited(`share:${share}`, "client")) {
+          c.header("Retry-After", "30");
+          return c.json({ error: "Too many requests — slow down for a moment." }, 429);
+        }
+        c.set("userId", viewer.ownerId);
+        c.set("role", viewer.role);
+        c.set("readOnly", true);
+        c.set("sharePoiIds", viewer.poiIds);
+        return next();
+      }
+    }
+    return c.json({ error: "Authentication required" }, 401);
+  }
 
   const payload = await verifySessionToken(token, c.env.SESSION_SECRET);
   if (!payload) return c.json({ error: "Invalid or expired session" }, 401);
@@ -140,6 +162,7 @@ export async function requireAuth(c: AuthedContext, next: Next) {
 }
 
 export async function requireAdmin(c: AuthedContext, next: Next) {
-  if (c.get("role") !== "admin") return c.json({ error: "Admin access required" }, 403);
+  // A published link's viewer never gets admin routes, even when the item's owner is the admin.
+  if (c.get("role") !== "admin" || c.get("sharePoiIds")) return c.json({ error: "Admin access required" }, 403);
   await next();
 }
