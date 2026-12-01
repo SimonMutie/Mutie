@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { api, type Poi, type PoiAnalysis, type PoiBranding, type PoiShare } from "../../api";
-import { FATAL, INK, MUTED } from "./PoiCharts";
+import { FATAL, INK, MUTED, mix, usePoiTheme, type PoiChartTheme } from "./PoiCharts";
 
 /**
  * The point-of-interest dashboard's three working sections:
@@ -21,12 +21,28 @@ export const button = (tone: "primary" | "plain" | "danger", accent = "#14213d")
   background: tone === "primary" ? accent : "#fff", color: tone === "primary" ? "#fff" : tone === "danger" ? FATAL : INK,
 });
 
+/** The same controls in the dashboard theme's colours, so they read on dark themes too. */
+function themed(th: PoiChartTheme, accent: string) {
+  return {
+    field: { ...field, background: th.surface, color: th.ink, border: `1px solid ${th.border}` } as CSSProperties,
+    small: { ...small, color: th.muted } as CSSProperties,
+    button: (tone: "primary" | "plain" | "danger"): CSSProperties => ({
+      ...button(tone, accent),
+      background: tone === "primary" ? accent : th.surface,
+      color: tone === "primary" ? "#fff" : tone === "danger" ? th.fatal : th.ink,
+      border: `1px solid ${tone === "primary" ? accent : tone === "danger" ? mix(th.fatal, th.surface, 0.5) : th.border}`,
+    }),
+  };
+}
+
 function ListEditor({ items, onChange, placeholder }: { items: string[]; onChange: (v: string[]) => void; placeholder: string }) {
+  const th = usePoiTheme();
+  const ui = themed(th, th.accent);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       {items.map((t, i) => (
         <div key={i} style={{ display: "flex", gap: 6 }}>
-          <textarea value={t} rows={2} onChange={(e) => onChange(items.map((x, j) => (j === i ? e.target.value : x)))} style={{ ...field, resize: "vertical" }} />
+          <textarea value={t} rows={2} onChange={(e) => onChange(items.map((x, j) => (j === i ? e.target.value : x)))} style={{ ...ui.field, resize: "vertical" }} />
           <button onClick={() => onChange(items.filter((_, j) => j !== i))} aria-label="Remove" style={{ ...button("plain"), padding: "0 10px" }}>×</button>
         </div>
       ))}
@@ -37,6 +53,8 @@ function ListEditor({ items, onChange, placeholder }: { items: string[]; onChang
 
 /** The assessment: shown as written, or open for editing; nothing reaches the saved dashboard until Save. */
 export function AnalysisSection({ poi, analysis, onSaved, days, rings, sources, accent, readOnly }: { poi: Poi; analysis: PoiAnalysis | null; onSaved: (p: Poi) => void; days: number | null; rings: number[]; sources: string; accent: string; readOnly?: boolean }) {
+  const th = usePoiTheme();
+  const ui = themed(th, accent);
   const [draft, setDraft] = useState<PoiAnalysis | null>(null);
   const [busy, setBusy] = useState<"draft" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -69,28 +87,28 @@ export function AnalysisSection({ poi, analysis, onSaved, days, rings, sources, 
   if (draft) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ fontSize: 12.5, color: MUTED, background: "#fffbea", border: "1px solid #f3e3a6", borderRadius: 8, padding: "8px 12px" }}>
+        <div style={{ fontSize: 12.5, color: th.muted, background: mix("#f9a825", th.surface, 0.85), border: `1px solid ${mix("#f9a825", th.surface, 0.55)}`, borderRadius: 8, padding: "8px 12px" }}>
           Draft — review and change anything below. It is saved to the dashboard (and any shared link) only when you press <b>Save assessment</b>.
         </div>
-        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={small}>Headline</span><input value={draft.headline} onChange={(e) => setDraft({ ...draft, headline: e.target.value })} style={{ ...field, fontWeight: 700, fontSize: 15 }} maxLength={200} /></label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={ui.small}>Headline</span><input value={draft.headline} onChange={(e) => setDraft({ ...draft, headline: e.target.value })} style={{ ...ui.field, fontWeight: 700, fontSize: 15 }} maxLength={200} /></label>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={small}>Risk level</span>
-            <select value={draft.risk_level} onChange={(e) => setDraft({ ...draft, risk_level: e.target.value as PoiAnalysis["risk_level"] })} style={{ ...field, width: 160 }}>{(["Extreme", "High", "Moderate", "Low"] as const).map((l) => <option key={l}>{l}</option>)}</select>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={ui.small}>Risk level</span>
+            <select value={draft.risk_level} onChange={(e) => setDraft({ ...draft, risk_level: e.target.value as PoiAnalysis["risk_level"] })} style={{ ...ui.field, width: 160 }}>{(["Extreme", "High", "Moderate", "Low"] as const).map((l) => <option key={l}>{l}</option>)}</select>
           </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={small}>Trend</span>
-            <select value={draft.trend} onChange={(e) => setDraft({ ...draft, trend: e.target.value as PoiAnalysis["trend"] })} style={{ ...field, width: 160 }}>{(["Rising", "Stable", "Falling"] as const).map((l) => <option key={l}>{l}</option>)}</select>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={ui.small}>Trend</span>
+            <select value={draft.trend} onChange={(e) => setDraft({ ...draft, trend: e.target.value as PoiAnalysis["trend"] })} style={{ ...ui.field, width: 160 }}>{(["Rising", "Stable", "Falling"] as const).map((l) => <option key={l}>{l}</option>)}</select>
           </label>
         </div>
-        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={small}>Assessment</span><textarea value={draft.summary} rows={6} onChange={(e) => setDraft({ ...draft, summary: e.target.value })} style={{ ...field, resize: "vertical" }} /></label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}><span style={ui.small}>Assessment</span><textarea value={draft.summary} rows={6} onChange={(e) => setDraft({ ...draft, summary: e.target.value })} style={{ ...ui.field, resize: "vertical" }} /></label>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
-          <div><div style={{ ...small, marginBottom: 6 }}>Key points</div><ListEditor items={draft.key_points} onChange={(v) => setDraft({ ...draft, key_points: v })} placeholder="Add a point" /></div>
-          <div><div style={{ ...small, marginBottom: 6 }}>Recommendations</div><ListEditor items={draft.recommendations} onChange={(v) => setDraft({ ...draft, recommendations: v })} placeholder="Add a recommendation" /></div>
+          <div><div style={{ ...ui.small, marginBottom: 6 }}>Key points</div><ListEditor items={draft.key_points} onChange={(v) => setDraft({ ...draft, key_points: v })} placeholder="Add a point" /></div>
+          <div><div style={{ ...ui.small, marginBottom: 6 }}>Recommendations</div><ListEditor items={draft.recommendations} onChange={(v) => setDraft({ ...draft, recommendations: v })} placeholder="Add a recommendation" /></div>
         </div>
-        {error && <div style={{ color: FATAL }}>{error}</div>}
+        {error && <div style={{ color: th.fatal }}>{error}</div>}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button style={button("primary", accent)} disabled={busy !== null} onClick={save}>{busy === "save" ? "Saving…" : "Save assessment"}</button>
-          <button style={button("plain")} disabled={busy !== null} onClick={askAfrIntel}>{busy === "draft" ? "Drafting…" : "Redraft with AfrIntel"}</button>
-          <button style={button("plain")} onClick={() => setDraft(null)}>Discard changes</button>
+          <button style={ui.button("primary")} disabled={busy !== null} onClick={save}>{busy === "save" ? "Saving…" : "Save assessment"}</button>
+          <button style={ui.button("plain")} disabled={busy !== null} onClick={askAfrIntel}>{busy === "draft" ? "Drafting…" : "Redraft with AfrIntel"}</button>
+          <button style={ui.button("plain")} onClick={() => setDraft(null)}>Discard changes</button>
         </div>
       </div>
     );
@@ -100,10 +118,10 @@ export function AnalysisSection({ poi, analysis, onSaved, days, rings, sources, 
     if (readOnly) return null;
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <div style={{ flex: 1, minWidth: 240, color: MUTED, fontSize: 13.5 }}>No assessment yet. AfrIntel can draft one from the incidents shown below; you review and edit it before it is saved.</div>
-        <button style={button("primary", accent)} disabled={busy !== null} onClick={askAfrIntel}>{busy === "draft" ? "Drafting…" : "Draft with AfrIntel"}</button>
-        <button style={button("plain")} onClick={() => setDraft(blank)}>Write it myself</button>
-        {error && <div style={{ color: FATAL, width: "100%" }}>{error}</div>}
+        <div style={{ flex: 1, minWidth: 240, color: th.muted, fontSize: 13.5 }}>No assessment yet. AfrIntel can draft one from the incidents shown below; you review and edit it before it is saved.</div>
+        <button style={ui.button("primary")} disabled={busy !== null} onClick={askAfrIntel}>{busy === "draft" ? "Drafting…" : "Draft with AfrIntel"}</button>
+        <button style={ui.button("plain")} onClick={() => setDraft(blank)}>Write it myself</button>
+        {error && <div style={{ color: th.fatal, width: "100%" }}>{error}</div>}
       </div>
     );
   }
@@ -113,8 +131,8 @@ export function AnalysisSection({ poi, analysis, onSaved, days, rings, sources, 
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ display: "flex", gap: 16, alignItems: "stretch", flexWrap: "wrap" }}>
         <div style={{ flex: 1, minWidth: 260 }}>
-          <div style={{ fontSize: 19, fontWeight: 800, color: INK, letterSpacing: "-0.01em", lineHeight: 1.3 }}>{analysis.headline}</div>
-          <p style={{ margin: "8px 0 0", fontSize: 14, lineHeight: 1.6, color: "#1f2937", whiteSpace: "pre-wrap" }}>{analysis.summary}</p>
+          <div style={{ fontSize: 19, fontWeight: 800, color: th.ink, letterSpacing: "-0.01em", lineHeight: 1.3 }}>{analysis.headline}</div>
+          <p style={{ margin: "8px 0 0", fontSize: 14, lineHeight: 1.6, color: th.ink, whiteSpace: "pre-wrap" }}>{analysis.summary}</p>
         </div>
         <div style={{ background: col, color: "#fff", borderRadius: 10, padding: "12px 18px", minWidth: 150, display: "flex", flexDirection: "column", justifyContent: "center" }}>
           <div style={{ fontSize: 10.5, letterSpacing: "0.16em", fontWeight: 800, opacity: 0.85 }}>SITE RISK</div>
@@ -124,13 +142,13 @@ export function AnalysisSection({ poi, analysis, onSaved, days, rings, sources, 
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
         {analysis.key_points.length > 0 && (
-          <div><div style={{ ...small, marginBottom: 6 }}>Key points</div><ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.55 }}>{analysis.key_points.map((t, i) => <li key={i} style={{ marginBottom: 4 }}>{t}</li>)}</ul></div>
+          <div><div style={{ ...ui.small, marginBottom: 6 }}>Key points</div><ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.55 }}>{analysis.key_points.map((t, i) => <li key={i} style={{ marginBottom: 4 }}>{t}</li>)}</ul></div>
         )}
         {analysis.recommendations.length > 0 && (
-          <div><div style={{ ...small, marginBottom: 6 }}>Recommendations</div><ol style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, lineHeight: 1.55 }}>{analysis.recommendations.map((t, i) => <li key={i} style={{ marginBottom: 4 }}>{t}</li>)}</ol></div>
+          <div><div style={{ ...ui.small, marginBottom: 6 }}>Recommendations</div><ol style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, lineHeight: 1.55 }}>{analysis.recommendations.map((t, i) => <li key={i} style={{ marginBottom: 4 }}>{t}</li>)}</ol></div>
         )}
       </div>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12, color: MUTED }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12, color: th.muted }}>
         <span>
           Assessment{analysis.edited_by ? ` by ${analysis.edited_by}` : ""}{analysis.updated_at ? `, ${new Date(analysis.updated_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : ""}
           {analysis.days ? ` · covers the past ${analysis.days} days` : ""}
@@ -138,13 +156,13 @@ export function AnalysisSection({ poi, analysis, onSaved, days, rings, sources, 
         {!readOnly && (
           <>
             <span style={{ flex: 1 }} />
-            <button style={button("plain")} onClick={() => setDraft({ ...analysis, key_points: analysis.key_points.length ? analysis.key_points : [""], recommendations: analysis.recommendations.length ? analysis.recommendations : [""] })}>Edit</button>
-            <button style={button("plain")} disabled={busy !== null} onClick={askAfrIntel}>{busy === "draft" ? "Drafting…" : "Redraft with AfrIntel"}</button>
-            <button style={button("danger")} onClick={async () => window.confirm("Remove the assessment from this dashboard?") && onSaved(await api.savePoiAnalysis(poi.id, null))}>Remove</button>
+            <button style={ui.button("plain")} onClick={() => setDraft({ ...analysis, key_points: analysis.key_points.length ? analysis.key_points : [""], recommendations: analysis.recommendations.length ? analysis.recommendations : [""] })}>Edit</button>
+            <button style={ui.button("plain")} disabled={busy !== null} onClick={askAfrIntel}>{busy === "draft" ? "Drafting…" : "Redraft with AfrIntel"}</button>
+            <button style={ui.button("danger")} onClick={async () => window.confirm("Remove the assessment from this dashboard?") && onSaved(await api.savePoiAnalysis(poi.id, null))}>Remove</button>
           </>
         )}
       </div>
-      {error && <div style={{ color: FATAL }}>{error}</div>}
+      {error && <div style={{ color: th.fatal }}>{error}</div>}
     </div>
   );
 }
