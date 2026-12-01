@@ -2,7 +2,7 @@ import { setSessionUser } from "./session";
 import { loadMapProvider, setMapClientLogo } from "./mapProvider";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import AlertPopups from "./components/AlertPopups";
-import { api, ApiError, connectLiveFeed, getToken, setToken, type AuthUser, type MonitoringQueryItem } from "./api";
+import { api, ApiError, connectLiveFeed, getToken, setShareViewToken, setToken, type AuthUser, type MonitoringQueryItem } from "./api";
 import TopBar from "./components/TopBar";
 import AuthScreen from "./components/AuthScreen";
 import PushPrompt from "./components/PushPrompt";
@@ -102,6 +102,12 @@ export default function App() {
   const sharedPoiToken = usePublicPoiToken();
   // Either public path skips the whole sign-in flow below.
   const shareToken = sharedReportToken ?? sharedVisualToken ?? sharedDashboardToken ?? sharedPoiToken ?? publicSpotlightId;
+  // A published dashboard or point of interest draws its maps and layers through its own link, with no account.
+  const liveShare = sharedDashboardToken ?? sharedPoiToken;
+  if (liveShare) setShareViewToken(liveShare);
+  useEffect(() => {
+    if (liveShare) void loadMapProvider().catch(() => undefined);
+  }, [liveShare]);
   const [bootState, setBootState] = useState<BootState>("checking");
   const [bootError, setBootError] = useState<string | null>(null);
   const [bootTry, setBootTry] = useState(0);
