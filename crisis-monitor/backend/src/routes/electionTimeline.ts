@@ -33,7 +33,7 @@ electionReviewRouter.get("/", async (c) => {
 const decision = z.object({
   status: z.enum(["approved", "rejected", "hidden"]),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  detail: z.string().max(600).nullable().optional(),
+  detail: z.string().max(100_000).nullable().optional(),
 });
 
 electionReviewRouter.post("/:id", async (c) => {
