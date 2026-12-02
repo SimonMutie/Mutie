@@ -50,6 +50,7 @@ export default function SettingsPanel({ onBack, user }: Props) {
       <OpeningSequenceCard />
 
       {user.role === "admin" && <MapProviderCard />}
+      {user.role === "admin" && <YouTubeKeyCard />}
       {user.role === "admin" && <MapTilerExtrasCard />}
       {user.role === "admin" && <VehiclesCard />}
 
@@ -601,6 +602,61 @@ const primaryBtnStyle: React.CSSProperties = {
   fontWeight: 600,
   fontSize: 13,
 };
+
+/** Platform admin: the YouTube Data API key that lets social listening show recent videos for a keyword. */
+function YouTubeKeyCard() {
+  const [current, setCurrent] = useState<{ set: boolean; masked: string | null; updatedAt: string | null } | null>(null);
+  const [value, setValue] = useState("");
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.getYouTubeKey().then(setCurrent).catch(() => setCurrent(null));
+  }, []);
+  async function save(next: string | null) {
+    setBusy(true);
+    setStatus(null);
+    try {
+      await api.setYouTubeKey(next);
+      setCurrent(await api.getYouTubeKey());
+      setValue("");
+      setStatus({ ok: true, text: next ? "Saved and checked with YouTube. Social listening now shows recent videos for each keyword." : "Removed. Social listening no longer searches YouTube." });
+    } catch (e) {
+      setStatus({ ok: false, text: e instanceof Error ? e.message : "Could not save." });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="panel" style={{ padding: "18px 20px", marginTop: 16, maxWidth: 560 }}>
+      <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 6 }}>YouTube (social listening)</div>
+      <div style={{ fontSize: 12.5, opacity: 0.75, marginBottom: 10, lineHeight: 1.5 }}>
+        With a YouTube Data API v3 key, social listening adds the newest videos for each keyword, playable in place. The key stays on the server and is never sent to anyone’s browser. Google allows about 100 searches a day; each keyword’s results are kept for 30 minutes so watches don’t use them up.
+      </div>
+      <div style={{ fontSize: 12.5, marginBottom: 10 }}>
+        {current?.set ? (
+          <>
+            Key in use: <code>{current.masked}</code>
+            {current.updatedAt ? `, saved ${new Date(current.updatedAt).toLocaleDateString()}` : ""}
+          </>
+        ) : (
+          "No key set: social listening does not search YouTube."
+        )}
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <input value={value} onChange={(e) => setValue(e.target.value.trim())} placeholder="Paste the YouTube API key (starts with AIza)" style={{ flex: "1 1 240px" }} aria-label="YouTube API key" type="password" autoComplete="off" />
+        <button disabled={busy || !value} onClick={() => void save(value)}>
+          {busy ? "Checking…" : "Save key"}
+        </button>
+        {current?.set && (
+          <button disabled={busy} onClick={() => void save(null)}>
+            Remove
+          </button>
+        )}
+      </div>
+      {status && <div style={{ fontSize: 12.5, marginTop: 8, color: status.ok ? "var(--positive)" : "var(--negative, #f87171)" }}>{status.text}</div>}
+    </div>
+  );
+}
 
 /** Platform admin: the MapTiler key for the better basemaps, kept in the database (never in the public code). */
 function MapProviderCard() {
