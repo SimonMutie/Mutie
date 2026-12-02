@@ -67,7 +67,7 @@ import { ingestGdeltGkg } from "./connectors/gdeltGkg";
 import { getTickBudget, recordTickOutcome } from "./lib/gdeltAdaptiveBudget";
 import { runEscalationPipeline } from "./escalationIncidents";
 import { stageDailyIfDue } from "./incidentStaging";
-import { advanceReview, queueDailyIfDue } from "./lib/reviewCollector";
+import { advanceReview, queueDailyIfDue , fillPendingRows, getReviewSettings} from "./lib/reviewCollector";
 import { incidentStagingRouter } from "./routes/incidentStaging";
 import { electionTimelineRouter, electionReviewRouter } from "./routes/electionTimeline";
 import { isWatchTick, runQueryWatch } from "./queryWatch";
@@ -252,6 +252,15 @@ export default {
       await advanceReview(env, Date.now() + 240_000, 90)
         .then((r) => r.processed && console.log(`[review] read ${r.processed} for ${r.job}${r.stopped ? ` (stopped: ${r.stopped})` : ""}`))
         .catch((err) => console.error("[review] collection failed", err));
+      // Then fill pending rows still missing their taxonomy, locations and other columns (rows from the escalation
+      // feed especially), a few batches a tick, so nobody has to press the button for them.
+      await (async () => {
+        if (!(await getReviewSettings(env)).useTaxonomy) return;
+        for (let i = 0; i < 4; i++) {
+          const r = await fillPendingRows(env, { limit: 8 });
+          if (!r.coded || !r.remaining) break;
+        }
+      })().catch((err) => console.error("[review] filling rows failed", err));
       return;
     }
     if (controller.cron === ESCALATION_CRON) {
