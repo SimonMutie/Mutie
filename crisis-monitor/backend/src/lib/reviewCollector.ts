@@ -1,5 +1,5 @@
 import type { Env } from "../bindings";
-import { all, first, run, nowIso } from "../db";
+import { all, batchRun, first, run, nowIso } from "../db";
 import { newId } from "../ids";
 import { ensureStagingTable, type StagedRow } from "../incidentStaging";
 import { AFRICA_GEO_COUNTRIES, distanceKm, MIDDLE_EAST_CODES } from "./africaGeo";
@@ -13,7 +13,7 @@ import { parseBooleanQuery } from "../booleanQuery";
 import { parseFeed } from "./strategicAnalysis";
 import { categoryLabel, categorySector, codeSecurityText, sameIncident, severityOf, type CodedIncident } from "./securityCoder";
 import { assessReliability, gradeSource, type IncidentSource } from "./incidentReliability";
-import { codeWithAfrilensTaxonomy, taxonomyReference, TAX_FIELDS, type IncidentForTaxonomy } from "./afrilensTaxonomy";
+import { codeWithAfrilensTaxonomy, taxonomyReference, COUNT_FIELDS, FILL_FIELDS, FILL_VERSION, TAX_FIELDS, type FillField, type IncidentForTaxonomy } from "./afrilensTaxonomy";
 
 /**
  * The daily review's own collector, country by country.
@@ -82,7 +82,7 @@ export function termMatcher(terms: string[]): (text: string) => boolean {
 
 /** Broad security vocabulary in the languages the feeds carry. A candidate must touch it. */
 export const SECURITY_RE =
-  /\b(kill|killed|killing|dead|death|deaths|attack|attacked|clash|clashes|fight|fighting|gunm[ae]n|gunfire|shoot|shooting|shot|drone|air ?strike|shell|shelling|bomb|bombing|explosi|ied|militia|rebel|insurg|terror|jihad|al-?shabaab|abduct|kidnap|hostage|arrest|detain|police|protest|demonstrat|riot|tear ?gas|loot|arson|torch|massacre|raid|ambush|bandit|cattle|rustl|clan|tribal|ethnic|intercommunal|communal|curfew|siege|checkpoint|aid worker|humanitarian|ngo|hospital|school|robber|murder|stab|rape|sexual violence|landmine|crackdown|security forces|soldier|troops|army|rsf|fano|offensive|assault|casualt|wounded|injur|displac|evict|tu[ée]s?|attaque|affrontement|enlev|manifestation|frappe|قتل|هجوم|اشتباك|مسيرة|قصف|اعتقال|اختطاف|احتجاج|انفجار|ተገደሉ|ጥቃት|ግጭት|dilay|weerar|qarax)/iu;
+  /\b(kill|killed|killing|dead|death|deaths|attack|attacked|clash|clashes|fight|fighting|gunm[ae]n|gunfire|shoot|shooting|shot|drone|air ?strike|shell|shelling|bomb|bombing|explosi|ied|militia|rebel|insurg|terror|jihad|al-?shabaab|abduct|kidnap|hostage|arrest|detain|police|protest|demonstrat|riot|tear ?gas|loot|arson|torch|massacre|raid|ambush|bandit|cattle|rustl|clan|tribal|ethnic|intercommunal|communal|curfew|siege|checkpoint|aid worker|humanitarian|ngo|hospital|school|robber|robbed|theft|thie[fv]|stole|burglar|break-?in|carjack|hijack|lynch|mob justice|mob |gang|smuggl|traffick|seiz|contraband|narcotic|bhang|cannabis|heroin|firearm|gun|suspect|ransom|missing|murder|stab|machete|panga|rape|defile|assault|accident|crash|collision|overturn|fire broke|blaze|razed|inferno|drown|flood|landslide|mudslide|collapse|outbreak|cholera|anthrax|land dispute|feud|revenge|sexual violence|landmine|crackdown|security forces|soldier|troops|army|rsf|fano|offensive|assault|casualt|wounded|injur|displac|evict|tu[ée]s?|attaque|affrontement|enlev|manifestation|frappe|قتل|هجوم|اشتباك|مسيرة|قصف|اعتقال|اختطاف|احتجاج|انفجار|ተገደሉ|ጥቃት|ግጭት|dilay|weerar|qarax)/iu;
 
 /** Security words in the languages a country's own press writes in, for one more search each. */
 const LOCAL_GROUPS: Record<string, string[]> = {
@@ -113,6 +113,11 @@ const SEARCH_GROUPS = [
   "kidnapped OR abducted OR hostage OR bandits OR militia",
   '"aid workers" OR humanitarian OR hospital OR school OR looting',
   'intercommunal OR tribal OR "cattle raid" OR terrorist OR curfew',
+  "robbery OR robbed OR robbers OR theft OR burglary OR carjacking OR thugs",
+  'murdered OR stabbed OR lynched OR "mob justice" OR gang OR "shot dead"',
+  "suspects OR seized OR smuggling OR trafficking OR narcotics OR firearms OR crackdown",
+  'demonstrators OR teargas OR picketing OR strike OR "land dispute" OR revenge',
+  'accident OR crash OR fire OR floods OR landslide OR drowned OR outbreak',
 ];
 
 // ── Schema ───────────────────────────────────────────────────────────────
@@ -380,7 +385,7 @@ export async function findCandidates(env: Env, code: string, hours: number): Pro
   // The platform's own wire and African-outlet feeds.
   try {
     const nameTerms = [name, ...(DEMONYMS[code] ?? []).filter((d) => /^[\x20-\x7e]+$/.test(d)), ...searchPlaces(code, 20)].map((t) => `"${t}"`).join(" OR ");
-    const text = `(${nameTerms}) AND (killed OR attack OR clashes OR fighting OR gunmen OR drone OR airstrike OR shelling OR police OR arrested OR protest OR riot OR kidnapped OR abducted OR militia OR bandits OR humanitarian OR looting OR explosion)`;
+    const text = `(${nameTerms}) AND (killed OR attack OR clashes OR fighting OR gunmen OR drone OR airstrike OR shelling OR police OR arrested OR protest OR riot OR kidnapped OR abducted OR militia OR bandits OR humanitarian OR looting OR explosion OR robbery OR robbed OR murder OR murdered OR stabbed OR lynched OR theft OR burglary OR carjacking OR suspects OR seized OR smuggling OR accident OR crash OR floods OR fire)`;
     const res = await searchFeeds(env, [{ id: "q", text, parsed: parseBooleanQuery(text) }], hours, 120);
     for (const a of res.get("q") ?? []) add({ url: a.link, title: a.title, snippet: a.text, published: a.published, origin: a.origin, domain: a.domain || hostOf(a.link), channel: null });
   } catch (err) {
@@ -390,13 +395,13 @@ export async function findCandidates(env: Env, code: string, hours: number): Pro
   // News search: Bing News for each group of security words, and GDELT across all of them.
   const queries = [
     ...SEARCH_GROUPS.map((g) => `"${name}" (${g})`),
-    ...searchPlaces(code).map((p) => `"${p}" (killed OR attack OR police OR arrested OR clashes OR protest OR kidnapped)`),
+    ...searchPlaces(code).map((p) => `"${p}" (killed OR attack OR police OR arrested OR clashes OR protest OR kidnapped OR robbery OR murdered OR "shot dead" OR accident)`),
     ...(COUNTRY_LANGS[code] ?? []).flatMap((l) => LOCAL_GROUPS[l] ?? []).map((g) => `(${[name, ...(DEMONYMS[code] ?? []).slice(1)].slice(0, 3).map((t) => `"${t}"`).join(" OR ")}) (${g})`),
   ];
   const bing = await Promise.all(queries.map((q) => bingNews(q)));
   for (const list of bing) for (const a of list) if (SECURITY_RE.test(`${a.title} ${a.summary}`)) add({ url: a.url, title: a.title, snippet: a.summary, published: a.published, origin: "bing", domain: hostOf(a.url), channel: null });
   // GDELT: the country by name in any outlet, then anything from the country's own outlets (any language).
-  const gdeltTerms = "(killed OR attack OR clashes OR drone OR airstrike OR arrested OR protest OR kidnapped OR militia OR bandits OR humanitarian)";
+  const gdeltTerms = "(killed OR attack OR clashes OR drone OR airstrike OR arrested OR protest OR kidnapped OR militia OR bandits OR humanitarian OR robbery OR murder OR shot OR suspects OR accident)";
   const gd1 = await gdeltSearch(`"${name}" ${gdeltTerms}`, hours);
   if (timing.gdeltGapMs) await new Promise((r) => setTimeout(r, timing.gdeltGapMs)); // GDELT allows one request every five seconds
   const gd2 = await gdeltSearch(`sourcecountry:${name.toLowerCase().replace(/[^a-z]/g, "")} ${gdeltTerms}`, hours);
@@ -779,17 +784,100 @@ async function afrilensCoding(env: Env, incidents: CodedIncident[]) {
   if (!s.useTaxonomy) return null;
   const reference = await taxonomyReference(env, s.taxonomy).catch(() => null);
   if (!reference) return null;
-  const items: IncidentForTaxonomy[] = incidents.map((c) => ({ country: reviewCountryName(c.country_iso2), place: [c.city, c.admin1].filter(Boolean).join(", ") || null, date: c.date, narrative: c.narrative, facts: factsFor(c) }));
+  const items: IncidentForTaxonomy[] = incidents.map((c) => ({ country: reviewCountryName(c.country_iso2), place: [c.precise_location, c.neighbourhood, c.city, c.admin3, c.admin2, c.admin1].filter(Boolean).join(", ") || null, date: c.date, narrative: c.narrative, facts: factsFor(c) }));
   return codeWithAfrilensTaxonomy(env, reference, items);
 }
 
-/** Puts the Afrilens coding into a row; a field the taxonomy step did not give keeps the general coder's value. */
-export function applyTaxonomy<T extends object>(row: T, coding: Partial<Record<(typeof TAX_FIELDS)[number], string>> | undefined): T {
+const isBlank = (v: unknown) => v === null || v === undefined || (typeof v === "string" && !v.trim());
+
+/** Puts the Afrilens coding into a row: the taxonomy columns always (Afrilens's values replace the general coder's),
+ *  every other column only where the row is still blank. */
+export function applyTaxonomy<T extends object>(row: T, coding: Partial<Record<FillField, string>> | undefined): T {
   if (!coding) return row;
   const next = { ...row } as Record<string, unknown>;
-  for (const f of TAX_FIELDS) if (coding[f]) next[f] = coding[f];
+  for (const f of FILL_FIELDS) {
+    const v = coding[f];
+    if (!v) continue;
+    const isTax = (TAX_FIELDS as readonly string[]).includes(f);
+    if (!isTax && !isBlank(next[f])) continue;
+    next[f] = (COUNT_FIELDS as readonly string[]).includes(f) ? Number(v) : v;
+  }
   next._taxonomy = "afrilens";
+  next._filled = FILL_VERSION;
   return next as T;
+}
+
+const countryCodeOf = (name: unknown): string | null => {
+  const n = String(name ?? "").trim().toLowerCase();
+  if (!n) return null;
+  for (const [code, info] of Object.entries(AFRICA_GEO_COUNTRIES)) if (info.name.toLowerCase() === n || info.aliases.includes(n)) return code;
+  for (const [code, nm] of Object.entries(ME_NAMES)) if (nm.toLowerCase() === n) return code;
+  return null;
+};
+
+/**
+ * Fills pending review rows as completely as their narrative allows, a few at a time: the Afrilens taxonomy columns,
+ * the location hierarchy, category, perpetrator type, weapon and stated counts; coordinates for a newly named place;
+ * and a reliability grade from the source when a row has none (rows staged from the escalation feed). `remaining`
+ * says how many more rows are waiting. Pushed, approved and rejected rows are never touched.
+ */
+export async function fillPendingRows(env: Env, opts: { ids?: string[]; date?: string; overwrite?: boolean; limit?: number } = {}): Promise<{ coded: number; remaining: number; error?: string }> {
+  const settings = await getReviewSettings(env);
+  const reference = await taxonomyReference(env, settings.taxonomy);
+  const where = ["status = 'pending'"];
+  const params: unknown[] = [];
+  if (opts.ids?.length) { where.push(`id IN (${opts.ids.map(() => "?").join(",")})`); params.push(...opts.ids); }
+  if (opts.date) { where.push("batch_date = ?"); params.push(opts.date); }
+  // Rows not yet filled by this version, newest first. Given rows are filled whatever their state (overwrite only
+  // means something with ids: without them the same rows would be picked again and again).
+  if (!opts.ids?.length) { where.push("instr(row_json, ?) = 0"); params.push(`"_filled":${FILL_VERSION}`); }
+  const rows = await all<{ id: string; row_json: string; source_title: string | null; source_url: string | null; source_domain: string | null; quote: string | null; confidence: string | null }>(
+    env.DB,
+    `SELECT id, row_json, source_title, source_url, source_domain, quote, confidence FROM incident_staging WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT 2000`,
+    params
+  );
+  const parse = (s: string) => { try { return JSON.parse(s) as Record<string, unknown>; } catch { return {}; } };
+  const limit = Math.max(1, Math.min(opts.limit ?? 8, 10));
+  const batch = rows.slice(0, limit).map((r) => ({ ...r, row: parse(r.row_json) }));
+  if (!batch.length) return { coded: 0, remaining: 0 };
+  const items: IncidentForTaxonomy[] = batch.map((r) => ({
+    country: (r.row.country as string) ?? null,
+    place: [r.row.precise_location, r.row.suburb, r.row.city, r.row.district, r.row.county, r.row.province].filter((v) => !isBlank(v)).join(", ") || null,
+    date: (r.row.date as string) ?? null,
+    narrative: [String(r.row.details ?? "").trim() || String(r.source_title ?? ""), r.quote && !String(r.row.details ?? "").includes(r.quote) ? `Source excerpt: ${r.quote}` : ""].filter(Boolean).join("\n"),
+    facts: Object.fromEntries(
+      ["actor", "tactic", "target", "category", "sub_category", "weapon", "perpetrator_type", "total_killed", "total_injured", "arrests"].map((f) => [f, r.row[f]]).concat([["source", r.source_title ?? r.source_domain ?? null]])
+    ),
+  }));
+  const coding = await codeWithAfrilensTaxonomy(env, reference, items);
+  if (!coding) return { coded: 0, remaining: rows.length, error: "The AI did not answer (or today's AI allowance is used up). Try again shortly." };
+  const budget = { remaining: 4 };
+  const statements: { sql: string; params: unknown[] }[] = [];
+  for (const [k, r] of batch.entries()) {
+    let next = applyTaxonomy(r.row, coding[k]) as Record<string, unknown>;
+    // A place the row had no coordinates for: look it up.
+    const code = countryCodeOf(next.country);
+    const place = [next.suburb, next.city, next.precise_location, next.district, next.county].find((v) => !isBlank(v)) as string | undefined;
+    if (code && place && (next.latitude == null || next.longitude == null)) {
+      const loc = await resolvePlace(env, { countryCode: code, place, admin1: (next.province as string) ?? undefined, modelLat: null, modelLon: null }, budget).catch(() => null);
+      if (loc && loc.precision !== "country") {
+        next.latitude = Math.round(loc.lat * 1e5) / 1e5;
+        next.longitude = Math.round(loc.lon * 1e5) / 1e5;
+      }
+    }
+    // No reliability yet (a row from the escalation feed): grade it from its source.
+    if (isBlank(next.reliability_code) && r.source_url && /^https?:\/\//.test(r.source_url)) {
+      const host = r.source_domain || hostOf(r.source_url);
+      const kind = /t\.me\//.test(r.source_url) ? "telegram" : "news";
+      const src: IncidentSource = { url: r.source_url, domain: host, title: r.source_title, kind, name: host, grade: gradeSource(r.source_url, kind), via: "coded", published: null };
+      const sources = Array.isArray(next._sources) && (next._sources as unknown[]).length ? (next._sources as IncidentSource[]) : [src];
+      const conf = r.confidence === "high" || r.confidence === "medium" || r.confidence === "low" ? r.confidence : null;
+      next = finalizeRow({ ...(next as unknown as ReviewRow), _sources: sources, _confidence: (next._confidence as ReviewRow["_confidence"]) ?? conf ?? undefined }) as unknown as Record<string, unknown>;
+    }
+    statements.push({ sql: `UPDATE incident_staging SET row_json = ? WHERE id = ? AND status = 'pending'`, params: [JSON.stringify(next), r.id] });
+  }
+  if (statements.length) await batchRun(env.DB, statements);
+  return { coded: batch.length, remaining: Math.max(0, rows.length - batch.length) };
 }
 
 /** Writes a coded candidate's incidents into the review, one candidate at a time so reports of the same incident
