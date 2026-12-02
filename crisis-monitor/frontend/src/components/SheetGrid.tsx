@@ -1,6 +1,6 @@
 import { parseCommand, applyToText, resolveColumns, describe, COMMAND_HELP, type Command } from "./sheetCommands";
 import AiCommandPanel, { type AiCommandProps } from "./AiCommandPanel";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 /**
  * A spreadsheet-style grid for editing incident rows, with what Excel users expect:
@@ -48,7 +48,8 @@ interface Props<T> {
   /** Cells to the left of the data columns (a checkbox, approve / reject buttons). */
   lead?: { header: ReactNode; width: number; cell: (r: T) => ReactNode };
   /** Cells to the right of the data columns. */
-  tail?: { header: ReactNode; width: number; cell: (r: T) => ReactNode };
+  /** A read-only column after the editable ones; with `before`, it sits in front of that editable column instead. */
+  tail?: { header: ReactNode; width: number; cell: (r: T) => ReactNode; before?: number };
   rowStyle?: (r: T) => React.CSSProperties;
   maxHeight?: string;
   /** Reports how many rows the filters leave, and which, so the page can act on "what I can see". */
@@ -533,10 +534,12 @@ export default function SheetGrid<T>({ rows, rowId, columns, getValue, onEdit, o
           <thead>
             <tr>
               {lead && <th style={{ ...th, width: lead.width }}>{lead.header}</th>}
-              {columns.map((c) => {
+              {columns.map((c, ci) => {
                 const active = !!filters[c.key];
                 return (
-                  <th key={c.key} style={{ ...th, minWidth: c.width }}>
+                  <Fragment key={c.key}>
+                  {tail && tail.before === ci && <th style={{ ...th, width: tail.width }}>{tail.header}</th>}
+                  <th style={{ ...th, minWidth: c.width }}>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                       {c.label}
                       {sort?.key === c.key && <span>{sort.dir === 1 ? "▲" : "▼"}</span>}
@@ -555,9 +558,10 @@ export default function SheetGrid<T>({ rows, rowId, columns, getValue, onEdit, o
                       </button>
                     </span>
                   </th>
+                  </Fragment>
                 );
               })}
-              {tail && <th style={{ ...th, width: tail.width }}>{tail.header}</th>}
+              {tail && (tail.before == null || tail.before >= columns.length) && <th style={{ ...th, width: tail.width }}>{tail.header}</th>}
             </tr>
           </thead>
           <tbody>
@@ -579,8 +583,9 @@ export default function SheetGrid<T>({ rows, rowId, columns, getValue, onEdit, o
                     const inSel = sel?.col === ci && ri >= lo && ri <= dragHi;
                     const handle = sel?.col === ci && ri === dragHi && !locked;
                     return (
+                      <Fragment key={c.key}>
+                      {tail && tail.before === ci && <td style={{ padding: 4, whiteSpace: "nowrap" }}>{tail.cell(r)}</td>}
                       <td
-                        key={c.key}
                         style={{ padding: 0, position: "relative", outline: inSel ? "2px solid var(--signal, #0d9488)" : undefined, outlineOffset: -1, background: inSel && ri > hi ? "var(--signal-dim, #d5f0ec)" : undefined }}
                       >
                         <input
@@ -620,9 +625,10 @@ export default function SheetGrid<T>({ rows, rowId, columns, getValue, onEdit, o
                           />
                         )}
                       </td>
+                      </Fragment>
                     );
                   })}
-                  {tail && <td style={{ padding: 4, whiteSpace: "nowrap" }}>{tail.cell(r)}</td>}
+                  {tail && (tail.before == null || tail.before >= columns.length) && <td style={{ padding: 4, whiteSpace: "nowrap" }}>{tail.cell(r)}</td>}
                 </tr>
               );
             })}
