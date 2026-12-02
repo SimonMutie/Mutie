@@ -23,6 +23,11 @@ export default function ReviewCollectPanel({ onNewRows, onView, viewing }: { onN
   const [daily, setDaily] = useState<string[] | null>(null);
   const [dailyReads, setDailyReads] = useState<number | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [taxNames, setTaxNames] = useState<string[]>([]);
+  const [taxRun, setTaxRun] = useState<{ done: number; left: number; busy: boolean; note: string | null }>({ done: 0, left: 0, busy: false, note: null });
+  useEffect(() => {
+    api.stagingTaxonomies().then((t) => setTaxNames(t.map((x) => x.name))).catch(() => setTaxNames([]));
+  }, []);
   const lastProcessed = useRef<string>("");
 
   const load = useCallback(async () => {
@@ -84,6 +89,34 @@ export default function ReviewCollectPanel({ onNewRows, onView, viewing }: { onN
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save.");
+    }
+  };
+
+  /** Saves the taxonomy choices straight away (they are a switch and a list, not a form). */
+  const saveTaxonomy = async (patch: { useTaxonomy?: boolean; taxonomy?: string | null }) => {
+    if (!queue) return;
+    try {
+      await api.reviewSaveSettings({ dailyCountries: queue.settings.dailyCountries, dailyReads: queue.settings.dailyReads, ...patch });
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save.");
+    }
+  };
+  /** Codes every pending row not yet in the Afrilens taxonomy, eight at a time, until none are left. */
+  const codeAll = async () => {
+    setTaxRun({ done: 0, left: 0, busy: true, note: null });
+    let done = 0;
+    try {
+      for (;;) {
+        const r = await api.reviewTaxonomyFill({});
+        done += r.coded;
+        setTaxRun({ done, left: r.remaining, busy: r.remaining > 0 && r.coded > 0, note: null });
+        if (r.coded) onNewRows(null);
+        if (!r.remaining || !r.coded) break;
+      }
+      setTaxRun((t) => ({ ...t, busy: false, note: done ? `Coded ${done} row${done === 1 ? "" : "s"} in the Afrilens taxonomy.` : "Every pending row is already coded in the Afrilens taxonomy." }));
+    } catch (e) {
+      setTaxRun((t) => ({ ...t, busy: false, note: e instanceof Error ? e.message : "Coding stopped." }));
     }
   };
 
@@ -150,6 +183,34 @@ export default function ReviewCollectPanel({ onNewRows, onView, viewing }: { onN
             <span style={{ flex: 1 }} />
             <button style={btn} onClick={() => void saveDaily()}>Save</button>
           </div>
+        </div>
+      )}
+
+      {queue && (
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 8, padding: "6px 8px", borderRadius: 4, background: "#eef6f2", border: "1px solid #b7dcc8", fontSize: 12 }}>
+          <b>Afrilens taxonomy</b>
+          <label style={{ display: "inline-flex", gap: 4, alignItems: "center" }} title="Sector, Actor, Operation, Tactic, Severity, Target, Interest Group, Actual Main Victim and Intended Primary Target, in the values Afrilens uses">
+            <input type="checkbox" checked={queue.settings.useTaxonomy !== false} onChange={(e) => void saveTaxonomy({ useTaxonomy: e.target.checked })} />
+            Code every new incident in it
+          </label>
+          <label>
+            Written taxonomy{" "}
+            <select value={queue.settings.taxonomy ?? ""} onChange={(e) => void saveTaxonomy({ taxonomy: e.target.value || null })} style={{ padding: 3 }}>
+              <option value="">None: learn from Afrilens's incidents only</option>
+              {taxNames.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <button style={{ ...btn, background: "#166534", color: "#fff", borderColor: "#166534" }} disabled={taxRun.busy} onClick={() => void codeAll()}>
+            {taxRun.busy ? `Coding… ${taxRun.done} done, ${taxRun.left} to go` : "Code pending rows now"}
+          </button>
+          <button
+            style={btn}
+            title="Rebuild what the Lens has learned from the incident database (after importing a large batch of coded incidents)"
+            onClick={() => void api.reviewTaxonomyRelearn().then((r) => setTaxRun((t) => ({ ...t, note: r.learned ? "Relearned the taxonomy from Afrilens's incidents." : "Not enough coded Afrilens incidents to learn from: save a written taxonomy instead." }))).catch(() => undefined)}
+          >
+            Relearn
+          </button>
+          {taxRun.note && <span style={{ color: /could not|stopped|no taxonomy|not enough|AI did not/i.test(taxRun.note) ? "#991b1b" : "#166534" }}>{taxRun.note}</span>}
         </div>
       )}
 
