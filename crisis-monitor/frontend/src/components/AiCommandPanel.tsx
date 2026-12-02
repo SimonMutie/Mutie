@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { AiCommandResult } from "../api";
 
 /**
  * The AI command for the review table: an instruction in any words, run over the rows in scope. Preview shows what
- * would change for each row; Apply writes it. The model's answer is only ever a plan, so nothing is written without
- * the preview first.
+ * would change on a sample of rows; Apply runs it over every row in scope, a few rows per request, with progress
+ * and a Stop button. Coding uses the Afrilens taxonomy unless another written taxonomy is chosen.
  */
 
 export interface AiCommandProps {
@@ -19,8 +19,8 @@ export interface AiCommandProps {
   unsavedCount: number;
 }
 
-/** How many rows one run reads. The server enforces the same limit. */
-const PER_RUN = 12;
+/** How many rows one request reads (the server's limit); Apply sends the rows in scope in runs of this size. */
+const PER_RUN = 6;
 
 const btn = { padding: "5px 11px", fontSize: 12, cursor: "pointer", border: "1px solid #bbb", background: "#f6f6f6", borderRadius: 4 } as const;
 const KIND_LABEL: Record<string, string> = { update: "Update", insert: "Update + new rows", reject: "Reject", none: "No change" };
@@ -32,33 +32,68 @@ export default function AiCommandPanel(p: AiCommandProps) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AiCommandResult | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number; updated: number; inserted: number; rejected: number; skipped: number } | null>(null);
+  const stop = useRef(false);
 
-  const ids = p.scopeIds.slice(0, PER_RUN);
-  const hasChanges = !!result && !result.applied && result.updated + result.inserted + result.rejected > 0;
+  const sample = p.scopeIds.slice(0, PER_RUN);
+  const all = p.scopeIds;
 
-  async function go(apply: boolean) {
+  async function preview() {
     setMsg(null);
     if (!prompt.trim()) return setMsg("Say what you want done.");
-    if (ids.length === 0) return setMsg("No rows are in scope.");
-    if (apply && p.unsavedCount > 0) return setMsg("Save your unsaved changes first, so the AI does not overwrite them.");
-    if (apply && !window.confirm(`Apply this to ${ids.length} row${ids.length === 1 ? "" : "s"}? It writes straight to the review table, and it cannot be undone from the grid.`)) return;
+    if (sample.length === 0) return setMsg("No rows are in scope.");
     setBusy(true);
     try {
-      const r = await p.run({ prompt, rowIds: ids, taxonomy: taxonomy || null, apply });
+      const r = await p.run({ prompt, rowIds: sample, taxonomy: taxonomy || null, apply: false });
       if (r.error) {
         setMsg(r.error);
         setResult(null);
         return;
       }
-      if (apply && r.applied) {
-        setResult(null);
-        await p.onApplied();
-        setMsg(`Applied: ${r.updated} updated, ${r.inserted} new row${r.inserted === 1 ? "" : "s"}, ${r.rejected} rejected.`);
-        return;
-      }
       setResult(r);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "The AI command did not run.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Runs the instruction over every row in scope, PER_RUN rows at a time, and writes as it goes. */
+  async function applyAll() {
+    setMsg(null);
+    if (!prompt.trim()) return setMsg("Say what you want done.");
+    if (all.length === 0) return setMsg("No rows are in scope.");
+    if (p.unsavedCount > 0) return setMsg("Save your unsaved changes first, so the AI does not overwrite them.");
+    if (!window.confirm(`Run this on ${all.length} row${all.length === 1 ? "" : "s"} and save the changes? It writes straight to the review table and cannot be undone from the grid.`)) return;
+    stop.current = false;
+    setBusy(true);
+    setResult(null);
+    const t = { done: 0, total: all.length, updated: 0, inserted: 0, rejected: 0, skipped: 0 };
+    setProgress({ ...t });
+    const failed: string[] = [];
+    try {
+      for (let i = 0; i < all.length && !stop.current; i += PER_RUN) {
+        const chunk = all.slice(i, i + PER_RUN);
+        let r: AiCommandResult | null = null;
+        for (let attempt = 0; attempt < 2 && !r; attempt++) r = await p.run({ prompt, rowIds: chunk, taxonomy: taxonomy || null, apply: true }).catch(() => null);
+        if (!r || r.error) {
+          if (r?.error) return setMsg(r.error);
+          failed.push(...chunk);
+        } else {
+          t.updated += r.updated;
+          t.inserted += r.inserted;
+          t.rejected += r.rejected;
+          for (const it of r.plan) if (/did not answer/.test(it.note)) failed.push(it.rowId);
+        }
+        t.done = Math.min(all.length, i + chunk.length);
+        t.skipped = failed.length;
+        setProgress({ ...t });
+      }
+      await p.onApplied();
+      setMsg(
+        `${stop.current ? "Stopped" : "Done"}: ${t.done} of ${t.total} rows read · ${t.updated} updated · ${t.inserted} new row${t.inserted === 1 ? "" : "s"} · ${t.rejected} rejected` +
+          (failed.length ? ` · ${failed.length} got no answer (run again: rows already done are quick to pass over).` : "."),
+      );
     } finally {
       setBusy(false);
     }
@@ -76,22 +111,31 @@ export default function AiCommandPanel(p: AiCommandProps) {
       />
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 6 }}>
         <select value={taxonomy} onChange={(e) => { setTaxonomy(e.target.value); setResult(null); }} aria-label="Taxonomy" style={{ fontSize: 12, padding: 4 }}>
-          <option value="">No taxonomy (the instruction alone)</option>
+          <option value="">Afrilens taxonomy (default)</option>
           {p.taxonomies.map((t) => (
             <option key={t} value={t}>{t}</option>
           ))}
         </select>
-        <button type="button" style={btn} disabled={busy || !prompt.trim()} onClick={() => go(false)}>{busy ? "Working…" : "Preview with AI"}</button>
-        <button type="button" style={{ ...btn, background: hasChanges ? "#166534" : "#f6f6f6", color: hasChanges ? "#fff" : "inherit" }} disabled={busy || !hasChanges} onClick={() => go(true)}>
-          Apply{hasChanges ? ` to ${result!.updated + result!.inserted + result!.rejected} row${result!.updated + result!.inserted + result!.rejected === 1 ? "" : "s"}` : ""}
+        <button type="button" style={btn} disabled={busy || !prompt.trim()} onClick={() => void preview()}>{busy && !progress ? "Working…" : `Preview on ${sample.length} row${sample.length === 1 ? "" : "s"}`}</button>
+        <button type="button" style={{ ...btn, background: prompt.trim() && all.length ? "#166534" : "#f6f6f6", color: prompt.trim() && all.length ? "#fff" : "inherit" }} disabled={busy || !prompt.trim() || !all.length} onClick={() => void applyAll()}>
+          Run and save on all {all.length} row{all.length === 1 ? "" : "s"}
         </button>
+        {busy && progress && <button type="button" style={btn} onClick={() => { stop.current = true; }}>Stop</button>}
+        {progress && busy && (
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <span style={{ width: 140, height: 6, background: "#e5e7eb", borderRadius: 3, overflow: "hidden" }}>
+              <span style={{ display: "block", height: "100%", width: `${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%`, background: "#166534" }} />
+            </span>
+            {progress.done}/{progress.total} · {progress.updated} updated
+          </span>
+        )}
       </div>
       <label style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 6, color: "var(--text-muted, #555)" }}>
         <input type="checkbox" checked={p.visibleOnly} disabled={!p.filtersOn} onChange={(e) => { p.onVisibleOnly(e.target.checked); setResult(null); }} />
         {p.filtersOn ? "Only the rows I can see" : "All rows (no filters are on)"}
       </label>
       <div style={{ marginTop: 4, color: "var(--text-faint, #888)" }}>
-        {ids.length} row{ids.length === 1 ? "" : "s"} in scope{p.scopeIds.length > PER_RUN ? `; the first ${PER_RUN} are read per run, so run again for the rest` : ""}. Each article is read in full, and the AI only proposes changes; nothing is written until you Apply.
+        {all.length} row{all.length === 1 ? "" : "s"} in scope. Preview shows what would change on the first {sample.length}; nothing is saved until you press Run and save. Rows are only rejected when the instruction asks for it. Examples: “Fill sector, operation, tactic and severity from the taxonomy”, “Fill every location level from the narrative”, “Set the actor to INTERNAL SECURITY FORCES where police made arrests”, “Read each article and fill everything that is blank”, “Reject rows that are not incidents”.
       </div>
 
       {msg && <div role="status" style={{ marginTop: 6, color: "#b91c1c" }}>{msg}</div>}
