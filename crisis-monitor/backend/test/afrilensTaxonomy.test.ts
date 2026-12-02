@@ -6,12 +6,15 @@ const calls: { user: string; system: string }[] = [];
 vi.mock("../src/lib/llm", () => ({
   callStructured: async (_env: unknown, call: { user: string; system: string }) => {
     calls.push(call);
+    if (call.user.includes("Thugs on a motorbike")) return { data: { incidents: [{ n: 1, sector: "CRIMINAL", actor: "SMALL GROUP", operation: "ROBBERY-FIREARM", tactic: "PERSONAL", severity: "2", target: "CIVILIAN", interest_group: "Boda Boda", actual_main_victim: "CIVILIAN", intended_primary_target: "CIVILIAN", province: "Nairobi Metropolitan Reg", county: "Nairobi", district: "Kamukunji", city: "Nairobi", suburb: "Eastleigh", precise_location: "First Avenue", category: "Armed robbery", sub_category: "street robbery by motorcycle gang", perpetrator_type: "criminals", weapon: "pistol", total_killed: "", total_injured: "1", arrests: "none", kidnappings_civilian: "", displaced: "", basis: "gunpoint robbery" }] }, provider: "anthropic", model: "test" };
     return { data: { incidents: [{ n: 1, sector: "CRIMINAL", actor: "SMALL GROUP", operation: "ROBBERY-FIREARM", tactic: "ASSETS FROM FACILITY", severity: "3", target: "BUSINESS/PERSON", interest_group: "ROBBERY BY BODA BODA", actual_main_victim: "BUSINESS PERSON", intended_primary_target: "BUSINESS/PERSON", basis: "armed robbery of a shop" }] }, provider: "anthropic", model: "test" };
   },
 }));
 
 import { codeWithAfrilensTaxonomy, learnTaxonomy, taxonomyReference } from "../src/lib/afrilensTaxonomy";
-import { applyTaxonomy } from "../src/lib/reviewCollector";
+import { applyTaxonomy, fillPendingRows } from "../src/lib/reviewCollector";
+import { ensureStagingTable } from "../src/incidentStaging";
+import { BUILT_IN_AFRILENS_TAXONOMY } from "../src/lib/afrilensTaxonomyBuiltIn";
 
 function setup() {
   const d1 = fakeD1();
@@ -46,5 +49,29 @@ describe("Afrilens taxonomy", () => {
     expect(calls.at(-1)?.user).toContain("Gunmen robbed a shop in Kisumu.");
     const row = applyTaxonomy({ sector: "Crime", actor: "gunmen", severity: "High", details: "x" }, out![0]);
     expect(row).toMatchObject({ sector: "CRIMINAL", actor: "SMALL GROUP", severity: "3", details: "x", _taxonomy: "afrilens" });
+  });
+
+  it("falls back to the built-in Afrilens taxonomy when there is nothing to learn from", async () => {
+    const d1 = fakeD1();
+    const env = { DB: d1.DB } as unknown as Env;
+    const ref = await taxonomyReference(env, null);
+    expect(ref).toBe(BUILT_IN_AFRILENS_TAXONOMY);
+    expect(ref).toMatch(/Sector: CRIMINAL \(\d+\); SECURITY FORCES/);
+  });
+
+  it("fills a blank row from the escalation feed: taxonomy, every location level, category, counts and reliability", async () => {
+    const d1 = fakeD1();
+    const env = { DB: d1.DB } as unknown as Env;
+    await ensureStagingTable(env);
+    const row = { date: "2026-12-02", country: "Kenya", province: null, county: null, district: null, city: null, suburb: null, details: "Thugs on a motorbike robbed a pedestrian at gunpoint on First Avenue, Eastleigh, injuring him.", sector: null, severity: null, latitude: null, longitude: null };
+    d1.db.prepare(`INSERT INTO incident_staging (id, batch_date, dedupe_key, status, row_json, source_url, source_title, source_domain, confidence, geo_precision, quote, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run("r1", "2026-12-02", "k1", "pending", JSON.stringify(row), "https://www.the-star.co.ke/news/x", "Robbery in Eastleigh", "the-star.co.ke", "medium", "place", null, "2026-12-02T08:00:00Z");
+    expect(await fillPendingRows(env, {})).toMatchObject({ coded: 1, remaining: 0 });
+    const out = JSON.parse((d1.db.prepare("SELECT row_json FROM incident_staging WHERE id = 'r1'").get() as { row_json: string }).row_json);
+    expect(out).toMatchObject({ sector: "CRIMINAL", operation: "ROBBERY-FIREARM", severity: "2", province: "Nairobi Metropolitan Reg", county: "Nairobi", district: "Kamukunji", suburb: "Eastleigh", category: "Armed robbery", weapon: "pistol", total_injured: 1, _filled: 2 });
+    expect(out.arrests).toBeUndefined(); // "none" is not a number
+    expect(out.reliability_code).toMatch(/^[A-F][1-6]$/);
+    // Filled rows are not picked again.
+    expect(await fillPendingRows(env, {})).toMatchObject({ coded: 0, remaining: 0 });
   });
 });
