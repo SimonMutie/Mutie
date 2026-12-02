@@ -21,8 +21,8 @@ const sum = (...xs: (number | null | undefined)[]): number | null => (xs.some((x
 const EXPORT_COLUMNS: [string, Getter][] = [
   ["Date", f("date")], ["Time", f("time")], ["Country", f("country")], ["Province / State", f("province")], ["County / District", f("county")], ["Sub-district", f("district")],
   ["City / Town", f("city")], ["Suburb / Village", f("suburb")], ["Precise Location", f("precise_location")], ["Latitude", f("latitude")], ["Longitude", f("longitude")],
-  ["Incident Category", f("category")], ["Sub-category", f("sub_category")], ["Other Categories", f("other_categories")], ["Sector", f("sector")], ["Severity", f("severity")],
-  ["Actor", f("actor")], ["Perpetrator Type", f("perpetrator_type")], ["Operation", f("operation")], ["Tactic", f("tactic")], ["Weapon", f("weapon")],
+  ["Sub-category", f("sub_category")], ["Other Categories", f("other_categories")], ["Sector", f("sector")],
+  ["Actor", f("actor")], ["Perpetrator Type", f("perpetrator_type")], ["Operation", f("operation")], ["Tactic", f("tactic")], ["Severity", f("severity")], ["Weapon", f("weapon")],
   ["Target", f("target")], ["Intended Primary Target", f("intended_primary_target")], ["Actual Main Victim", f("actual_main_victim")], ["Interest Group", f("interest_group")],
   ["Details", f("details")],
   ["Total Killed", f("total_killed")], ["Total Injured", f("total_injured")],
@@ -41,9 +41,9 @@ const EXPORT_COLUMNS: [string, Getter][] = [
   ["Humanitarian Relevance", (r) => (humanitarian(r) ? "Yes" : "")], ["Critical Infrastructure Affected", f("infrastructure_affected")], ["Infrastructure Detail", f("infrastructure_detail")],
   ["Aid Organisations Involved", f("aid_organisations")], ["Aid Staff (national / international)", f("aid_staff_type")], ["Humanitarian Access Constraints", f("access_constraints")],
   ["Humanitarian Impact", f("humanitarian_impact")], ["Claims and Attribution", f("source_claims")],
-  ["Reliability (Admiralty)", f("reliability_code")], ["Reliability Assessment", f("reliability")], ["Source Type", f("source_type")], ["Number of Sources", f("source_count")],
+  ["Reliability Assessment", f("reliability")], ["Source Type", f("source_type")], ["Number of Sources", f("source_count")],
   ["Corroborating Sources", f("corroborating_sources")],
-  ["Source URL", (_r, it) => it.source_url], ["Source", (_r, it) => it.source_domain], ["Source Title", (_r, it) => it.source_title], ["Confidence", (_r, it) => it.confidence],
+  ["Source URL", (_r, it) => it.source_url], ["Source", (_r, it) => it.source_domain], ["Reliability (Admiralty)", f("reliability_code")], ["Incident Category", f("category")], ["Source Title", (_r, it) => it.source_title], ["Confidence", (_r, it) => it.confidence],
   ["Location Precision", (_r, it) => it.geo_precision], ["Key Quote", (_r, it) => it.quote], ["Review Status", (_r, it) => it.status],
 ];
 
@@ -66,14 +66,13 @@ function exportCsv(name: string, items: StagedIncident[]) {
 }
 
 const EDIT_FIELDS: (SheetColumn & { key: keyof Row })[] = [
-  { key: "reliability_code", label: "Reliab.", width: 56 }, { key: "category", label: "Category", width: 150 }, { key: "severity", label: "Severity", width: 76 },
   { key: "date", label: "Date", width: 96 }, { key: "time", label: "Time", width: 64 }, { key: "country", label: "Country", width: 100 },
   { key: "province", label: "Province / state", width: 110 }, { key: "county", label: "County / district", width: 110 }, { key: "district", label: "Sub-district", width: 100 },
   { key: "city", label: "City / town", width: 100 }, { key: "suburb", label: "Suburb / village", width: 100 }, { key: "precise_location", label: "Precise location", width: 140 },
   { key: "latitude", label: "Lat", width: 76, num: true }, { key: "longitude", label: "Lon", width: 76, num: true },
   { key: "details", label: "Narrative", width: 360 },
   { key: "sub_category", label: "Sub-category", width: 140 }, { key: "sector", label: "Sector", width: 100 }, { key: "actor", label: "Actor", width: 130 },
-  { key: "perpetrator_type", label: "Perpetrator type", width: 120 }, { key: "operation", label: "Operation", width: 110 }, { key: "tactic", label: "Tactic", width: 120 }, { key: "weapon", label: "Weapon", width: 110 },
+  { key: "perpetrator_type", label: "Perpetrator type", width: 120 }, { key: "operation", label: "Operation", width: 110 }, { key: "tactic", label: "Tactic", width: 120 }, { key: "severity", label: "Severity", width: 76 }, { key: "weapon", label: "Weapon", width: 110 },
   { key: "target", label: "Target", width: 110 }, { key: "interest_group", label: "Interest group", width: 120 }, { key: "actual_main_victim", label: "Main victim", width: 110 },
   { key: "intended_primary_target", label: "Intended target", width: 120 },
   { key: "total_killed", label: "Killed (all)", width: 70, num: true }, { key: "total_injured", label: "Injured (all)", width: 70, num: true },
@@ -93,7 +92,11 @@ const EDIT_FIELDS: (SheetColumn & { key: keyof Row })[] = [
   { key: "access_constraints", label: "Access constraints", width: 160 }, { key: "humanitarian_impact", label: "Humanitarian impact", width: 240 },
   { key: "source_claims", label: "Claims & attribution", width: 200 }, { key: "reliability", label: "Reliability assessment", width: 280 },
   { key: "source_type", label: "Source type", width: 100 }, { key: "source_count", label: "Sources", width: 60, num: true }, { key: "corroborating_sources", label: "Corroborating sources", width: 240 },
+  // After the Sources column (the grid's tail, placed in front of these two): reliability, then category.
+  { key: "reliability_code", label: "Reliab.", width: 56 }, { key: "category", label: "Category", width: 170 },
 ];
+/** The Sources column sits just before Reliab. and Category. */
+const SOURCES_BEFORE = EDIT_FIELDS.findIndex((c) => c.key === "reliability_code");
 
 const STATUS_COLOR: Record<StagingStatus, string> = { pending: "#a16207", approved: "#166534", rejected: "#991b1b", pushed: "#475569" };
 
@@ -198,7 +201,21 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
             <option key={b.batch_date} value={b.batch_date}>{b.batch_date} — {b.total} found, {b.pending} to review</option>
           ))}
         </select>}
-        {!job && <button style={btn} disabled={busy} onClick={() => run(async () => { const r = await api.stagingCollect(24); await loadBatches(); setDate(r.batchDate); setItems(await api.stagingList(r.batchDate)); setMessage(r.staged ? `${r.staged} new incident${r.staged === 1 ? "" : "s"} collected.` : "Nothing new in the last 24 hours."); })}>
+        {!job && <button style={btn} disabled={busy} onClick={() => run(async () => { const r = await api.stagingCollect(24);
+          await loadBatches();
+          setDate(r.batchDate);
+          setItems(await api.stagingList(r.batchDate));
+          // Escalation-feed rows arrive bare: fill their taxonomy, locations and the rest straight away.
+          let filled = 0;
+          for (;;) {
+            setMessage(`${r.staged} new incident${r.staged === 1 ? "" : "s"} collected. Filling the blank columns… ${filled} done.`);
+            const f = await api.reviewTaxonomyFill({ date: r.batchDate }).catch(() => null);
+            if (!f) break;
+            filled += f.coded;
+            if (!f.coded || !f.remaining) break;
+          }
+          setItems(await api.stagingList(r.batchDate));
+          setMessage(r.staged || filled ? `${r.staged} new incident${r.staged === 1 ? "" : "s"} collected; ${filled} row${filled === 1 ? "" : "s"} filled from the Afrilens taxonomy.` : "Nothing new in the last 24 hours."); })}>
           Collect from escalation feed
         </button>}
         <button style={btn} disabled={shown.length === 0} onClick={() => exportBatch(fileName, shown)}>Download Excel ({shown.length})</button>
@@ -241,7 +258,7 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
         rowId={(it) => it.id}
         aiCommand={{
           taxonomies: taxNames,
-          run: (a) => api.stagingAiCommand({ prompt: a.prompt, row_ids: a.rowIds.slice(0, 50), taxonomy: a.taxonomy, apply: a.apply }),
+          run: (a) => api.stagingAiCommand({ prompt: a.prompt, row_ids: a.rowIds, taxonomy: a.taxonomy, apply: a.apply }),
           onApplied: reload,
         }}
         columns={EDIT_FIELDS}
@@ -267,6 +284,7 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
         tail={{
           header: "Sources",
           width: 170,
+          before: SOURCES_BEFORE,
           cell: (it) => {
             const list = it.row._sources?.length ? it.row._sources : it.source_url ? [{ url: it.source_url, name: it.source_domain ?? "link", grade: "", kind: "news" }] : [];
             if (!list.length) return "—";
