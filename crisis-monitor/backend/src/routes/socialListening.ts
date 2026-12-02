@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { requireAuth, type AuthedVariables } from "../middleware";
+import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
+import { checkYouTubeKey, getYouTubeKey, searchYouTube, setYouTubeKey, type YouTubeVideo } from "../lib/youtube";
 import type { Env } from "../bindings";
 import { fetchGdeltPoints } from "./liveLayers";
 
@@ -136,6 +137,7 @@ interface SourceErrors {
   volume?: string;
   articles?: string;
   mastodon?: string;
+  youtube?: string;
   geo?: string;
 }
 
@@ -289,6 +291,26 @@ async function fetchMastodonPosts(query: string, token: string): Promise<Mastodo
   }));
 }
 
+/* ── YouTube key (platform admin) ─────────────────────────────────────────── */
+
+/** Whether a YouTube key is set, shown masked; the key itself never leaves the server. */
+socialListeningRouter.get("/youtube-key", requireAdmin, async (c) => {
+  const { key, updatedAt } = await getYouTubeKey(c.env);
+  return c.json({ set: !!key, masked: key ? `${key.slice(0, 4)}…${key.slice(-3)}` : null, updatedAt });
+});
+socialListeningRouter.put("/youtube-key", requireAdmin, async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { key?: unknown } | null;
+  const key = typeof body?.key === "string" ? body.key.trim() : body?.key === null ? null : undefined;
+  if (key === undefined) return c.json({ error: "Send { key } (or null to remove it)." }, 400);
+  if (key && !/^[A-Za-z0-9_-]{30,60}$/.test(key)) return c.json({ error: "That does not look like a Google API key (it starts with AIza)." }, 400);
+  if (key) {
+    const problem = await checkYouTubeKey(key).catch((e) => (e instanceof Error ? e.message : "YouTube could not be reached."));
+    if (problem) return c.json({ error: `YouTube refused the key: ${problem} Check that YouTube Data API v3 is enabled for the key's project and ticked in its API restrictions.` }, 400);
+  }
+  await setYouTubeKey(c.env, key);
+  return c.json({ ok: true });
+});
+
 socialListeningRouter.get("/", async (c) => {
   const raw = (c.req.query("q") ?? "").trim();
   if (!raw) return Response.json({ error: "Missing ?q= keyword" }, { status: 400 });
@@ -296,12 +318,14 @@ socialListeningRouter.get("/", async (c) => {
   const q = buildBooleanQuery(raw);
 
   return cachedJson(c.req.raw, async () => {
-    const [toneRes, volRes, artRes, mastoRes, geoRes] = await Promise.allSettled([
+    const [toneRes, volRes, artRes, mastoRes, geoRes, ytRes] = await Promise.allSettled([
       fetchGdeltTimeline(q, "timelinetone"),
       fetchGdeltTimeline(q, "timelinevolraw"),
       fetchGdeltArticles(q),
       c.env.MASTODON_ACCESS_TOKEN ? fetchMastodonPosts(q, c.env.MASTODON_ACCESS_TOKEN) : Promise.resolve(null as MastodonPost[] | null),
       fetchListeningGeoPoints(q),
+      // YouTube takes the words as typed: its search has no boolean operators beyond quotes, | and -.
+      searchYouTube(c.env, raw),
     ]);
 
     const sourceErrors: SourceErrors = {};
@@ -320,6 +344,8 @@ socialListeningRouter.get("/", async (c) => {
           : [];
     const geoPoints: GeoPoint[] = geoRes.status === "fulfilled" ? geoRes.value : ((sourceErrors.geo = reasonMessage(geoRes)), []);
 
+    const youtubeVideos: YouTubeVideo[] = ytRes.status === "fulfilled" ? ytRes.value ?? [] : ((sourceErrors.youtube = reasonMessage(ytRes)), []);
+    const youtubeAvailable = ytRes.status === "rejected" || ytRes.value !== null;
     const latestTone = toneTimeline.length > 0 ? toneTimeline[toneTimeline.length - 1].avgTone : null;
 
     return {
@@ -331,6 +357,8 @@ socialListeningRouter.get("/", async (c) => {
       topArticles,
       mastodonPosts,
       mastodonAvailable: Boolean(c.env.MASTODON_ACCESS_TOKEN),
+      youtubeVideos,
+      youtubeAvailable,
       geoPoints,
       sourceErrors: Object.keys(sourceErrors).length > 0 ? sourceErrors : null,
       fetchedAt: new Date().toISOString(),
