@@ -13,6 +13,7 @@ import { parseBooleanQuery } from "../booleanQuery";
 import { parseFeed } from "./strategicAnalysis";
 import { categoryLabel, categorySector, codeSecurityText, sameIncident, severityOf, type CodedIncident } from "./securityCoder";
 import { assessReliability, gradeSource, type IncidentSource } from "./incidentReliability";
+import { codeWithAfrilensTaxonomy, taxonomyReference, TAX_FIELDS, type IncidentForTaxonomy } from "./afrilensTaxonomy";
 
 /**
  * The daily review's own collector, country by country.
@@ -31,6 +32,8 @@ import { assessReliability, gradeSource, type IncidentSource } from "./incidentR
  *   5. CORROBORATE: an incident known only from Telegram is searched for in the news; an article that the AI
  *      confirms reports the same incident is attached as an independent source.
  *   6. GRADE each row's reliability on the Admiralty scale (lib/incidentReliability.ts).
+ *   7. CODE IN THE AFRILENS TAXONOMY (lib/afrilensTaxonomy.ts): Sector, Actor, Operation, Tactic, Severity, Target,
+ *      Interest Group, Actual Main Victim and Intended Primary Target, in the values Afrilens itself uses.
  *
  * Everything lands in incident_staging as "pending": nothing reaches the incident database until a person approves
  * it and presses Push. Work runs on its own five-minute schedule and, while the analyst has the review open, on the
@@ -190,6 +193,10 @@ async function setState(env: Env, key: string, value: string): Promise<void> {
 export interface ReviewSettings {
   dailyCountries: string[];
   dailyReads: number;
+  /** Code every new incident in the Afrilens taxonomy (on unless switched off). */
+  useTaxonomy: boolean;
+  /** A saved written taxonomy to follow as well as the one learned from Afrilens's incidents. */
+  taxonomy: string | null;
 }
 export async function getReviewSettings(env: Env): Promise<ReviewSettings> {
   await ensureReviewTables(env);
@@ -200,11 +207,21 @@ export async function getReviewSettings(env: Env): Promise<ReviewSettings> {
   } catch {
     s = {};
   }
-  return { dailyCountries: (s.dailyCountries ?? []).filter(isReviewCountry), dailyReads: Math.max(0, Math.min(2000, Number(s.dailyReads ?? DEFAULT_DAILY_READS))) };
+  return {
+    dailyCountries: (s.dailyCountries ?? []).filter(isReviewCountry),
+    dailyReads: Math.max(0, Math.min(2000, Number(s.dailyReads ?? DEFAULT_DAILY_READS))),
+    useTaxonomy: s.useTaxonomy !== false,
+    taxonomy: typeof s.taxonomy === "string" && s.taxonomy.trim() ? s.taxonomy.trim() : null,
+  };
 }
 export async function saveReviewSettings(env: Env, s: ReviewSettings): Promise<ReviewSettings> {
   await ensureReviewTables(env);
-  const clean = { dailyCountries: [...new Set(s.dailyCountries.map((c) => c.toUpperCase()).filter(isReviewCountry))].slice(0, 30), dailyReads: Math.max(0, Math.min(2000, Math.round(s.dailyReads))) };
+  const clean: ReviewSettings = {
+    dailyCountries: [...new Set(s.dailyCountries.map((c) => c.toUpperCase()).filter(isReviewCountry))].slice(0, 30),
+    dailyReads: Math.max(0, Math.min(2000, Math.round(s.dailyReads))),
+    useTaxonomy: s.useTaxonomy !== false,
+    taxonomy: s.taxonomy?.trim() || null,
+  };
   await setState(env, "review_settings", JSON.stringify(clean));
   return clean;
 }
@@ -731,14 +748,59 @@ async function prepareCandidate(env: Env, job: ReviewJob, c: Candidate, limit: n
   return { outcome: "coded", incidents, others: coded.incidents.length - incidents.length, source };
 }
 
+/** What the general coder recorded about an incident, as hints for the taxonomy coding. */
+export function factsFor(c: CodedIncident): Record<string, unknown> {
+  return {
+    category: categoryLabel(c.category),
+    other_categories: c.other_categories.map(categoryLabel),
+    sub_category: c.sub_category,
+    perpetrator: c.perpetrator,
+    perpetrator_type: c.perpetrator_type,
+    named_operation: c.operation,
+    how: c.tactic,
+    weapon: c.weapon,
+    target: c.target,
+    intended_target: c.intended_target,
+    main_victim: c.main_victim,
+    interest_group: c.interest_group,
+    total_killed: c.total_killed,
+    total_injured: c.total_injured,
+    arrests: c.arrests,
+    kidnapped: (c.kidnapped_civilians ?? 0) + (c.kidnapped_aid_workers ?? 0) + (c.kidnapped_officials ?? 0) + (c.kidnapped_security ?? 0) + (c.kidnapped_political ?? 0),
+    displaced: c.displaced,
+    infrastructure: c.infrastructure,
+  };
+}
+
+/** The Afrilens taxonomy coding of a candidate's incidents (one AI call for all of them); null when off or unavailable. */
+async function afrilensCoding(env: Env, incidents: CodedIncident[]) {
+  if (!incidents.length) return null;
+  const s = await getReviewSettings(env);
+  if (!s.useTaxonomy) return null;
+  const reference = await taxonomyReference(env, s.taxonomy).catch(() => null);
+  if (!reference) return null;
+  const items: IncidentForTaxonomy[] = incidents.map((c) => ({ country: reviewCountryName(c.country_iso2), place: [c.city, c.admin1].filter(Boolean).join(", ") || null, date: c.date, narrative: c.narrative, facts: factsFor(c) }));
+  return codeWithAfrilensTaxonomy(env, reference, items);
+}
+
+/** Puts the Afrilens coding into a row; a field the taxonomy step did not give keeps the general coder's value. */
+export function applyTaxonomy<T extends object>(row: T, coding: Partial<Record<(typeof TAX_FIELDS)[number], string>> | undefined): T {
+  if (!coding) return row;
+  const next = { ...row } as Record<string, unknown>;
+  for (const f of TAX_FIELDS) if (coding[f]) next[f] = coding[f];
+  next._taxonomy = "afrilens";
+  return next as T;
+}
+
 /** Writes a coded candidate's incidents into the review, one candidate at a time so reports of the same incident
  *  read side by side are merged rather than doubled. */
 async function stageCandidate(env: Env, job: ReviewJob, c: Candidate, p: Extract<Prepared, { outcome: "coded" }>, limit: number): Promise<{ incidents: number; merged: number; corroborated: number }> {
   const out = { incidents: 0, merged: 0, corroborated: 0 };
   const budget = { remaining: 4 };
-  for (const inc of p.incidents) {
+  const taxonomy = await afrilensCoding(env, p.incidents);
+  for (const [k, inc] of p.incidents.entries()) {
     const loc = await resolvePlace(env, { countryCode: inc.country_iso2, place: inc.city ?? inc.neighbourhood ?? inc.admin3 ?? inc.admin2, admin1: inc.admin1, modelLat: inc.lat, modelLon: inc.lon }, budget);
-    const row = toReviewRow(inc, loc, [p.source], job);
+    const row = applyTaxonomy(toReviewRow(inc, loc, [p.source], job), taxonomy?.[k]);
     const r = await stageRow(env, job, row, p.source, inc.quote, loc.precision);
     if (r.merged) out.merged++;
     else out.incidents++;
