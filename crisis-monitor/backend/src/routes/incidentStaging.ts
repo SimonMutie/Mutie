@@ -7,9 +7,9 @@ import type { Env } from "../bindings";
 import { ensureStagingTable, stageIncidents } from "../incidentStaging";
 import { ensureTaxonomyTable, runScript, validTaxonomyBody } from "../lib/stagingScript";
 import { runAiCommand } from "../lib/stagingAi";
-import { codeWithAfrilensTaxonomy, refreshLearnedTaxonomy, taxonomyReference, TAX_FIELDS } from "../lib/afrilensTaxonomy";
+import { learnedTaxonomy, refreshLearnedTaxonomy } from "../lib/afrilensTaxonomy";
 import { incidentInsertStatement, SIMPLE_INCIDENT_FIELDS } from "./incidents";
-import { advanceReview, cancelJob, getReviewSettings, isReviewCountry, listJobs, queueCountries, readsToday, reviewCountryName, saveReviewSettings } from "../lib/reviewCollector";
+import { advanceReview, cancelJob, fillPendingRows, getReviewSettings, isReviewCountry, listJobs, queueCountries, readsToday, reviewCountryName, saveReviewSettings } from "../lib/reviewCollector";
 import { AFRICA_GEO_COUNTRIES, MIDDLE_EAST_CODES } from "../lib/africaGeo";
 
 export const incidentStagingRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }>();
@@ -191,62 +191,23 @@ incidentStagingRouter.put("/review/settings", async (c) => {
 
 const fillSchema = z.object({ ids: z.array(z.string()).max(500).optional(), date: z.string().optional(), overwrite: z.boolean().optional() });
 /**
- * Codes pending rows in the Afrilens taxonomy, a few at a time (the page calls it until nothing is left): the given
- * rows, or the pending rows (of a day, if given) not yet coded this way; with overwrite, rows already coded are
- * coded again. Only the nine taxonomy columns change; the general coder's values there are replaced, because they
- * are not in Afrilens's terms.
+ * Fills pending rows a few at a time (the page calls it until nothing is left): the given rows, or the pending rows
+ * (of a day, if given) not yet filled. The taxonomy columns are set in Afrilens's terms; locations, category,
+ * weapon, counts, coordinates and reliability only where blank (lib/reviewCollector.ts fillPendingRows).
  */
 incidentStagingRouter.post("/taxonomy-fill", async (c) => {
   const parsed = fillSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
-  const settings = await getReviewSettings(c.env);
-  const reference = await taxonomyReference(c.env, settings.taxonomy);
-  if (!reference) return c.json({ error: "There is no taxonomy to code with yet: save a written Afrilens taxonomy under Taxonomies, or import Afrilens's coded incidents so the Lens can learn it." }, 400);
-  const { ids, date, overwrite } = parsed.data;
-  const where = ["status = 'pending'"];
-  const params: unknown[] = [];
-  if (ids?.length) { where.push(`id IN (${ids.map(() => "?").join(",")})`); params.push(...ids); }
-  if (date) { where.push("batch_date = ?"); params.push(date); }
-  const rows = await all<{ id: string; row_json: string; source_title: string | null }>(c.env.DB, `SELECT id, row_json, source_title FROM incident_staging WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT 2000`, params);
-  const parse = (s: string) => { try { return JSON.parse(s) as Record<string, unknown>; } catch { return {}; } };
-  const needs = rows
-    .map((r) => ({ ...r, row: parse(r.row_json) }))
-    .filter((r) => overwrite || ids?.length || r.row._taxonomy !== "afrilens");
-  const batch = needs.slice(0, 8).filter((r) => String(r.row.details ?? r.source_title ?? "").trim());
-  if (!batch.length) return c.json({ coded: 0, remaining: 0 });
-  const coding = await codeWithAfrilensTaxonomy(
-    c.env,
-    reference,
-    batch.map((r) => ({
-      country: (r.row.country as string) ?? null,
-      place: [r.row.city, r.row.province].filter(Boolean).join(", ") || null,
-      date: (r.row.date as string) ?? null,
-      narrative: String(r.row.details ?? r.source_title ?? ""),
-      facts: { actor: r.row.actor, tactic: r.row.tactic, target: r.row.target, category: r.row.category, sub_category: r.row.sub_category, weapon: r.row.weapon, total_killed: r.row.total_killed, total_injured: r.row.total_injured, arrests: r.row.arrests },
-    }))
-  );
-  if (!coding) return c.json({ error: "The AI did not answer (or today's AI allowance is used up). Try again shortly." }, 503);
-  const now = nowIso();
-  await batchRun(
-    c.env.DB,
-    batch.map((r, k) => {
-      const next = { ...r.row };
-      for (const f of TAX_FIELDS) {
-        const v = coding[k]?.[f];
-        if (v) next[f] = v;
-      }
-      next._taxonomy = "afrilens";
-      return { sql: `UPDATE incident_staging SET row_json = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'`, params: [JSON.stringify(next), now, r.id] };
-    })
-  );
-  return c.json({ coded: batch.length, remaining: Math.max(0, needs.length - batch.length) });
+  const r = await fillPendingRows(c.env, { ids: parsed.data.ids, date: parsed.data.date, overwrite: parsed.data.overwrite, limit: 8 });
+  if (r.error) return c.json({ error: r.error }, 503);
+  return c.json({ coded: r.coded, remaining: r.remaining });
 });
 
 /** Rebuilds what the Lens has learned of the Afrilens taxonomy from the incident database (after a large import). */
 incidentStagingRouter.post("/taxonomy-relearn", async (c) => {
   await refreshLearnedTaxonomy(c.env);
-  const ref = await taxonomyReference(c.env, null);
-  return c.json({ ok: true, learned: !!ref, chars: ref?.length ?? 0 });
+  const learnt = await learnedTaxonomy(c.env);
+  return c.json({ ok: true, learned: !!learnt, chars: learnt?.length ?? 0 });
 });
 
 /** Saved incident-coding taxonomies, named so a review script can refer to them. */
