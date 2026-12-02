@@ -1973,6 +1973,17 @@ export interface EconomicIndicators {
   fetchedAt: string;
 }
 
+export interface YouTubeVideo {
+  id: string;
+  title: string;
+  channel: string;
+  channelId: string;
+  publishedAt: string;
+  description: string;
+  thumb: string | null;
+  url: string;
+}
+
 export interface SocialListeningResult {
   query: string;
   effectiveQuery: string;
@@ -1982,8 +1993,11 @@ export interface SocialListeningResult {
   topArticles: { title: string; url: string; domain: string; seenAt: string | null; language: string | null }[];
   mastodonPosts: { id: string; url: string; author: string; content: string; createdAt: string }[];
   mastodonAvailable: boolean;
+  /** Recent YouTube videos for the keyword (last 14 days, newest first); youtubeAvailable is false when no key is set. */
+  youtubeVideos?: YouTubeVideo[];
+  youtubeAvailable?: boolean;
   geoPoints: { id: string; lat: number; lng: number; title: string; detail: string; count: number }[];
-  sourceErrors: { tone?: string; volume?: string; articles?: string; mastodon?: string; geo?: string } | null;
+  sourceErrors: { tone?: string; volume?: string; articles?: string; mastodon?: string; youtube?: string; geo?: string } | null;
   fetchedAt: string;
 }
 
@@ -2540,6 +2554,9 @@ export const api = {
   dueDiligenceSources: () => req<{ sanctions: { id: string; label: string; status: string; entries?: number; asOf?: string; error?: string }[]; companies_house: boolean }>("/api/due-diligence/sources/status"),
 
   getMapProvider: () => req<{ maptiler: string | null; fromEnv: boolean; updatedAt: string | null }>("/api/map-settings/provider"),
+  /** Platform admin: the YouTube Data API key used by social listening (kept on the server, shown masked). */
+  getYouTubeKey: () => req<{ set: boolean; masked: string | null; updatedAt: string | null }>("/api/social-listening/youtube-key"),
+  setYouTubeKey: (key: string | null) => req<{ ok: boolean }>("/api/social-listening/youtube-key", { method: "PUT", body: JSON.stringify({ key }) }),
   setMapProvider: (maptiler: string | null) => req<{ ok: boolean }>("/api/map-settings/provider", { method: "PUT", body: JSON.stringify({ maptiler }) }),
   getMapExtras: () => req<MapTilerExtras>("/api/map-settings/provider/extras"),
   getVehicles: () => req<{ vehicles: Vehicle[] }>("/api/tracking/vehicles"),
