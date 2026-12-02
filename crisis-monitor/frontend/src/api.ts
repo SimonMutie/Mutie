@@ -1973,6 +1973,17 @@ export interface EconomicIndicators {
   fetchedAt: string;
 }
 
+export interface XPost {
+  id: string;
+  text: string;
+  createdAt: string;
+  lang: string | null;
+  author: { name: string; username: string; verified: boolean; avatar: string | null };
+  metrics: { reposts: number; replies: number; likes: number; quotes: number; views: number | null };
+  media: { type: string; preview: string | null }[];
+  url: string;
+}
+
 export interface YouTubeVideo {
   id: string;
   title: string;
@@ -1996,8 +2007,11 @@ export interface SocialListeningResult {
   /** Recent YouTube videos for the keyword (last 14 days, newest first); youtubeAvailable is false when no key is set. */
   youtubeVideos?: YouTubeVideo[];
   youtubeAvailable?: boolean;
+  /** Recent X posts for the keyword (last 7 days, no reposts); xAvailable is false when no token is set. */
+  xPosts?: XPost[];
+  xAvailable?: boolean;
   geoPoints: { id: string; lat: number; lng: number; title: string; detail: string; count: number }[];
-  sourceErrors: { tone?: string; volume?: string; articles?: string; mastodon?: string; youtube?: string; geo?: string } | null;
+  sourceErrors: { tone?: string; volume?: string; articles?: string; mastodon?: string; youtube?: string; x?: string; geo?: string } | null;
   fetchedAt: string;
 }
 
@@ -2555,6 +2569,9 @@ export const api = {
 
   getMapProvider: () => req<{ maptiler: string | null; fromEnv: boolean; updatedAt: string | null }>("/api/map-settings/provider"),
   /** Platform admin: the YouTube Data API key used by social listening (kept on the server, shown masked). */
+  /** Platform admin: the X bearer token and the Lens's own daily limit on X reads. */
+  getXSettings: () => req<{ set: boolean; masked: string | null; updatedAt: string | null; dailyLimit: number; usedToday: number; searchesToday: number }>("/api/social-listening/x-settings"),
+  setXSettings: (body: { token?: string | null; dailyLimit?: number }) => req<{ ok: boolean }>("/api/social-listening/x-settings", { method: "PUT", body: JSON.stringify(body) }),
   getYouTubeKey: () => req<{ set: boolean; masked: string | null; updatedAt: string | null }>("/api/social-listening/youtube-key"),
   setYouTubeKey: (key: string | null) => req<{ ok: boolean }>("/api/social-listening/youtube-key", { method: "PUT", body: JSON.stringify({ key }) }),
   setMapProvider: (maptiler: string | null) => req<{ ok: boolean }>("/api/map-settings/provider", { method: "PUT", body: JSON.stringify({ maptiler }) }),
