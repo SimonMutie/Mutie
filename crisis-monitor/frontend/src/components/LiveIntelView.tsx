@@ -5926,9 +5926,66 @@ function SocialListeningSearchTab({
               </a>
             ))}
           </div>
+
+          <YouTubeResults result={result} />
         </>
       )}
     </>
+  );
+}
+
+/** Recent YouTube videos for the keyword: thumbnail, channel and time; a click plays the video in place. */
+function YouTubeResults({ result }: { result: SocialListeningResult }) {
+  const [playing, setPlaying] = useState<string | null>(null);
+  const videos = result.youtubeVideos ?? [];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 6, borderTop: "1px solid rgba(212,175,55,0.12)" }}>
+      <div style={{ fontSize: 10, letterSpacing: "0.1em", textTransform: "uppercase", color: HUD.textMuted }}>YouTube · last 14 days</div>
+      {!result.youtubeAvailable && <div style={{ fontSize: 10, color: HUD.textMuted }}>Not set up: an admin can add a YouTube key in Settings.</div>}
+      {result.sourceErrors?.youtube && <div style={{ fontSize: 10, color: HUD.alertRed }}>YouTube unavailable: {result.sourceErrors.youtube}</div>}
+      {result.youtubeAvailable && !result.sourceErrors?.youtube && videos.length === 0 && <div style={{ fontSize: 10, color: HUD.textMuted }}>No videos in the last 14 days for this keyword.</div>}
+      {videos.map((v) => (
+        <div key={v.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          {playing === v.id ? (
+            <div style={{ position: "relative", paddingTop: "56.25%", borderRadius: 6, overflow: "hidden", background: "#000" }}>
+              <iframe
+                src={`https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&rel=0`}
+                title={v.title}
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                allowFullScreen
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
+              />
+            </div>
+          ) : (
+            <button
+              onClick={() => setPlaying(v.id)}
+              title="Play here"
+              style={{ display: "flex", gap: 8, alignItems: "flex-start", textAlign: "left", background: "transparent", border: "none", padding: 0, cursor: "pointer", color: "inherit" }}
+            >
+              <span style={{ position: "relative", flex: "0 0 112px", height: 63, borderRadius: 5, overflow: "hidden", background: "#111" }}>
+                {v.thumb && <img src={v.thumb} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
+                <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", fontSize: 18, color: "#fff", textShadow: "0 1px 4px rgba(0,0,0,.8)" }}>▶</span>
+              </span>
+              <span style={{ minWidth: 0 }}>
+                <span style={{ display: "block", fontSize: 11.5, color: HUD.textPrimary, lineHeight: 1.35 }}>{v.title}</span>
+                <span style={{ display: "block", fontSize: 10, color: HUD.textMuted, marginTop: 2 }}>
+                  {v.channel} · {v.publishedAt ? new Date(v.publishedAt).toLocaleString() : ""}
+                </span>
+              </span>
+            </button>
+          )}
+          {playing === v.id && (
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: HUD.textMuted }}>
+              <span>{v.channel}</span>
+              <span>
+                <a href={v.url} target="_blank" rel="noreferrer" style={{ color: HUD.textSecondary }}>Open on YouTube</a> ·{" "}
+                <button onClick={() => setPlaying(null)} style={{ background: "none", border: "none", color: HUD.textSecondary, cursor: "pointer", fontSize: 10, padding: 0 }}>Close</button>
+              </span>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -6035,6 +6092,7 @@ function SocialListeningDashboardTab({
                 )}
                 <span style={{ color: HUD.textSecondary }}>{live.topArticles.length} articles</span>
                 {live.mastodonAvailable && <span style={{ color: HUD.textSecondary }}>{live.mastodonPosts.length} posts</span>}
+                {live.youtubeAvailable && <span style={{ color: HUD.textSecondary }}>{(live.youtubeVideos ?? []).length} videos</span>}
               </div>
             ) : liveLoading[q.id] ? (
               <div style={{ fontSize: 10, color: HUD.textMuted }}>Fetching…</div>
