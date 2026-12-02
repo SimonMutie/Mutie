@@ -5927,10 +5927,52 @@ function SocialListeningSearchTab({
             ))}
           </div>
 
+          <XResults result={result} />
+
           <YouTubeResults result={result} />
         </>
       )}
     </>
+  );
+}
+
+/** Recent X posts for the keyword: author, text, media preview and reach; a click opens the post on X. */
+function XResults({ result }: { result: SocialListeningResult }) {
+  const posts = result.xPosts ?? [];
+  const n = (v: number) => (v >= 1_000_000 ? `${(v / 1_000_000).toFixed(1)}M` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v));
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 6, borderTop: "1px solid rgba(212,175,55,0.12)" }}>
+      <div style={{ fontSize: 10, letterSpacing: "0.1em", textTransform: "uppercase", color: HUD.textMuted }}>X · last 7 days, no reposts</div>
+      {!result.xAvailable && <div style={{ fontSize: 10, color: HUD.textMuted }}>Not set up: an admin can add an X bearer token in Settings.</div>}
+      {result.sourceErrors?.x && <div style={{ fontSize: 10, color: HUD.alertRed }}>X unavailable: {result.sourceErrors.x}</div>}
+      {result.xAvailable && !result.sourceErrors?.x && posts.length === 0 && <div style={{ fontSize: 10, color: HUD.textMuted }}>No posts in the last 7 days for this keyword.</div>}
+      {posts.map((p) => (
+        <a key={p.id} href={p.url} target="_blank" rel="noreferrer" style={{ textDecoration: "none", display: "flex", gap: 8, alignItems: "flex-start" }}>
+          {p.author.avatar ? <img src={p.author.avatar} alt="" loading="lazy" style={{ width: 26, height: 26, borderRadius: "50%", flex: "none" }} /> : <span style={{ width: 26, height: 26, borderRadius: "50%", background: "#333", flex: "none" }} />}
+          <span style={{ minWidth: 0, flex: 1 }}>
+            <span style={{ display: "block", fontSize: 10.5, color: HUD.textSecondary }}>
+              <b style={{ color: HUD.textPrimary }}>{p.author.name}</b>
+              {p.author.verified ? " ✓" : ""} <span style={{ color: HUD.textMuted }}>@{p.author.username} · {p.createdAt ? new Date(p.createdAt).toLocaleString() : ""}</span>
+            </span>
+            <span style={{ display: "block", fontSize: 11.5, color: HUD.textPrimary, lineHeight: 1.4, whiteSpace: "pre-wrap", wordBreak: "break-word", marginTop: 2 }}>{p.text}</span>
+            {p.media.some((m) => m.preview) && (
+              <span style={{ display: "flex", gap: 4, marginTop: 5 }}>
+                {p.media.filter((m) => m.preview).slice(0, 3).map((m, i) => (
+                  <span key={i} style={{ position: "relative", width: 96, height: 60, borderRadius: 5, overflow: "hidden", background: "#111" }}>
+                    <img src={m.preview!} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                    {m.type !== "photo" && <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#fff", fontSize: 15, textShadow: "0 1px 4px rgba(0,0,0,.8)" }}>▶</span>}
+                  </span>
+                ))}
+              </span>
+            )}
+            <span style={{ display: "block", fontSize: 10, color: HUD.textMuted, marginTop: 4 }}>
+              ↻ {n(p.metrics.reposts)} · ♥ {n(p.metrics.likes)} · 💬 {n(p.metrics.replies)}
+              {p.metrics.views != null ? ` · 👁 ${n(p.metrics.views)}` : ""}
+            </span>
+          </span>
+        </a>
+      ))}
+    </div>
   );
 }
 
@@ -6092,6 +6134,7 @@ function SocialListeningDashboardTab({
                 )}
                 <span style={{ color: HUD.textSecondary }}>{live.topArticles.length} articles</span>
                 {live.mastodonAvailable && <span style={{ color: HUD.textSecondary }}>{live.mastodonPosts.length} posts</span>}
+                {live.xAvailable && <span style={{ color: HUD.textSecondary }}>{(live.xPosts ?? []).length} on X</span>}
                 {live.youtubeAvailable && <span style={{ color: HUD.textSecondary }}>{(live.youtubeVideos ?? []).length} videos</span>}
               </div>
             ) : liveLoading[q.id] ? (
