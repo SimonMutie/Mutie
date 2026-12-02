@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import { checkYouTubeKey, getYouTubeKey, searchYouTube, setYouTubeKey, type YouTubeVideo } from "../lib/youtube";
+import { checkXToken, getXSettings, searchX, setXDailyLimit, setXToken, type XPost } from "../lib/xSearch";
 import type { Env } from "../bindings";
 import { fetchGdeltPoints } from "./liveLayers";
 
@@ -138,6 +139,7 @@ interface SourceErrors {
   articles?: string;
   mastodon?: string;
   youtube?: string;
+  x?: string;
   geo?: string;
 }
 
@@ -311,6 +313,32 @@ socialListeningRouter.put("/youtube-key", requireAdmin, async (c) => {
   return c.json({ ok: true });
 });
 
+/* ── X bearer token and daily read limit (platform admin) ───────────────── */
+
+socialListeningRouter.get("/x-settings", requireAdmin, async (c) => {
+  const s = await getXSettings(c.env);
+  return c.json({ set: !!s.token, masked: s.token ? `${s.token.slice(0, 4)}…${s.token.slice(-3)}` : null, updatedAt: s.updatedAt, dailyLimit: s.dailyLimit, usedToday: s.usedToday, searchesToday: s.searchesToday });
+});
+socialListeningRouter.put("/x-settings", requireAdmin, async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { token?: unknown; dailyLimit?: unknown } | null;
+  if (!body) return c.json({ error: "Send { token } and/or { dailyLimit }." }, 400);
+  if (body.dailyLimit !== undefined) {
+    const n = Number(body.dailyLimit);
+    if (!Number.isFinite(n) || n < 50 || n > 200_000) return c.json({ error: "The daily read limit must be between 50 and 200,000." }, 400);
+    await setXDailyLimit(c.env, n);
+  }
+  if (body.token !== undefined) {
+    const token = typeof body.token === "string" ? body.token.trim() : null;
+    if (token && !/^[A-Za-z0-9%_\-=+/.]{40,300}$/.test(token)) return c.json({ error: "That does not look like an X bearer token (a long string, usually starting with AAAA)." }, 400);
+    if (token) {
+      const problem = await checkXToken(token).catch((e) => (e instanceof Error ? e.message : "X could not be reached."));
+      if (problem) return c.json({ error: problem }, 400);
+    }
+    await setXToken(c.env, token);
+  }
+  return c.json({ ok: true });
+});
+
 socialListeningRouter.get("/", async (c) => {
   const raw = (c.req.query("q") ?? "").trim();
   if (!raw) return Response.json({ error: "Missing ?q= keyword" }, { status: 400 });
@@ -318,7 +346,7 @@ socialListeningRouter.get("/", async (c) => {
   const q = buildBooleanQuery(raw);
 
   return cachedJson(c.req.raw, async () => {
-    const [toneRes, volRes, artRes, mastoRes, geoRes, ytRes] = await Promise.allSettled([
+    const [toneRes, volRes, artRes, mastoRes, geoRes, ytRes, xRes] = await Promise.allSettled([
       fetchGdeltTimeline(q, "timelinetone"),
       fetchGdeltTimeline(q, "timelinevolraw"),
       fetchGdeltArticles(q),
@@ -326,6 +354,8 @@ socialListeningRouter.get("/", async (c) => {
       fetchListeningGeoPoints(q),
       // YouTube takes the words as typed: its search has no boolean operators beyond quotes, | and -.
       searchYouTube(c.env, raw),
+      // X's query language matches what analysts type here (quotes, OR, -, brackets), so the raw query is used.
+      searchX(c.env, raw),
     ]);
 
     const sourceErrors: SourceErrors = {};
@@ -346,6 +376,8 @@ socialListeningRouter.get("/", async (c) => {
 
     const youtubeVideos: YouTubeVideo[] = ytRes.status === "fulfilled" ? ytRes.value ?? [] : ((sourceErrors.youtube = reasonMessage(ytRes)), []);
     const youtubeAvailable = ytRes.status === "rejected" || ytRes.value !== null;
+    const xPosts: XPost[] = xRes.status === "fulfilled" ? xRes.value ?? [] : ((sourceErrors.x = reasonMessage(xRes)), []);
+    const xAvailable = xRes.status === "rejected" || xRes.value !== null;
     const latestTone = toneTimeline.length > 0 ? toneTimeline[toneTimeline.length - 1].avgTone : null;
 
     return {
@@ -359,6 +391,8 @@ socialListeningRouter.get("/", async (c) => {
       mastodonAvailable: Boolean(c.env.MASTODON_ACCESS_TOKEN),
       youtubeVideos,
       youtubeAvailable,
+      xPosts,
+      xAvailable,
       geoPoints,
       sourceErrors: Object.keys(sourceErrors).length > 0 ? sourceErrors : null,
       fetchedAt: new Date().toISOString(),
