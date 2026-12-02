@@ -51,6 +51,7 @@ export default function SettingsPanel({ onBack, user }: Props) {
 
       {user.role === "admin" && <MapProviderCard />}
       {user.role === "admin" && <YouTubeKeyCard />}
+      {user.role === "admin" && <XKeyCard />}
       {user.role === "admin" && <MapTilerExtrasCard />}
       {user.role === "admin" && <VehiclesCard />}
 
@@ -602,6 +603,72 @@ const primaryBtnStyle: React.CSSProperties = {
   fontWeight: 600,
   fontSize: 13,
 };
+
+/** Platform admin: the X bearer token for social listening, and the Lens's own daily limit on X reads. */
+function XKeyCard() {
+  const [current, setCurrent] = useState<{ set: boolean; masked: string | null; updatedAt: string | null; dailyLimit: number; usedToday: number; searchesToday: number } | null>(null);
+  const [value, setValue] = useState("");
+  const [limit, setLimit] = useState("");
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api.getXSettings().then((s) => { setCurrent(s); setLimit(String(s.dailyLimit)); }).catch(() => setCurrent(null));
+  useEffect(() => {
+    void load();
+  }, []);
+  async function save(body: { token?: string | null; dailyLimit?: number }, done: string) {
+    setBusy(true);
+    setStatus(null);
+    try {
+      await api.setXSettings(body);
+      await load();
+      setValue("");
+      setStatus({ ok: true, text: done });
+    } catch (e) {
+      setStatus({ ok: false, text: e instanceof Error ? e.message : "Could not save." });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="panel" style={{ padding: "18px 20px", marginTop: 16, maxWidth: 560 }}>
+      <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 6 }}>X (social listening)</div>
+      <div style={{ fontSize: 12.5, opacity: 0.75, marginBottom: 10, lineHeight: 1.5 }}>
+        With an X bearer token, social listening adds the newest posts for each keyword from the last 7 days, without reposts. The token stays on the server. Each keyword’s results are kept for 15 minutes, and the daily read limit below stops searching once reached, until midnight UTC (03:00 Nairobi). Set a spending limit in X’s Developer Console too.
+      </div>
+      <div style={{ fontSize: 12.5, marginBottom: 10, lineHeight: 1.6 }}>
+        {current?.set ? (
+          <>
+            Token in use: <code>{current.masked}</code>
+            {current.updatedAt ? `, saved ${new Date(current.updatedAt).toLocaleDateString()}` : ""}
+            <br />
+            Today: <b>{current.usedToday.toLocaleString()}</b> of {current.dailyLimit.toLocaleString()} reads, in {current.searchesToday} searches.
+          </>
+        ) : (
+          "No token set: social listening does not search X."
+        )}
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <input value={value} onChange={(e) => setValue(e.target.value.trim())} placeholder="Paste the X bearer token (starts with AAAA)" style={{ flex: "1 1 240px" }} aria-label="X bearer token" type="password" autoComplete="off" />
+        <button disabled={busy || !value} onClick={() => void save({ token: value }, "Saved and checked with X. Social listening now shows recent posts for each keyword.")}>
+          {busy ? "Checking…" : "Save token"}
+        </button>
+        {current?.set && (
+          <button disabled={busy} onClick={() => void save({ token: null }, "Removed. Social listening no longer searches X.")}>
+            Remove
+          </button>
+        )}
+      </div>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10, flexWrap: "wrap" }}>
+        <label style={{ fontSize: 12.5 }} htmlFor="x-daily-limit">Daily read limit (posts and authors)</label>
+        <input id="x-daily-limit" type="number" min={50} step={50} value={limit} onChange={(e) => setLimit(e.target.value)} style={{ width: 110 }} />
+        <button disabled={busy || !limit || Number(limit) === current?.dailyLimit} onClick={() => void save({ dailyLimit: Number(limit) }, "Daily read limit saved.")}>
+          Save limit
+        </button>
+      </div>
+      {status && <div style={{ fontSize: 12.5, marginTop: 8, color: status.ok ? "var(--positive)" : "var(--negative, #f87171)" }}>{status.text}</div>}
+    </div>
+  );
+}
 
 /** Platform admin: the YouTube Data API key that lets social listening show recent videos for a keyword. */
 function YouTubeKeyCard() {
