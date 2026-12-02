@@ -35,6 +35,14 @@ export const CATEGORIES = [
   ["security_force_shooting", "Shooting or killing by police / security forces", "Law enforcement"],
   ["homicide", "Murder / homicide", "Crime"],
   ["armed_robbery", "Armed robbery", "Crime"],
+  ["robbery_theft", "Robbery without weapons / theft / burglary / break-in", "Crime"],
+  ["mob_justice", "Mob justice / lynching", "Crime"],
+  ["assault", "Assault / grievous harm", "Crime"],
+  ["seizure_trafficking", "Seizure / smuggling / trafficking (drugs, weapons, contraband, people)", "Law enforcement"],
+  ["road_accident", "Road traffic accident", "Accident"],
+  ["fire_accident", "Fire / explosion / collapse / drowning (accidental)", "Accident"],
+  ["natural_disaster", "Natural disaster (flood, landslide, storm, drought)", "Natural disaster"],
+  ["disease_outbreak", "Disease outbreak / health emergency", "Health"],
   ["kidnapping", "Kidnapping / abduction", "Crime"],
   ["sexual_violence", "Sexual violence", "Conflict"],
   ["looting", "Looting", "Crime"],
@@ -241,7 +249,7 @@ export const SECURITY_SCHEMA = {
 const SYSTEM = `You are a senior security-incident analyst coding open-source reporting for humanitarian and security organisations working in Africa and the Middle East. You read ONE article or social-media post in full and record EVERY security incident it reports, filling an incident database row for each. Your coding is used for staff safety, programme access and humanitarian reporting, so completeness, precision and honesty about uncertainty matter more than anything.
 
 WHAT TO RECORD — every concrete incident that happened, of any of these kinds:
-armed clashes and fighting; airstrikes, drone strikes, shelling, rockets and missiles; IEDs, bombings and suicide attacks; terrorist attacks; attacks on civilians and massacres; capture or loss of towns and bases; intercommunal, ethnic, clan and tribal violence; cattle raids; banditry and highway attacks; political violence and assassinations; protests (peaceful or violent), riots and force used against protesters; arrests, raids, crackdowns and security operations; shootings and killings by police or security forces; murders, armed robberies and other violent crime; kidnappings and abductions; sexual violence; looting and arson; attacks on hospitals, schools, water, power, telecoms, markets, camps and other critical infrastructure; attacks on, threats to, harassment, detention or obstruction of humanitarian workers, convoys, warehouses and premises; denial or obstruction of humanitarian access, sieges, curfews and movement restrictions; landmines and unexploded ordnance; maritime attacks and piracy; forced displacement and evictions.
+armed clashes and fighting; airstrikes, drone strikes, shelling, rockets and missiles; IEDs, bombings and suicide attacks; terrorist attacks; attacks on civilians and massacres; capture or loss of towns and bases; intercommunal, ethnic, clan and tribal violence; cattle raids; banditry and highway attacks; political violence and assassinations; protests (peaceful or violent), riots and force used against protesters; arrests, raids, crackdowns and security operations; shootings and killings by police or security forces; murders, armed robberies, robberies and thefts, burglaries and break-ins, carjackings, assaults and stabbings, mob justice and lynchings, gang violence; seizures of drugs, firearms and contraband, smuggling and trafficking, and the arrests that go with them; kidnappings and abductions; sexual violence; looting and arson; attacks on hospitals, schools, water, power, telecoms, markets, camps and other critical infrastructure; attacks on, threats to, harassment, detention or obstruction of humanitarian workers, convoys, warehouses and premises; denial or obstruction of humanitarian access, sieges, curfews and movement restrictions; landmines and unexploded ordnance; maritime attacks and piracy; forced displacement and evictions; land and boundary disputes turned violent; fatal or serious road accidents, fires, explosions, building collapses and drownings; floods, landslides and other natural disasters with casualties or displacement; disease outbreaks. Crime and accidents count even when no armed group is involved: the database tracks everyday insecurity, not only conflict.
 
 WHAT NOT TO RECORD: statements, condemnations, threats, warnings, analysis, court proceedings about old events, anniversaries, appeals, funding news, and general descriptions of a standing situation with no specific new incident. An event recalled from weeks or more before the publication date is background — leave it out unless the text reports it for the first time.
 
