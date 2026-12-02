@@ -114,7 +114,7 @@ export default function ReviewCollectPanel({ onNewRows, onView, viewing }: { onN
         if (r.coded) onNewRows(null);
         if (!r.remaining || !r.coded) break;
       }
-      setTaxRun((t) => ({ ...t, busy: false, note: done ? `Coded ${done} row${done === 1 ? "" : "s"} in the Afrilens taxonomy.` : "Every pending row is already coded in the Afrilens taxonomy." }));
+      setTaxRun((t) => ({ ...t, busy: false, note: done ? `Filled ${done} row${done === 1 ? "" : "s"}: taxonomy, locations, category, counts and reliability.` : "Every pending row is already filled." }));
     } catch (e) {
       setTaxRun((t) => ({ ...t, busy: false, note: e instanceof Error ? e.message : "Coding stopped." }));
     }
@@ -191,26 +191,26 @@ export default function ReviewCollectPanel({ onNewRows, onView, viewing }: { onN
           <b>Afrilens taxonomy</b>
           <label style={{ display: "inline-flex", gap: 4, alignItems: "center" }} title="Sector, Actor, Operation, Tactic, Severity, Target, Interest Group, Actual Main Victim and Intended Primary Target, in the values Afrilens uses">
             <input type="checkbox" checked={queue.settings.useTaxonomy !== false} onChange={(e) => void saveTaxonomy({ useTaxonomy: e.target.checked })} />
-            Code every new incident in it
+            Fill every new incident from it (taxonomy, locations, category, reliability)
           </label>
           <label>
             Written taxonomy{" "}
             <select value={queue.settings.taxonomy ?? ""} onChange={(e) => void saveTaxonomy({ taxonomy: e.target.value || null })} style={{ padding: 3 }}>
-              <option value="">None: learn from Afrilens's incidents only</option>
+              <option value="">None: Afrilens's own values (learned, or built in)</option>
               {taxNames.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
           <button style={{ ...btn, background: "#166534", color: "#fff", borderColor: "#166534" }} disabled={taxRun.busy} onClick={() => void codeAll()}>
-            {taxRun.busy ? `Coding… ${taxRun.done} done, ${taxRun.left} to go` : "Code pending rows now"}
+            {taxRun.busy ? `Filling… ${taxRun.done} done, ${taxRun.left} to go` : "Fill blank columns now"}
           </button>
           <button
             style={btn}
             title="Rebuild what the Lens has learned from the incident database (after importing a large batch of coded incidents)"
-            onClick={() => void api.reviewTaxonomyRelearn().then((r) => setTaxRun((t) => ({ ...t, note: r.learned ? "Relearned the taxonomy from Afrilens's incidents." : "Not enough coded Afrilens incidents to learn from: save a written taxonomy instead." }))).catch(() => undefined)}
+            onClick={() => void api.reviewTaxonomyRelearn().then((r) => setTaxRun((t) => ({ ...t, note: r.learned ? "Relearned the taxonomy from Afrilens's incidents." : "Too few coded Afrilens incidents in the database to learn from, so the built-in Afrilens taxonomy (from the Kenya spreadsheet) is used." }))).catch(() => undefined)}
           >
             Relearn
           </button>
-          {taxRun.note && <span style={{ color: /could not|stopped|no taxonomy|not enough|AI did not/i.test(taxRun.note) ? "#991b1b" : "#166534" }}>{taxRun.note}</span>}
+          {taxRun.note && <span style={{ color: /could not|stopped|AI did not/i.test(taxRun.note) ? "#991b1b" : "#166534" }}>{taxRun.note}</span>}
         </div>
       )}
 
