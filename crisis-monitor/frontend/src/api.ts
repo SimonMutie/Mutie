@@ -472,7 +472,7 @@ export interface ReviewJob {
 }
 export interface ReviewQueue {
   jobs: ReviewJob[];
-  settings: { dailyCountries: string[]; dailyReads: number };
+  settings: { dailyCountries: string[]; dailyReads: number; useTaxonomy?: boolean; taxonomy?: string | null };
   readsToday: number;
   countries: { code: string; name: string; region: string }[];
 }
@@ -2690,7 +2690,11 @@ export const api = {
   reviewQueueCountries: (countries: string[], hours: number) => req<{ queued: number; jobs: ReviewJob[] }>("/api/incident-staging/review/jobs", { method: "POST", body: JSON.stringify({ countries, hours }) }),
   reviewCancel: (id: string) => req<{ ok: boolean }>(`/api/incident-staging/review/jobs/${id}/cancel`, { method: "POST" }),
   reviewAdvance: () => req<{ processed: number; job: string | null; stopped: string | null }>("/api/incident-staging/review/advance", { method: "POST" }),
-  reviewSaveSettings: (s: { dailyCountries: string[]; dailyReads: number }) => req<{ dailyCountries: string[]; dailyReads: number }>("/api/incident-staging/review/settings", { method: "PUT", body: JSON.stringify(s) }),
+  reviewSaveSettings: (s: { dailyCountries: string[]; dailyReads: number; useTaxonomy?: boolean; taxonomy?: string | null }) =>
+    req<{ dailyCountries: string[]; dailyReads: number; useTaxonomy: boolean; taxonomy: string | null }>("/api/incident-staging/review/settings", { method: "PUT", body: JSON.stringify(s) }),
+  /** Codes pending review rows in the Afrilens taxonomy, a few per call; call again while `remaining` is above 0. */
+  reviewTaxonomyFill: (body: { date?: string; ids?: string[]; overwrite?: boolean }) => req<{ coded: number; remaining: number }>("/api/incident-staging/taxonomy-fill", { method: "POST", body: JSON.stringify(body) }),
+  reviewTaxonomyRelearn: () => req<{ ok: boolean; learned: boolean; chars: number }>("/api/incident-staging/taxonomy-relearn", { method: "POST", body: "{}" }),
   stagingCollect: (hours = 24) => req<{ staged: number; batchDate: string }>("/api/incident-staging/collect", { method: "POST", body: JSON.stringify({ hours }) }),
   stagingPatch: (id: string, patch: { status?: StagingStatus; row?: Partial<IncidentRow> }) =>
     req<{ ok: boolean }>(`/api/incident-staging/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
