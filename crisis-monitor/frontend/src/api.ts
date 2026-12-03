@@ -441,9 +441,9 @@ export interface AfrTaskIncident {
 }
 export interface AfrTask {
   id: string; request: string; status: "queued" | "running" | "done" | "failed"; error: string | null; created_at: string; finished_at: string | null;
-  spec: { kind: "route_corridor" | "area" | "analysis"; bufferKm: number; radiusKm: number; days: number | null; countries?: string[]; focus?: string | null };
+  spec: { kind: "route_corridor" | "area" | "analysis" | "presentation"; bufferKm: number; radiusKm: number; days: number | null; countries?: string[]; focus?: string | null; audience?: string | null };
   result: null | {
-    kind?: "map" | "analysis"; title: string; subtitle: string; summary: string; stats: string[]; routeKm: number | null; incidents: AfrTaskIncident[];
+    kind?: "map" | "analysis" | "presentation"; title: string; subtitle: string; summary: string; stats: string[]; routeKm: number | null; incidents: AfrTaskIncident[];
     counts: { total: number; database: number; lens: number; byKind?: Record<string, number> };
     risk?: { level: "Extreme" | "High" | "Moderate" | "Low"; rationale: string } | null;
   };
@@ -2960,6 +2960,10 @@ export const api = {
     if (!res.ok) throw new Error("The map could not be loaded.");
     return res.text();
   },
+  /** A presentation task's deck data (lib/afrIntelDeck.ts): the slides are laid out in the page. */
+  afrIntelTaskDeck: (id: string) => req<import("./deck/types").DeckData>(`/api/afrintel/tasks/${id}/deck.json`),
+  afrIntelGetBrand: () => req<{ brand: import("./deck/types").Brand | null }>("/api/afrintel/brand"),
+  afrIntelSaveBrand: (brand: import("./deck/types").Brand) => req<{ brand: import("./deck/types").Brand }>("/api/afrintel/brand", { method: "PUT", body: JSON.stringify(brand) }),
   /** An analysis task's report page as HTML text. */
   afrIntelTaskReport: async (id: string): Promise<string> => {
     const res = await fetch(`${API_URL}/api/afrintel/tasks/${id}/report.html`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
