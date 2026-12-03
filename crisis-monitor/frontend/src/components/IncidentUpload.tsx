@@ -64,7 +64,16 @@ function normalizeHeader(header: string): string {
 
 function cellToText(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
-  if (value instanceof Date) return value.toISOString().slice(0, 10); // YYYY-MM-DD
+  if (value instanceof Date) {
+    // The spreadsheet's own date and time, as written (SheetJS gives them in this computer's local time): not the
+    // UTC conversion, which in Nairobi (UTC+3) put every date a day early. Rounded to the minute, as Excel stores
+    // times as fractions that come back a millisecond short.
+    const d = new Date(Math.round(value.getTime() / 60_000) * 60_000);
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    // A time on its own (Excel's day zero, 30 December 1899): HH:MM.
+    if (d.getFullYear() < 1901) return `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  }
   return String(value).trim() || null;
 }
 
