@@ -2762,6 +2762,8 @@ export const api = {
       limit?: number;
       /** 1: rows without the original upload (only its death and injury figures, for the heatmap). */
       lean?: number;
+      /** Rows to skip, for reading a large result in pages (getAllIncidents). */
+      offset?: number;
       /** Only incidents placed inside this box. */
       min_lat?: number;
       max_lat?: number;
@@ -2773,6 +2775,22 @@ export const api = {
       Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]))
     ).toString();
     return req<IncidentItem[]>(`/api/incidents${qs ? `?${qs}` : ""}`);
+  },
+  /**
+   * Every incident matching the filters, read in pages of 5,000 (one answer with tens of thousands of incidents is
+   * too big for the server to send). `lean` leaves out each original upload; onPage reports progress.
+   */
+  getAllIncidents: async (params: Record<string, string | number | undefined> = {}, opts: { lean?: boolean; max?: number; onPage?: (loaded: number) => void } = {}): Promise<IncidentItem[]> => {
+    const page = 5000;
+    const max = opts.max ?? 250_000;
+    const out: IncidentItem[] = [];
+    for (let offset = 0; offset < max; offset += page) {
+      const rows: IncidentItem[] = await api.getIncidents({ ...params, limit: page, offset, ...(opts.lean ? { lean: 1 } : {}) } as Record<string, string | number>);
+      out.push(...rows);
+      opts.onPage?.(out.length);
+      if (rows.length < page) break;
+    }
+    return out;
   },
   getIncidentFilters: () => req<IncidentFilters>("/api/incidents/filters"),
   /** Why a search found what it found (same filters as getIncidents). */
