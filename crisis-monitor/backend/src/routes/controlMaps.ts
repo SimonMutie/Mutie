@@ -3,6 +3,7 @@ import { z } from "zod";
 import { all, first, run, nowIso } from "../db";
 import { requireAuth, requireAdmin, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
+import { STARTERS, stateGeometry } from "../lib/controlStarters";
 
 /**
  * Territorial control maps. Admins draw areas held or contested by armed groups on Live OSINT, often by tracing over
@@ -31,6 +32,8 @@ async function ensureTables(db: D1Database) {
       opacity REAL NOT NULL DEFAULT 0.6, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     )`),
   ]);
+  // Each group belongs to a country's map (Territorial Control → Sudan, …); older groups have none.
+  await db.prepare(`ALTER TABLE control_layers ADD COLUMN country TEXT`).run().catch(() => undefined);
   ready = true;
 }
 
@@ -38,6 +41,7 @@ export const STATUSES = ["control", "contested", "influence", "claimed"] as cons
 
 interface LayerRow {
   id: string;
+  country?: string | null;
   name: string;
   color: string;
   description: string | null;
@@ -58,7 +62,8 @@ interface AreaRow {
 }
 
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
-const layerSchema = z.object({ name: z.string().trim().min(1).max(80), color, description: z.string().trim().max(500).nullable().optional(), sort: z.number().int().optional() });
+const country = z.string().regex(/^[A-Z]{2}$/).nullable().optional();
+const layerSchema = z.object({ name: z.string().trim().min(1).max(80), color, description: z.string().trim().max(500).nullable().optional(), sort: z.number().int().optional(), country });
 
 /** A drawn polygon (or several): GeoJSON Polygon or MultiPolygon, with real coordinates. */
 const ring = z.array(z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]).or(z.array(z.number()).min(2).max(3))).min(4).max(20000);
@@ -75,7 +80,7 @@ const areaSchema = z.object({
   geometry,
 });
 
-const shapeLayer = (l: LayerRow) => ({ id: l.id, name: l.name, color: l.color, description: l.description, sort: l.sort, updatedAt: l.updated_at });
+const shapeLayer = (l: LayerRow) => ({ id: l.id, country: l.country ?? null, name: l.name, color: l.color, description: l.description, sort: l.sort, updatedAt: l.updated_at });
 const shapeArea = (a: AreaRow) => ({ id: a.id, layerId: a.layer_id, status: a.status, label: a.label, notes: a.notes, asOf: a.as_of, geometry: JSON.parse(a.geometry), updatedAt: a.updated_at });
 
 /* ── Layers and areas ─────────────────────────────────────────────────────── */
@@ -96,8 +101,9 @@ controlMapsRouter.post("/layers", requireAdmin, async (c) => {
   const id = crypto.randomUUID();
   const now = nowIso();
   const sort = p.data.sort ?? ((await first<{ n: number }>(c.env.DB, `SELECT COALESCE(MAX(sort), 0) + 1 AS n FROM control_layers`))?.n ?? 0);
-  await run(c.env.DB, `INSERT INTO control_layers (id, name, color, description, sort, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [
+  await run(c.env.DB, `INSERT INTO control_layers (id, country, name, color, description, sort, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
     id,
+    p.data.country ?? null,
     p.data.name,
     p.data.color,
     p.data.description ?? null,
@@ -116,7 +122,8 @@ controlMapsRouter.patch("/layers/:id", requireAdmin, async (c) => {
   if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? "Invalid layer" }, 400);
   const row = await first<LayerRow>(c.env.DB, `SELECT * FROM control_layers WHERE id = ?`, [c.req.param("id")]);
   if (!row) return c.json({ error: "Not found" }, 404);
-  await run(c.env.DB, `UPDATE control_layers SET name = ?, color = ?, description = ?, sort = ?, updated_at = ? WHERE id = ?`, [
+  await run(c.env.DB, `UPDATE control_layers SET country = ?, name = ?, color = ?, description = ?, sort = ?, updated_at = ? WHERE id = ?`, [
+    p.data.country === undefined ? row.country ?? null : p.data.country,
     p.data.name ?? row.name,
     p.data.color ?? row.color,
     p.data.description === undefined ? row.description : p.data.description,
@@ -132,6 +139,48 @@ controlMapsRouter.delete("/layers/:id", requireAdmin, async (c) => {
   const id = c.req.param("id");
   await c.env.DB.batch([c.env.DB.prepare(`DELETE FROM control_areas WHERE layer_id = ?`).bind(id), c.env.DB.prepare(`DELETE FROM control_layers WHERE id = ?`).bind(id)]);
   return c.json({ ok: true });
+});
+
+/**
+ * Starts a country's map: its factions and, where the platform has one (lib/controlStarters.ts), a state-by-state
+ * map of who holds what to refine. Factions that already exist for the country are kept; areas are added only when
+ * the country has none yet, so nothing drawn is overwritten.
+ */
+controlMapsRouter.post("/countries/:code", requireAdmin, async (c) => {
+  await ensureTables(c.env.DB);
+  const code = (c.req.param("code") ?? "").toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code)) return c.json({ error: "A two-letter country code" }, 400);
+  const starter = STARTERS[code];
+  if (!starter) return c.json({ seeded: false, layers: 0, areas: 0 });
+  const now = nowIso();
+  const existing = await all<LayerRow>(c.env.DB, `SELECT * FROM control_layers WHERE country = ?`, [code]);
+  const idOf: Record<string, string> = {};
+  let sort = (await first<{ n: number }>(c.env.DB, `SELECT COALESCE(MAX(sort), 0) + 1 AS n FROM control_layers`))?.n ?? 0;
+  const stmts: D1PreparedStatement[] = [];
+  for (const f of starter.factions) {
+    const have = existing.find((l) => l.name === f.name);
+    if (have) {
+      idOf[f.key] = have.id;
+      continue;
+    }
+    const id = crypto.randomUUID();
+    idOf[f.key] = id;
+    stmts.push(c.env.DB.prepare(`INSERT INTO control_layers (id, country, name, color, description, sort, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, code, f.name, f.color, f.description, sort++, c.get("userId"), now, now));
+  }
+  const anyAreas = existing.length
+    ? await first<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM control_areas WHERE layer_id IN (${existing.map(() => "?").join(",")})`, existing.map((l) => l.id))
+    : { n: 0 };
+  let areas = 0;
+  if (!anyAreas?.n) {
+    for (const a of starter.areas) {
+      const g = stateGeometry(code, a.state);
+      if (!g) continue;
+      stmts.push(c.env.DB.prepare(`INSERT INTO control_areas (id, layer_id, status, label, notes, as_of, geometry, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(crypto.randomUUID(), idOf[a.faction], a.status, a.label, a.notes, starter.asOf, JSON.stringify(g), c.get("userId"), now, now));
+      areas++;
+    }
+  }
+  if (stmts.length) await c.env.DB.batch(stmts);
+  return c.json({ seeded: true, layers: starter.factions.length, areas });
 });
 
 controlMapsRouter.post("/areas", requireAdmin, async (c) => {
