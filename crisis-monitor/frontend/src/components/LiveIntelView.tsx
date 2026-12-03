@@ -1129,6 +1129,9 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const [incidentFilterDraft, setIncidentFilterDraft] = useState<IncidentFilterState>({});
   const [incidentSearchResults, setIncidentSearchResults] = useState<IncidentItem[] | null>(null);
   const [incidentSearchLoading, setIncidentSearchLoading] = useState(false);
+  // A search that failed says so (it used to look like "0 match"); while a big one loads, how many have come.
+  const [incidentSearchError, setIncidentSearchError] = useState<string | null>(null);
+  const [incidentSearchLoaded, setIncidentSearchLoaded] = useState(0);
   const refreshMyIncidentsRef = useRef<(() => void) | null>(null);
   const [loadAllIncidents, setLoadAllIncidents] = useState(false);
   useEffect(() => {
@@ -1407,7 +1410,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
   const near = useNearOverlays({ savedRoutes, savedShapes, routeResult, drawPoints, drawMode });
   const incidentRowsForFlatMap = useMemo(
-    () => (incidentSearchResults ?? myIncidentRows).filter((r) => r.latitude != null && r.longitude != null && inPeriod(incidentPeriod, r.occurred_date ?? r.occurred_at) && near.test(r.latitude, r.longitude)),
+    () => (incidentSearchResults ?? myIncidentRows).filter((r) => r.latitude != null && r.longitude != null && inPeriod(incidentPeriod, r.occurred_at ?? r.occurred_date) && near.test(r.latitude, r.longitude)),
     [incidentSearchResults, myIncidentRows, incidentPeriod, near]
   );
   const [routeNameDraft, setRouteNameDraft] = useState("");
@@ -1640,7 +1643,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
       })
       .catch(() => {});
     if (Object.values(incidentFilters).some(Boolean)) {
-      api.getIncidents({ ...incidentFilters, limit: INCIDENT_ALL_LIMIT }).then(setIncidentSearchResults).catch(() => {});
+      api.getAllIncidents(incidentFilters, { lean: true, max: INCIDENT_ALL_LIMIT }).then(setIncidentSearchResults).catch(() => {});
     }
   }
 
@@ -1684,13 +1687,20 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
     }
     let cancelled = false;
     setIncidentSearchLoading(true);
+    setIncidentSearchError(null);
+    setIncidentSearchLoaded(0);
+    // In pages of 5,000, without each original upload: a search of tens of thousands of incidents in one answer was
+    // too big for the server, failed, and showed as "0 incidents match".
     api
-      .getIncidents({ ...incidentFilters, limit: INCIDENT_ALL_LIMIT })
+      .getAllIncidents(incidentFilters, { lean: true, max: INCIDENT_ALL_LIMIT, onPage: (n) => !cancelled && setIncidentSearchLoaded(n) })
       .then((rows) => {
         if (!cancelled) setIncidentSearchResults(rows);
       })
-      .catch(() => {
-        if (!cancelled) setIncidentSearchResults([]);
+      .catch((e) => {
+        if (!cancelled) {
+          setIncidentSearchResults(null);
+          setIncidentSearchError(e instanceof Error ? e.message : "The search failed.");
+        }
       })
       .finally(() => {
         if (!cancelled) setIncidentSearchLoading(false);
@@ -1717,7 +1727,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
     if (!exportAllowed()) return;
     setIncidentExporting(format);
     try {
-      const rows = await api.getIncidents({ ...incidentFilters, limit: 250000 });
+      const rows = await api.getAllIncidents(incidentFilters);
       const records = rows.map((i) => ({
         Date: i.occurred_date,
         Time: i.occurred_time,
@@ -2852,6 +2862,8 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
             appliedCount={Object.values(incidentFilters).filter(Boolean).length}
             resultCount={incidentSearchResults?.length ?? null}
             loading={incidentSearchLoading}
+            error={incidentSearchError}
+            loadedSoFar={incidentSearchLoaded}
             loadAll={loadAllIncidents}
             onLoadAll={setLoadAllIncidents}
             loadedCount={myIncidentRows.length}
@@ -5332,6 +5344,8 @@ function IncidentsToolPanel({
   onDraftChange,
   appliedCount,
   resultCount,
+  error,
+  loadedSoFar,
   loading,
   loadAll,
   onLoadAll,
@@ -5361,6 +5375,8 @@ function IncidentsToolPanel({
   onDraftChange: (f: IncidentFilterState) => void;
   appliedCount: number;
   resultCount: number | null;
+  error?: string | null;
+  loadedSoFar?: number;
   loading: boolean;
   loadAll: boolean;
   onLoadAll: (v: boolean) => void;
@@ -5452,7 +5468,11 @@ function IncidentsToolPanel({
 
       <div style={{ fontSize: 11, color: HUD.textSecondary }}>
         {loading
-          ? "Searching…"
+          ? loadedSoFar
+            ? `Searching… ${loadedSoFar.toLocaleString()} found so far`
+            : "Searching…"
+          : error
+          ? `The search failed: ${error}. Try again, or narrow the dates.`
           : hasApplied
           ? `${(resultCount ?? 0).toLocaleString()} incident${resultCount === 1 ? "" : "s"} match — all shown on the map`
           : "Enable \"My Incidents\" (under My Data, left rail) to see your incidents on the map. Set filters above and press Search to narrow that down. A search always shows every match."}
