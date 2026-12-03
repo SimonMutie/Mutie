@@ -38,7 +38,10 @@ describe("Afrilens taxonomy", () => {
     expect(text).toContain("CRIMINAL > ROBBERY-FIREARM > ASSETS FROM FACILITY (60)");
     expect(text).toContain("CODED EXAMPLES");
     expect(text).not.toContain("CLIENT SECRET");
-    expect(await taxonomyReference(env, null)).toContain("SECURITY FORCES > ARREST > ILLEGAL GOODS");
+    // The coder now reads the Afrilens incident codebook, not the older learned vocabulary.
+    const ref = await taxonomyReference(env, null);
+    expect(ref).toContain("AFRILENS INCIDENT CODEBOOK");
+    expect(ref).not.toContain("LEARNED FROM");
   });
 
   it("codes incidents with every taxonomy field and puts them into the row", async () => {
@@ -47,16 +50,17 @@ describe("Afrilens taxonomy", () => {
     const out = await codeWithAfrilensTaxonomy(env, ref, [{ country: "Kenya", place: "Kisumu", date: "2026-12-01", narrative: "Gunmen robbed a shop in Kisumu.", facts: { perpetrator: "gunmen", weapon: "pistol" } }]);
     expect(out?.[0]).toMatchObject({ sector: "CRIMINAL", operation: "ROBBERY-FIREARM", severity: "3", intended_primary_target: "BUSINESS/PERSON" });
     expect(calls.at(-1)?.user).toContain("Gunmen robbed a shop in Kisumu.");
+    // An answer in the older vocabulary is put into codebook names and codes before it is kept.
     const row = applyTaxonomy({ sector: "Crime", actor: "gunmen", severity: "High", details: "x" }, out![0]);
-    expect(row).toMatchObject({ sector: "CRIMINAL", actor: "SMALL GROUP", severity: "3", details: "x", _taxonomy: "afrilens" });
+    expect(row).toMatchObject({ sector: "Criminal", operation: "Robbery – Firearm", tactic: "From facility / business", tactic_code: "CRM-05-03", actor_size: "Small group", severity: "3", details: "x", _taxonomy: "afrilens" });
   });
 
-  it("falls back to the built-in Afrilens taxonomy when there is nothing to learn from", async () => {
+  it("gives the coder the codebook even when nothing has been learned yet", async () => {
     const d1 = fakeD1();
     const env = { DB: d1.DB } as unknown as Env;
     const ref = await taxonomyReference(env, null);
-    expect(ref).toBe(BUILT_IN_AFRILENS_TAXONOMY);
-    expect(ref).toMatch(/Sector: CRIMINAL \(\d+\); SECURITY FORCES/);
+    expect(ref).toContain("AOG-01-10 Drone strike – one-way attack");
+    expect(ref).not.toBe(BUILT_IN_AFRILENS_TAXONOMY);
   });
 
   it("fills a blank row from the escalation feed: taxonomy, every location level, category, counts and reliability", async () => {
@@ -68,7 +72,7 @@ describe("Afrilens taxonomy", () => {
       .run("r1", "2026-12-02", "k1", "pending", JSON.stringify(row), "https://www.the-star.co.ke/news/x", "Robbery in Eastleigh", "the-star.co.ke", "medium", "place", null, "2026-12-02T08:00:00Z");
     expect(await fillPendingRows(env, {})).toMatchObject({ coded: 1, remaining: 0 });
     const out = JSON.parse((d1.db.prepare("SELECT row_json FROM incident_staging WHERE id = 'r1'").get() as { row_json: string }).row_json);
-    expect(out).toMatchObject({ sector: "CRIMINAL", operation: "ROBBERY-FIREARM", severity: "2", province: "Nairobi Metropolitan Reg", county: "Nairobi", district: "Kamukunji", suburb: "Eastleigh", category: "Armed robbery", weapon: "pistol", total_injured: 1, _filled: 2 });
+    expect(out).toMatchObject({ sector: "Criminal", operation: "Robbery – Firearm", tactic: "Personal / street", tactic_code: "CRM-05-01", sector_code: "CRM", severity: "2", province: "Nairobi Metropolitan Reg", county: "Nairobi", district: "Kamukunji", suburb: "Eastleigh", category: "Armed robbery", weapon: "pistol", total_injured: 1, _filled: 3 });
     expect(out.arrests).toBeUndefined(); // "none" is not a number
     expect(out.reliability_code).toMatch(/^[A-F][1-6]$/);
     // Filled rows are not picked again.

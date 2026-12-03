@@ -26,8 +26,25 @@ export const OTHER_CATEGORY: ActorCategory = { color: "#64748b", label: "Other /
 
 /** Classifies an incident row: the Actor column first, then the other columns that name who was involved
  *  (interest group, sector, operation, target), so a row with a blank or unusual Actor still gets its colour. */
-export function classifyIncident(r: { actor?: string | null; interest_group?: string | null; sector?: string | null; operation?: string | null; target?: string | null } | null | undefined): ActorCategory {
+/** Codebook sector code (incidents.sector_code) → the fixed colour theme. */
+const BY_SECTOR_CODE: Record<string, ActorCategory> = {
+  AOG: { color: ACTOR_THEME.aog, label: "AOG / Terrorism", shape: "aog" },
+  CRM: { color: ACTOR_THEME.crime, label: "Criminal", shape: "criminal" },
+  SF: { color: ACTOR_THEME.security, label: "Security Forces", shape: "security" },
+  COM: { color: ACTOR_THEME.tribal, label: "Tribal", shape: "intercommunal" },
+};
+
+export function classifyIncident(r: { actor?: string | null; interest_group?: string | null; sector?: string | null; operation?: string | null; target?: string | null; sector_code?: string | null } | null | undefined): ActorCategory {
   if (!r) return OTHER_CATEGORY;
+  // A coded incident takes its colour from its codebook sector (whoever started it); terrorist groups keep their own shape.
+  const bySector = r.sector_code ? BY_SECTOR_CODE[r.sector_code] : undefined;
+  if (bySector) {
+    if (r.sector_code === "AOG") {
+      const named = classifyActor(r.actor);
+      if (named.shape === "terrorist") return named;
+    }
+    return bySector;
+  }
   for (const v of [r.actor, r.interest_group, r.sector, r.operation, r.target]) {
     const c = classifyActor(v);
     if (c !== OTHER_CATEGORY) return c;

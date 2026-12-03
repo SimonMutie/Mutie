@@ -1,3 +1,4 @@
+import { touchesCodedFields } from "../lib/incidentCodebook";
 import { Hono } from "hono";
 import { z } from "zod";
 import { all, first, run, batchRun, nowIso } from "../db";
@@ -87,6 +88,7 @@ incidentStagingRouter.patch("/:id", async (c) => {
       for (const f of SIMPLE_INCIDENT_FIELDS) if (d[f] !== undefined) { sets.push(`${f} = ?`); ps.push(d[f]); }
       if (d.date !== undefined) { sets.push("occurred_date = ?"); ps.push(d.date); }
       if (d.time !== undefined) { sets.push("occurred_time = ?"); ps.push(d.time); }
+      if (touchesCodedFields(d)) sets.push("codebook_version = NULL"); // recoded by the background pass
       if (sets.length) await c.env.DB.prepare(`UPDATE incidents SET ${sets.join(", ")} WHERE id = ?`).bind(...ps, live.id).run();
     }
   }

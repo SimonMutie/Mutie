@@ -2363,8 +2363,24 @@ export interface AlertSubscriptionList {
 /** Set after an admin moves an incident, so the next map load skips the 30-second cache. */
 let escalationBust = 0;
 
+export interface IncidentCodingStatus {
+  version: string;
+  total: number;
+  onCurrentVersion: number;
+  withTactic: number;
+  needsReview: number;
+  remaining: number;
+  bySector: { sector_code: string | null; n: number }[];
+}
+
 export const api = {
   health: () => req<{ status: string }>("/api/health"),
+
+  /** The Afrilens incident codebook (Sector → Operation → Tactic, actors, targets, field values, rules). */
+  getIncidentCodebook: () => req<Record<string, unknown>>("/api/incident-codebook"),
+  getIncidentCodingStatus: () => req<IncidentCodingStatus>("/api/incident-codebook/status"),
+  recodeIncidents: (limit = 3000) =>
+    req<{ recoded: number; remaining: number }>("/api/incident-codebook/recode", { method: "POST", body: JSON.stringify({ limit }) }),
 
   authStatus: () => req<{ bootstrapNeeded: boolean }>("/api/auth/status"),
   bootstrap: (username: string, password: string, display_name?: string) =>

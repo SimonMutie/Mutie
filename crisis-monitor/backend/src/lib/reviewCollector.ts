@@ -13,7 +13,8 @@ import { parseBooleanQuery } from "../booleanQuery";
 import { parseFeed } from "./strategicAnalysis";
 import { categoryLabel, categorySector, codeSecurityText, sameIncident, severityOf, type CodedIncident } from "./securityCoder";
 import { assessReliability, gradeSource, type IncidentSource } from "./incidentReliability";
-import { codeWithAfrilensTaxonomy, taxonomyReference, COUNT_FIELDS, FILL_FIELDS, FILL_VERSION, TAX_FIELDS, type FillField, type IncidentForTaxonomy } from "./afrilensTaxonomy";
+import { codeWithAfrilensTaxonomy, taxonomyReference, CODE_FIELDS, COUNT_FIELDS, FILL_FIELDS, FILL_VERSION, TAX_FIELDS, type FillField, type IncidentForTaxonomy } from "./afrilensTaxonomy";
+import { codeIncidentRow, operationByCode, sectorName, tacticByCode, ACTOR_BY_CODE } from "./incidentCodebook";
 
 /**
  * The daily review's own collector, country by country.
@@ -798,10 +799,21 @@ export function applyTaxonomy<T extends object>(row: T, coding: Partial<Record<F
   for (const f of FILL_FIELDS) {
     const v = coding[f];
     if (!v) continue;
-    const isTax = (TAX_FIELDS as readonly string[]).includes(f);
+    const isTax = (TAX_FIELDS as readonly string[]).includes(f) || (CODE_FIELDS as readonly string[]).includes(f);
     if (!isTax && !isBlank(next[f])) continue;
     next[f] = (COUNT_FIELDS as readonly string[]).includes(f) ? Number(v) : v;
   }
+  // Check the codes against the codebook and write Sector / Operation / Tactic in its exact names, so the row the
+  // analyst reviews says what will be stored (an invalid code is dropped and worked out from the names instead).
+  const codes = codeIncidentRow(next as Parameters<typeof codeIncidentRow>[0]);
+  const tac = tacticByCode(codes.tactic_code);
+  if (tac) {
+    next.sector = sectorName(tac.op.sector);
+    next.operation = operationByCode(tac.op.code)?.name ?? next.operation;
+    next.tactic = tac.tactic.name;
+  }
+  for (const [k, v] of Object.entries(codes)) next[k] = v;
+  if (codes.actor_code && isBlank(coding.actor)) next.actor = ACTOR_BY_CODE.get(codes.actor_code)?.name ?? next.actor;
   next._taxonomy = "afrilens";
   next._filled = FILL_VERSION;
   return next as T;

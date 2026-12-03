@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type AccessRequest, type ClientOrg, type ClientSharedItem, type AuthUser } from "../api";
+import { api, type AccessRequest, type ClientOrg, type ClientSharedItem, type AuthUser, type IncidentCodingStatus } from "../api";
 
 interface Props {
   user: AuthUser;
@@ -61,6 +61,8 @@ function PlatformAdminView({ onBack }: { onBack: () => void }) {
       />
 
       <ActivityLogSection />
+
+      <IncidentCodebookSection />
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", margin: "16px 0" }}>
         <div className="eyebrow">CLIENTS ({clients.length})</div>
@@ -159,6 +161,100 @@ function ActivityLogSection() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The Afrilens incident codebook: how far the incident database is coded, a button to code the rest now (the server
+ *  also does ~1,000 incidents every five minutes on its own), and the codebook itself to download. */
+const SECTOR_LABEL: Record<string, string> = { AOG: "AOG / Terrorism", SF: "Security Forces", CRM: "Criminal", COM: "Communal / Tribal", POL: "Political", ACC: "Accidents", NAT: "Natural hazards", HLT: "Health" };
+function IncidentCodebookSection() {
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<IncidentCodingStatus | null>(null);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const stop = useRef(false);
+
+  const load = () => api.getIncidentCodingStatus().then(setStatus).catch(() => setError("Couldn't load the coding status."));
+  useEffect(() => {
+    if (open) load();
+  }, [open]);
+
+  const recodeAll = async () => {
+    setRunning(true);
+    setError(null);
+    stop.current = false;
+    try {
+      for (;;) {
+        const r = await api.recodeIncidents(3000);
+        await load();
+        if (r.remaining === 0 || r.recoded === 0 || stop.current) break;
+      }
+    } catch {
+      setError("Recoding stopped – try again; the server carries on by itself every five minutes.");
+    }
+    setRunning(false);
+  };
+
+  const download = async () => {
+    const cb = await api.getIncidentCodebook();
+    const url = URL.createObjectURL(new Blob([JSON.stringify(cb, null, 1)], { type: "application/json" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `afrilens_codebook_v${String(cb.version ?? "")}.json` });
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const pct = status && status.total ? Math.round((status.onCurrentVersion / status.total) * 100) : 0;
+  return (
+    <div style={{ marginTop: 16 }}>
+      <button onClick={() => setOpen((v) => !v)} style={backBtnStyle}>
+        {open ? "Hide incident codebook" : "Incident codebook"}
+      </button>
+      {open && (
+        <div className="panel" style={{ marginTop: 10, padding: "12px 16px", fontSize: 13, color: "var(--text-primary)" }}>
+          {error && <div style={{ color: "var(--critical)", fontSize: 12, marginBottom: 8 }}>{error}</div>}
+          {!status ? (
+            <div style={{ color: "var(--text-muted)" }}>Loading…</div>
+          ) : (
+            <>
+              <div style={{ fontWeight: 600 }}>Codebook v{status.version}</div>
+              <div style={{ color: "var(--text-muted)", marginTop: 4 }}>
+                {status.onCurrentVersion.toLocaleString()} of {status.total.toLocaleString()} incidents coded ({pct}%) ·{" "}
+                {status.remaining.toLocaleString()} still to do · {status.needsReview.toLocaleString()} flagged to check against the narrative
+              </div>
+              <div style={{ height: 6, background: "var(--border-soft)", borderRadius: 3, marginTop: 8, overflow: "hidden" }}>
+                <div style={{ width: `${pct}%`, height: "100%", background: "var(--accent, #2563eb)" }} />
+              </div>
+              {status.bySector.length > 0 && (
+                <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 10, fontSize: 12 }}>
+                  {status.bySector.map((s) => (
+                    <span key={s.sector_code ?? "none"}>
+                      {s.sector_code ? SECTOR_LABEL[s.sector_code] ?? s.sector_code : "No sector"}: <b>{s.n.toLocaleString()}</b>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                {running ? (
+                  <button onClick={() => (stop.current = true)} style={backBtnStyle}>
+                    Stop
+                  </button>
+                ) : (
+                  <button onClick={recodeAll} disabled={status.remaining === 0} style={backBtnStyle}>
+                    {status.remaining === 0 ? "All incidents coded" : "Code the rest now"}
+                  </button>
+                )}
+                <button onClick={download} style={backBtnStyle}>
+                  Download codebook (JSON)
+                </button>
+              </div>
+              <div style={{ color: "var(--text-faint)", fontSize: 11.5, marginTop: 8 }}>
+                New incidents are coded as they are added; the server also codes about 1,000 older incidents every five minutes on its own.
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

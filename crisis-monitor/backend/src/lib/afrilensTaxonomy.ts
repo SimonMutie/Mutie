@@ -3,6 +3,7 @@ import { all, first, run } from "../db";
 import { callStructured } from "./llm";
 import { BUILT_IN_AFRILENS_TAXONOMY } from "./afrilensTaxonomyBuiltIn";
 import { CATEGORIES } from "./securityCoder";
+import { codebookReference } from "./incidentCodebook";
 
 /**
  * The Afrilens taxonomy, applied to every incident the daily review finds.
@@ -33,10 +34,12 @@ export type TaxField = (typeof TAX_FIELDS)[number];
 export const LOCATION_FIELDS = ["province", "county", "district", "city", "suburb", "precise_location"] as const;
 export const DETAIL_FIELDS = ["category", "sub_category", "perpetrator_type", "weapon"] as const;
 export const COUNT_FIELDS = ["total_killed", "total_injured", "arrests", "kidnappings_civilian", "displaced"] as const;
-export const FILL_FIELDS = [...TAX_FIELDS, ...LOCATION_FIELDS, ...DETAIL_FIELDS, ...COUNT_FIELDS] as const;
+/** Codebook codes (lib/incidentCodebook.ts), set with the taxonomy columns and checked before they are kept. */
+export const CODE_FIELDS = ["tactic_code", "actor_code", "actor_size", "attribution_confidence", "territorial_change_direction"] as const;
+export const FILL_FIELDS = [...TAX_FIELDS, ...CODE_FIELDS, ...LOCATION_FIELDS, ...DETAIL_FIELDS, ...COUNT_FIELDS] as const;
 export type FillField = (typeof FILL_FIELDS)[number];
 /** Bumped when the fill pass learns to fill more, so earlier rows are filled again. */
-export const FILL_VERSION = 2;
+export const FILL_VERSION = 3; // 3: the Afrilens incident codebook
 const LABEL: Record<TaxField, string> = {
   sector: "Sector",
   actor: "Actor",
@@ -143,16 +146,21 @@ export async function refreshLearnedTaxonomy(env: Env): Promise<void> {
   await run(env.DB, `DELETE FROM lens_state WHERE key = ?`, [STATE_KEY]);
 }
 
-/** The full reference: the chosen written taxonomy, then what was learned (or the built-in values). */
+/**
+ * The full reference: the Afrilens incident codebook (authoritative), then any saved written notes as house guidance.
+ * The values learned from older incidents and the built-in Kenya values used the pre-codebook vocabulary, so they are
+ * no longer given to the coder (learnTaxonomy is kept for the review page's "what Afrilens uses" view).
+ */
 export async function taxonomyReference(env: Env, savedName: string | null): Promise<string> {
   let written: string | null = null;
   if (savedName) {
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS staging_taxonomies (name TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT)`).run();
     written = (await first<{ body: string }>(env.DB, `SELECT body FROM staging_taxonomies WHERE name = ?`, [savedName]))?.body ?? null;
   }
-  const learnt = await learned(env).catch(() => null);
-  return [written ? `AFRILENS TAXONOMY (written; it takes precedence):\n${written.slice(0, 30_000)}` : "", learnt ?? BUILT_IN_AFRILENS_TAXONOMY].filter(Boolean).join("\n\n");
+  return [codebookReference(), written ? `HOUSE NOTES (follow them where they do not contradict the codebook):\n${written.slice(0, 20_000)}` : ""].filter(Boolean).join("\n\n");
 }
+/** Kept for callers and tests that still want the pre-codebook built-in values. */
+export const LEGACY_BUILT_IN_TAXONOMY = BUILT_IN_AFRILENS_TAXONOMY;
 
 const SCHEMA = {
   type: "object",
@@ -164,10 +172,15 @@ const SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["n", ...TAX_FIELDS, ...LOCATION_FIELDS, "category", "basis"],
+        required: ["n", ...TAX_FIELDS, ...CODE_FIELDS, ...LOCATION_FIELDS, "category", "basis"],
         properties: {
           n: { type: "integer", description: "The incident's number, as given." },
-          ...Object.fromEntries(TAX_FIELDS.map((f) => [f, { type: "string", description: `${LABEL[f]}, exactly as spelled in the taxonomy.` }])),
+          ...Object.fromEntries(TAX_FIELDS.map((f) => [f, { type: "string", description: `${LABEL[f]}, exactly as spelled in the codebook.` }])),
+          tactic_code: { type: "string", description: "The codebook tactic code (e.g. AOG-01-10). It fixes Sector and Operation, so they must agree with it." },
+          actor_code: { type: "string", description: "The actor register code when the perpetrator is in the register (e.g. AOG-A001); empty otherwise." },
+          actor_size: { type: "string", description: "Single, Small group, Medium group, Large group, Very large or Unknown." },
+          attribution_confidence: { type: "string", description: "Confirmed, Suspected, Claimed or Unknown." },
+          territorial_change_direction: { type: "string", description: "Gained, Lost or Contested – only when the tactic is Territorial change; otherwise empty." },
           province: { type: "string", description: "Province / state / region (admin 1). Empty only if no place in the country is known." },
           county: { type: "string", description: "County / district (admin 2) containing the place." },
           district: { type: "string", description: "Sub-district / sub-county / ward (admin 3) containing the place." },
@@ -191,11 +204,11 @@ const SYSTEM = `You code security incidents in the Afrilens incident taxonomy, a
 For EVERY incident given, fill EVERY taxonomy field: Sector, Actor, Operation, Tactic, Severity, Target, Interest Group, Actual Main Victim and Intended Primary Target. Then complete the rest of the row as fully as the narrative allows: the location hierarchy, the incident category, sub-category, perpetrator type, weapon and the counts it states. Gaps are costly: leave a field empty only when nothing in the incident supports any value.
 
 RULES
-1. Use only values from the taxonomy below, spelled exactly as listed (use the commonest spelling shown). Never invent a new value when an existing one fits; follow the written taxonomy's definitions where there are any.
-2. Coding is classification: choose the best-fitting value from what the incident says and implies, as the worked examples do. Do not leave a field empty because the text does not use the taxonomy's word.
-3. Keep Sector, Operation and Tactic consistent with each other: prefer a Sector > Operation > Tactic combination that Afrilens already uses.
-4. Actor describes the perpetrators as Afrilens does: a named group or community when the incident names one and the taxonomy has it; security forces when they acted; otherwise the size of the group (single, small group, medium, large) from what the text says or implies; Unknown only when nothing at all indicates who did it.
-5. Severity follows Afrilens's scale as shown in the examples (deaths, injuries, scale and significance).
+1. Use only values from the codebook below. Sector = the sector NAME, Operation = the operation NAME, Tactic = the tactic NAME, each spelled exactly as in the codebook, and tactic_code = that tactic's code. Never invent a value; follow the codebook's definitions and coding rules.
+2. Coding is classification: choose the best-fitting tactic from what the incident says and implies. Do not leave a field empty because the text does not use the codebook's word.
+3. Sector follows whoever STARTED the incident, never the victim. Airstrikes and drone strikes are tactics under Direct Fire (AOG or SF). Any change of control over a town, district, base or route is Territorial Control > Territorial change, with territorial_change_direction set.
+4. Actor: the perpetrator's name as the actor register writes it, with actor_code, when the register has the group; otherwise the group as the incident names it. Never put size words or doubt in Actor: group size goes in actor_size and doubt in attribution_confidence ("Suspected" when the source only suspects the group, "Claimed" when the group claimed it).
+5. Severity is the codebook's 0–5 scale (see FIELD VALUES).
 6. Intended Primary Target: who the perpetrators meant to hit. When the incident does not distinguish it, use the same value as Target.
 7. Interest Group: the theme Afrilens tracks the incident under (e.g. mob justice, rustling, political violence, gangs, trafficking, women, children, refugees, land). Pick the closest one.
 8. LOCATION: use the country's real administrative divisions. From the most precise place named, fill every level above it from your knowledge of the country (e.g. Eastleigh → Nairobi County, Kamukunji; Kakuma → Turkana County, Turkana West; El Fasher → North Darfur). In Kenya follow the convention in the examples (Province as Afrilens writes it, then County, District/sub-county, City/town). Never move an incident to another place, and leave a level empty only when it lies below the most precise place the incident names.

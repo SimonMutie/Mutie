@@ -1,3 +1,4 @@
+import { codeIncidentRow, CODE_COLUMNS, touchesCodedFields } from "../lib/incidentCodebook";
 import { checkStock } from "../lib/quota";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -47,6 +48,14 @@ const incidentRowSchema = z.object({
   civilian_injury_male: z.number().nullish(),
   civilian_injury_unknown: z.number().nullish(),
   kidnappings_ngo: z.number().nullish(),
+  // Codebook codes chosen upstream (the AI review coder); validated on insert, worked out from the text when absent.
+  sector_code: z.string().nullish(),
+  operation_code: z.string().nullish(),
+  tactic_code: z.string().nullish(),
+  actor_code: z.string().nullish(),
+  actor_size: z.string().nullish(),
+  attribution_confidence: z.string().nullish(),
+  territorial_change_direction: z.string().nullish(),
   raw: z.record(z.unknown()).default({}),
 });
 
@@ -82,6 +91,8 @@ export type IncidentRowInput = z.infer<typeof incidentRowSchema>;
 /** The INSERT for one incident row — shared by the bulk upload and by the daily-review queue's push. */
 export function incidentInsertStatement(row: IncidentRowInput, ownerId: string, batchId: string, now: string): { sql: string; params: unknown[] } {
   const occurredAt = combineDateTime(row.date, row.time);
+  // Every incident is coded in the Afrilens codebook as it goes in (rule-based, no AI cost): lib/incidentCodebook.ts.
+  const codes = codeIncidentRow(row);
   return {
     sql: `INSERT INTO incidents (
       id, owner_id, occurred_date, occurred_time, occurred_at,
@@ -90,8 +101,9 @@ export function incidentInsertStatement(row: IncidentRowInput, ownerId: string, 
       actual_main_victim, intended_primary_target,
       civilian_death_child, civilian_death_female, civilian_death_male, civilian_death_unknown,
       civilian_injury_female, civilian_injury_male, civilian_injury_unknown, kidnappings_ngo,
-      raw_row, upload_batch_id, created_at
-    ) VALUES (?,?,?,?,?, ?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?, ?,?,?,?, ?,?,?,?, ?,?,?)`,
+      raw_row, upload_batch_id, created_at,
+      ${CODE_COLUMNS.join(", ")}
+    ) VALUES (?,?,?,?,?, ?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?, ?,?,?,?, ?,?,?,?, ?,?,?, ${CODE_COLUMNS.map(() => "?").join(",")})`,
     params: [
       newId(),
       ownerId,
@@ -128,6 +140,7 @@ export function incidentInsertStatement(row: IncidentRowInput, ownerId: string, 
       JSON.stringify(row.raw ?? {}),
       batchId,
       now,
+      ...CODE_COLUMNS.map((k) => codes[k]),
     ],
   };
 }
@@ -918,6 +931,8 @@ incidentsRouter.patch("/:id", async (c) => {
     params.push(combineDateTime(newDate, newTime));
   }
 
+  if (touchesCodedFields(data)) updates.push("codebook_version = NULL"); // recoded by the background pass
+
   if (updates.length > 0) {
     params.push(id);
     await c.env.DB.prepare(`UPDATE incidents SET ${updates.join(", ")} WHERE id = ?`).bind(...params).run();
@@ -986,6 +1001,7 @@ incidentsRouter.post("/bulk-update", async (c) => {
       ps.push(combineDateTime(d, t));
     }
     if (!sets.length) continue;
+    if (touchesCodedFields(data)) sets.push("codebook_version = NULL");
     ps.push(id);
     let sql = `UPDATE incidents SET ${sets.join(", ")} WHERE id = ?`;
     if (!isAdmin) { sql += " AND owner_id = ?"; ps.push(ownerId); }

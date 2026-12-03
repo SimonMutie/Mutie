@@ -69,6 +69,8 @@ import { runEscalationPipeline } from "./escalationIncidents";
 import { stageDailyIfDue } from "./incidentStaging";
 import { advanceReview, queueDailyIfDue , fillPendingRows, getReviewSettings} from "./lib/reviewCollector";
 import { incidentStagingRouter } from "./routes/incidentStaging";
+import { incidentCodebookRouter } from "./routes/incidentCodebook";
+import { recodeIncidents } from "./lib/incidentRecoder";
 import { electionTimelineRouter, electionReviewRouter } from "./routes/electionTimeline";
 import { isWatchTick, runQueryWatch } from "./queryWatch";
 
@@ -147,6 +149,7 @@ app.route("/api/incident-staging", incidentStagingRouter);
 app.route("/api/election-timeline", electionTimelineRouter);
 app.route("/api/election-review", electionReviewRouter);
 app.route("/api/incidents", incidentsRouter);
+app.route("/api/incident-codebook", incidentCodebookRouter);
 app.route("/api/map-routes", mapRoutesRouter);
 app.route("/api/map-shapes", mapShapesRouter);
 app.route("/api/custom-dashboards", customDashboardsRouter);
@@ -316,6 +319,8 @@ export default {
     // Alert subscriptions (lib/alertDelivery.ts) go out right after it, so a
     // newly flagged incident reaches email/Signal in the same tick.
     ctx.waitUntil(stageDailyIfDue(env, controller.scheduledTime).catch((err) => console.error("[staging] daily collection failed", err)));
+    // Keeps the incident database on the current Afrilens codebook (new codebook versions, edited rows): ~1,000 rows a tick.
+    ctx.waitUntil(recodeIncidents(env, { limit: 1000 }).catch((err) => console.error("[codebook] recode failed", err)));
 
     // Tracked vehicles silent for longer than their limit raise an alert (routes/tracking.ts).
     ctx.waitUntil(checkSilentVehicles(env.DB));

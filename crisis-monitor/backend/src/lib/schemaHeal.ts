@@ -25,7 +25,19 @@ import type { Env } from "../bindings";
 export const MIGRATED_COLUMNS: Record<string, [string, string][]> = {
   events: [["title", "TEXT"]], // migration 003
   monitoring_queries: [["owner_id", "TEXT REFERENCES users(id) ON DELETE CASCADE"]], // 002
-  incidents: [["country", "TEXT"]], // 007
+  incidents: [
+    ["country", "TEXT"], // 007
+    // The Afrilens incident codebook (lib/incidentCodebook.ts): no hand-run migration.
+    ["sector_code", "TEXT"],
+    ["operation_code", "TEXT"],
+    ["tactic_code", "TEXT"],
+    ["actor_code", "TEXT"],
+    ["actor_size", "TEXT"],
+    ["attribution_confidence", "TEXT"],
+    ["territorial_change_direction", "TEXT"],
+    ["codebook_version", "TEXT"],
+    ["coding_note", "TEXT"],
+  ],
   custom_dashboards: [
     ["is_auto", "INTEGER NOT NULL DEFAULT 0"], // 010
     ["locked", "INTEGER NOT NULL DEFAULT 0"], // 011
