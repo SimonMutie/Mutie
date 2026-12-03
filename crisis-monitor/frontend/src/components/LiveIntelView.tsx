@@ -6,7 +6,7 @@ import { FlatVehicles, GlobeVehicles, isStale, useVehicles, vehicleSummary } fro
 import VehicleAlertPopups from "./VehicleAlertPopups";
 import { FlatWatchZones, GlobeWatchZones, useWatchZoneAreas, ZoneEditBar, type ZoneAction, type ZoneView } from "./WatchZoneAreas";
 import { BoundaryLibraryPanel, FlatBoundaryLayers, GlobeBoundaryLayers, useBoundaryLibrary, useZoneComposer, type BoundaryLib } from "./BoundaryLibrary";
-import { ControlLegend, ControlMapsPanel, FlatControlLayers, GlobeControlLayers, useControlMaps, useOverlayUrls, type FlatControlProps } from "./controlMaps";
+import { ControlLegend, ControlMapsPanel, FlatControlLayers, GlobeControlLayers, TerritorialControlRows, hiddenControlLayers, useControlCountriesOn, useControlMaps, useOverlayUrls, type FlatControlProps } from "./controlMaps";
 import { GlobeDatasets, GlobeFocus, GlobeOverlays, loadDataset, type GlobeOverlayState, type MapTilerDataset } from "./globeExtras";
 import { loadLensFocus, LENS_FOCUS_STYLE, type LensFocus } from "../lensFocus";
 import { MarketsPanel } from "./MarketsPanel";
@@ -719,6 +719,11 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
       }
       return next;
     });
+  // Threats & Intel → Territorial Control: whose country maps are on, and which country the drawing tools are on.
+  const [controlCountriesOn, setControlCountriesOn] = useControlCountriesOn();
+  const [controlCountry, setControlCountry] = useState<string | null>(null);
+  const controlHiddenOnMap = useMemo(() => hiddenControlLayers(control.layers, controlHidden, controlCountriesOn), [control.layers, controlHidden, controlCountriesOn]);
+  const controlLayersShown = useMemo(() => control.layers.filter((l) => !l.country || controlCountriesOn.includes(l.country)), [control.layers, controlCountriesOn]);
   const [controlLegend, setControlLegendState] = useState(() => {
     try {
       return localStorage.getItem("lens.controlLegend") !== "0";
@@ -2335,7 +2340,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
             control={{
               layers: control.layers,
               areas: control.areas,
-              hidden: controlHidden,
+              hidden: controlHiddenOnMap,
               overlays: control.overlays,
               overlayUrls,
               shownOverlays,
@@ -2451,14 +2456,16 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
             {zoneMsg}
           </div>
         )}
-        <GlobeControlLayers map={globeMap} layers={control.layers} areas={control.areas} hidden={controlHidden} overlays={control.overlays} overlayUrls={overlayUrls} shownOverlays={shownOverlays} />
-        {controlLegend && <ControlLegend layers={control.layers} areas={control.areas} hidden={controlHidden} onToggle={toggleControlLayer} />}
+        <GlobeControlLayers map={globeMap} layers={control.layers} areas={control.areas} hidden={controlHiddenOnMap} overlays={control.overlays} overlayUrls={overlayUrls} shownOverlays={shownOverlays} />
+        {controlLegend && controlLayersShown.length > 0 && <ControlLegend layers={controlLayersShown} areas={control.areas} hidden={controlHidden} onToggle={toggleControlLayer} />}
         {controlOpen && (
           <ControlMapsPanel
             canEdit={isAdmin}
             data={control}
             hidden={controlHidden}
             onToggleLayer={toggleControlLayer}
+            country={controlCountry}
+            onCountry={setControlCountry}
             legendOnMap={controlLegend}
             onLegendOnMap={setControlLegend}
             shownOverlays={shownOverlays}
@@ -2668,6 +2675,21 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
                 onShowVehicles={setShowVehicles}
                 trailHours={trailHours}
                 onTrailHours={setTrailHours}
+                threatsExtra={
+                  <TerritorialControlRows
+                    layers={control.layers}
+                    areas={control.areas}
+                    on={controlCountriesOn}
+                    onChange={setControlCountriesOn}
+                    canEdit={isAdmin}
+                    reload={control.reload}
+                    onEdit={(code) => {
+                      setControlCountry(code);
+                      setControlOpen(true);
+                      setLibraryOpen(false);
+                    }}
+                  />
+                }
                 controlOpen={controlOpen}
                 onToggleControl={() => {
                   setControlOpen((v) => !v);
@@ -3485,6 +3507,7 @@ function LayerPanel({
   onLocateVehicle,
   controlOpen,
   onToggleControl,
+  threatsExtra,
   libraryOpen,
   onToggleLibrary,
   onToggleNav,
@@ -3549,6 +3572,8 @@ function LayerPanel({
   onLocateVehicle?: (v: Vehicle) => void;
   controlOpen?: boolean;
   onToggleControl?: () => void;
+  /** Shown inside Threats & Intel, after its layers (Territorial Control). */
+  threatsExtra?: React.ReactNode;
   libraryOpen?: boolean;
   onToggleLibrary?: () => void;
   onToggleNav?: () => void;
@@ -3702,6 +3727,7 @@ function LayerPanel({
                     </button>
                   )}
                   {(expanded[group] || q) && <LayerRows rows={shown} enabled={enabled} layers={layers} onToggle={onToggle} />}
+                  {group === "Threats & Intel" && threatsExtra && (expanded[group] || q) && threatsExtra}
                 </div>
               );
             })}
