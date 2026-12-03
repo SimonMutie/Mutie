@@ -3,11 +3,12 @@ import { FloatingPanel } from "./FloatingPanel";
 import L from "leaflet";
 import "leaflet-draw";
 import "leaflet-draw/dist/leaflet.draw.css";
-import { ImageOverlay, Marker, Polygon, Popup, useMap } from "react-leaflet";
+import { ImageOverlay, Marker, Polygon, Popup, Tooltip, useMap } from "react-leaflet";
 import type { GeoJSONSource, Map as MapLibreMap, ExpressionSpecification } from "maplibre-gl";
 import { Eye, EyeOff, Image as ImageIcon, Move, PenLine, Pencil, Plus, Trash2, X, Check, Shield } from "lucide-react";
 import { api, type ControlArea, type ControlAreaInput, type ControlLayer, type ControlOverlay, type ControlStatus } from "../api";
 import { firstDataLayer } from "./globeExtras";
+import { AFRICA } from "./viz/geo";
 
 /**
  * Territorial control maps on Live OSINT. Admins place an image (another organisation's map, a screenshot) on the map,
@@ -15,6 +16,168 @@ import { firstDataLayer } from "./globeExtras";
  * colour; the legend builds itself from the groups and the kinds of area drawn, and each group can be shown or hidden
  * from it. Areas show on both views; drawing happens on the flat map.
  */
+
+/* ── Countries ────────────────────────────────────────────────────────────── */
+
+/** Countries a territorial control map can be kept for: Africa and the Middle East. */
+export const CONTROL_COUNTRIES: { code: string; label: string }[] = [
+  ...AFRICA.map((a) => ({ code: a.iso2, label: a.label })),
+  ...[
+    ["YE", "Yemen"], ["SY", "Syria"], ["IQ", "Iraq"], ["LB", "Lebanon"], ["IL", "Israel"], ["PS", "Palestine"], ["JO", "Jordan"], ["SA", "Saudi Arabia"],
+    ["IR", "Iran"], ["OM", "Oman"], ["AE", "United Arab Emirates"], ["QA", "Qatar"], ["BH", "Bahrain"], ["KW", "Kuwait"], ["TR", "Türkiye"],
+  ].map(([code, label]) => ({ code, label })),
+].sort((a, b) => a.label.localeCompare(b.label));
+export const countryLabel = (code: string) => CONTROL_COUNTRIES.find((c) => c.code === code)?.label ?? code;
+/** Countries with a starting map the platform can load (backend lib/controlStarters.ts). */
+export const STARTER_COUNTRIES = ["SD"];
+
+/** The countries listed under Threats & Intel → Territorial Control: those with factions, and those with a starting map. */
+export function controlCountries(layers: ControlLayer[]): { code: string; label: string; factions: ControlLayer[] }[] {
+  const codes = new Set<string>(STARTER_COUNTRIES);
+  for (const l of layers) if (l.country) codes.add(l.country);
+  return [...codes].map((code) => ({ code, label: countryLabel(code), factions: layers.filter((l) => l.country === code) })).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Groups hidden on the map: the ones switched off, and every group of a country whose map is not turned on. */
+export function hiddenControlLayers(layers: ControlLayer[], hidden: string[], countriesOn: string[]): string[] {
+  return [...hidden, ...layers.filter((l) => l.country && !countriesOn.includes(l.country)).map((l) => l.id)];
+}
+
+/** Remembered list of the countries whose control maps are on. */
+export function useControlCountriesOn(storageKey = "lens.controlCountries") {
+  const [on, setOn] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(storageKey) ?? "[]") as string[];
+    } catch {
+      return [];
+    }
+  });
+  const set = useCallback(
+    (next: string[]) => {
+      setOn(next);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        /* storage unavailable */
+      }
+    },
+    [storageKey],
+  );
+  return [on, set] as const;
+}
+
+/**
+ * Threats & Intel → Territorial Control: a row per country, switched on and off like any layer. A country with a
+ * starting map but nothing loaded yet is loaded when an admin turns it on. Admins can open a country to draw and
+ * correct it, and add another country.
+ */
+export function TerritorialControlRows(p: {
+  layers: ControlLayer[];
+  areas: ControlArea[];
+  on: string[];
+  onChange: (on: string[]) => void;
+  canEdit: boolean;
+  reload: () => Promise<void>;
+  /** Opens the drawing tools for that country (front map only). */
+  onEdit?: (code: string) => void;
+  dense?: boolean;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  const [adding, setAdding] = useState(false);
+  const rows = controlCountries(p.layers);
+  const toggle = async (code: string, factions: ControlLayer[]) => {
+    setErr("");
+    const turningOn = !p.on.includes(code);
+    if (turningOn && !factions.length && STARTER_COUNTRIES.includes(code) && p.canEdit) {
+      setBusy(code);
+      try {
+        await api.startControlCountry(code);
+        await p.reload();
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : "Could not load the map.");
+        setBusy(null);
+        return;
+      }
+      setBusy(null);
+    }
+    p.onChange(turningOn ? [...p.on, code] : p.on.filter((c) => c !== code));
+  };
+  const add = async (code: string) => {
+    setAdding(false);
+    if (!code) return;
+    setBusy(code);
+    try {
+      await api.startControlCountry(code);
+      await p.reload();
+      if (!p.on.includes(code)) p.onChange([...p.on, code]);
+      p.onEdit?.(code);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not add the country.");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const fs = p.dense ? 11 : 12;
+  return (
+    <div style={{ padding: "4px 6px 6px 10px", fontSize: fs, color: "#cbd5e1" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 9.5, letterSpacing: "0.14em", fontWeight: 800, color: "#e6edf7", margin: "2px 0 4px" }}>
+        <Shield size={11} color="#d4af37" /> TERRITORIAL CONTROL
+      </div>
+      {rows.map(({ code, label, factions }) => {
+        const isOn = p.on.includes(code);
+        const n = p.areas.filter((a) => factions.some((f) => f.id === a.layerId)).length;
+        const asOf = p.areas.filter((a) => factions.some((f) => f.id === a.layerId) && a.asOf).map((a) => a.asOf!).sort().pop();
+        const empty = !factions.length;
+        return (
+          <div key={code} style={{ marginBottom: 3 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+              <input type="checkbox" checked={isOn} disabled={busy === code || (empty && !p.canEdit)} onChange={() => void toggle(code, factions)} aria-label={`Territorial control: ${label}`} />
+              <span style={{ flex: 1, color: "#e6edf7", fontWeight: 600 }}>{label}</span>
+              <span style={{ opacity: 0.6, fontSize: fs - 1.5 }}>{busy === code ? "loading…" : empty ? (p.canEdit ? "not loaded" : "not drawn yet") : `${n} area${n === 1 ? "" : "s"}${asOf ? ` · ${asOf}` : ""}`}</span>
+              {p.canEdit && p.onEdit && !empty && (
+                <button onClick={() => p.onEdit!(code)} title={`Draw and correct ${label}'s map`} style={{ background: "none", border: "none", color: "#cbd5e1", cursor: "pointer", padding: 0, display: "flex" }}>
+                  <Pencil size={11} />
+                </button>
+              )}
+            </div>
+            {isOn && factions.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "2px 9px", padding: "2px 0 2px 21px", fontSize: fs - 1.5 }}>
+                {factions.map((f) => (
+                  <span key={f.id} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                    <span style={{ width: 9, height: 7, borderRadius: 2, background: f.color }} />
+                    {f.name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {p.canEdit && p.onEdit && (
+        <div style={{ marginTop: 4 }}>
+          {adding ? (
+            <select autoFocus defaultValue="" onChange={(e) => void add(e.target.value)} onBlur={() => setAdding(false)} style={{ ...field, fontSize: fs - 1 }}>
+              <option value="" style={{ background: "#0b1220" }}>
+                Choose a country…
+              </option>
+              {CONTROL_COUNTRIES.filter((c) => !rows.some((r) => r.code === c.code)).map((c) => (
+                <option key={c.code} value={c.code} style={{ background: "#0b1220" }}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <button onClick={() => setAdding(true)} style={{ ...small, fontSize: fs - 1.5, padding: "2px 7px" }}>
+              <Plus size={11} /> Add a country
+            </button>
+          )}
+        </div>
+      )}
+      {err && <div style={{ color: "#f87171", marginTop: 3 }}>{err}</div>}
+    </div>
+  );
+}
 
 /* ── Statuses and their look (the same on both views) ─────────────────────── */
 
@@ -111,6 +274,40 @@ const toLatLngs = (g: ControlArea["geometry"]): L.LatLngExpression[][][] =>
 function layerToGeometry(layer: L.Polygon): ControlArea["geometry"] {
   const gj = layer.toGeoJSON().geometry as GeoJSON.Polygon | GeoJSON.MultiPolygon;
   return gj;
+}
+
+/** Read-only areas for a Leaflet map (the Trends map): the chosen countries' areas, with hover details and notes. */
+export function ReadOnlyControlAreas({ layers, areas, countries }: { layers: ControlLayer[]; areas: ControlArea[]; countries: string[] }) {
+  const byId = useMemo(() => new Map(layers.filter((l) => l.country && countries.includes(l.country)).map((l) => [l.id, l])), [layers, countries]);
+  const shown = useMemo(() => areas.filter((a) => byId.has(a.layerId)), [areas, byId]);
+  return (
+    <>
+      {shown.map((a) => {
+        const l = byId.get(a.layerId)!;
+        const st = STATUS[a.status];
+        return (
+          <Polygon key={a.id} positions={toLatLngs(a.geometry)} pathOptions={{ color: l.color, weight: st.weight, dashArray: st.dash, fillColor: l.color, fillOpacity: Math.max(st.fill, 0.04), opacity: 0.9 }}>
+            <Tooltip sticky>
+              <b>{a.label || l.name}</b>
+              <br />
+              {l.name} · {st.label}
+              {a.asOf ? ` · as of ${a.asOf}` : ""}
+            </Tooltip>
+            <Popup maxWidth={300}>
+              <div style={{ fontSize: 12, lineHeight: 1.45 }}>
+                <b>{a.label || l.name}</b>
+                <div style={{ marginTop: 2 }}>
+                  {l.name} · {st.label} ({st.hint.toLowerCase()}){a.asOf ? ` · as of ${a.asOf}` : ""}
+                </div>
+                {a.notes && <div style={{ marginTop: 5 }}>{a.notes}</div>}
+                <div style={{ marginTop: 5, opacity: 0.7 }}>{km2(areaKm2(a.geometry))}</div>
+              </div>
+            </Popup>
+          </Polygon>
+        );
+      })}
+    </>
+  );
 }
 
 /* ── Flat map: areas, images, drawing, editing ────────────────────────────── */
@@ -385,6 +582,9 @@ export interface ControlPanelProps {
   editingShapeId: string | null;
   adjusting: { id: string; bounds: [[number, number], [number, number]] } | null;
   onAdjusting: (a: { id: string; bounds: [[number, number], [number, number]] } | null) => void;
+  /** The country being drawn: only its groups are listed, and new groups belong to it. Null lists every group. */
+  country?: string | null;
+  onCountry?: (code: string | null) => void;
   /** The bounds the map shows now (a new image is placed to fill them). */
   viewBounds: () => [[number, number], [number, number]] | null;
   onClose: () => void;
@@ -467,13 +667,14 @@ function AreaForm({ layers, initial, onSave, onCancel, onNewLayer }: { layers: C
 }
 
 export function ControlMapsPanel(p: ControlPanelProps) {
-  const { layers, areas, overlays, reload, setOverlays } = p.data;
+  const { areas, overlays, reload, setOverlays } = p.data;
+  const layers = p.country ? p.data.layers.filter((l) => l.country === p.country) : p.data.layers;
   const [editLayer, setEditLayer] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const newLayer = async (name: string, color: string) => {
-    const r = await api.addControlLayer({ name, color });
+    const r = await api.addControlLayer({ name, color, country: p.country ?? null });
     await reload();
     return r.layer;
   };
@@ -528,6 +729,21 @@ export function ControlMapsPanel(p: ControlPanelProps) {
           <X size={15} />
         </button>
       </div>
+      {p.onCountry && (
+        <label style={{ display: "block", marginTop: 8 }}>
+          Country
+          <select value={p.country ?? ""} onChange={(e) => p.onCountry!(e.target.value || null)} style={field}>
+            <option value="" style={{ background: "#0b1220" }}>
+              All groups
+            </option>
+            {CONTROL_COUNTRIES.map((c) => (
+              <option key={c.code} value={c.code} style={{ background: "#0b1220" }}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
         <input type="checkbox" checked={p.legendOnMap} onChange={(e) => p.onLegendOnMap(e.target.checked)} /> Show the legend on the map
       </label>
@@ -696,11 +912,22 @@ export function ControlMapsPanel(p: ControlPanelProps) {
 function LayerEditor({ layer, onDone }: { layer: ControlLayer; onDone: () => void }) {
   const [name, setName] = useState(layer.name);
   const [color, setColor] = useState(layer.color);
+  const [country, setCountry] = useState(layer.country ?? "");
   return (
-    <div style={{ display: "flex", gap: 6, alignItems: "center", margin: "5px 0 5px 21px" }}>
-      <input value={name} onChange={(e) => setName(e.target.value)} style={field} />
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", margin: "5px 0 5px 21px" }}>
+      <input value={name} onChange={(e) => setName(e.target.value)} style={{ ...field, flex: 1, width: "auto" }} />
       <input type="color" value={color} onChange={(e) => setColor(e.target.value)} style={{ width: 32, padding: 0, border: "none", background: "none" }} aria-label="Colour" />
-      <button style={small} onClick={() => void api.updateControlLayer(layer.id, { name: name.trim() || layer.name, color }).then(onDone)}>
+      <select value={country} onChange={(e) => setCountry(e.target.value)} style={{ ...field, flexBasis: "100%" }} aria-label="Country map">
+        <option value="" style={{ background: "#0b1220" }}>
+          No country (always listed)
+        </option>
+        {CONTROL_COUNTRIES.map((c) => (
+          <option key={c.code} value={c.code} style={{ background: "#0b1220" }}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+      <button style={small} onClick={() => void api.updateControlLayer(layer.id, { name: name.trim() || layer.name, color, country: country || null }).then(onDone)}>
         <Check size={12} />
       </button>
       <button
