@@ -1410,7 +1410,8 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
   const near = useNearOverlays({ savedRoutes, savedShapes, routeResult, drawPoints, drawMode });
   const incidentRowsForFlatMap = useMemo(
-    () => (incidentSearchResults ?? myIncidentRows).filter((r) => r.latitude != null && r.longitude != null && inPeriod(incidentPeriod, r.occurred_at ?? r.occurred_date) && near.test(r.latitude, r.longitude)),
+    // A search's own dates decide what it shows; the timeline's period narrows only the everyday layer.
+    () => (incidentSearchResults ?? myIncidentRows).filter((r) => r.latitude != null && r.longitude != null && (incidentSearchResults ? true : inPeriod(incidentPeriod, r.occurred_at ?? r.occurred_date)) && near.test(r.latitude, r.longitude)),
     [incidentSearchResults, myIncidentRows, incidentPeriod, near]
   );
   const [routeNameDraft, setRouteNameDraft] = useState("");
@@ -1694,7 +1695,10 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
     api
       .getAllIncidents(incidentFilters, { lean: true, max: INCIDENT_ALL_LIMIT, onPage: (n) => !cancelled && setIncidentSearchLoaded(n) })
       .then((rows) => {
-        if (!cancelled) setIncidentSearchResults(rows);
+        if (cancelled) return;
+        setIncidentSearchResults(rows);
+        // The results are drawn by the My Incidents layer: a search switches it on, or it would find but show nothing.
+        setEnabled((prev) => (prev["my-incidents"] ? prev : { ...prev, "my-incidents": true }));
       })
       .catch((e) => {
         if (!cancelled) {
@@ -5475,7 +5479,7 @@ function IncidentsToolPanel({
           ? `The search failed: ${error}. Try again, or narrow the dates.`
           : hasApplied
           ? `${(resultCount ?? 0).toLocaleString()} incident${resultCount === 1 ? "" : "s"} match — all shown on the map`
-          : "Enable \"My Incidents\" (under My Data, left rail) to see your incidents on the map. Set filters above and press Search to narrow that down. A search always shows every match."}
+          : "Set filters above and press Search: the matches are shown on the map (My Incidents, under My Data on the left, switches on by itself)."}
       </div>
       <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 11.5, color: HUD.textSecondary, cursor: "pointer" }}>
         <input type="checkbox" checked={loadAll} onChange={(e) => onLoadAll(e.target.checked)} />
