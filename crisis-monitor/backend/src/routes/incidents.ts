@@ -288,7 +288,21 @@ incidentsRouter.get("/", async (c) => {
     `SELECT * FROM incidents ${whereSql} ORDER BY occurred_at DESC NULLS LAST LIMIT ?`,
     params
   );
-  return c.json(rows.map((row) => ({ ...row, raw_row: JSON.parse(String(row.raw_row ?? "{}")) })));
+  // ?lean=1 (the map): the original upload is cut to its death and injury figures, the only part the map uses (the
+  // heatmap's fallback), which can make the answer several times smaller.
+  const lean = c.req.query("lean") === "1";
+  const keep = /fatalit|death|killed|injur|wounded/i;
+  return c.json(
+    rows.map((row) => {
+      let raw: Record<string, unknown> = {};
+      try {
+        raw = JSON.parse(String(row.raw_row ?? "{}")) as Record<string, unknown>;
+      } catch {
+        raw = {};
+      }
+      return { ...row, raw_row: lean ? Object.fromEntries(Object.entries(raw).filter(([k]) => keep.test(k))) : raw };
+    })
+  );
 });
 
 /** The columns the spreadsheet grid shows. No raw_row (the bulky original upload) and no sorting: the grid reads the
