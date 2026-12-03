@@ -30,21 +30,51 @@ export interface KitLayerState {
   error: string | null;
 }
 
-/** Loads the chosen layers and keeps them fresh; layers no longer chosen are dropped. */
+/**
+ * Every layer's last points, shared by all maps on the page: a layer switched on again (here or on another map)
+ * appears at once from what was loaded, and is fetched again only when it is more than a minute old. A layer being
+ * fetched is fetched once, however many maps ask for it.
+ */
+const layerCache = new Map<string, { points: GlobePoint[]; at: number }>();
+const inFlight = new Map<string, Promise<GlobePoint[]>>();
+function fetchLayer(d: LayerDef): Promise<GlobePoint[]> {
+  const running = inFlight.get(d.key);
+  if (running) return running;
+  const p = d
+    .fetcher()
+    .then((points) => {
+      layerCache.set(d.key, { points, at: Date.now() });
+      return points;
+    })
+    .finally(() => inFlight.delete(d.key));
+  inFlight.set(d.key, p);
+  return p;
+}
+
+/** Loads the chosen layers and keeps them fresh; layers no longer chosen are dropped. Switching one on fetches only
+ *  that one, and shows its last points straight away while it does. */
 export function useLiveLayers(keys: string[]): Record<string, KitLayerState> {
-  const [state, setState] = useState<Record<string, KitLayerState>>({});
+  const [state, setState] = useState<Record<string, KitLayerState>>(() =>
+    Object.fromEntries(keys.filter((k) => layerCache.has(k)).map((k) => [k, { points: layerCache.get(k)!.points, loading: false, error: null }]))
+  );
   const wanted = useMemo(() => KIT_LAYERS.filter((d) => keys.includes(d.key) && !WEATHER.has(d.key)), [keys]);
   const sig = wanted.map((d) => d.key).sort().join(",");
   useEffect(() => {
     let live = true;
-    const load = (d: LayerDef) => {
-      setState((s) => ({ ...s, [d.key]: { points: s[d.key]?.points ?? null, loading: true, error: null } }));
-      d.fetcher()
+    const load = (d: LayerDef, force: boolean) => {
+      const hit = layerCache.get(d.key);
+      if (hit && !force && Date.now() - hit.at < POLL_MS) {
+        setState((s) => (s[d.key]?.points === hit.points ? s : { ...s, [d.key]: { points: hit.points, loading: false, error: null } }));
+        return;
+      }
+      setState((s) => ({ ...s, [d.key]: { points: s[d.key]?.points ?? hit?.points ?? null, loading: true, error: null } }));
+      fetchLayer(d)
         .then((points) => live && setState((s) => ({ ...s, [d.key]: { points, loading: false, error: null } })))
         .catch((e) => live && setState((s) => ({ ...s, [d.key]: { points: s[d.key]?.points ?? null, loading: false, error: e instanceof Error ? e.message : "Unavailable" } })));
     };
-    wanted.forEach(load);
-    const id = setInterval(() => wanted.forEach(load), POLL_MS);
+    // Layers already showing keep their points; only new or stale ones are fetched.
+    wanted.forEach((d) => load(d, false));
+    const id = setInterval(() => wanted.forEach((d) => load(d, true)), POLL_MS);
     setState((s) => Object.fromEntries(Object.entries(s).filter(([k]) => wanted.some((d) => d.key === k))));
     return () => {
       live = false;
@@ -69,14 +99,25 @@ function PointsLayer({ points }: { points: GlobePoint[] }) {
   const map = useMap();
   const renderer = useRef(L.canvas({ padding: 0.3 }));
   useEffect(() => {
-    const group = L.layerGroup();
+    // One group with one hover and one click handler, not a tooltip and a popup per point: a layer of thousands of
+    // points then draws as soon as its data is there.
+    const group = L.featureGroup();
+    const pointOf = new WeakMap<L.Layer, GlobePoint>();
     for (const p of points.slice(0, MAX_POINTS)) {
       const r = Math.max(3, Math.min(9, 2.5 + p.size * 22));
       const m = circleMarker([p.lat, p.lng], { renderer: renderer.current, radius: r, color: "rgba(0,0,0,0.55)", weight: 0.8, fillColor: p.color, fillOpacity: 0.9 });
-      m.bindTooltip(esc(p.title), { sticky: true, direction: "top" });
-      m.bindPopup(() => popupHtml(p), { maxWidth: 300 });
+      pointOf.set(m, p);
       group.addLayer(m);
     }
+    group.on("mouseover", (e: L.LeafletMouseEvent) => {
+      const m = e.propagatedFrom as L.CircleMarker;
+      const p = pointOf.get(m);
+      if (p && !m.getTooltip()) m.bindTooltip(esc(p.title), { sticky: true, direction: "top" }).openTooltip(e.latlng);
+    });
+    group.on("click", (e: L.LeafletMouseEvent) => {
+      const p = pointOf.get(e.propagatedFrom as L.Layer);
+      if (p) L.popup({ maxWidth: 300 }).setLatLng([p.lat, p.lng]).setContent(popupHtml(p)).openOn(map);
+    });
     group.addTo(map);
     return () => {
       group.remove();
