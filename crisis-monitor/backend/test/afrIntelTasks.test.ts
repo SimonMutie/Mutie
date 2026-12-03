@@ -16,9 +16,15 @@ const ANALYSIS = vi.hoisted(() => ({
   scenarios: [{ name: "Continued siege", probability: 60, description: "Fighting continues.", signposts: ["More shelling"] }, { name: "Major assault", probability: 25, description: "RSF storms the city.", signposts: ["Massing"] }, { name: "Local truce", probability: 15, description: "Pause.", signposts: ["Talks"] }],
   watch: ["Drone strikes in the east"], callouts: [{ n: 1, place: "El Fasher", text: "Shelling of Abu Shouk camp" }], caveats: "Communications are limited in Darfur.",
 }));
+const DECK_EXTRA = vi.hoisted(() => ({
+  key_messages: ["El Fasher siege deepens", "Drones now reach eastern Sudan", "Aid access to Darfur remains cut"],
+  slide_titles: { trend: "Deaths spiked as shelling of El Fasher resumed", risk_map: "Risk is extreme in North Darfur and rising in Kassala", incident_map: "The deadliest events cluster around El Fasher", kinds: "Shelling and drones drive the toll", hotspots: "Kassala joins North Darfur as a hotspot", actors: "RSF is named in almost every event", humanitarian: "Civilians in camps bear the brunt" },
+  implications: [{ title: "Eastern operations now exposed", detail: "Drone reach to Kassala puts the eastern logistics hub at risk." }],
+  recommendations: [{ title: "Review Kassala staff posture", detail: "Move non-essential staff away from the airport.", priority: "Immediate", owner: "Security team" }],
+}));
 vi.mock("../src/lib/llm", async (orig) => ({
   ...(await orig<typeof import("../src/lib/llm")>()),
-  callStructured: vi.fn(async (_env: unknown, opts: { toolName: string }) => opts.toolName === "write_analysis" ? { provider: "anthropic", model: "t", data: ANALYSIS } : ({ provider: "anthropic", model: "t", data: { callouts: [{ n: 1, place: "Elwak", text: "IED on a police vehicle" }], risk_level: "High", risk_rationale: "Two serious incidents in the north-east.", assessment: "Risk concentrates in the north-east, beyond Wajir." } })),
+  callStructured: vi.fn(async (_env: unknown, opts: { toolName: string }) => opts.toolName === "write_analysis" ? { provider: "anthropic", model: "t", data: ANALYSIS } : opts.toolName === "write_briefing" ? { provider: "anthropic", model: "t", data: { ...ANALYSIS, ...DECK_EXTRA } } : ({ provider: "anthropic", model: "t", data: { callouts: [{ n: 1, place: "Elwak", text: "IED on a police vehicle" }], risk_level: "High", risk_rationale: "Two serious incidents in the north-east.", assessment: "Risk concentrates in the north-east, beyond Wajir." } })),
 }));
 
 import { createTask, getTask, getTaskSvg, haversineKm, indexRoute, locate, measure, resetTaskTable, runTask, specFrom } from "../src/lib/afrIntelTasks";
@@ -136,5 +142,40 @@ describe("AfrIntel analysis task", () => {
     for (const bit of ["Sudan: weekly situation analysis", "RSF drone strikes widen", "Events per day", "Hotspots by state", "Events by kind", "Reported deaths per day", "Scenarios: the next 7 days", "Continued siege", "60%", "Patterns that stand out", 'data-layer="annotations"', "Kassala", "Indicators to watch"]) expect(html).toContain(bit);
     const { notifications } = await listNotifications(env, "me");
     expect(notifications[0].body).toContain("Open to read the analysis");
+  });
+});
+
+describe("AfrIntel presentation task", () => {
+  it("reads Assist's presentation request with 30 days by default and an audience", () => {
+    expect(specFrom({ kind: "presentation", title: null, countries: ["sd", "ss"], focus: null, audience: "the board", from: null, to: null, via: [], center: null, buffer_km: 5, radius_km: 25, days: null, annotate: 8 })).toMatchObject({ kind: "presentation", countries: ["SD", "SS"], days: 30, audience: "the board" });
+  });
+  it("builds the deck's data: numbers, series, risk by area, two maps and the strategic writing", async () => {
+    const { env } = setup();
+    const d1 = (env.DB as unknown as { prepare: (s: string) => { bind: (...a: unknown[]) => { run: () => Promise<unknown> } } });
+    const day = (n: number) => new Date(Date.now() + 3 * 3600_000 - n * 86_400_000).toISOString().slice(0, 10);
+    const add = (id: string, date: string, admin1: string, lat: number, lon: number, ind: string[], deaths: number, text: string) =>
+      d1.prepare("INSERT INTO escalation_reports (id, article_id, incident_id, country_code, country_name, place, admin1, lat, lon, geo_precision, geo_method, geo_label, event_date, date_basis, actors, indicators, fatalities, trajectory, what_happened, confidence, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id, "a" + id, id, "SD", "Sudan", null, admin1, lat, lon, "place", "gazetteer", null, date, "reported", JSON.stringify(["RSF"]), JSON.stringify(ind), deaths, "escalation", text, "high", date).run();
+    for (let i = 0; i < 12; i++) await add("n" + i, day(i * 2), "North Darfur", 13.63, 25.35, ["heavy_weapons"], 3, "RSF shelling in El Fasher");
+    await add("k1", day(3), "Kassala", 15.45, 36.4, ["air_or_drone_strike"], 2, "Drone strike on Kassala airport");
+    await add("o1", day(40), "Khartoum", 15.55, 32.53, ["armed_clash"], 1, "Clashes in Omdurman");
+    const spec = specFrom({ kind: "presentation", title: null, countries: ["SD"], focus: null, audience: "the board", from: null, to: null, via: [], center: null, buffer_km: 5, radius_km: 25, days: 30, annotate: 8 })!;
+    const t = await createTask(env, "me", "Make a strategic PowerPoint on Sudan for the board", spec);
+    const done = await runTask(env, t.id);
+    expect(done?.status).toBe("done");
+    expect(done!.result!.kind).toBe("presentation");
+    const deck = JSON.parse((await getTaskSvg(env, t.id, "me"))!);
+    expect(deck).toMatchObject({ version: 1, days: 30, audience: "the board", level: "Extreme", keyMessages: DECK_EXTRA.key_messages, totals: { events: 13, prevEvents: 1 } });
+    expect(deck.series.labels).toHaveLength(30);
+    expect(deck.series.events.reduce((a: number, b: number) => a + b, 0)).toBe(13);
+    expect(deck.areas[0]).toMatchObject({ name: "North Darfur", events: 12, level: "High" });
+    expect(deck.areas.find((a: { name: string }) => a.name === "Kassala")).toMatchObject({ isNew: true });
+    expect(deck.maps.risk).toContain("<svg");
+    expect(deck.maps.incidents).toContain('data-layer="annotations"');
+    expect(deck.recommendations[0]).toMatchObject({ priority: "Immediate", owner: "Security team" });
+    expect(JSON.stringify(deck).length).toBeLessThan(1_800_000);
+    if (process.env.DECK_OUT) (await import("node:fs")).writeFileSync(process.env.DECK_OUT, JSON.stringify(deck));
+    const { notifications } = await listNotifications(env, "me");
+    expect(notifications[0].body).toContain("download the animated PowerPoint");
   });
 });
