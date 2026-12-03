@@ -177,6 +177,47 @@ afrIntelRouter.get("/tasks/:id/report.html", async (c) => {
   return c.body(html, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, max-age=3600", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:", "X-Content-Type-Options": "nosniff" });
 });
 
+/** A presentation task's deck: its data, maps and writing as JSON, which the page lays out as slides. */
+afrIntelRouter.get("/tasks/:id/deck.json", async (c) => {
+  const body = await getTaskSvg(c.env, c.req.param("id"), c.get("userId"));
+  if (!body || !body.startsWith("{")) return c.json({ error: "Not found" }, 404);
+  return c.body(body, 200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "private, max-age=3600" });
+});
+
+/* ── Brand kit for presentations: colours, fonts, logo and organisation name, one per user ── */
+
+const brandSchema = z.object({
+  name: z.string().max(200).optional(),
+  primary: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  accent: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  secondary: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  background: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  text: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  headingFont: z.string().max(60),
+  bodyFont: z.string().max(60),
+  orgName: z.string().max(200),
+  footer: z.string().max(400),
+  // A logo as a data address (PNG, JPEG or SVG), up to about 700 KB.
+  logo: z.string().max(1_000_000).regex(/^data:image\/(png|jpeg|svg\+xml|webp);base64,/).nullable(),
+  logoOnDark: z.string().max(1_000_000).regex(/^data:image\/(png|jpeg|svg\+xml|webp);base64,/).nullable().optional(),
+});
+const brandKey = (user: string) => `deck_brand:${user}`;
+async function ensureState(env: Env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lens_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`).run();
+}
+afrIntelRouter.get("/brand", async (c) => {
+  await ensureState(c.env);
+  const row = await first<{ value: string }>(c.env.DB, "SELECT value FROM lens_state WHERE key = ?", [brandKey(c.get("userId"))]);
+  return c.json({ brand: row ? JSON.parse(row.value) : null });
+});
+afrIntelRouter.put("/brand", async (c) => {
+  const parsed = brandSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "That brand kit is not valid: colours as #RRGGBB, a logo as PNG, JPEG, SVG or WebP under 700 KB." }, 400);
+  await ensureState(c.env);
+  await dbRun(c.env.DB, "INSERT INTO lens_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [brandKey(c.get("userId")), JSON.stringify(parsed.data)]);
+  return c.json({ brand: parsed.data });
+});
+
 afrIntelRouter.delete("/tasks/:id", async (c) => {
   await deleteTask(c.env, c.req.param("id"), c.get("userId"));
   return c.body(null, 204);
