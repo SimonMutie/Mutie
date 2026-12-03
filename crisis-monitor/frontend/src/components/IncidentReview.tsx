@@ -22,7 +22,7 @@ const EXPORT_COLUMNS: [string, Getter][] = [
   ["Date", f("date")], ["Time", f("time")], ["Country", f("country")], ["Province / State", f("province")], ["County / District", f("county")], ["Sub-district", f("district")],
   ["City / Town", f("city")], ["Suburb / Village", f("suburb")], ["Precise Location", f("precise_location")], ["Latitude", f("latitude")], ["Longitude", f("longitude")],
   ["Sub-category", f("sub_category")], ["Other Categories", f("other_categories")], ["Sector", f("sector")],
-  ["Actor", f("actor")], ["Perpetrator Type", f("perpetrator_type")], ["Operation", f("operation")], ["Tactic", f("tactic")], ["Severity", f("severity")], ["Weapon", f("weapon")],
+  ["Actor", f("actor")], ["Perpetrator Type", f("perpetrator_type")], ["Operation", f("operation")], ["Tactic", f("tactic")], ["Incident Category", f("category")], ["Severity", f("severity")], ["Weapon", f("weapon")],
   ["Target", f("target")], ["Intended Primary Target", f("intended_primary_target")], ["Actual Main Victim", f("actual_main_victim")], ["Interest Group", f("interest_group")],
   ["Details", f("details")],
   ["Total Killed", f("total_killed")], ["Total Injured", f("total_injured")],
@@ -43,7 +43,7 @@ const EXPORT_COLUMNS: [string, Getter][] = [
   ["Humanitarian Impact", f("humanitarian_impact")], ["Claims and Attribution", f("source_claims")],
   ["Reliability Assessment", f("reliability")], ["Source Type", f("source_type")], ["Number of Sources", f("source_count")],
   ["Corroborating Sources", f("corroborating_sources")],
-  ["Source URL", (_r, it) => it.source_url], ["Source", (_r, it) => it.source_domain], ["Reliability (Admiralty)", f("reliability_code")], ["Incident Category", f("category")], ["Source Title", (_r, it) => it.source_title], ["Confidence", (_r, it) => it.confidence],
+  ["Source URL", (_r, it) => it.source_url], ["Source", (_r, it) => it.source_domain], ["Reliability (Admiralty)", f("reliability_code")], ["Source Title", (_r, it) => it.source_title], ["Confidence", (_r, it) => it.confidence],
   ["Location Precision", (_r, it) => it.geo_precision], ["Key Quote", (_r, it) => it.quote], ["Review Status", (_r, it) => it.status],
 ];
 
@@ -72,7 +72,7 @@ const EDIT_FIELDS: (SheetColumn & { key: keyof Row })[] = [
   { key: "latitude", label: "Lat", width: 76, num: true }, { key: "longitude", label: "Lon", width: 76, num: true },
   { key: "details", label: "Narrative", width: 360 },
   { key: "sub_category", label: "Sub-category", width: 140 }, { key: "sector", label: "Sector", width: 100 }, { key: "actor", label: "Actor", width: 130 },
-  { key: "perpetrator_type", label: "Perpetrator type", width: 120 }, { key: "operation", label: "Operation", width: 110 }, { key: "tactic", label: "Tactic", width: 120 }, { key: "severity", label: "Severity", width: 76 }, { key: "weapon", label: "Weapon", width: 110 },
+  { key: "perpetrator_type", label: "Perpetrator type", width: 120 }, { key: "operation", label: "Operation", width: 110 }, { key: "tactic", label: "Tactic", width: 120 }, { key: "category", label: "Category", width: 170 }, { key: "severity", label: "Severity", width: 76 }, { key: "weapon", label: "Weapon", width: 110 },
   { key: "target", label: "Target", width: 110 }, { key: "interest_group", label: "Interest group", width: 120 }, { key: "actual_main_victim", label: "Main victim", width: 110 },
   { key: "intended_primary_target", label: "Intended target", width: 120 },
   { key: "total_killed", label: "Killed (all)", width: 70, num: true }, { key: "total_injured", label: "Injured (all)", width: 70, num: true },
@@ -92,10 +92,10 @@ const EDIT_FIELDS: (SheetColumn & { key: keyof Row })[] = [
   { key: "access_constraints", label: "Access constraints", width: 160 }, { key: "humanitarian_impact", label: "Humanitarian impact", width: 240 },
   { key: "source_claims", label: "Claims & attribution", width: 200 }, { key: "reliability", label: "Reliability assessment", width: 280 },
   { key: "source_type", label: "Source type", width: 100 }, { key: "source_count", label: "Sources", width: 60, num: true }, { key: "corroborating_sources", label: "Corroborating sources", width: 240 },
-  // After the Sources column (the grid's tail, placed in front of these two): reliability, then category.
-  { key: "reliability_code", label: "Reliab.", width: 56 }, { key: "category", label: "Category", width: 170 },
+  // After the Sources column (the grid's tail, placed in front of it): reliability.
+  { key: "reliability_code", label: "Reliab.", width: 56 },
 ];
-/** The Sources column sits just before Reliab. and Category. */
+/** The Sources column sits just before Reliab. */
 const SOURCES_BEFORE = EDIT_FIELDS.findIndex((c) => c.key === "reliability_code");
 
 const STATUS_COLOR: Record<StagingStatus, string> = { pending: "#a16207", approved: "#166534", rejected: "#991b1b", pushed: "#475569" };
