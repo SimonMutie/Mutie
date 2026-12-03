@@ -8,6 +8,7 @@ import { CLASS_INFO, CLASS_ORDER, classify, type IncidentClass } from "./inciden
 import { INDICATOR_BY_ID } from "./escalationCodebook";
 import { incidentDay } from "./incidentDate";
 import { esc, renderMap, RISK_COLOR, RISK_LEVELS, SEVERITY_R, type Callout, type RiskLevel, type Severity } from "./taskMap";
+import { buildDeck, DECK_AI_PROPS, DECK_AI_REQUIRED, deckInstructions, type DeckAi } from "./afrIntelDeck";
 import { dailyBars, lineChart, rankedBars } from "./reportCharts";
 import type { AfrTask, TaskIncident, TaskResult } from "./afrIntelTasks";
 
@@ -214,11 +215,19 @@ const AI_SCHEMA = {
   },
 };
 
-export async function executeAnalysis(env: Env, task: AfrTask): Promise<{ result: TaskResult; svg: string }> {
+/**
+ * Runs the analysis. As a report ("report"): one HTML page. As a presentation ("deck"): the same numbers and writing,
+ * plus implications, recommendations and slide headlines, and a risk map, returned as the deck's data (JSON) for the
+ * page to lay out as slides and export as PowerPoint (lib/afrIntelDeck.ts).
+ */
+export async function executeAnalysis(env: Env, task: AfrTask, mode: "report" | "deck" = "report"): Promise<{ result: TaskResult; svg: string }> {
   const spec = task.spec;
+  const deck = mode === "deck";
   const countries = (spec.countries ?? []).filter((c) => /^[A-Z]{2}$/.test(c));
   if (!countries.length) throw new Error("Say which country to analyse.");
-  const days = Math.min(90, Math.max(1, spec.days ?? 7));
+  const days = Math.min(deck ? 365 : 90, Math.max(1, spec.days ?? (deck ? 30 : 7)));
+  // Long periods are summed by week or month for the model and the charts.
+  const step = days > 180 ? 30 : days > 45 ? 7 : 1;
   const now = new Date();
   const today = isoDay(new Date(now.getTime() + 3 * 3600_000)); // East Africa time
   const end = Date.parse(today + "T00:00:00Z");
@@ -260,16 +269,21 @@ export async function executeAnalysis(env: Env, task: AfrTask): Promise<{ result
     [...list].sort((a, b) => scoreOf(b) - scoreOf(a)).slice(0, n).sort((a, b) => a.date.localeCompare(b.date))
       .map((e) => `${e.date} | ${e.place} | ${CLASS_INFO[e.cls].label} | ${e.severity} | killed ${e.deaths} | actors: ${e.actors.slice(0, 4).join(", ") || "-"} | ${e.text.slice(0, 260)}`).join("\n");
 
+  const stepLine = (list: number[], deaths: number[]) => {
+    const out: string[] = [];
+    for (let i = 0; i < dayKeys.length; i += step) out.push(`${dayKeys[i]}${step > 1 ? `+${Math.min(step, dayKeys.length - i)}d` : ""}: ${list.slice(i, i + step).reduce((a, b) => a + b, 0)} (${deaths.slice(i, i + step).reduce((a, b) => a + b, 0)} killed)`);
+    return out.join("; ");
+  };
   const ai = cur.length || prev.length
-    ? await callStructured<AiAnalysis>(env, {
+    ? await callStructured<AiAnalysis & Partial<DeckAi>>(env, {
         role: "analyst",
-        feature: "afrintel analysis",
-        system: "You are a senior conflict analyst writing a weekly situation analysis for humanitarian and security decision-makers. Use only the events given; never invent events, figures or actors. Be specific (dates, places, actors, numbers), analytical rather than descriptive, neutral, and attribute contested claims. Open-source event counts reflect reporting as well as violence: say so where coverage gaps (communication blackouts, remote areas) may distort the picture.",
-        user: `ANALYSIS: ${names}${spec.focus ? ` — focus: ${spec.focus}` : ""}\nPERIOD: ${periodText} (${days} days), compared with the ${days} days before.\nREQUEST: "${task.request.slice(0, 400)}"\n\nNUMBERS\nEvents: ${cur.length} (previous period ${prev.length}, ${pct(cur.length, prev.length)}%)\nReported deaths: ${deathsCur} (previous ${deathsPrev})\nEvents by day: ${dayKeys.map((k, i) => `${k}: ${curDaily[i]} (${curDeaths[i]} killed)`).join("; ")}\nBy kind (this / previous): ${CLASS_ORDER.filter((c) => kindCur.get(c) || kindPrev.get(c)).map((c) => `${CLASS_INFO[c].label} ${kindCur.get(c) ?? 0}/${kindPrev.get(c) ?? 0}`).join("; ")}\nBy state (this / previous): ${topStates.slice(0, 14).map(([s, n]) => `${s} ${n}/${statePrev.get(s) ?? 0}`).join("; ")}\nStates with events this period and none before: ${newStates.join(", ") || "none"}\nActors most named: ${[...actorCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([a, n]) => `${a} (${n})`).join(", ")}\n\nEVENTS THIS PERIOD (most serious first, by date):\n${lines(cur, 170) || "(none)"}\n\nEVENTS IN THE PREVIOUS PERIOD (the most serious):\n${lines(prev, 50) || "(none)"}\n\nMAP CALLOUTS — the numbered events below are annotated on the map:\n${major.map((e, i) => `${i + 1}. ${e.date} | ${e.place} | ${CLASS_INFO[e.cls].label} | killed ${e.deaths} | ${e.text.slice(0, 220)}`).join("\n") || "(none)"}\n\nWrite:\n- headline: one-line judgement.\n- bluf: 3-5 sentences, the bottom line up front: what happened this ${days === 7 ? "week" : "period"}, what changed and what it means.\n- risk_level and trend for the coming ${days === 7 ? "week" : "period"}.\n- key_developments: the 5-8 most important developments in date order, each with a short title and 2-3 sentences of detail.\n- patterns: 3-5 glaring patterns (shifts in geography, tactics such as drones or sieges, targeting of civilians or infrastructure, actor behaviour, tempo), each with the evidence from the numbers and events.\n- geography: a paragraph on where violence concentrated and moved, by state and town.\n- actors: a paragraph on the main actors, their apparent objectives and behaviour.\n- humanitarian: a paragraph on implications for civilians, displacement, access and aid operations.\n- scenarios: exactly 3 scenarios for the next ${days === 7 ? "7 days" : `${days} days`} (most likely first), with probabilities in whole percent that add up to 100, a 2-3 sentence description each, and 2-4 signposts each that would show it is unfolding.\n- watch: 4-6 indicators to watch.\n- callouts: for each numbered map event, "place" (at most 40 characters) and "text" (at most 150 characters, what happened, without date or toll).\n- caveats: 1-2 sentences on data limits.`,
-        schema: AI_SCHEMA,
-        toolName: "write_analysis",
-        toolDescription: "Write the situation analysis.",
-        maxTokens: 7000,
+        feature: deck ? "afrintel presentation" : "afrintel analysis",
+        system: (deck ? "You are a senior conflict and security analyst at Afrilens preparing a strategic briefing deck for senior decision-makers. Every slide must carry a judgement, not a description. " : "") + "You are a senior conflict analyst writing a weekly situation analysis for humanitarian and security decision-makers. Use only the events given; never invent events, figures or actors. Be specific (dates, places, actors, numbers), analytical rather than descriptive, neutral, and attribute contested claims. Open-source event counts reflect reporting as well as violence: say so where coverage gaps (communication blackouts, remote areas) may distort the picture.",
+        user: `ANALYSIS: ${names}${spec.focus ? ` — focus: ${spec.focus}` : ""}\nPERIOD: ${periodText} (${days} days), compared with the ${days} days before.\nREQUEST: "${task.request.slice(0, 400)}"\n\nNUMBERS\nEvents: ${cur.length} (previous period ${prev.length}, ${pct(cur.length, prev.length)}%)\nReported deaths: ${deathsCur} (previous ${deathsPrev})\nEvents by ${step === 1 ? "day" : step === 7 ? "week" : "30 days"}: ${stepLine(curDaily, curDeaths)}\nBy kind (this / previous): ${CLASS_ORDER.filter((c) => kindCur.get(c) || kindPrev.get(c)).map((c) => `${CLASS_INFO[c].label} ${kindCur.get(c) ?? 0}/${kindPrev.get(c) ?? 0}`).join("; ")}\nBy state (this / previous): ${topStates.slice(0, 14).map(([s, n]) => `${s} ${n}/${statePrev.get(s) ?? 0}`).join("; ")}\nStates with events this period and none before: ${newStates.join(", ") || "none"}\nActors most named: ${[...actorCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([a, n]) => `${a} (${n})`).join(", ")}\n\nEVENTS THIS PERIOD (most serious first, by date):\n${lines(cur, 170) || "(none)"}\n\nEVENTS IN THE PREVIOUS PERIOD (the most serious):\n${lines(prev, 50) || "(none)"}\n\nMAP CALLOUTS — the numbered events below are annotated on the map:\n${major.map((e, i) => `${i + 1}. ${e.date} | ${e.place} | ${CLASS_INFO[e.cls].label} | killed ${e.deaths} | ${e.text.slice(0, 220)}`).join("\n") || "(none)"}\n\nWrite:\n- headline: one-line judgement.\n- bluf: 3-5 sentences, the bottom line up front: what happened this ${days === 7 ? "week" : "period"}, what changed and what it means.\n- risk_level and trend for the coming ${days === 7 ? "week" : "period"}.\n- key_developments: the 5-8 most important developments in date order, each with a short title and 2-3 sentences of detail.\n- patterns: 3-5 glaring patterns (shifts in geography, tactics such as drones or sieges, targeting of civilians or infrastructure, actor behaviour, tempo), each with the evidence from the numbers and events.\n- geography: a paragraph on where violence concentrated and moved, by state and town.\n- actors: a paragraph on the main actors, their apparent objectives and behaviour.\n- humanitarian: a paragraph on implications for civilians, displacement, access and aid operations.\n- scenarios: exactly 3 scenarios for the next ${days === 7 ? "7 days" : `${days} days`} (most likely first), with probabilities in whole percent that add up to 100, a 2-3 sentence description each, and 2-4 signposts each that would show it is unfolding.\n- watch: 4-6 indicators to watch.\n- callouts: for each numbered map event, "place" (at most 40 characters) and "text" (at most 150 characters, what happened, without date or toll).\n- caveats: 1-2 sentences on data limits.${deck ? deckInstructions(spec.audience ?? null, days) : ""}`,
+        schema: deck ? { ...AI_SCHEMA, required: [...AI_SCHEMA.required, ...DECK_AI_REQUIRED], properties: { ...AI_SCHEMA.properties, ...DECK_AI_PROPS } } : AI_SCHEMA,
+        toolName: deck ? "write_briefing" : "write_analysis",
+        toolDescription: deck ? "Write the strategic briefing." : "Write the situation analysis.",
+        maxTokens: deck ? 11000 : 7000,
       }).then((r) => r?.data ?? null).catch((err) => {
         console.error("[afrintel analysis] analyst model failed", err);
         return null;
@@ -342,6 +356,13 @@ export async function executeAnalysis(env: Env, task: AfrTask): Promise<{ result
     { label: "Air / drone strikes, shelling", value: airCur, delta: airCur - airPrev, unit: "" },
     { label: "States affected", value: stateCur.size, delta: stateCur.size - new Set(prev.map((e) => e.state).filter(Boolean)).size, unit: "" },
   ];
+  if (deck) {
+    const data = buildDeck({
+      ai, spec, request: task.request, now, countries, names, days, step, from, today, periodText, level, kpis, dayKeys, prevKeys,
+      cur, prev, curDaily, prevDaily, curDeaths, prevDeathsDaily, kindItems, topStates, statePrev, newStates, actorItems, major, callouts, extent, provs,
+    });
+    return { result: { ...result, kind: "presentation", title: data.title, subtitle }, svg: JSON.stringify(data) };
+  }
   const html = reportHtml({ title, subtitle, periodText, names, ai, level, kpis, mapSvg, charts, topStates, newStates, cur, prev, days, request: task.request, now, presentKinds: CLASS_ORDER.filter((c) => kindCur.get(c)), focusNote: focusRe && !cur.some((e) => focusRe.test(e.text)) ? spec.focus ?? null : null });
   return { result, svg: html };
 }
