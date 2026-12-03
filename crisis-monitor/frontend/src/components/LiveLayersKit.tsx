@@ -104,7 +104,8 @@ function PointsLayer({ points }: { points: GlobePoint[] }) {
     const group = L.featureGroup();
     const pointOf = new WeakMap<L.Layer, GlobePoint>();
     for (const p of points.slice(0, MAX_POINTS)) {
-      const r = Math.max(3, Math.min(9, 2.5 + p.size * 22));
+      // A feed without a size still draws, at the middle size.
+      const r = Number.isFinite(p.size) ? Math.max(3, Math.min(9, 2.5 + p.size * 22)) : 5;
       const m = circleMarker([p.lat, p.lng], { renderer: renderer.current, radius: r, color: "rgba(0,0,0,0.55)", weight: 0.8, fillColor: p.color, fillOpacity: 0.9 });
       pointOf.set(m, p);
       group.addLayer(m);
@@ -112,7 +113,8 @@ function PointsLayer({ points }: { points: GlobePoint[] }) {
     group.on("mouseover", (e: L.LeafletMouseEvent) => {
       const m = e.propagatedFrom as L.CircleMarker;
       const p = pointOf.get(m);
-      if (p && !m.getTooltip()) m.bindTooltip(esc(p.title), { sticky: true, direction: "top" }).openTooltip(e.latlng);
+      // The point's details on hover (the same as its popup), not just its title.
+      if (p && !m.getTooltip()) m.bindTooltip(popupHtml(p), { sticky: true, direction: "top", opacity: 0.97, className: "lens-point-tip" }).openTooltip(e.latlng);
     });
     group.on("click", (e: L.LeafletMouseEvent) => {
       const p = pointOf.get(e.propagatedFrom as L.Layer);
