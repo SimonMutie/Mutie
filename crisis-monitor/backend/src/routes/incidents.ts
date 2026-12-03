@@ -2,6 +2,8 @@ import { codeIncidentRow, CODE_COLUMNS, CODE_FILTER_FIELDS, codeEditSets, touche
 import { recodeIncidentIds } from "../lib/incidentRecoder";
 import { checkStock } from "../lib/quota";
 import { Hono } from "hono";
+import { INCIDENT_DAY_SQL } from "../lib/incidentDaySql";
+import { incidentDay } from "../lib/incidentDate";
 import { z } from "zod";
 import { all, first, batchRun, nowIso } from "../db";
 import { newId } from "../ids";
@@ -77,7 +79,8 @@ const bulkUploadSchema = z.object({
  *  shown on the map/table either way. */
 function combineDateTime(date: string | null | undefined, time: string | null | undefined): string | null {
   if (!date) return null;
-  const datePart = date.trim();
+  // The day read as the region writes it (30/11/2026 is 30 November), not as a US browser would.
+  const datePart = incidentDay(null, date) ?? date.trim();
   const timePart = (time ?? "").trim();
   const candidates = [`${datePart}T${timePart || "00:00:00"}`, `${datePart} ${timePart}`.trim(), datePart];
   for (const candidate of candidates) {
@@ -265,11 +268,11 @@ incidentsRouter.get("/", async (c) => {
   }
   if (from) {
     // Day-level comparison, so an end date includes that whole day.
-    conditions.push("COALESCE(substr(occurred_at, 1, 10), occurred_date) >= ?");
+    conditions.push(`${INCIDENT_DAY_SQL} >= ?`);
     params.push(from.slice(0, 10));
   }
   if (to) {
-    conditions.push("COALESCE(substr(occurred_at, 1, 10), occurred_date) <= ?");
+    conditions.push(`${INCIDENT_DAY_SQL} <= ?`);
     params.push(to.slice(0, 10));
   }
   // A box on the map (for searches along a route or round a place): only incidents placed inside it.
@@ -339,11 +342,11 @@ incidentsRouter.get("/grid", async (c) => {
   const from = c.req.query("from");
   const to = c.req.query("to");
   if (from) {
-    conditions.push("COALESCE(substr(occurred_at, 1, 10), occurred_date) >= ?");
+    conditions.push(`${INCIDENT_DAY_SQL} >= ?`);
     params.push(from.slice(0, 10));
   }
   if (to) {
-    conditions.push("COALESCE(substr(occurred_at, 1, 10), occurred_date) <= ?");
+    conditions.push(`${INCIDENT_DAY_SQL} <= ?`);
     params.push(to.slice(0, 10));
   }
   // The dashboard's category filters (actor = …, sector = …) and "only rows that can be put on a map".
@@ -515,13 +518,14 @@ export function buildScopeClause(
     conditions.push(`owner_id IN (${ownerIds.map(() => "?").join(",")})`);
     params.push(...ownerIds);
   }
+  // By the day, however the date was written (lib/incidentDaySql.ts).
   if (dateFrom) {
-    conditions.push("occurred_at >= ?");
-    params.push(dateFrom);
+    conditions.push(`${INCIDENT_DAY_SQL} >= ?`);
+    params.push(dateFrom.slice(0, 10));
   }
   if (dateTo) {
-    conditions.push("occurred_at <= ?");
-    params.push(/^\d{4}-\d{2}-\d{2}$/.test(dateTo) ? `${dateTo}T23:59:59.999Z` : dateTo); // a plain end date includes that whole day
+    conditions.push(`${INCIDENT_DAY_SQL} <= ?`);
+    params.push(dateTo.slice(0, 10));
   }
   if (countries && countries.length > 0) {
     conditions.push(`LOWER(country) IN (${countries.map(() => "LOWER(?)").join(",")})`);
