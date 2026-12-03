@@ -1183,6 +1183,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
   // Remembered incidents are put on the map just after it is drawn (the effect below), never in its first frame:
   // the marker clusters must exist before markers are added to them.
   const [incidents, setIncidents] = useState<IncidentItem[]>(initialIncidents);
+  const [loadState, setLoadState] = useState<{ loading: boolean; error: string | null }>({ loading: false, error: null });
   const { forget: forgetHidden } = hidden;
   const handleIncidentDeleted = useCallback(
     (id: string) => {
@@ -1274,11 +1275,20 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
     const hit = incidentCache.get(key);
     if (hit) setIncidents(hit);
     let live = true;
+    const searching = Object.values(filters).some(Boolean);
+    setLoadState({ loading: true, error: null });
     // Lean rows: the map needs no copy of each original upload.
     api.getIncidents({ ...filters, lean: 1 }).then((rows) => {
       incidentCache.set(key, rows);
-      if (live) setIncidents(rows);
-    }).catch(() => {});
+      if (!live) return;
+      setIncidents(rows);
+      setLoadState({ loading: false, error: null });
+      // A search shows its results, even where incidents start switched off on this map.
+      if (searching) setIncidentsVisible(true);
+    }).catch((e) => {
+      // Said, not swallowed: before, a failed search left the old incidents on the map with no word.
+      if (live) setLoadState({ loading: false, error: e instanceof Error ? e.message : "The incidents could not be loaded." });
+    });
     return () => {
       live = false;
     };
@@ -2421,7 +2431,13 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
             </button>
           </div>
 
-          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{geoIncidents.length.toLocaleString()} incidents match</div>
+          <div style={{ fontSize: 11, color: loadState.error ? "#b91c1c" : "var(--text-muted)" }}>
+            {loadState.loading
+              ? "Searching…"
+              : loadState.error
+              ? `The search failed: ${loadState.error}`
+              : `${geoIncidents.length.toLocaleString()} incidents match${incidents.length > geoIncidents.length ? ` on the map (${(incidents.length - geoIncidents.length).toLocaleString()} more have no map position)` : ""}${incidents.length >= 2000 ? " — the newest 2,000 are shown; narrow the dates or place for the rest" : ""}`}
+          </div>
           {matchInfo && geoIncidents.length === 0 && (
             <div style={{ fontSize: 11.5, lineHeight: 1.45, background: "var(--signal-dim, #fef3c7)", border: "1px solid var(--border)", borderRadius: 6, padding: "8px 10px" }}>
               {matchInfo.matchingWithoutDates === 0 ? (
