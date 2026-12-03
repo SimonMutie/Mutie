@@ -1,7 +1,7 @@
 import { codeIncidentRow, CODE_COLUMNS, CODE_FILTER_FIELDS, codeEditSets, touchesCodedFields } from "../lib/incidentCodebook";
 import { recodeIncidentIds } from "../lib/incidentRecoder";
 import { checkStock } from "../lib/quota";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { INCIDENT_DAY_SQL } from "../lib/incidentDaySql";
 import { incidentDay } from "../lib/incidentDate";
 import { z } from "zod";
@@ -225,13 +225,15 @@ incidentsRouter.post("/bulk", async (c) => {
 
 const MAX_LIST_LIMIT = 250000; // effectively uncapped for any realistic dataset size here — was 5000, which silently truncated real exports
 
-incidentsRouter.get("/", async (c) => {
+/**
+ * The WHERE of the incident list from its query: the caller's scope, the location and category filters (case and
+ * spaces ignored, so "Kenya" finds "KENYA " too), the codebook, the dates (read however they were written) and a map
+ * box. Without dates for the check of why a search found nothing.
+ */
+async function listWhere(c: Context<{ Bindings: Env; Variables: AuthedVariables }>, withDates = true): Promise<{ whereSql: string; params: unknown[] }> {
   const { ownerIds: scopeOwnerId, countries: scopeCountries } = await effectiveScope(c.env.DB, c.get("role"), c.get("userId"));
-
   const from = c.req.query("from");
   const to = c.req.query("to");
-  const limit = Math.min(Number(c.req.query("limit") ?? 2000) || 2000, MAX_LIST_LIMIT);
-
   const conditions: string[] = [];
   const params: unknown[] = [];
   if (scopeOwnerId && scopeOwnerId.length > 0) {
@@ -254,7 +256,7 @@ incidentsRouter.get("/", async (c) => {
   for (const field of PIVOTABLE_FIELDS) {
     const value = c.req.query(field);
     if (value) {
-      conditions.push(`${field} = ?`);
+      conditions.push(`LOWER(TRIM(${field})) = LOWER(TRIM(?))`);
       params.push(value);
     }
   }
@@ -266,12 +268,12 @@ incidentsRouter.get("/", async (c) => {
       params.push(value);
     }
   }
-  if (from) {
+  if (from && withDates) {
     // Day-level comparison, so an end date includes that whole day.
     conditions.push(`${INCIDENT_DAY_SQL} >= ?`);
     params.push(from.slice(0, 10));
   }
-  if (to) {
+  if (to && withDates) {
     conditions.push(`${INCIDENT_DAY_SQL} <= ?`);
     params.push(to.slice(0, 10));
   }
@@ -283,7 +285,12 @@ incidentsRouter.get("/", async (c) => {
     params.push(minLat, maxLat, minLng, maxLng);
   }
 
-  const whereSql = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  return { whereSql: conditions.length ? `WHERE ${conditions.join(" AND ")}` : "", params };
+}
+
+incidentsRouter.get("/", async (c) => {
+  const limit = Math.min(Number(c.req.query("limit") ?? 2000) || 2000, MAX_LIST_LIMIT);
+  const { whereSql, params } = await listWhere(c);
   params.push(limit);
 
   const rows = await all(
@@ -306,6 +313,45 @@ incidentsRouter.get("/", async (c) => {
       return { ...row, raw_row: lean ? Object.fromEntries(Object.entries(raw).filter(([k]) => keep.test(k))) : raw };
     })
   );
+});
+
+/**
+ * Why a search found what it found: with every filter but the dates, how many incidents match, how many have a date
+ * that can be read, the earliest and latest of those days, and, within the dates, how many there are and how many
+ * have a position on the map. The map's search shows it when a search comes back empty.
+ */
+incidentsRouter.get("/match-check", async (c) => {
+  const all_ = await listWhere(c, false);
+  const dated = await listWhere(c, true);
+  const and = (w: string, extra: string) => (w ? `${w} AND ${extra}` : `WHERE ${extra}`);
+  const [r1, r2] = await Promise.all([
+    first<{ n: number; readable: number; first_day: string | null; last_day: string | null; uploaded_last: string | null }>(
+      c.env.DB,
+      `SELECT COUNT(*) AS n, COUNT(${INCIDENT_DAY_SQL}) AS readable, MIN(${INCIDENT_DAY_SQL}) AS first_day, MAX(${INCIDENT_DAY_SQL}) AS last_day, MAX(created_at) AS uploaded_last FROM incidents ${all_.whereSql}`,
+      all_.params
+    ),
+    first<{ n: number; mapped: number }>(
+      c.env.DB,
+      `SELECT COUNT(*) AS n, COUNT(CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 1 END) AS mapped FROM incidents ${dated.whereSql}`,
+      dated.params
+    ),
+  ]);
+  // Dates that could not be read, as written, so the analyst sees what went wrong.
+  const unreadable = await all<{ occurred_date: string | null }>(
+    c.env.DB,
+    `SELECT DISTINCT occurred_date FROM incidents ${and(all_.whereSql, `${INCIDENT_DAY_SQL} IS NULL`)} LIMIT 5`,
+    all_.params
+  );
+  return c.json({
+    matchingWithoutDates: r1?.n ?? 0,
+    withReadableDate: r1?.readable ?? 0,
+    firstDay: r1?.first_day ?? null,
+    lastDay: r1?.last_day ?? null,
+    lastUploaded: r1?.uploaded_last ?? null,
+    inDates: r2?.n ?? 0,
+    inDatesOnMap: r2?.mapped ?? 0,
+    unreadableExamples: unreadable.map((u) => u.occurred_date ?? "(no date)"),
+  });
 });
 
 /** The columns the spreadsheet grid shows. No raw_row (the bulky original upload) and no sorting: the grid reads the
