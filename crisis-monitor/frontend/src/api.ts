@@ -2605,8 +2605,10 @@ export const api = {
   getVehicles: () => req<{ vehicles: Vehicle[] }>("/api/tracking/vehicles"),
   addVehicle: (v: { name: string; color: string; speedLimitKmh?: number | null }) => req<{ vehicle: Vehicle; token: string }>("/api/tracking/vehicles", { method: "POST", body: JSON.stringify(v) }),
   getControlMaps: () => req<{ layers: ControlLayer[]; areas: ControlArea[] }>("/api/control-maps"),
-  addControlLayer: (l: { name: string; color: string; description?: string | null }) => req<{ layer: ControlLayer }>("/api/control-maps/layers", { method: "POST", body: JSON.stringify(l) }),
-  updateControlLayer: (id: string, l: { name?: string; color?: string; description?: string | null; sort?: number }) => req<{ layer: ControlLayer }>(`/api/control-maps/layers/${id}`, { method: "PATCH", body: JSON.stringify(l) }),
+  /** Starts a country's territorial control map: its factions and, where the platform has one, a state-by-state start. */
+  startControlCountry: (code: string) => req<{ seeded: boolean; layers: number; areas: number }>(`/api/control-maps/countries/${code}`, { method: "POST" }),
+  addControlLayer: (l: { name: string; color: string; description?: string | null; country?: string | null }) => req<{ layer: ControlLayer }>("/api/control-maps/layers", { method: "POST", body: JSON.stringify(l) }),
+  updateControlLayer: (id: string, l: { name?: string; color?: string; description?: string | null; sort?: number; country?: string | null }) => req<{ layer: ControlLayer }>(`/api/control-maps/layers/${id}`, { method: "PATCH", body: JSON.stringify(l) }),
   deleteControlLayer: (id: string) => req<{ ok: boolean }>(`/api/control-maps/layers/${id}`, { method: "DELETE" }),
   addControlArea: (a: ControlAreaInput) => req<{ area: ControlArea }>("/api/control-maps/areas", { method: "POST", body: JSON.stringify(a) }),
   updateControlArea: (id: string, a: Partial<ControlAreaInput>) => req<{ area: ControlArea }>(`/api/control-maps/areas/${id}`, { method: "PATCH", body: JSON.stringify(a) }),
@@ -3380,6 +3382,8 @@ export const TRACKING_URL = `${API_URL}/api/tracking/osmand`;
 export type ControlStatus = "control" | "contested" | "influence" | "claimed";
 export interface ControlLayer {
   id: string;
+  /** The country whose map this group belongs to (ISO 3166 two-letter code); null for older groups. */
+  country: string | null;
   name: string;
   color: string;
   description: string | null;
