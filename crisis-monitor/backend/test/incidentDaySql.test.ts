@@ -21,6 +21,12 @@ describe("the incident day in SQL", () => {
       [null, "11/30/2026", "2026-11-30"], // month first: 30 cannot be a month
       [null, "45197", "2023-09-28"], // Excel serial
       [null, "45197.5", "2023-09-28"],
+      [null, "28-Sep-2026", "2026-09-28"],
+      [null, "28 Sep 2026", "2026-09-28"],
+      [null, "Sep 28, 2026", "2026-09-28"],
+      [null, "28 September 2026", "2026-09-28"],
+      [null, "3-Nov-26", "2026-11-03"],
+      [null, "2026-11-30 14:00:00", "2026-11-30"],
       [null, "31/02/2026", null], // no such day
       [null, "13/13/2026", null],
       [null, "yesterday", null],
@@ -31,7 +37,7 @@ describe("the incident day in SQL", () => {
     const rows = d1.db.prepare(`SELECT id, ${INCIDENT_DAY_SQL} AS day FROM incidents ORDER BY CAST(id AS INTEGER)`).all() as { id: string; day: string | null }[];
     rows.forEach((r, i) => {
       expect(r.day, `case ${i}: ${cases[i][1]}`).toBe(cases[i][2]);
-      if (cases[i][2]) expect(incidentDay(cases[i][0], cases[i][1])).toBe(cases[i][2]);
+      if (cases[i][2] && !/[a-z]/i.test(cases[i][1] ?? "")) expect(incidentDay(cases[i][0], cases[i][1])).toBe(cases[i][2]);
     });
   });
 
@@ -62,5 +68,37 @@ describe("the incident day in SQL", () => {
     expect(at("junk")).toBeNull();
     expect(await backfillOccurredAt(env)).toBe(0);
     expect(await ids()).toEqual(["dayfirst", "iso", "short"]);
+  });
+
+  it("says why a search found nothing, and matches a country whatever its case or spaces", async () => {
+    const d1 = fakeD1();
+    d1.db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, client_id TEXT, read_only INTEGER DEFAULT 0, disabled INTEGER DEFAULT 0, tokens_valid_after INTEGER DEFAULT 0);
+      INSERT INTO users (id, username) VALUES ('a', 'admin');
+      CREATE TABLE incidents (id TEXT PRIMARY KEY, owner_id TEXT, occurred_at TEXT, occurred_date TEXT, occurred_time TEXT, country TEXT, latitude REAL, longitude REAL, raw_row TEXT, created_at TEXT);
+      INSERT INTO incidents (id, occurred_date, country, latitude, longitude, created_at) VALUES
+        ('a', '2026-11-02', 'KENYA ', NULL, NULL, '2026-12-02'), ('b', '01/11/2026', 'Kenya', -1.2, 36.8, '2026-12-02'),
+        ('c', 'last Tuesday', 'Kenya', -1.2, 36.8, '2026-12-02'), ('d', '2023-05-01', 'Kenya', 0.5, 35.2, '2024-01-01');`);
+    const env = { DB: d1.DB, SESSION_SECRET: "s" } as unknown as Env;
+    const headers = { Authorization: `Bearer ${await createSessionToken("a", "admin", "s")}` };
+    const check = await (await incidentsRouter.request("/match-check?country=Kenya&from=2026-11-01&to=2026-11-30", { headers }, env)).json();
+    expect(check).toMatchObject({ matchingWithoutDates: 4, withReadableDate: 3, firstDay: "2023-05-01", lastDay: "2026-11-02", inDates: 2, inDatesOnMap: 1, unreadableExamples: ["last Tuesday"] });
+  });
+
+  it("works out the day for 93,000 incidents quickly once their timestamps are filled in", async () => {
+    const d1 = fakeD1();
+    d1.db.exec(`CREATE TABLE incidents (id INTEGER, occurred_at TEXT, occurred_date TEXT, occurred_time TEXT)`);
+    const ins = d1.db.prepare("INSERT INTO incidents VALUES (?, ?, ?, NULL)");
+    const forms = ["2025-03-01T10:00:00.000Z", null, null, null];
+    const dates = ["2025-03-01", "28/09/2025", "5-Nov-2026", "45197"];
+    d1.db.exec("BEGIN");
+    for (let i = 0; i < 93_000; i++) ins.run(i, forms[i % 4], dates[i % 4]);
+    d1.db.exec("COMMIT");
+    const env = { DB: d1.DB } as unknown as Env;
+    while ((await backfillOccurredAt(env, 20_000)) > 0);
+    const t = Date.now();
+    const r = d1.db.prepare(`SELECT COUNT(*) AS n FROM incidents WHERE ${INCIDENT_DAY_SQL} BETWEEN '2024-01-01' AND '2026-12-31'`).get() as { n: number };
+    expect(r.n).toBe(69_750);
+    console.log("93,000 incidents read in", Date.now() - t, "ms");
+    expect(Date.now() - t).toBeLessThan(1000);
   });
 });
