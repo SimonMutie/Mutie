@@ -2,7 +2,7 @@ import CodebookFilters from "./CodebookFilters";
 import { exportAllowed, stampCanvas } from "../exportGuard";
 import { roadRouteWithFallback } from "../maptilerServices";
 import MapBrand from "./MapBrand";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import LeafletMapControls from "./LeafletMapControls";
 import { MapContainer, TileLayer, CircleMarker, Marker, Popup, Polyline, Polygon, GeoJSON as GeoJSONLayer, ZoomControl, ScaleControl, useMapEvents, useMap } from "react-leaflet";
 import * as L from "leaflet";
@@ -1042,6 +1042,35 @@ function shapeGeometryToPositions(geometry: GeoJSON.Feature | GeoJSON.FeatureCol
     if ("coordinates" in f.geometry) walk(f.geometry.coordinates);
   }
   return positions;
+}
+
+// ── Marker clusters that cannot crash the map ──
+// leaflet.markercluster can throw while adding or removing one marker when thousands change at once (it walks a
+// marker's cluster parents for the current zoom and runs off the top). The marker is already filed by then, so the
+// error is caught and the clusters are worked out again, rather than the whole view failing.
+{
+  const proto = (L as unknown as { MarkerClusterGroup?: { prototype: Record<string, unknown> } }).MarkerClusterGroup?.prototype as
+    | { addLayer: (l: L.Layer) => unknown; removeLayer: (l: L.Layer) => unknown; refreshClusters?: () => unknown; __lensSafe?: boolean }
+    | undefined;
+  if (proto && !proto.__lensSafe) {
+    proto.__lensSafe = true;
+    for (const name of ["addLayer", "removeLayer"] as const) {
+      const orig = proto[name];
+      proto[name] = function (this: typeof proto, layer: L.Layer) {
+        try {
+          return orig.call(this, layer);
+        } catch (err) {
+          console.warn(`[map] marker clusters: ${name} failed, reclustering`, err);
+          try {
+            this!.refreshClusters?.();
+          } catch {
+            /* the next zoom reclusters */
+          }
+          return this;
+        }
+      };
+    }
+  }
 }
 
 // ── Fast opening ──
@@ -2164,6 +2193,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
         </div>
       )}
 
+      <MapErrorBoundary>
       <MapContainer
         center={lockedPosition ? [lockedPosition.lat, lockedPosition.lng] : initialCenter}
         zoom={lockedPosition ? lockedPosition.zoom : geoIncidents.length ? 6 : 5}
@@ -2255,6 +2285,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
           ))
         )}
       </MapContainer>
+      </MapErrorBoundary>
 
       {compassEnabled && (
         <div style={{ position: "absolute", bottom: 40, left: 12, zIndex: 1000 }}>
@@ -2681,6 +2712,50 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
 /** Bottom-left floating key for the shaped/colored incident icons — plain
  *  positioned HTML, deliberately NOT a MapContainer child (map layer
  *  components and arbitrary UI don't mix well as Leaflet-pane siblings). */
+/**
+ * Keeps a crash inside the map (a mapping library failing on a sudden change of thousands of markers) from taking
+ * down the whole Trends & Patterns view: the map is drawn again by itself, with the same searches and settings (they
+ * live outside it), and a note gives the error's details so it can be reported. A second crash within a few seconds
+ * stops redrawing and waits for "Redraw the map".
+ */
+class MapErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null; attempt: number; last: number; caught: Error | null; dismissed: boolean }> {
+  state = { error: null as Error | null, attempt: 0, last: 0, caught: null as Error | null, dismissed: false };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidCatch(error: Error) {
+    console.error("[map] crashed and was redrawn", error);
+    const now = Date.now();
+    const repeated = now - this.state.last < 4000;
+    this.setState({ last: now, caught: error, dismissed: false });
+    if (!repeated) setTimeout(() => this.setState((s) => ({ error: null, attempt: s.attempt + 1 })), 50);
+  }
+  render() {
+    const { error, attempt, caught, dismissed } = this.state;
+    return (
+      <>
+        {!error && <Fragment key={attempt}>{this.props.children}</Fragment>}
+        {(error || (attempt > 0 && !dismissed)) && (
+          <div style={{ position: "absolute", top: 12, left: "50%", transform: "translateX(-50%)", zIndex: 1200, background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 8, padding: "8px 12px", boxShadow: "0 4px 16px rgba(19,23,34,0.15)", fontSize: 12, maxWidth: 520 }}>
+            {error ? <b>The map stopped. </b> : <b>The map was redrawn after an error. </b>}
+            {error ? (
+              <button onClick={() => this.setState((s) => ({ error: null, attempt: s.attempt + 1 }))} style={{ marginLeft: 6, fontSize: 12, cursor: "pointer" }}>
+                Redraw the map
+              </button>
+            ) : (
+              <button onClick={() => this.setState({ dismissed: true })} title="Close" style={{ marginLeft: 6, fontSize: 12, cursor: "pointer", background: "none", border: "none" }}>✕</button>
+            )}
+            <details style={{ marginTop: 4 }}>
+              <summary style={{ cursor: "pointer", color: "var(--text-muted)" }}>Details (for support)</summary>
+              <pre style={{ whiteSpace: "pre-wrap", fontSize: 10.5, margin: "4px 0 0", maxHeight: 160, overflow: "auto" }}>{`${(error ?? caught)?.message ?? ""}\n${(error ?? caught)?.stack?.split("\n").slice(1, 9).join("\n") ?? ""}`}</pre>
+            </details>
+          </div>
+        )}
+      </>
+    );
+  }
+}
+
 /** A single named icon button on the map's right edge that toggles a panel's
  *  visibility — stays highlighted while its panel is open so it doubles as a
  *  status indicator, not just a trigger. */
