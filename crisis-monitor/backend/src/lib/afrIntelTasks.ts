@@ -22,6 +22,9 @@ import { executeAnalysis } from "./afrIntelAnalysis";
  *   area            every incident within a distance of a place
  *   analysis        a situation analysis of a country over a period (lib/afrIntelAnalysis.ts): developments,
  *                   patterns and scenarios with a map and charts, delivered as a report page
+ *   presentation    the same analysis made into a strategic slide deck: the data, risk map, incident map,
+ *                   infographics, scenarios, implications and recommendations, which the page previews (animated,
+ *                   in the asker's brand colours and logo) and downloads as an animated PowerPoint
  *
  * Incidents come from the asker's own incident database, scoped exactly as their incident list is (never another
  * client's), and from the Lens's own monitoring. Each is measured from the road: distance, side, and how far along
@@ -36,8 +39,10 @@ export interface TaskPlace {
   lng: number | null;
 }
 export interface TaskSpec {
-  kind: "route_corridor" | "area" | "analysis";
+  kind: "route_corridor" | "area" | "analysis" | "presentation";
   title: string | null;
+  /** Presentation: who it is for ("the board", "donor coordination meeting"), if said. */
+  audience?: string | null;
   /** Analysis: the countries (ISO alpha-2) and an optional focus ("RSF drone campaign", "El Fasher"). */
   countries?: string[];
   focus?: string | null;
@@ -76,7 +81,7 @@ export interface TaskIncident {
 
 export interface TaskResult {
   /** "analysis" for a situation report; a map otherwise. */
-  kind?: "map" | "analysis";
+  kind?: "map" | "analysis" | "presentation";
   title: string;
   subtitle: string;
   summary: string;
@@ -119,11 +124,12 @@ const placeSchema = {
 export const TASK_SCHEMA = {
   type: ["object", "null"],
   description:
-    "Fill when the analyst asks AfrIntel to make and deliver a product: a route (road corridor) with the incidents along it, the incidents around a place, as a map; or an analysis of a country's conflict or security situation over a period with graphs and maps. Otherwise null.",
+    "Fill when the analyst asks AfrIntel to make and deliver a product: a route (road corridor) with the incidents along it, the incidents around a place, as a map; an analysis of a country's conflict or security situation over a period with graphs and maps; or a presentation (PowerPoint, slide deck, slides, briefing deck) on a country's or region's situation. Otherwise null.",
   properties: {
-    kind: { type: "string", enum: ["route_corridor", "area", "analysis"] },
-    countries: { type: "array", items: { type: "string" }, description: "Analysis: ISO 3166-1 alpha-2 codes of the countries to analyse (Sudan = SD)." },
-    focus: { type: ["string", "null"], description: "Analysis: a focus the analyst named (a region, town, actor or theme), else null." },
+    kind: { type: "string", enum: ["route_corridor", "area", "analysis", "presentation"] },
+    countries: { type: "array", items: { type: "string" }, description: "Analysis or presentation: ISO 3166-1 alpha-2 codes of the countries (Sudan = SD; a region such as the Horn of Africa = its countries, at most 8)." },
+    focus: { type: ["string", "null"], description: "Analysis or presentation: a focus the analyst named (a region, town, actor or theme), else null." },
+    audience: { type: ["string", "null"], description: "Presentation: who it is for, if said (the board, donors, a client's security team), else null." },
     title: { type: ["string", "null"], description: "A clear map title if the analyst gave or implied one, else null." },
     from: placeSchema,
     to: placeSchema,
@@ -131,16 +137,16 @@ export const TASK_SCHEMA = {
     center: placeSchema,
     buffer_km: { type: "number", description: "Distance each side of the road, in km (default 5)." },
     radius_km: { type: "number", description: "Radius around the place for an area task, in km (default 25)." },
-    days: { type: ["integer", "null"], description: "Look-back in days if stated (6 months = 183). For a map, 365 if not stated, null only if they ask for all records. For an analysis, 7 (the past week) if not stated." },
+    days: { type: ["integer", "null"], description: "Look-back in days if stated (6 months = 183). For a map, 365 if not stated, null only if they ask for all records. For an analysis, 7 (the past week) if not stated. For a presentation, 30 if not stated (at most 365)." },
     annotate: { type: "integer", description: "How many major incidents to annotate on the map with a text box (default 8, at most 12)." },
   },
-  required: ["kind", "title", "countries", "focus", "from", "to", "via", "center", "buffer_km", "radius_km", "days", "annotate"],
+  required: ["kind", "title", "countries", "focus", "audience", "from", "to", "via", "center", "buffer_km", "radius_km", "days", "annotate"],
 };
 
 /** Turns Assist's answer into a task spec, or null when it is not a usable task. */
 export function specFrom(raw: unknown): TaskSpec | null {
   const r = raw as Record<string, unknown> | null;
-  if (!r || (r.kind !== "route_corridor" && r.kind !== "area" && r.kind !== "analysis")) return null;
+  if (!r || (r.kind !== "route_corridor" && r.kind !== "area" && r.kind !== "analysis" && r.kind !== "presentation")) return null;
   const place = (p: unknown): TaskPlace | null => {
     const o = p as Record<string, unknown> | null;
     if (!o || typeof o.name !== "string" || !o.name.trim()) return null;
@@ -162,6 +168,13 @@ export function specFrom(raw: unknown): TaskSpec | null {
     spec.countries = (Array.isArray(r.countries) ? r.countries : []).map((c) => String(c).trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)).slice(0, 4);
     spec.focus = typeof r.focus === "string" && r.focus.trim() ? r.focus.trim().slice(0, 80) : null;
     spec.days = r.days == null ? 7 : Math.min(90, Math.max(1, Math.round(Number(r.days) || 7)));
+    return spec.countries.length ? spec : null;
+  }
+  if (spec.kind === "presentation") {
+    spec.countries = (Array.isArray(r.countries) ? r.countries : []).map((c) => String(c).trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)).slice(0, 8);
+    spec.focus = typeof r.focus === "string" && r.focus.trim() ? r.focus.trim().slice(0, 80) : null;
+    spec.audience = typeof r.audience === "string" && r.audience.trim() ? r.audience.trim().slice(0, 80) : null;
+    spec.days = r.days == null ? 30 : Math.min(365, Math.max(1, Math.round(Number(r.days) || 30)));
     return spec.countries.length ? spec : null;
   }
   if (spec.kind === "route_corridor" && (!spec.from || !spec.to)) return null;
@@ -332,7 +345,8 @@ export async function runTask(env: Env, id: string): Promise<AfrTask | null> {
   if (!claimed.results?.length) return toTask(row);
   const task = toTask(row);
   try {
-    const { result, svg } = task.spec.kind === "analysis" ? await executeAnalysis(env, task) : await execute(env, task);
+    const { result, svg } =
+      task.spec.kind === "analysis" ? await executeAnalysis(env, task) : task.spec.kind === "presentation" ? await executeAnalysis(env, task, "deck") : await execute(env, task);
     await run(env.DB, "UPDATE afrintel_tasks SET status = 'done', result = ?, svg = ?, finished_at = ? WHERE id = ?", [JSON.stringify(result), svg, nowIso(), id]);
     await notify(env, task.owner, {
       kind: "afrintel_task",
@@ -340,6 +354,8 @@ export async function runTask(env: Env, id: string): Promise<AfrTask | null> {
       body:
         result.kind === "analysis"
           ? `${result.subtitle}. Open to read the analysis, with its map, charts and scenarios.`
+          : result.kind === "presentation"
+          ? `${result.subtitle}. Open to preview the slides, set your brand colours and logo, and download the animated PowerPoint.`
           : `${result.counts.total} incident${result.counts.total === 1 ? "" : "s"} mapped${result.routeKm ? ` along ${Math.round(result.routeKm).toLocaleString()} km of road` : ""}${result.risk ? `; overall risk ${result.risk.level.toLowerCase()}` : ""}. Open to see and download the map.`,
       linkKind: "afrintel_task",
       linkId: id,
