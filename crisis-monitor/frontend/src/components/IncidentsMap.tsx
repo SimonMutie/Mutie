@@ -20,7 +20,7 @@ import "leaflet/dist/leaflet.css";
 import MarkerClusterGroup from "react-leaflet-cluster";
 import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
-import { api, type IncidentFilters, type IncidentItem, type SavedRoute, type SavedShape, type ShapeSource } from "../api";
+import { api, type ControlLayer, type IncidentFilters, type IncidentItem, type SavedRoute, type SavedShape, type ShapeSource } from "../api";
 import MapDefaultsPanel from "./MapDefaultsPanel";
 import { HeatmapLayer, DEFAULT_HEATMAP_STYLE, incidentHeatPoints, type HeatmapStyle } from "./HeatmapLayer";
 import { HeatmapControls } from "./HeatmapControls";
@@ -68,6 +68,7 @@ interface Props {
 import { BASEMAPS, basemapKeys, resolveBasemap, type BasemapKey } from "./mapConstants";
 import { KIT_LAYERS, LiveLayersOverlay, LiveLayersPicker, useLiveLayers, useSavedLayerChoice } from "./LiveLayersKit";
 import { useMapTilerKey, tileOptions } from "../mapProvider";
+import { ReadOnlyControlAreas, STARTER_COUNTRIES, controlCountries, useControlMaps } from "./controlMaps";
 import { Tooltip as LeafletTooltip } from "react-leaflet";
 import { ACTOR_CATEGORIES, ACTOR_THEME, OTHER_CATEGORY, classifyActor, classifyIncident, pinSvg as basePinSvg, type ActorCategory, type ActorShape } from "./actorTheme";
 export { classifyActor, ACTOR_THEME, type ActorCategory, type ActorShape };
@@ -1096,6 +1097,27 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
   // The Live OSINT map's layers on this map too (LiveLayersKit), remembered in this browser.
   const [liveKeys, setLiveKeys] = useSavedLayerChoice("trends");
   const liveState = useLiveLayers(liveKeys);
+  // Threats & Intel → Territorial Control: a country's map is the layer key "control:<code>" (controlMaps.tsx).
+  const control = useControlMaps(true);
+  const controlRows = useMemo(
+    () =>
+      controlCountries(control.layers).map((c) => {
+        const n = control.areas.filter((a) => c.factions.some((f) => f.id === a.layerId)).length;
+        return { key: `control:${c.code}`, label: `Territorial control: ${c.label}`, color: c.factions[0]?.color ?? "#d4af37", note: c.factions.length ? `${n} areas` : isAdmin ? "loads when on" : "not drawn yet" };
+      }),
+    [control.layers, control.areas, isAdmin],
+  );
+  const controlOn = useMemo(() => liveKeys.filter((k) => k.startsWith("control:")).map((k) => k.slice(8)), [liveKeys]);
+  const controlStarted = useRef(new Set<string>());
+  useEffect(() => {
+    // An admin turning on a country with a starting map that is not loaded yet loads it (once).
+    if (!isAdmin) return;
+    for (const code of controlOn) {
+      if (!STARTER_COUNTRIES.includes(code) || controlStarted.current.has(code) || control.layers.some((l) => l.country === code)) continue;
+      controlStarted.current.add(code);
+      void api.startControlCountry(code).then(() => control.reload()).catch(() => undefined);
+    }
+  }, [controlOn, control, isAdmin]);
   useMapTilerKey();
   const basemap = resolveBasemap(basemapChoice);
   // The legend opens with the map (it can be closed, and that is remembered). Categories and live layers can be
@@ -1835,7 +1857,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
             {/* the Live OSINT map's layers, weather and MapTiler datasets, laid over this map */}
             <div>
               <div className="eyebrow" style={{ marginBottom: 6 }}>LIVE OSINT LAYERS</div>
-              <LiveLayersPicker value={liveKeys} onChange={setLiveKeys} state={liveState} />
+              <LiveLayersPicker value={liveKeys} onChange={setLiveKeys} state={liveState} extraRows={{ "Threats & Intel": controlRows }} />
             </div>
 
             {/* incident view mode */}
@@ -2204,6 +2226,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
         <LeafletMapControls compass={false} />
         {scaleEnabled && <ScaleControl position="bottomleft" />}
         <TileLayer key={BASEMAPS[basemap].url} url={BASEMAPS[basemap].url} attribution={BASEMAPS[basemap].attribution} maxZoom={19} {...tileOptions(BASEMAPS[basemap].url)} />
+        <ReadOnlyControlAreas layers={control.layers} areas={control.areas} countries={controlOn.filter((c) => !hiddenLive.has(`control:${c}`))} />
         <LiveLayersOverlay keys={shownLiveKeys} state={liveState} />
         <ClickCapture active={drafting} onClick={addDraftPoint} />
         <MapContainerRefCapture onReady={(el) => (mapContainerRef.current = el)} />
@@ -2700,6 +2723,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
           incidentsVisible={incidentsVisible}
           liveKeys={liveKeys}
           liveState={liveState}
+          control={controlOn.map((code) => ({ key: `control:${code}`, label: controlRows.find((r) => r.key === `control:${code}`)?.label ?? code, factions: control.layers.filter((l) => l.country === code) }))}
           hiddenLive={hiddenLive}
           onToggleLive={(k) => setHiddenLive((h) => { const n = new Set(h); if (n.has(k)) n.delete(k); else n.add(k); return n; })}
           onClose={() => setShowLegend(false)}
@@ -2806,8 +2830,9 @@ function IconToggleButton({
  * the Legend button on the right.
  */
 function MapLegend({
-  iconMode, counts, hiddenCats, onToggleCat, incidentsVisible, liveKeys, liveState, hiddenLive, onToggleLive, onClose,
+  iconMode, counts, hiddenCats, onToggleCat, incidentsVisible, liveKeys, liveState, hiddenLive, onToggleLive, onClose, control = [],
 }: {
+  control?: { key: string; label: string; factions: ControlLayer[] }[];
   iconMode: "actor" | "tactic";
   counts: Map<string, number>;
   hiddenCats: Set<string>;
@@ -2863,7 +2888,30 @@ function MapLegend({
           })}
         </>
       )}
-      <div style={{ color: "var(--text-muted)", fontSize: 10.5, marginTop: 6 }}>Click a row to hide or show it. Hover a dot for its details.</div>
+      {control.length > 0 && (
+        <>
+          <div className="eyebrow" style={{ margin: "10px 0 6px" }}>TERRITORIAL CONTROL</div>
+          {control.map((c) => {
+            const off = hiddenLive.has(c.key);
+            return (
+              <div key={c.key}>
+                <button style={rowStyle(off)} onClick={() => onToggleLive(c.key)} title={off ? "Show on the map" : "Hide from the map"}>
+                  <span style={{ flex: 1, fontWeight: 600, textDecoration: off ? "line-through" : "none" }}>{c.label.replace("Territorial control: ", "")}</span>
+                </button>
+                {!off &&
+                  c.factions.map((f) => (
+                    <div key={f.id} style={{ display: "flex", alignItems: "center", gap: 7, padding: "1px 4px 1px 14px" }}>
+                      <span style={{ width: 12, height: 9, borderRadius: 2, background: f.color, opacity: 0.8, flexShrink: 0 }} />
+                      <span style={{ flex: 1 }}>{f.name}</span>
+                    </div>
+                  ))}
+              </div>
+            );
+          })}
+          <div style={{ color: "var(--text-muted)", fontSize: 10.5, padding: "3px 4px 0 14px" }}>Solid fill: control · dashed: contested</div>
+        </>
+      )}
+      <div style={{ color: "var(--text-muted)", fontSize: 10.5, marginTop: 6 }}>Click a row to hide or show it. Hover a dot or area for its details.</div>
     </div>
   );
 }
