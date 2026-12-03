@@ -66,7 +66,7 @@ interface Props {
 // the app keeps working unchanged — a plain re-export alone wouldn't give
 // this file itself a usable local binding.
 import { BASEMAPS, basemapKeys, resolveBasemap, type BasemapKey } from "./mapConstants";
-import { LiveLayersOverlay, LiveLayersPicker, useLiveLayers, useSavedLayerChoice } from "./LiveLayersKit";
+import { KIT_LAYERS, LiveLayersOverlay, LiveLayersPicker, useLiveLayers, useSavedLayerChoice } from "./LiveLayersKit";
 import { useMapTilerKey, tileOptions } from "../mapProvider";
 import { Tooltip as LeafletTooltip } from "react-leaflet";
 import { ACTOR_CATEGORIES, ACTOR_THEME, OTHER_CATEGORY, classifyActor, classifyIncident, pinSvg as basePinSvg, type ActorCategory, type ActorShape } from "./actorTheme";
@@ -1069,7 +1069,27 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
   const liveState = useLiveLayers(liveKeys);
   useMapTilerKey();
   const basemap = resolveBasemap(basemapChoice);
-  const [showLegend, setShowLegend] = useState(false);
+  // The legend opens with the map (it can be closed, and that is remembered). Categories and live layers can be
+  // switched off from it: hiddenCats by incident category label, hiddenLive by live layer key.
+  const [showLegend, setShowLegendState] = useState(() => {
+    try {
+      return localStorage.getItem("lens.trendsMap.legend") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const setShowLegend = (v: boolean | ((b: boolean) => boolean)) =>
+    setShowLegendState((prev) => {
+      const next = typeof v === "function" ? v(prev) : v;
+      try {
+        localStorage.setItem("lens.trendsMap.legend", next ? "1" : "0");
+      } catch {
+        /* private browsing */
+      }
+      return next;
+    });
+  const [hiddenCats, setHiddenCats] = useState<Set<string>>(new Set());
+  const [hiddenLive, setHiddenLive] = useState<Set<string>>(new Set());
   const [showMapTypes, setShowMapTypes] = useState(false);
   const [showRoutesOverlays, setShowRoutesOverlays] = useState(false);
   const [showExport, setShowExport] = useState(false);
@@ -1339,10 +1359,21 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
   // Hidden incidents (see hiddenIncidents.tsx) are dropped here, so both
   // markers and heatmap skip them; geoIncidents itself is left intact so
   // the "N hidden" control can still list and restore them.
+  /** The legend's category for an incident, as the icons show it (actor or tactic). */
+  const categoryOf = useCallback((i: IncidentItem) => (iconMode === "tactic" ? classifyTactic(i.tactic).label : classifyIncident(i).label), [iconMode]);
   const displayIncidents = useMemo(() => {
-    const base = (onlyNearOverlay || focusedOverlay) && nearOverlayIds ? geoIncidents.filter((i) => nearOverlayIds.has(i.id)) : geoIncidents;
-    return hidden.hiddenIds.size ? base.filter((i) => !hidden.hiddenIds.has(i.id)) : base;
-  }, [onlyNearOverlay, focusedOverlay, nearOverlayIds, geoIncidents, hidden.hiddenIds]);
+    let base = (onlyNearOverlay || focusedOverlay) && nearOverlayIds ? geoIncidents.filter((i) => nearOverlayIds.has(i.id)) : geoIncidents;
+    if (hidden.hiddenIds.size) base = base.filter((i) => !hidden.hiddenIds.has(i.id));
+    if (hiddenCats.size) base = base.filter((i) => !hiddenCats.has(categoryOf(i)));
+    return base;
+  }, [onlyNearOverlay, focusedOverlay, nearOverlayIds, geoIncidents, hidden.hiddenIds, hiddenCats, categoryOf]);
+  /** Incidents per legend category (before the legend's own switches). */
+  const categoryCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const i of geoIncidents) m.set(categoryOf(i), (m.get(categoryOf(i)) ?? 0) + 1);
+    return m;
+  }, [geoIncidents, categoryOf]);
+  const shownLiveKeys = useMemo(() => liveKeys.filter((k) => !hiddenLive.has(k)), [liveKeys, hiddenLive]);
 
   const heatmapPoints = useMemo((): [number, number, number][] => {
     return incidentHeatPoints(displayIncidents, heatmapStyle);
@@ -2133,7 +2164,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
         <LeafletMapControls compass={false} />
         {scaleEnabled && <ScaleControl position="bottomleft" />}
         <TileLayer key={BASEMAPS[basemap].url} url={BASEMAPS[basemap].url} attribution={BASEMAPS[basemap].attribution} maxZoom={19} {...tileOptions(BASEMAPS[basemap].url)} />
-        <LiveLayersOverlay keys={liveKeys} state={liveState} />
+        <LiveLayersOverlay keys={shownLiveKeys} state={liveState} />
         <ClickCapture active={drafting} onClick={addDraftPoint} />
         <MapContainerRefCapture onReady={(el) => (mapContainerRef.current = el)} />
         <MapBrand style={{ bottom: compassEnabled ? 86 : scaleEnabled ? 34 : 10 }} />
@@ -2613,7 +2644,20 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
           {gifError && <div style={{ fontSize: 10.5, color: "var(--critical)" }}>{gifError}</div>}
         </div>
       )}
-      {showLegend && <ActorLegend iconMode={iconMode} />}
+      {showLegend && (
+        <MapLegend
+          iconMode={iconMode}
+          counts={categoryCounts}
+          hiddenCats={hiddenCats}
+          onToggleCat={(label) => setHiddenCats((h) => { const n = new Set(h); if (n.has(label)) n.delete(label); else n.add(label); return n; })}
+          incidentsVisible={incidentsVisible}
+          liveKeys={liveKeys}
+          liveState={liveState}
+          hiddenLive={hiddenLive}
+          onToggleLive={(k) => setHiddenLive((h) => { const n = new Set(h); if (n.has(k)) n.delete(k); else n.add(k); return n; })}
+          onClose={() => setShowLegend(false)}
+        />
+      )}
     </div>
   );
 }
@@ -2665,36 +2709,70 @@ function IconToggleButton({
   );
 }
 
-function ActorLegend({ iconMode }: { iconMode: "actor" | "tactic" }) {
+/**
+ * The map's legend: incident categories (actor or tactic, as the icons show) and the live layers switched on, each
+ * with its colour and count; a click on a row hides or shows it on the map. Opens with the map; closed from its ✕ or
+ * the Legend button on the right.
+ */
+function MapLegend({
+  iconMode, counts, hiddenCats, onToggleCat, incidentsVisible, liveKeys, liveState, hiddenLive, onToggleLive, onClose,
+}: {
+  iconMode: "actor" | "tactic";
+  counts: Map<string, number>;
+  hiddenCats: Set<string>;
+  onToggleCat: (label: string) => void;
+  incidentsVisible: boolean;
+  liveKeys: string[];
+  liveState: Record<string, { points: { length: number } | null; loading: boolean }>;
+  hiddenLive: Set<string>;
+  onToggleLive: (key: string) => void;
+  onClose: () => void;
+}) {
   const entries =
     iconMode === "actor"
       ? [...ACTOR_CATEGORIES.map((c) => ({ color: c.color, label: c.label, shape: c.shape as IconGlyph })), { color: OTHER_CATEGORY.color, label: OTHER_CATEGORY.label, shape: OTHER_CATEGORY.shape as IconGlyph }]
       : [...TACTIC_CATEGORIES.map((c) => ({ color: "#475569", label: c.label, shape: c.glyph as IconGlyph })), { color: "#475569", label: OTHER_TACTIC.label, shape: OTHER_TACTIC.glyph as IconGlyph }];
-
+  // One row per category label (several patterns can share a label), the ones with incidents first.
+  const rows = [...new Map(entries.map((e) => [e.label, e])).values()].sort((x, y) => (counts.get(y.label) ?? 0) - (counts.get(x.label) ?? 0));
+  const live = KIT_LAYERS.filter((d) => liveKeys.includes(d.key));
+  const rowStyle = (off: boolean): React.CSSProperties => ({ display: "flex", alignItems: "center", gap: 7, padding: "3px 4px", borderRadius: 4, cursor: "pointer", opacity: off ? 0.4 : 1, background: "none", border: "none", width: "100%", textAlign: "left", color: "inherit", font: "inherit" });
   return (
     <div
-      style={{
-        position: "absolute",
-        bottom: 12,
-        left: 12,
-        zIndex: 1000,
-        background: "var(--panel)",
-        border: "1px solid var(--border)",
-        borderRadius: 8,
-        padding: "10px 12px",
-        boxShadow: "0 4px 16px rgba(19,23,34,0.12)",
-        fontSize: 11.5,
-      }}
+      style={{ position: "absolute", bottom: 12, left: 12, zIndex: 1000, background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", boxShadow: "0 4px 16px rgba(19,23,34,0.12)", fontSize: 11.5, width: 240, maxHeight: "60%", overflowY: "auto" }}
     >
-      <div className="eyebrow" style={{ marginBottom: 6 }}>{iconMode === "actor" ? "INCIDENT ACTOR" : "INCIDENT TACTIC"}</div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        {entries.map((c) => (
-          <div key={c.label} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ width: 12, height: 16, flexShrink: 0 }} dangerouslySetInnerHTML={{ __html: pinSvg(c, 12, 1) }} />
-            <span style={{ color: "var(--text-muted)" }}>{c.label}</span>
-          </div>
-        ))}
+      <div style={{ display: "flex", alignItems: "center", marginBottom: 6 }}>
+        <span className="eyebrow" style={{ flex: 1 }}>{iconMode === "actor" ? "INCIDENTS BY ACTOR" : "INCIDENTS BY TACTIC"}</span>
+        <button onClick={onClose} title="Close the legend" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)", fontSize: 13 }}>✕</button>
       </div>
+      {!incidentsVisible && <div style={{ color: "var(--text-muted)", marginBottom: 4 }}>Incidents are switched off on this map.</div>}
+      {rows.map((c) => {
+        const n = counts.get(c.label) ?? 0;
+        const off = hiddenCats.has(c.label);
+        return (
+          <button key={c.label} style={rowStyle(off)} onClick={() => onToggleCat(c.label)} title={off ? "Show on the map" : "Hide from the map"}>
+            <span style={{ width: 12, height: 16, flexShrink: 0 }} dangerouslySetInnerHTML={{ __html: pinSvg(c, 12, 1) }} />
+            <span style={{ flex: 1, textDecoration: off ? "line-through" : "none" }}>{c.label}</span>
+            <span style={{ color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>{n.toLocaleString()}</span>
+          </button>
+        );
+      })}
+      {live.length > 0 && (
+        <>
+          <div className="eyebrow" style={{ margin: "10px 0 6px" }}>LIVE LAYERS</div>
+          {live.map((d) => {
+            const st = liveState[d.key];
+            const off = hiddenLive.has(d.key);
+            return (
+              <button key={d.key} style={rowStyle(off)} onClick={() => onToggleLive(d.key)} title={off ? "Show on the map" : "Hide from the map"}>
+                <span style={{ width: 10, height: 10, borderRadius: "50%", background: d.color, border: "1px solid rgba(0,0,0,0.4)", flexShrink: 0 }} />
+                <span style={{ flex: 1, textDecoration: off ? "line-through" : "none" }}>{d.label}</span>
+                <span style={{ color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>{st?.loading && !st.points ? "…" : (st?.points?.length ?? 0).toLocaleString()}</span>
+              </button>
+            );
+          })}
+        </>
+      )}
+      <div style={{ color: "var(--text-muted)", fontSize: 10.5, marginTop: 6 }}>Click a row to hide or show it. Hover a dot for its details.</div>
     </div>
   );
 }
