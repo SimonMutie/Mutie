@@ -6,8 +6,24 @@ import { api, type MapTilerExtras } from "./api";
  * the database, never in the code). Map components call useMapTilerKey() so they redraw with the better maps as
  * soon as the key arrives; without a key every map keeps its free basemap.
  */
-let key: string | null = null;
+// The key from the last visit, so maps open on MapTiler at once (it is in every tile address anyway).
+const KEY_CACHE = "lens.maptilerKey";
+let key: string | null = (() => {
+  try {
+    return localStorage.getItem(KEY_CACHE);
+  } catch {
+    return null;
+  }
+})();
 let loaded = false;
+const remember = (k: string | null) => {
+  try {
+    if (k) localStorage.setItem(KEY_CACHE, k);
+    else localStorage.removeItem(KEY_CACHE);
+  } catch {
+    /* private browsing */
+  }
+};
 const EVENT = "lens:map-provider";
 
 export const maptilerKey = () => key;
@@ -24,9 +40,10 @@ export async function loadMapProvider(): Promise<void> {
   try {
     const [r, x] = await Promise.all([api.getMapProvider(), api.getMapExtras().catch(() => extras)]);
     key = r.maptiler || null;
+    remember(key);
     extras = x;
   } catch {
-    key = null;
+    /* offline or signed out: keep the remembered key */
   }
   loaded = true;
   window.dispatchEvent(new Event(EVENT));
@@ -35,6 +52,7 @@ export async function loadMapProvider(): Promise<void> {
 /** After the admin saves a new key in Settings. */
 export function setMapTilerKey(next: string | null): void {
   key = next || null;
+  remember(key);
   loaded = true;
   window.dispatchEvent(new Event(EVENT));
 }
