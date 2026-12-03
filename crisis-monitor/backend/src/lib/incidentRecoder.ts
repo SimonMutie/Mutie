@@ -78,3 +78,21 @@ export async function codingStatus(env: Env) {
     bySector,
   };
 }
+
+/** Codes the given incidents now (after an edit), keeping any codes the editor chose that the codebook accepts. */
+export async function recodeIncidentIds(env: Env, ids: string[]): Promise<void> {
+  for (let k = 0; k < ids.length; k += 90) {
+    const part = ids.slice(k, k + 90);
+    const rows = await all<{ id: string; sector: string | null; operation: string | null; tactic: string | null; actor: string | null; tactic_code: string | null; actor_code: string | null; actor_size: string | null; attribution_confidence: string | null; territorial_change_direction: string | null }>(
+      env.DB,
+      `SELECT id, sector, operation, tactic, actor, tactic_code, actor_code, actor_size, attribution_confidence, territorial_change_direction FROM incidents WHERE id IN (${part.map(() => "?").join(",")})`,
+      part
+    );
+    if (!rows.length) continue;
+    const sets = CODE_COLUMNS.map((c) => `${c} = ?`).join(", ");
+    await env.DB.batch(rows.map((r) => {
+      const codes = codeIncidentRow(r);
+      return env.DB.prepare(`UPDATE incidents SET ${sets} WHERE id = ?`).bind(...CODE_COLUMNS.map((c) => codes[c]), r.id);
+    }));
+  }
+}

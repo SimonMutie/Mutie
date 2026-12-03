@@ -137,3 +137,39 @@ describe("incident database", () => {
     expect(row.actor_size).toBe("Small group");
   });
 });
+
+import { codeEditSets } from "../src/lib/incidentCodebook";
+import { recodeIncidentIds } from "../src/lib/incidentRecoder";
+
+describe("editing a coded incident", () => {
+  async function seeded() {
+    const f = incidentsDb();
+    const st = incidentInsertStatement({ sector: "CRIMINAL", operation: "ROBBERY-FIREARM", tactic: "PERSONAL", actor: "SMALL GROUP", raw: {} }, "u1", "b1", "2026-12-03T00:00:00Z");
+    await f.DB.prepare(st.sql).bind(...st.params).run();
+    const id = (f.db.prepare(`SELECT id FROM incidents`).get() as { id: string }).id;
+    const apply = async (data: Record<string, unknown>) => {
+      const { sets, params } = codeEditSets(data);
+      const plain = Object.entries(data).filter(([k]) => ["sector", "operation", "tactic", "actor"].includes(k));
+      const all = [...plain.map(([k]) => `${k} = ?`), ...sets];
+      f.db.prepare(`UPDATE incidents SET ${all.join(", ")} WHERE id = ?`).run(...([...plain.map(([, v]) => v), ...params, id] as never[]));
+      await recodeIncidentIds({ DB: f.DB } as never, [id]);
+      return f.db.prepare(`SELECT * FROM incidents WHERE id = ?`).get(id) as Record<string, string>;
+    };
+    return { apply };
+  }
+  it("recodes from the new text when the editor changes it", async () => {
+    const { apply } = await seeded();
+    const row = await apply({ sector: "AOG / Terrorism", operation: "Direct Fire", tactic: "Drone strike – one-way attack" });
+    expect(row).toMatchObject({ sector_code: "AOG", operation_code: "AOG-01", tactic_code: "AOG-01-10" });
+  });
+  it("keeps a code the editor chose, and the doubt and territorial fields they set", async () => {
+    const { apply } = await seeded();
+    const row = await apply({ tactic_code: "SF-13-01", territorial_change_direction: "Lost", attribution_confidence: "Suspected", actor: "Somali National Army (SNA)", actor_code: matchActor("SNA", "SF")!.code });
+    expect(row).toMatchObject({ sector_code: "SF", tactic_code: "SF-13-01", territorial_change_direction: "Lost", attribution_confidence: "Suspected", actor_code: matchActor("SNA", "SF")!.code });
+  });
+  it("drops a code the codebook does not have", async () => {
+    const { apply } = await seeded();
+    const row = await apply({ tactic_code: "ZZ-99-99" });
+    expect(row.tactic_code).toBe("CRM-05-01"); // falls back to the row's own text
+  });
+});

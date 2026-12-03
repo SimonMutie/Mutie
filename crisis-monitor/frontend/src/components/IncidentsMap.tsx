@@ -1,3 +1,4 @@
+import CodebookFilters from "./CodebookFilters";
 import { exportAllowed, stampCanvas } from "../exportGuard";
 import { roadRouteWithFallback } from "../maptilerServices";
 import MapBrand from "./MapBrand";
@@ -1130,6 +1131,11 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
     interest_group?: string;
     actual_main_victim?: string;
     intended_primary_target?: string;
+    sector_code?: string;
+    operation_code?: string;
+    tactic_code?: string;
+    actor_code?: string;
+    attribution_confidence?: string;
     from?: string;
     to?: string;
   }>({});
@@ -2228,7 +2234,12 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
               </div>
 
               <div>
-                <div className="eyebrow" style={{ fontSize: 10, marginBottom: 6, opacity: 0.7 }}>CATEGORY</div>
+                <div className="eyebrow" style={{ fontSize: 10, marginBottom: 6, opacity: 0.7 }}>CODEBOOK</div>
+                <CodebookFilters value={filters} onChange={(patch) => setFilters((f) => ({ ...f, ...patch }))} selectStyle={selectStyle} />
+              </div>
+
+              <div>
+                <div className="eyebrow" style={{ fontSize: 10, marginBottom: 6, opacity: 0.7 }}>CATEGORY (ORIGINAL LABELS)</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   <FilterSelect label="Sector" value={filters.sector} options={filterOptions.sector} onChange={(v) => setFilters((f) => ({ ...f, sector: v }))} />
                   <FilterSelect label="Actor" value={filters.actor} options={filterOptions.actor} onChange={(v) => setFilters((f) => ({ ...f, actor: v }))} />

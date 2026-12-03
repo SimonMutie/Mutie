@@ -513,6 +513,16 @@ export interface IncidentRow {
   civilian_injury_male?: number | null;
   civilian_injury_unknown?: number | null;
   kidnappings_ngo?: number | null;
+  /** Afrilens codebook codes (filled by the server; the editor may choose tactic and actor codes). */
+  sector_code?: string | null;
+  operation_code?: string | null;
+  tactic_code?: string | null;
+  actor_code?: string | null;
+  actor_size?: string | null;
+  attribution_confidence?: string | null;
+  territorial_change_direction?: string | null;
+  codebook_version?: string | null;
+  coding_note?: string | null;
   raw?: Record<string, unknown>;
 }
 
@@ -2741,6 +2751,12 @@ export const api = {
       interest_group?: string;
       actual_main_victim?: string;
       intended_primary_target?: string;
+      /** Codebook filters. */
+      sector_code?: string;
+      operation_code?: string;
+      tactic_code?: string;
+      actor_code?: string;
+      attribution_confidence?: string;
       from?: string;
       to?: string;
       limit?: number;

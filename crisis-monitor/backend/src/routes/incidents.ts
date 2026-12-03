@@ -1,4 +1,5 @@
-import { codeIncidentRow, CODE_COLUMNS, touchesCodedFields } from "../lib/incidentCodebook";
+import { codeIncidentRow, CODE_COLUMNS, CODE_FILTER_FIELDS, codeEditSets, touchesCodedFields } from "../lib/incidentCodebook";
+import { recodeIncidentIds } from "../lib/incidentRecoder";
 import { checkStock } from "../lib/quota";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -248,6 +249,14 @@ incidentsRouter.get("/", async (c) => {
   // column-name interpolation safe from injection, since these field names
   // end up directly in the SQL text rather than as bound parameters.
   for (const field of PIVOTABLE_FIELDS) {
+    const value = c.req.query(field);
+    if (value) {
+      conditions.push(`${field} = ?`);
+      params.push(value);
+    }
+  }
+  // Codebook filters (allowlisted column names, bound values).
+  for (const field of CODE_FILTER_FIELDS) {
     const value = c.req.query(field);
     if (value) {
       conditions.push(`${field} = ?`);
@@ -872,6 +881,12 @@ const updateIncidentSchema = z.object({
   civilian_injury_male: z.number().nullish(),
   civilian_injury_unknown: z.number().nullish(),
   kidnappings_ngo: z.number().nullish(),
+  // Codebook choices from the editor (checked against the codebook when the row is recoded).
+  tactic_code: z.string().nullish(),
+  actor_code: z.string().nullish(),
+  actor_size: z.string().nullish(),
+  attribution_confidence: z.string().nullish(),
+  territorial_change_direction: z.string().nullish(),
 });
 
 incidentsRouter.patch("/:id", async (c) => {
@@ -931,12 +946,15 @@ incidentsRouter.patch("/:id", async (c) => {
     params.push(combineDateTime(newDate, newTime));
   }
 
-  if (touchesCodedFields(data)) updates.push("codebook_version = NULL"); // recoded by the background pass
+  const codeEdit = codeEditSets(data);
+  updates.push(...codeEdit.sets);
+  params.push(...codeEdit.params);
 
   if (updates.length > 0) {
     params.push(id);
     await c.env.DB.prepare(`UPDATE incidents SET ${updates.join(", ")} WHERE id = ?`).bind(...params).run();
   }
+  if (touchesCodedFields(data)) await recodeIncidentIds(c.env, [id]); // the saved row says what its codes are at once
 
   const row = await first<Record<string, unknown>>(c.env.DB, `SELECT * FROM incidents WHERE id = ?`, [id]);
   return c.json({ ...row, raw_row: JSON.parse(String(row?.raw_row ?? "{}")) });
@@ -987,6 +1005,7 @@ incidentsRouter.post("/bulk-update", async (c) => {
   }
 
   const statements: { sql: string; params: unknown[] }[] = [];
+  const recodeIds: string[] = [];
   for (const { id, data } of items) {
     const sets: string[] = [];
     const ps: unknown[] = [];
@@ -1000,14 +1019,18 @@ incidentsRouter.post("/bulk-update", async (c) => {
       sets.push("occurred_at = ?");
       ps.push(combineDateTime(d, t));
     }
+    const codeEdit = codeEditSets(data);
+    sets.push(...codeEdit.sets);
+    ps.push(...codeEdit.params);
     if (!sets.length) continue;
-    if (touchesCodedFields(data)) sets.push("codebook_version = NULL");
+    if (touchesCodedFields(data)) recodeIds.push(id);
     ps.push(id);
     let sql = `UPDATE incidents SET ${sets.join(", ")} WHERE id = ?`;
     if (!isAdmin) { sql += " AND owner_id = ?"; ps.push(ownerId); }
     statements.push({ sql, params: ps });
   }
   for (let k = 0; k < statements.length; k += 500) await batchRun(c.env.DB, statements.slice(k, k + 500));
+  if (recodeIds.length) await recodeIncidentIds(c.env, recodeIds);
   return c.json({ ok: true, updated: statements.length });
 });
 

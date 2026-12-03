@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, type IncidentItem, type IncidentRow } from "../api";
+import CodebookClassification from "./CodebookClassification";
 
 interface Props {
   onSaved: () => void;
@@ -86,6 +87,11 @@ function incidentToFormValues(incident: IncidentItem): IncidentRow {
     civilian_injury_male: incident.civilian_injury_male ?? null,
     civilian_injury_unknown: incident.civilian_injury_unknown ?? null,
     kidnappings_ngo: incident.kidnappings_ngo ?? null,
+    tactic_code: incident.tactic_code ?? null,
+    actor_code: incident.actor_code ?? null,
+    actor_size: incident.actor_size ?? null,
+    attribution_confidence: incident.attribution_confidence ?? null,
+    territorial_change_direction: incident.territorial_change_direction ?? null,
   };
 }
 
@@ -196,14 +202,8 @@ export default function IncidentManualEntry({ onSaved, existingIncident, onCance
         </div>
       </Section>
 
-      <Section title="Classification">
-        <div style={gridStyle}>
-          {textField("sector", "Sector")}
-          {textField("actor", "Actor")}
-          {textField("operation", "Operation")}
-          {textField("tactic", "Tactic")}
-          {textField("severity", "Severity")}
-        </div>
+      <Section title="Classification (Afrilens codebook)">
+        <CodebookClassification value={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} labelStyle={labelStyle} inputStyle={inputStyle} />
       </Section>
 
       <Section title="Narrative & target">

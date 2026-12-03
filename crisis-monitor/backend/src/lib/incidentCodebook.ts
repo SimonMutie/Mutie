@@ -577,9 +577,27 @@ export function codeIncidentRow(row: CodableRow): IncidentCodes {
   };
 }
 
+/** Fields an editor may set directly; codes are checked against the codebook when the row is recoded. */
+export const EDITABLE_CODE_FIELDS = ["tactic_code", "actor_code", "actor_size", "attribution_confidence", "territorial_change_direction"] as const;
+/** Filters the incident list accepts on the codebook columns. */
+export const CODE_FILTER_FIELDS = ["sector_code", "operation_code", "tactic_code", "actor_code", "attribution_confidence"] as const;
+
+/**
+ * SET clauses for an edit's codebook side: codes the editor chose are written as given; when the text they are read
+ * from changes without a chosen code, the old code is cleared so the recode (recodeIncidentIds) works it out afresh.
+ */
+export function codeEditSets(data: Record<string, unknown>): { sets: string[]; params: unknown[] } {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  for (const f of EDITABLE_CODE_FIELDS) if (data[f] !== undefined) { sets.push(`${f} = ?`); params.push(data[f] === "" ? null : data[f]); }
+  if (data.tactic_code === undefined && ["sector", "operation", "tactic"].some((f) => data[f] !== undefined)) sets.push("tactic_code = NULL", "operation_code = NULL", "sector_code = NULL");
+  if (data.actor_code === undefined && data.actor !== undefined) sets.push("actor_code = NULL");
+  return { sets, params };
+}
+
 /** An edit to any of these changes what the codes are read from. */
 export function touchesCodedFields(data: Record<string, unknown>): boolean {
-  return ["sector", "operation", "tactic", "actor"].some((f) => data[f] !== undefined);
+  return ["sector", "operation", "tactic", "actor", ...EDITABLE_CODE_FIELDS].some((f) => data[f] !== undefined);
 }
 
 // ------------------------------------------------------------------ the reference the AI review coder reads
