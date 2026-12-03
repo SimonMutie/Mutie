@@ -2,7 +2,7 @@ import { codeIncidentRow, CODE_COLUMNS, CODE_FILTER_FIELDS, codeEditSets, touche
 import { recodeIncidentIds } from "../lib/incidentRecoder";
 import { checkStock } from "../lib/quota";
 import { Hono, type Context } from "hono";
-import { INCIDENT_DAY_SQL } from "../lib/incidentDaySql";
+import { backfillOccurredAt, INCIDENT_DAY_SQL } from "../lib/incidentDaySql";
 import { incidentDay } from "../lib/incidentDate";
 import { z } from "zod";
 import { all, first, batchRun, nowIso } from "../db";
@@ -292,6 +292,14 @@ incidentsRouter.get("/", async (c) => {
   const limit = Math.min(Number(c.req.query("limit") ?? 2000) || 2000, MAX_LIST_LIMIT);
   // ?offset= pages through a large result (the Live map asks for a few thousand at a time), in a fixed order.
   const offset = Math.max(0, Math.floor(Number(c.req.query("offset") ?? 0)) || 0);
+  // A date search also moves the repair of old, unread dates along (the schedule does the rest).
+  if ((c.req.query("from") || c.req.query("to")) && offset === 0) {
+    try {
+      c.executionCtx.waitUntil(backfillOccurredAt(c.env).catch(() => undefined));
+    } catch {
+      /* no execution context (tests) */
+    }
+  }
   const { whereSql, params } = await listWhere(c);
   params.push(limit, offset);
 
