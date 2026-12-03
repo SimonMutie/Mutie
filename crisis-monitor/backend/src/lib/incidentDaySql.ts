@@ -1,69 +1,45 @@
-/**
- * The day an incident happened, as YYYY-MM-DD, worked out inside a SQL query: the same rules as incidentDay()
- * (lib/incidentDate.ts), so date filters find every incident whatever way its date was written. occurred_at when it
- * holds an ISO timestamp; otherwise occurred_date read as year first ("2026-11-30", "2026/11/30"), day first
- * ("30/11/2026", "30-11-26", "30.11.2026"; month first only when the second number cannot be a month) or an Excel
- * date serial ("46356", from a spreadsheet read without its date formatting). Anything else, or an impossible date,
- * gives NULL. Comparing occurred_date as text, as the filters did, dropped every incident not written year first.
- */
-
-/** The date text with "." and "-" as "/", for reading the numbers. */
-const D = "trim(replace(replace(occurred_date, '.', '/'), '-', '/'))";
-/** The same for dates written with a month name ("28 Sep 2026", "28-Sep-26", "Sep 28, 2026", "28 September 2026"):
- *  the month as its number, spaces and commas as "/". Only worked out for dates that contain letters. */
-const MONTHS: [string, number][] = [
-  ["january", 1], ["february", 2], ["march", 3], ["april", 4], ["june", 6], ["july", 7], ["august", 8], ["september", 9], ["october", 10], ["november", 11], ["december", 12],
-  ["sept", 9], ["jan", 1], ["feb", 2], ["mar", 3], ["apr", 4], ["may", 5], ["jun", 6], ["jul", 7], ["aug", 8], ["sep", 9], ["oct", 10], ["nov", 11], ["dec", 12],
-];
-const named = (() => {
-  let e = "lower(trim(occurred_date))";
-  for (const [name, n] of MONTHS) e = `replace(${e}, '${name}', '${n}')`;
-  for (const ch of [",", "."]) e = `replace(${e}, '${ch}', ' ')`;
-  e = `replace(${e}, '-', ' ')`;
-  // Runs of spaces to one, then spaces to "/".
-  e = `replace(replace(replace(trim(${e}), '   ', ' '), '  ', ' '), ' ', '/')`;
-  return e;
-})();
-/** A YYYY-MM-DD value, or NULL when it is not a real day. */
-const valid = (expr: string) => `(CASE WHEN date(${expr}) = ${expr} THEN ${expr} END)`;
-const ymd = (y: string, m: string, d: string) => `printf('%04d-%02d-%02d', ${y}, ${m}, ${d})`;
-
-const yearFirstOf = (S: string) => {
-  const rest = `substr(${S}, 6)`;
-  const y = `CAST(substr(${S}, 1, 4) AS INTEGER)`;
-  const m = `CAST(substr(${rest}, 1, instr(${rest}, '/') - 1) AS INTEGER)`;
-  const d = `CAST(substr(${rest}, instr(${rest}, '/') + 1) AS INTEGER)`;
-  return `CASE WHEN ${S} GLOB '[0-9][0-9][0-9][0-9]/[0-9]*/[0-9]*' THEN ${valid(ymd(y, m, d))} END`;
-};
-const dayFirstOf = (S: string) => {
-  const a = `CAST(substr(${S}, 1, instr(${S}, '/') - 1) AS INTEGER)`;
-  const rest = `substr(${S}, instr(${S}, '/') + 1)`;
-  const b = `CAST(substr(${rest}, 1, instr(${rest}, '/') - 1) AS INTEGER)`;
-  const y0 = `CAST(substr(${rest}, instr(${rest}, '/') + 1) AS INTEGER)`;
-  const y = `(CASE WHEN ${y0} < 100 THEN ${y0} + 2000 ELSE ${y0} END)`;
-  const swap = `(${b} > 12 AND ${a} <= 12)`;
-  const day = `(CASE WHEN ${swap} THEN ${b} ELSE ${a} END)`;
-  const mon = `(CASE WHEN ${swap} THEN ${a} ELSE ${b} END)`;
-  return `CASE WHEN ${S} GLOB '[0-9]*/[0-9]*/[0-9][0-9]*' AND NOT ${S} GLOB '[0-9][0-9][0-9][0-9]/*' THEN ${valid(ymd(y, mon, day))} END`;
-};
-const yearFirst = yearFirstOf(D);
-const dayFirst = dayFirstOf(D);
-const withNames = `CASE WHEN occurred_date GLOB '*[A-Za-z]*' THEN COALESCE(${yearFirstOf(named)}, ${dayFirstOf(named)}) END`;
-
-const serial = `CASE WHEN trim(occurred_date) GLOB '[1-9][0-9][0-9][0-9][0-9]' OR trim(occurred_date) GLOB '[1-9][0-9][0-9][0-9][0-9].[0-9]*' THEN date('1899-12-30', '+' || CAST(trim(occurred_date) AS INTEGER) || ' days') END`;
-
-export const INCIDENT_DAY_SQL = `COALESCE(CASE WHEN occurred_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' THEN substr(occurred_at, 1, 10) END, ${yearFirst}, ${dayFirst}, ${serial}, ${withNames})`;
+import { incidentDay } from "./incidentDate";
 
 /**
- * Gives incidents uploaded with a date the old code could not read (no occurred_at) their timestamp, from the day
- * above and the time when one was recorded, so charts, dashboards and analyses that work on occurred_at count them.
- * A few thousand at a time; returns how many were set. Rows whose date cannot be read at all are left as they are.
+ * The day an incident happened, as YYYY-MM-DD, inside a SQL query: from occurred_at (an ISO timestamp), else from
+ * occurred_date when it is written year first. Kept short on purpose: D1 refuses statements over 100 KB, and a SQL
+ * reader of every date format was larger than that. Dates written any other way ("28/09/2025", "28-Sep-2026", an
+ * Excel serial) are read once, in code, by backfillOccurredAt below, which gives those incidents their occurred_at:
+ * after that every date filter finds them through this expression.
  */
-export async function backfillOccurredAt(env: { DB: D1Database }, batch = 4000): Promise<number> {
-  const time = `CASE WHEN trim(occurred_time) GLOB '[0-9]:[0-5][0-9]*' THEN '0' || substr(trim(occurred_time), 1, 4) WHEN trim(occurred_time) GLOB '[0-2][0-9]:[0-5][0-9]*' THEN substr(trim(occurred_time), 1, 5) ELSE '00:00' END`;
-  const r = await env.DB.prepare(
-    `UPDATE incidents SET occurred_at = ${INCIDENT_DAY_SQL} || 'T' || ${time} || ':00.000Z'
-      WHERE id IN (SELECT id FROM incidents WHERE occurred_at IS NULL AND occurred_date IS NOT NULL AND ${INCIDENT_DAY_SQL} IS NOT NULL LIMIT ?)`
-  ).bind(batch).run();
-  return r.meta?.changes ?? 0;
+export const INCIDENT_DAY_SQL = `COALESCE(CASE WHEN occurred_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' THEN substr(occurred_at, 1, 10) END, CASE WHEN occurred_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' THEN substr(occurred_date, 1, 10) END)`;
+
+const CURSOR = "incident_occurred_at_backfill";
+
+/** HH:MM from a recorded time ("16:00", "9:30", "16:00:00"), else midnight. */
+function timeOf(t: string | null): string {
+  const m = /^(\d{1,2}):(\d{2})/.exec((t ?? "").trim());
+  if (!m || +m[1] > 23 || +m[2] > 59) return "00:00";
+  return `${m[1].padStart(2, "0")}:${m[2]}`;
+}
+
+/**
+ * Gives incidents uploaded with a date the old code could not read (no occurred_at) their timestamp, from their
+ * date as written, read in code (lib/incidentDate.ts: day first, month first, year first, month names, Excel
+ * serials) and the time when one was recorded, so searches, charts, dashboards and analyses count them. Works
+ * through the table in order, `batch` rows at a time, remembering where it got to so a date that cannot be read is
+ * not tried again. Returns how many rows it looked at and how many it set.
+ */
+export async function backfillOccurredAt(env: { DB: D1Database }, batch = 2000): Promise<{ scanned: number; set: number }> {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lens_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`).run();
+  const cur = await env.DB.prepare(`SELECT value FROM lens_state WHERE key = ?`).bind(CURSOR).first<{ value: string }>();
+  const after = Number(cur?.value ?? 0) || 0;
+  const { results } = await env.DB.prepare(
+    `SELECT rowid AS rid, id, occurred_date, occurred_time FROM incidents WHERE occurred_at IS NULL AND occurred_date IS NOT NULL AND rowid > ? ORDER BY rowid LIMIT ?`
+  ).bind(after, batch).all<{ rid: number; id: string; occurred_date: string; occurred_time: string | null }>();
+  const rows = results ?? [];
+  if (!rows.length) return { scanned: 0, set: 0 };
+  const updates: D1PreparedStatement[] = [];
+  for (const r of rows) {
+    const day = incidentDay(null, r.occurred_date);
+    if (day) updates.push(env.DB.prepare(`UPDATE incidents SET occurred_at = ? WHERE id = ? AND occurred_at IS NULL`).bind(`${day}T${timeOf(r.occurred_time)}:00.000Z`, r.id));
+  }
+  for (let i = 0; i < updates.length; i += 400) await env.DB.batch(updates.slice(i, i + 400));
+  await env.DB.prepare(`INSERT INTO lens_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(CURSOR, String(rows[rows.length - 1].rid)).run();
+  return { scanned: rows.length, set: updates.length };
 }
