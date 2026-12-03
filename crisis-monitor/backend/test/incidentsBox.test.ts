@@ -20,4 +20,17 @@ describe("listing incidents inside a map box", () => {
     expect(await ids("limit=10")).toEqual(["juba", "nairobi", "nimule", "nowhere"]);
     expect(await ids("min_lat=3&max_lat=5.5")).toHaveLength(4); // half a box is ignored
   });
+
+  it("sends the map lean rows: the original upload cut to its death and injury figures", async () => {
+    const d1 = fakeD1();
+    d1.db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, client_id TEXT, read_only INTEGER DEFAULT 0, disabled INTEGER DEFAULT 0, tokens_valid_after INTEGER DEFAULT 0);
+      INSERT INTO users (id, username) VALUES ('a', 'admin');
+      CREATE TABLE incidents (id TEXT PRIMARY KEY, owner_id TEXT, occurred_at TEXT, occurred_date TEXT, country TEXT, latitude REAL, longitude REAL, raw_row TEXT);`);
+    d1.db.prepare("INSERT INTO incidents (id, occurred_at, country, raw_row) VALUES ('x', '2026-11-01', 'Kenya', ?)").run(JSON.stringify({ Details: "a long narrative ".repeat(50), "Total Fatalities": 3, Injured: 2, Source: "x" }));
+    const env = { DB: d1.DB, SESSION_SECRET: "s" } as unknown as Env;
+    const headers = { Authorization: `Bearer ${await createSessionToken("a", "admin", "s")}` };
+    const get = async (qs: string) => ((await (await incidentsRouter.request(`/?${qs}`, { headers }, env)).json()) as { raw_row: Record<string, unknown> }[])[0].raw_row;
+    expect(await get("lean=1")).toEqual({ "Total Fatalities": 3, Injured: 2 });
+    expect(Object.keys(await get(""))).toHaveLength(4);
+  });
 });
