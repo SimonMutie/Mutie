@@ -42,4 +42,25 @@ describe("territorial control maps", () => {
     const img = await call(`/overlays/${o.id}/image`, { headers: viewer });
     expect(img.headers.get("content-type")).toBe("image/png");
   });
+
+  it("starts Sudan's map from the platform's state boundaries, once, and tags groups with their country", async () => {
+    expect((await call("/countries/SD", { method: "POST", headers: viewer })).status).toBe(403);
+    const r = (await (await call("/countries/SD", { method: "POST", headers: admin })).json()) as { seeded: boolean; areas: number };
+    expect(r).toMatchObject({ seeded: true });
+    expect(r.areas).toBe(17);
+    // A second start keeps what is there: no duplicate groups or areas.
+    expect(((await (await call("/countries/SD", { method: "POST", headers: admin })).json()) as { areas: number }).areas).toBe(0);
+    const seen = (await (await call("/", { headers: viewer })).json()) as { layers: { id: string; country: string; name: string }[]; areas: { layerId: string; status: string; asOf: string; geometry: { type: string } }[] };
+    const sd = seen.layers.filter((l) => l.country === "SD");
+    expect(sd.map((l) => l.name)).toEqual(["Sudanese Armed Forces (SAF)", "Rapid Support Forces (RSF)"]);
+    const ids = new Set(sd.map((l) => l.id));
+    const sudanAreas = seen.areas.filter((a) => ids.has(a.layerId));
+    expect(sudanAreas).toHaveLength(17);
+    expect(sudanAreas.every((a) => a.geometry.type === "MultiPolygon" && a.asOf)).toBe(true);
+    expect(sudanAreas.filter((a) => a.status === "contested")).toHaveLength(3);
+    // A country without a starting map adds nothing; a group can be given a country.
+    expect(((await (await call("/countries/ML", { method: "POST", headers: admin })).json()) as { seeded: boolean }).seeded).toBe(false);
+    const g = ((await (await call("/layers", { method: "POST", headers: admin, body: JSON.stringify({ name: "JNIM", color: "#444444", country: "ML" }) })).json()) as { layer: { country: string } }).layer;
+    expect(g.country).toBe("ML");
+  });
 });
