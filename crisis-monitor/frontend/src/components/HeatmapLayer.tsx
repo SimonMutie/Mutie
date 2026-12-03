@@ -155,8 +155,10 @@ export function HeatmapLayer({ points, style }: { points: [number, number, numbe
   // card is resized.
   useEffect(() => {
     let layer: L.HeatLayer | null = null;
+    // Set on cleanup: a timer from this run must not add a heat layer after it (that layer was never removed).
+    let dead = false;
     const make = () => {
-      if (layer) return;
+      if (layer || dead) return;
       const size = map.getSize();
       if (size.x < 10 || size.y < 10) return;
       layer = L.heatLayer(pointsRef.current, {
@@ -181,8 +183,13 @@ export function HeatmapLayer({ points, style }: { points: [number, number, numbe
       else layer.redraw();
     });
     watch.observe(box);
-    map.whenReady(() => setTimeout(() => { map.invalidateSize(); make(); }, 50));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    map.whenReady(() => {
+      timer = setTimeout(() => { if (!dead) { map.invalidateSize(); make(); } }, 50);
+    });
     return () => {
+      dead = true;
+      if (timer) clearTimeout(timer);
       watch.disconnect();
       if (layer) map.removeLayer(layer);
       layerRef.current = null;
@@ -191,8 +198,9 @@ export function HeatmapLayer({ points, style }: { points: [number, number, numbe
   }, [map, resolved.radius, resolved.blur, resolved.max, resolved.gradient, resolved.fade]);
 
   useEffect(() => {
-    layerRef.current?.setLatLngs(points);
-    layerRef.current?.redraw();
+    // Only while the layer is on the map (a removed one has no map to draw on).
+    const l = layerRef.current as (L.HeatLayer & { _map?: L.Map | null }) | null;
+    if (l && l._map) l.setLatLngs(points);
   }, [points]);
 
   return null;
