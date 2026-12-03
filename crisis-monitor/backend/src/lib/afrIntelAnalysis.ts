@@ -7,6 +7,7 @@ import { callStructured } from "./llm";
 import { CLASS_INFO, CLASS_ORDER, classify, type IncidentClass } from "./incidentClass";
 import { INDICATOR_BY_ID } from "./escalationCodebook";
 import { incidentDay } from "./incidentDate";
+import { INCIDENT_DAY_SQL } from "./incidentDaySql";
 import { esc, renderMap, RISK_COLOR, RISK_LEVELS, SEVERITY_R, type Callout, type RiskLevel, type Severity } from "./taskMap";
 import { buildDeck, DECK_AI_PROPS, DECK_AI_REQUIRED, deckInstructions, type DeckAi } from "./afrIntelDeck";
 import { dailyBars, lineChart, rankedBars } from "./reportCharts";
@@ -134,7 +135,7 @@ async function databaseEvents(env: Env, owner: string, countries: string[], from
       env.DB,
       `SELECT id, occurred_date, occurred_at, latitude, longitude, country, province, city, precise_location, sector, tactic, actor, details,
               civilian_death_child, civilian_death_female, civilian_death_male, civilian_death_unknown
-         FROM incidents WHERE country COLLATE NOCASE IN (${names.map(() => "?").join(",")}) AND (occurred_at IS NULL OR occurred_at >= ?)${scopeSql} LIMIT 20000`,
+         FROM incidents WHERE country COLLATE NOCASE IN (${names.map(() => "?").join(",")}) AND (${INCIDENT_DAY_SQL} IS NULL OR ${INCIDENT_DAY_SQL} >= ?)${scopeSql} LIMIT 20000`,
       params
     );
   } catch (err) {
