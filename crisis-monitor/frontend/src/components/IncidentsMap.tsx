@@ -1272,6 +1272,24 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
     if (Math.abs(c.lat - lockedPosition.lat) > 1e-4 || Math.abs(c.lng - lockedPosition.lng) > 1e-4 || mapInstance.getZoom() !== lockedPosition.zoom) mapInstance.setView([lockedPosition.lat, lockedPosition.lng], lockedPosition.zoom, { animate: false });
   }, [mapInstance, lockedPosition]);
 
+  // When a search finds nothing to show, the reason: dates outside the data, dates that cannot be read, or no map
+  // positions (lib route /api/incidents/match-check).
+  const [matchInfo, setMatchInfo] = useState<Awaited<ReturnType<typeof api.incidentMatchCheck>> | null>(null);
+  const filtersKey = JSON.stringify(filters);
+  const hasFilters = Object.values(filters).some(Boolean);
+  const mappedCount = useMemo(() => incidents.filter((i) => i.latitude != null && i.longitude != null).length, [incidents]);
+  useEffect(() => {
+    setMatchInfo(null);
+    if (!showSearch || !hasFilters || mappedCount > 0) return;
+    let live = true;
+    const t = setTimeout(() => api.incidentMatchCheck(filters).then((r) => live && setMatchInfo(r)).catch(() => undefined), 400);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSearch, filtersKey, mappedCount]);
+
   const geoIncidents = useMemo(() => incidents.filter((i) => i.latitude != null && i.longitude != null), [incidents]);
 
   const initialCenter = useMemo((): LatLngExpression => {
@@ -2373,6 +2391,24 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
           </div>
 
           <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{geoIncidents.length.toLocaleString()} incidents match</div>
+          {matchInfo && geoIncidents.length === 0 && (
+            <div style={{ fontSize: 11.5, lineHeight: 1.45, background: "var(--signal-dim, #fef3c7)", border: "1px solid var(--border)", borderRadius: 6, padding: "8px 10px" }}>
+              {matchInfo.matchingWithoutDates === 0 ? (
+                <>No incidents match these filters, whatever the dates. Check the spelling of the place or category.</>
+              ) : (
+                <>
+                  <b>{matchInfo.matchingWithoutDates.toLocaleString()}</b> incidents match without the dates
+                  {matchInfo.firstDay && matchInfo.lastDay && <>, dated <b>{matchInfo.firstDay}</b> to <b>{matchInfo.lastDay}</b></>}.
+                  {matchInfo.inDates > 0 && matchInfo.inDatesOnMap === 0 && <> {matchInfo.inDates.toLocaleString()} fall in these dates but none has a map position (latitude and longitude).</>}
+                  {matchInfo.inDates > 0 && matchInfo.inDatesOnMap > 0 && <> {matchInfo.inDatesOnMap.toLocaleString()} in these dates are on the map: press Search again in a moment.</>}
+                  {matchInfo.matchingWithoutDates > matchInfo.withReadableDate && (
+                    <> {(matchInfo.matchingWithoutDates - matchInfo.withReadableDate).toLocaleString()} have a date that cannot be read{matchInfo.unreadableExamples.length ? <> (for example “{matchInfo.unreadableExamples.slice(0, 3).join("”, “")}”)</> : null}.</>
+                  )}
+                  {matchInfo.lastUploaded && <> Last upload: {matchInfo.lastUploaded.slice(0, 10)}.</>}
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
       {isAdmin && (
