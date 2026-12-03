@@ -296,3 +296,6 @@ details[open] > summary::before {
   line-height: 14px;
   padding: 0 5px;
 }
+
+/* Live layer dots' hover details (LiveLayersKit): wrap like a card, not one long line. */
+.leaflet-tooltip.lens-point-tip { white-space: normal; width: 270px; padding: 8px 10px; }
