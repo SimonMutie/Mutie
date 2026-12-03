@@ -267,7 +267,7 @@ export default {
       })().catch((err) => console.error("[review] filling rows failed", err));
       // Old uploads whose dates were never read: give them their timestamp (a few batches a tick until none are left).
       await (async () => {
-        for (let i = 0; i < 5; i++) if ((await backfillOccurredAt(env)) === 0) break;
+        for (let i = 0; i < 10; i++) if ((await backfillOccurredAt(env)).scanned === 0) break;
       })().catch((err) => console.error("[incidents] date backfill failed", err));
       return;
     }
