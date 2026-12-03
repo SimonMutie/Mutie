@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, type AfrTask } from "../api";
+import DeckStudio from "../deck/DeckStudio";
+import type { DeckData } from "../deck/types";
 
 /** The map's layers the viewer can switch, by the data-layer names the map is drawn with (lib/taskMap.ts). */
 const LAYERS: { key: string; label: string }[] = [
@@ -36,6 +38,7 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
   const [task, setTask] = useState<AfrTask | null>(null);
   const [svg, setSvg] = useState<string | null>(null);
   const [html, setHtml] = useState<string | null>(null);
+  const [deck, setDeck] = useState<DeckData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [hiddenKinds, setHiddenKinds] = useState<Set<string>>(new Set());
@@ -49,6 +52,10 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
       if (!live) return;
       setTask(t);
       if (t.status !== "done") return;
+      if (t.result?.kind === "presentation" || t.spec.kind === "presentation") {
+        api.afrIntelTaskDeck(taskId).then((d) => live && setDeck(d)).catch((e) => live && setError(e.message));
+        return;
+      }
       const analysis = t.result?.kind === "analysis" || t.spec.kind === "analysis";
       (analysis ? api.afrIntelTaskReport(taskId).then((h) => live && setHtml(h)) : api.afrIntelTaskSvg(taskId).then((s) => live && setSvg(s))).catch((e) => live && setError(e.message));
     }).catch((e) => live && setError(e instanceof Error ? e.message : "Could not open the task."));
@@ -143,7 +150,7 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
       <div onClick={(e) => e.stopPropagation()} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8, color: "#e8e6e0", flexWrap: "wrap" }}>
         <b style={{ fontSize: 15, flex: 1, minWidth: 200 }}>
           {task?.result?.title ?? (task?.status === "failed" ? "The task could not be finished" : "Loading…")}
-          {risk && riskColor && <span style={{ marginLeft: 10, fontSize: 11, letterSpacing: "0.1em", padding: "3px 8px", borderRadius: 4, background: riskColor, color: "#fff", verticalAlign: "middle" }}>{task?.result?.kind === "analysis" ? "OUTLOOK" : "RISK"} {risk.level.toUpperCase()}</span>}
+          {risk && riskColor && <span style={{ marginLeft: 10, fontSize: 11, letterSpacing: "0.1em", padding: "3px 8px", borderRadius: 4, background: riskColor, color: "#fff", verticalAlign: "middle" }}>{task?.result?.kind === "analysis" || task?.result?.kind === "presentation" ? "OUTLOOK" : "RISK"} {risk.level.toUpperCase()}</span>}
         </b>
         {svg && (
           <>
@@ -180,7 +187,8 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
           </span>
         </div>
       )}
-      <div onClick={(e) => e.stopPropagation()} style={{ flex: 1, overflow: "auto", background: html ? "#eef0f3" : "#fff", borderRadius: 6 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ flex: 1, overflow: deck ? "hidden" : "auto", background: deck ? "#0d1220" : html ? "#eef0f3" : "#fff", borderRadius: 6 }}>
+        {deck && <DeckStudio deck={deck} fileBase={name} />}
         {error && <div style={{ padding: 20, color: "#b91c1c" }}>{error}</div>}
         {task?.status === "failed" && <div style={{ padding: 20, color: "#b91c1c" }}>{task.error}</div>}
         {task && (task.status === "queued" || task.status === "running") && <div style={{ padding: 20 }}>AfrIntel is still working on this…</div>}
