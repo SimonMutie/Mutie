@@ -454,6 +454,38 @@ function pointToSegmentDistKm(p: { x: number; y: number }, a: { x: number; y: nu
   t = Math.max(0, Math.min(1, t));
   return Math.hypot(p.x - (a.x + t * abx), p.y - (a.y + t * aby));
 }
+/**
+ * A route prepared once for measuring many incidents against it: the same thinned segments distanceToLineKm uses,
+ * projected once (not once per incident), with a bounding box so incidents far from the road are skipped at once.
+ */
+export function prepareLine(line: [number, number][]): { refLat: number; xy: { x: number; y: number }[]; box: [number, number, number, number] } | null {
+  if (line.length === 0) return null;
+  const refLat = line[Math.floor(line.length / 2)][0];
+  const step = Math.max(1, Math.floor(line.length / 400));
+  const xy: { x: number; y: number }[] = [];
+  let [s, w, n, e] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < line.length; i += step) {
+    xy.push(toXY(line[i][0], line[i][1], refLat));
+  }
+  for (const [la, ln] of line) {
+    if (la < s) s = la;
+    if (la > n) n = la;
+    if (ln < w) w = ln;
+    if (ln > e) e = ln;
+  }
+  return { refLat, xy, box: [s, w, n, e] };
+}
+/** Whether a point is within `km` of a prepared route. */
+export function nearPreparedLine(lat: number, lng: number, pl: ReturnType<typeof prepareLine>, km: number): boolean {
+  if (!pl) return false;
+  const dLat = km / 111.32 + 0.01;
+  const dLng = km / Math.max(1, kmPerDegLng(lat)) + 0.01;
+  const [s, w, n, e] = pl.box;
+  if (lat < s - dLat || lat > n + dLat || lng < w - dLng || lng > e + dLng) return false;
+  const p = toXY(lat, lng, pl.refLat);
+  for (let i = 0; i + 1 < pl.xy.length; i++) if (pointToSegmentDistKm(p, pl.xy[i], pl.xy[i + 1]) <= km) return true;
+  return false;
+}
 export function distanceToLineKm(lat: number, lng: number, line: [number, number][]): number {
   if (line.length === 0) return Infinity;
   const refLat = line[Math.floor(line.length / 2)][0];
@@ -1251,16 +1283,21 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
 
   const focusedRoute = focusedOverlay?.type === "route" ? routes.find((r) => r.id === focusedOverlay.id) ?? null : null;
   const focusedShape = focusedOverlay?.type === "shape" ? shapes.find((s) => s.id === focusedOverlay.id) ?? null : null;
-  const visibleRoutes = focusedOverlay ? (focusedRoute ? [focusedRoute] : []) : routes.filter((r) => r.visible);
-  const visibleShapes = focusedOverlay ? (focusedShape ? [focusedShape] : []) : shapes.filter((s) => s.visible);
+  // Kept the same between renders unless routes, shapes or the focus change: everything measured against them (the
+  // incidents near a route, the corridor drawn round it) is then worked out once, not on every click on the map.
+  const visibleRoutes = useMemo(() => (focusedOverlay ? (focusedRoute ? [focusedRoute] : []) : routes.filter((r) => r.visible)), [focusedOverlay, focusedRoute, routes]);
+  const visibleShapes = useMemo(() => (focusedOverlay ? (focusedShape ? [focusedShape] : []) : shapes.filter((s) => s.visible)), [focusedOverlay, focusedShape, shapes]);
+  const visibleShapeIds = useMemo(() => new Set(visibleShapes.map((s) => s.id)), [visibleShapes]);
+  const routeCorridors = useMemo(() => visibleRoutes.map((r) => ({ r, rings: routeBufferRings(r.geometry, bufferKm) })), [visibleRoutes, bufferKm]);
 
   const nearOverlayIds = useMemo(() => {
     if (visibleRoutes.length === 0 && visibleShapes.length === 0) return null;
     const ids = new Set<string>();
+    const lines = visibleRoutes.map((r) => prepareLine(r.geometry));
     for (const i of geoIncidents) {
       let near = false;
-      for (const r of visibleRoutes) {
-        if (distanceToLineKm(i.latitude!, i.longitude!, r.geometry) <= bufferKm) {
+      for (const pl of lines) {
+        if (nearPreparedLine(i.latitude!, i.longitude!, pl, bufferKm)) {
           near = true;
           break;
         }
@@ -2093,7 +2130,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
             one editable Leaflet layer, so those render read-only below instead;
             they're still stylable/deletable/downloadable via the panel, just not
             vertex-editable on the map. */}
-        <ShapeLayerGroup shapes={shapes} visibleIds={new Set(visibleShapes.map((s) => s.id))} featureGroup={editFeatureGroupRef.current} />
+        <ShapeLayerGroup shapes={shapes} visibleIds={visibleShapeIds} featureGroup={editFeatureGroupRef.current} />
         <DrawControl
           color={drawColor}
           editFeatureGroup={editFeatureGroupRef.current}
@@ -2131,8 +2168,8 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
         )}
 
         {/* faded radius overlay — the actual "within X km of the route" corridor, not just marker dimming */}
-        {visibleRoutes.map((r) =>
-          routeBufferRings(r.geometry, bufferKm).map((ring, idx) => (
+        {routeCorridors.map(({ r, rings }) =>
+          rings.map((ring, idx) => (
             <Polygon
               key={`${r.id}-buffer-${idx}`}
               positions={ring}
