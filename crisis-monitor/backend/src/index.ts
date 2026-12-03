@@ -15,6 +15,7 @@ const ESCALATION_CRON = "1-59/5 * * * *";
 const REVIEW_CRON = "3-59/5 * * * *";
 import { advanceFactsBackfill } from "./lib/incidentFacts";
 import { Hono } from "hono";
+import { backfillOccurredAt } from "./lib/incidentDaySql";
 import { cors } from "hono/cors";
 import type { Env } from "./bindings";
 import { AFRICA_SOURCES } from "./data/africaSources";
@@ -264,6 +265,10 @@ export default {
           if (!r.coded || !r.remaining) break;
         }
       })().catch((err) => console.error("[review] filling rows failed", err));
+      // Old uploads whose dates were never read: give them their timestamp (a few batches a tick until none are left).
+      await (async () => {
+        for (let i = 0; i < 5; i++) if ((await backfillOccurredAt(env)) === 0) break;
+      })().catch((err) => console.error("[incidents] date backfill failed", err));
       return;
     }
     if (controller.cron === ESCALATION_CRON) {
