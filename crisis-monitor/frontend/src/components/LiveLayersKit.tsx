@@ -179,7 +179,20 @@ const TONE = {
 };
 
 /** The grouped list of everything the Live map can lay over a flat map: data layers, weather and MapTiler datasets. */
-export function LiveLayersPicker({ value, onChange, state, tone = "light" }: { value: string[]; onChange: (keys: string[]) => void; state: Record<string, KitLayerState>; tone?: "light" | "dark" }) {
+export function LiveLayersPicker({
+  value,
+  onChange,
+  state,
+  tone = "light",
+  extraRows = {},
+}: {
+  value: string[];
+  onChange: (keys: string[]) => void;
+  state: Record<string, KitLayerState>;
+  tone?: "light" | "dark";
+  /** More rows for a group, after its own (Threats & Intel → Territorial Control: Sudan, …). */
+  extraRows?: Record<string, { key: string; label: string; color: string; note?: string }[]>;
+}) {
   useMapTilerKey();
   const t = TONE[tone];
   const [q, setQ] = useState("");
@@ -188,8 +201,8 @@ export function LiveLayersPicker({ value, onChange, state, tone = "light" }: { v
   const toggle = (k: string) => onChange(on.has(k) ? value.filter((x) => x !== k) : [...value, k]);
   const needle = q.trim().toLowerCase();
   const datasets = maptilerExtras().datasets;
-  const groups: { name: string; rows: { key: string; label: string; color: string }[] }[] = [
-    ...GROUP_ORDER.map((g: LayerGroup) => ({ name: g as string, rows: KIT_LAYERS.filter((d) => d.group === g).map((d) => ({ key: d.key, label: d.label, color: d.color })) })),
+  const groups: { name: string; rows: { key: string; label: string; color: string; note?: string }[] }[] = [
+    ...GROUP_ORDER.map((g: LayerGroup) => ({ name: g as string, rows: [...KIT_LAYERS.filter((d) => d.group === g).map((d) => ({ key: d.key, label: d.label, color: d.color })), ...(extraRows[g] ?? [])] })),
     ...(datasets.length ? [{ name: "MapTiler datasets", rows: datasets.map((d) => ({ key: `ds:${d.id}`, label: d.label, color: d.color })) }] : []),
   ]
     .map((g) => ({ ...g, rows: g.rows.filter((r) => !needle || r.label.toLowerCase().includes(needle) || g.name.toLowerCase().includes(needle)) }))
@@ -226,7 +239,7 @@ export function LiveLayersPicker({ value, onChange, state, tone = "light" }: { v
                   <input type="checkbox" checked={on.has(r.key)} onChange={() => toggle(r.key)} />
                   <span style={{ width: 9, height: 9, borderRadius: "50%", background: r.color, flex: "0 0 auto" }} />
                   <span style={{ flex: 1 }}>{r.label}</span>
-                  {count(r.key)}
+                  {r.note ? <span style={{ color: t.muted, fontSize: 10.5 }}>{r.note}</span> : count(r.key)}
                 </label>
               ))}
           </div>
