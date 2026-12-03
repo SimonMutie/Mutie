@@ -65,7 +65,7 @@ interface Props {
 // every existing `import { BASEMAPS } from "./IncidentsMap"` elsewhere in
 // the app keeps working unchanged — a plain re-export alone wouldn't give
 // this file itself a usable local binding.
-import { adminDefaultChoice, BASEMAPS, basemapKeys, resolveBasemap, type BasemapKey } from "./mapConstants";
+import { BASEMAPS, basemapKeys, resolveBasemap, type BasemapKey } from "./mapConstants";
 import { LiveLayersOverlay, LiveLayersPicker, useLiveLayers, useSavedLayerChoice } from "./LiveLayersKit";
 import { useMapTilerKey, tileOptions } from "../mapProvider";
 import { Tooltip as LeafletTooltip } from "react-leaflet";
@@ -1012,9 +1012,26 @@ function shapeGeometryToPositions(geometry: GeoJSON.Feature | GeoJSON.FeatureCol
   return positions;
 }
 
+// ── Fast opening ──
+// The map draws at once, on MapTiler Dark, without waiting for anything. The platform's map settings and the last
+// incidents shown are remembered (settings in this browser, incidents for this visit), so reopening the map shows
+// them straight away while fresh copies load behind.
+const SETTINGS_CACHE = "lens.trendsMap.settings";
+type CachedSettings = Awaited<ReturnType<typeof api.getMapSettings>>;
+function readCachedSettings(): CachedSettings | null {
+  try {
+    const raw = localStorage.getItem(SETTINGS_CACHE);
+    return raw ? (JSON.parse(raw) as CachedSettings) : null;
+  } catch {
+    return null;
+  }
+}
+const incidentCache = new Map<string, IncidentItem[]>();
+
 export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onNavigate }: Props) {
-  // null until someone picks: the best available map (MapTiler Streets with the key, else OpenStreetMap).
-  const [basemapChoice, setBasemap] = useState<BasemapKey | null>(null);
+  const cachedSettings = useRef(readCachedSettings()).current;
+  // Always opens on MapTiler Dark; any other map type can be picked for the session.
+  const [basemapChoice, setBasemap] = useState<BasemapKey | null>("mtDark");
   // The Live OSINT map's layers on this map too (LiveLayersKit), remembered in this browser.
   const [liveKeys, setLiveKeys] = useSavedLayerChoice("trends");
   const liveState = useLiveLayers(liveKeys);
@@ -1030,12 +1047,12 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
   const [exportingPng, setExportingPng] = useState(false);
   const [gifProgress, setGifProgress] = useState<GifCaptureProgress | null>(null);
   const [gifError, setGifError] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"markers" | "heatmap">("markers");
+  const [viewMode, setViewMode] = useState<"markers" | "heatmap">(cachedSettings?.default_view_mode ?? "markers");
   // Separate from viewMode — viewMode only chooses *which way* incidents are
   // shown, it was never able to hide them entirely on its own. This is what
   // lets the admin-configured "show incidents by default" setting actually
   // start the map with nothing plotted, not just default to whichever mode.
-  const [incidentsVisible, setIncidentsVisible] = useState(true);
+  const [incidentsVisible, setIncidentsVisible] = useState(cachedSettings?.show_incidents_by_default ?? true);
   const [iconMode, setIconMode] = useState<"actor" | "tactic">("actor");
   // Session-only popup annotations (edited text, per-section colors,
   // pinned-open state) — never sent anywhere, purely a display layer.
@@ -1060,22 +1077,28 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
   // the fact would flash incidents/a different basemap briefly before the
   // real default kicked in, which defeats the point of a "start hidden"
   // default entirely.
-  const [mapSettingsLoaded, setMapSettingsLoaded] = useState(false);
-  const [lockedPosition, setLockedPosition] = useState<{ lat: number; lng: number; zoom: number } | null>(null);
+  // Incidents wait for the settings (they can hide incidents or set filters); with remembered settings, no wait.
+  const [mapSettingsLoaded, setMapSettingsLoaded] = useState(!!cachedSettings);
+  const lockedOf = (st: CachedSettings | null) =>
+    st && st.position_locked && st.map_center_lat != null && st.map_center_lng != null && st.map_zoom != null ? { lat: st.map_center_lat, lng: st.map_center_lng, zoom: st.map_zoom } : null;
+  const [lockedPosition, setLockedPosition] = useState<{ lat: number; lng: number; zoom: number } | null>(lockedOf(cachedSettings));
 
   useEffect(() => {
     api
       .getMapSettings()
       .then((settings) => {
-        setBasemap(adminDefaultChoice(settings.default_basemap));
+        try {
+          localStorage.setItem(SETTINGS_CACHE, JSON.stringify(settings));
+        } catch {
+          /* private browsing: no remembering */
+        }
         setViewMode(settings.default_view_mode);
         setIncidentsVisible(settings.show_incidents_by_default);
         if (Object.keys(settings.default_filters).length > 0) {
-          setFilters(settings.default_filters);
+          setFilters((f) => (JSON.stringify(f) === JSON.stringify(settings.default_filters) ? f : settings.default_filters));
         }
-        if (settings.position_locked && settings.map_center_lat != null && settings.map_center_lng != null && settings.map_zoom != null) {
-          setLockedPosition({ lat: settings.map_center_lat, lng: settings.map_center_lng, zoom: settings.map_zoom });
-        }
+        const locked = lockedOf(settings);
+        setLockedPosition((cur) => (JSON.stringify(cur) === JSON.stringify(locked) ? cur : locked));
       })
       .catch(() => {})
       .finally(() => setMapSettingsLoaded(true));
@@ -1105,6 +1128,8 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
   if (!editFeatureGroupRef.current) editFeatureGroupRef.current = new L.FeatureGroup();
 
   // --- incident overlay filters ---
+  // Remembered incidents are put on the map just after it is drawn (the effect below), never in its first frame:
+  // the marker clusters must exist before markers are added to them.
   const [incidents, setIncidents] = useState<IncidentItem[]>(initialIncidents);
   const { forget: forgetHidden } = hidden;
   const handleIncidentDeleted = useCallback(
@@ -1138,7 +1163,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
     attribution_confidence?: string;
     from?: string;
     to?: string;
-  }>({});
+  }>(() => (cachedSettings && Object.keys(cachedSettings.default_filters).length ? cachedSettings.default_filters : {}));
   const [showSearch, setShowSearch] = useState(false);
   const [showMapDefaults, setShowMapDefaults] = useState(false);
   const [showIncidentLog, setShowIncidentLog] = useState(false);
@@ -1192,14 +1217,33 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
   }, []);
 
   useEffect(() => {
-    api.getIncidents(filters).then(setIncidents).catch(() => {});
+    if (!mapSettingsLoaded) return;
+    const key = JSON.stringify(filters);
+    const hit = incidentCache.get(key);
+    if (hit) setIncidents(hit);
+    let live = true;
+    // Lean rows: the map needs no copy of each original upload.
+    api.getIncidents({ ...filters, lean: 1 }).then((rows) => {
+      incidentCache.set(key, rows);
+      if (live) setIncidents(rows);
+    }).catch(() => {});
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters]);
+  }, [filters, mapSettingsLoaded]);
+
+  // A locked position that arrives after the map is drawn (settings not yet remembered): go there.
+  useEffect(() => {
+    if (!mapInstance || !lockedPosition) return;
+    const c = mapInstance.getCenter();
+    if (Math.abs(c.lat - lockedPosition.lat) > 1e-4 || Math.abs(c.lng - lockedPosition.lng) > 1e-4 || mapInstance.getZoom() !== lockedPosition.zoom) mapInstance.setView([lockedPosition.lat, lockedPosition.lng], lockedPosition.zoom, { animate: false });
+  }, [mapInstance, lockedPosition]);
 
   const geoIncidents = useMemo(() => incidents.filter((i) => i.latitude != null && i.longitude != null), [incidents]);
 
   const initialCenter = useMemo((): LatLngExpression => {
-    if (geoIncidents.length === 0) return [1, 20];
+    if (geoIncidents.length === 0) return [2, 33];
     const avgLat = geoIncidents.reduce((s, i) => s + i.latitude!, 0) / geoIncidents.length;
     const avgLng = geoIncidents.reduce((s, i) => s + i.longitude!, 0) / geoIncidents.length;
     return [avgLat, avgLng];
@@ -1629,10 +1673,6 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
     }
   }
 
-  if (!mapSettingsLoaded) {
-    return <div style={{ width: "100%", height: "100%", background: "var(--panel-raised)" }} />;
-  }
-
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
       {(showMapTypes || showRoutesOverlays) && (
@@ -2030,7 +2070,7 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
 
       <MapContainer
         center={lockedPosition ? [lockedPosition.lat, lockedPosition.lng] : initialCenter}
-        zoom={lockedPosition ? lockedPosition.zoom : geoIncidents.length ? 6 : 2}
+        zoom={lockedPosition ? lockedPosition.zoom : geoIncidents.length ? 6 : 5}
         style={{ width: "100%", height: "100%" }}
         scrollWheelZoom
         zoomControl={false}
