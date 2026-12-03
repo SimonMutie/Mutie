@@ -33,4 +33,23 @@ describe("listing incidents inside a map box", () => {
     expect(await get("lean=1")).toEqual({ "Total Fatalities": 3, Injured: 2 });
     expect(Object.keys(await get(""))).toHaveLength(4);
   });
+
+  it("pages through a large result in a fixed order, every incident once", async () => {
+    const d1 = fakeD1();
+    d1.db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, client_id TEXT, read_only INTEGER DEFAULT 0, disabled INTEGER DEFAULT 0, tokens_valid_after INTEGER DEFAULT 0);
+      INSERT INTO users (id, username) VALUES ('a', 'admin');
+      CREATE TABLE incidents (id TEXT PRIMARY KEY, owner_id TEXT, occurred_at TEXT, occurred_date TEXT, country TEXT, latitude REAL, longitude REAL, raw_row TEXT);`);
+    const ins = d1.db.prepare("INSERT INTO incidents (id, occurred_at, country) VALUES (?, ?, 'Kenya')");
+    // Many share a timestamp: the id keeps the pages from overlapping.
+    for (let i = 0; i < 23; i++) ins.run(`k${String(i).padStart(2, "0")}`, `2026-11-0${(i % 3) + 1}T00:00:00.000Z`);
+    const env = { DB: d1.DB, SESSION_SECRET: "s" } as unknown as Env;
+    const headers = { Authorization: `Bearer ${await createSessionToken("a", "admin", "s")}` };
+    const seen: string[] = [];
+    for (let offset = 0; offset < 30; offset += 5) {
+      const rows = (await (await incidentsRouter.request(`/?country=kenya&limit=5&offset=${offset}&lean=1`, { headers }, env)).json()) as { id: string }[];
+      seen.push(...rows.map((r) => r.id));
+    }
+    expect(seen).toHaveLength(23);
+    expect(new Set(seen).size).toBe(23);
+  });
 });
