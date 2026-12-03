@@ -41,7 +41,7 @@ function setup() {
   const d1 = fakeD1();
   d1.db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, role TEXT, client_id TEXT);
     CREATE TABLE clients (id TEXT PRIMARY KEY, can_view_all_incidents INTEGER);
-    CREATE TABLE incidents (id TEXT PRIMARY KEY, owner_id TEXT, occurred_date TEXT, latitude REAL, longitude REAL, country TEXT, province TEXT, county TEXT, city TEXT, suburb TEXT, precise_location TEXT,
+    CREATE TABLE incidents (id TEXT PRIMARY KEY, owner_id TEXT, occurred_date TEXT, occurred_at TEXT, latitude REAL, longitude REAL, country TEXT, province TEXT, county TEXT, city TEXT, suburb TEXT, precise_location TEXT,
       sector TEXT, tactic TEXT, actor TEXT, severity TEXT, details TEXT, civilian_death_child INTEGER, civilian_death_female INTEGER, civilian_death_male INTEGER, civilian_death_unknown INTEGER,
       civilian_injury_female INTEGER, civilian_injury_male INTEGER, civilian_injury_unknown INTEGER, kidnappings_ngo INTEGER);
     CREATE TABLE escalation_incidents (id TEXT PRIMARY KEY, country_code TEXT, country_name TEXT, location_label TEXT, lat REAL, lon REAL, geo_precision TEXT, level TEXT, status TEXT, headline TEXT, summary TEXT, assessment TEXT, outlook TEXT, caveats TEXT, detail TEXT, synthesis_model TEXT, first_event_date TEXT, last_event_date TEXT, updated_at TEXT);
