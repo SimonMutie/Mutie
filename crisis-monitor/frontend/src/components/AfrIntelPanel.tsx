@@ -141,7 +141,9 @@ function Assist(props: AfrIntelMapHooks & { onForecast: (q: string) => void }) {
             setMsgs((x) => [
               ...x,
               t.status === "done"
-                ? t.result?.kind === "analysis"
+                ? t.result?.kind === "presentation"
+                  ? { who: "afrintel", text: `The presentation is ready: ${t.result.title}. ${t.result.subtitle}. Open it from the bell 🔔 beside your name to preview the animated slides, set your brand colours and logo, and download the PowerPoint.` }
+                  : t.result?.kind === "analysis"
                   ? { who: "afrintel", text: `The analysis is ready: ${t.result.title}. ${t.result.subtitle}${t.result.risk ? `; risk outlook ${t.result.risk.level.toLowerCase()}` : ""}. Open it from the bell 🔔 beside your name.` }
                   : { who: "afrintel", text: `The map is ready: ${t.result?.title ?? ""}. ${t.result?.counts.total ?? 0} incidents mapped${t.result?.risk ? `, overall risk ${t.result.risk.level.toLowerCase()}` : ""}. Open it from the bell 🔔 beside your name.` }
                 : { who: "afrintel", text: `I couldn't finish it: ${t.error ?? "unknown error"}` },
@@ -193,7 +195,7 @@ function Assist(props: AfrIntelMapHooks & { onForecast: (q: string) => void }) {
     r.start();
   };
 
-  const examples = ["Create a route from Nairobi to Mandera, map incidents within 3 km each side and annotate the major ones", "Show me the Red Sea and switch on ship tracking", "What is happening in El Fasher?", "Mark the critical escalations in the Sahel", "Will the SAF retake Bara before February?"];
+  const examples = ["Make a strategic PowerPoint on Sudan's security situation over the past month for the board", "Create a route from Nairobi to Mandera, map incidents within 3 km each side and annotate the major ones", "Show me the Red Sea and switch on ship tracking", "What is happening in El Fasher?", "Mark the critical escalations in the Sahel", "Will the SAF retake Bara before February?"];
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
