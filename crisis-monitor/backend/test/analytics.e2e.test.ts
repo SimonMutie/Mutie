@@ -49,7 +49,7 @@ beforeAll(async () => {
     CREATE TABLE client_dataset_access (client_id TEXT, dataset_id TEXT);
     CREATE TABLE datasets (id TEXT PRIMARY KEY, owner_id TEXT, name TEXT, schema_json TEXT, row_count INTEGER, created_at TEXT, updated_at TEXT);
     CREATE TABLE dataset_rows (id TEXT PRIMARY KEY, dataset_id TEXT, owner_id TEXT, row_data TEXT, created_at TEXT);
-    CREATE TABLE incidents (id TEXT PRIMARY KEY, owner_id TEXT, occurred_at TEXT, sector TEXT, actor TEXT, tactic TEXT, severity TEXT, country TEXT, province TEXT, county TEXT, district TEXT, city TEXT, suburb TEXT,
+    CREATE TABLE incidents (id TEXT PRIMARY KEY, owner_id TEXT, occurred_at TEXT, occurred_date TEXT, occurred_time TEXT, sector TEXT, actor TEXT, tactic TEXT, severity TEXT, country TEXT, province TEXT, county TEXT, district TEXT, city TEXT, suburb TEXT,
       operation TEXT, target TEXT, interest_group TEXT, actual_main_victim TEXT, intended_primary_target TEXT, latitude REAL, longitude REAL,
       civilian_death_child INTEGER, civilian_death_female INTEGER, civilian_death_male INTEGER, civilian_death_unknown INTEGER,
       civilian_injury_female INTEGER, civilian_injury_male INTEGER, civilian_injury_unknown INTEGER, kidnappings_ngo INTEGER);
