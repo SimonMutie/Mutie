@@ -290,12 +290,14 @@ async function listWhere(c: Context<{ Bindings: Env; Variables: AuthedVariables 
 
 incidentsRouter.get("/", async (c) => {
   const limit = Math.min(Number(c.req.query("limit") ?? 2000) || 2000, MAX_LIST_LIMIT);
+  // ?offset= pages through a large result (the Live map asks for a few thousand at a time), in a fixed order.
+  const offset = Math.max(0, Math.floor(Number(c.req.query("offset") ?? 0)) || 0);
   const { whereSql, params } = await listWhere(c);
-  params.push(limit);
+  params.push(limit, offset);
 
   const rows = await all(
     c.env.DB,
-    `SELECT * FROM incidents ${whereSql} ORDER BY occurred_at DESC NULLS LAST LIMIT ?`,
+    `SELECT * FROM incidents ${whereSql} ORDER BY occurred_at DESC NULLS LAST, id LIMIT ? OFFSET ?`,
     params
   );
   // ?lean=1 (the map): the original upload is cut to its death and injury figures, the only part the map uses (the
