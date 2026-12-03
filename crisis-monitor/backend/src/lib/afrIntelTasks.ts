@@ -1,6 +1,7 @@
 import type { Env } from "../bindings";
 import { all, first, run, nowIso } from "../db";
 import { newId } from "../ids";
+import { INCIDENT_DAY_SQL } from "./incidentDaySql";
 import { callStructured } from "./llm";
 import { roadRoute } from "./routing";
 import { getIncidentsInBox } from "../escalationIncidents";
@@ -428,7 +429,7 @@ async function execute(env: Env, task: AfrTask): Promise<{ result: TaskResult; s
   const conds = ["latitude BETWEEN ? AND ?", "longitude BETWEEN ? AND ?"];
   const params: unknown[] = [box.minLat, box.maxLat, box.minLon, box.maxLon];
   if (since) {
-    conds.push("occurred_date >= ?");
+    conds.push(`${INCIDENT_DAY_SQL} >= ?`);
     params.push(since);
   }
   if (scope) {
