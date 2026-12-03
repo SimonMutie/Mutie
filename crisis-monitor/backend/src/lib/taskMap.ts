@@ -28,6 +28,8 @@ export const SEVERITY_R: Record<Severity, number> = { Critical: 7.5, High: 6, Me
 export type RiskLevel = "Extreme" | "High" | "Moderate" | "Low";
 export const RISK_LEVELS: RiskLevel[] = ["Extreme", "High", "Moderate", "Low"];
 export const RISK_COLOR: Record<RiskLevel, string> = { Extreme: "#b71c1c", High: "#ef6c00", Moderate: "#f9a825", Low: "#2e7d32" };
+/** The risk colours as map fills: strong enough to read at a glance, light enough for labels and points on top. */
+export const RISK_TINT: Record<RiskLevel, string> = { Extreme: "#d9534f", High: "#f39a4a", Moderate: "#f8d66d", Low: "#a8d5a2" };
 
 export interface MapIncident {
   lat: number;
@@ -76,6 +78,8 @@ export interface MapLayersInput {
   choropleth?: Map<string, number>;
   /** Countries to draw lighter than their neighbours, when there is no route. */
   focusCountries?: string[];
+  /** Province shading by risk level ("CC|Name" → level), for a risk map; "none" for no reported incidents. */
+  riskFill?: Map<string, RiskLevel | "none">;
 }
 
 export interface TaskMapInput extends MapLayersInput {
@@ -208,7 +212,10 @@ export function renderMap(m: MapLayersInput, FR: Box, opts: { gratTicks?: boolea
     const d = p.rings.map((r) => pathOf(r) + "Z").join("");
     let fill = focus.has(p.country) ? "#f7f4ec" : "#e7e2d6";
     const n = m.choropleth?.get(`${p.country}|${p.name}`);
-    if (n) {
+    const risk = m.riskFill?.get(`${p.country}|${p.name}`);
+    if (risk && risk !== "none") fill = RISK_TINT[risk];
+    else if (risk === "none") fill = "#eef1ee";
+    else if (n) {
       const t = Math.sqrt(n / maxCount);
       fill = `rgb(${Math.round(253 - t * 70)},${Math.round(224 - t * 170)},${Math.round(196 - t * 160)})`;
     }
@@ -217,7 +224,7 @@ export function renderMap(m: MapLayersInput, FR: Box, opts: { gratTicks?: boolea
   out.push(`</g>`);
   // Province names inside the focus countries for an analysis map; country names otherwise.
   out.push(`<g data-layer="labels">`);
-  if (m.choropleth) {
+  if (m.choropleth || m.riskFill) {
     for (const p of inView.filter((q) => focus.has(q.country))) {
       const [a, b, c2, d] = p.bbox;
       const [x1, y1] = px(a, d);
@@ -235,7 +242,7 @@ export function renderMap(m: MapLayersInput, FR: Box, opts: { gratTicks?: boolea
     byCountry.set(p.country, { x: cur.x + x, y: cur.y + y, n: cur.n + 1 });
   }
   for (const [code, v] of byCountry) {
-    if (m.choropleth && focus.has(code)) continue;
+    if ((m.choropleth || m.riskFill) && focus.has(code)) continue;
     const label = (AFRICA_GEO_COUNTRIES[code]?.name ?? code).toUpperCase();
     const half = label.length * 9;
     const lx = Math.min(FR.x + FR.w - half - 10, Math.max(FR.x + half + 10, v.x / v.n));
