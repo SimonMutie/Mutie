@@ -2760,6 +2760,8 @@ export const api = {
       from?: string;
       to?: string;
       limit?: number;
+      /** 1: rows without the original upload (only its death and injury figures, for the heatmap). */
+      lean?: number;
       /** Only incidents placed inside this box. */
       min_lat?: number;
       max_lat?: number;
