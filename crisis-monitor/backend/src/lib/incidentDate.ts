@@ -9,6 +9,8 @@ export function incidentDay(occurredAt: string | null | undefined, occurredDate:
   if (occurredAt && /^\d{4}-\d{2}-\d{2}/.test(occurredAt)) return occurredAt.slice(0, 10);
   const s = (occurredDate ?? "").trim();
   if (!s) return null;
+  // An Excel date serial (days since 30 December 1899), from a spreadsheet read without its date formatting.
+  if (/^[1-9]\d{4}(\.\d+)?$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(s)) * 86_400_000).toISOString().slice(0, 10);
   let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(s);
   if (m) return ymd(+m[1], +m[2], +m[3]);
   m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/.exec(s);
