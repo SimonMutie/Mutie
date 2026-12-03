@@ -2775,6 +2775,11 @@ export const api = {
     return req<IncidentItem[]>(`/api/incidents${qs ? `?${qs}` : ""}`);
   },
   getIncidentFilters: () => req<IncidentFilters>("/api/incidents/filters"),
+  /** Why a search found what it found (same filters as getIncidents). */
+  incidentMatchCheck: (params: Record<string, string | number | undefined>) => {
+    const qs = new URLSearchParams(Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))).toString();
+    return req<{ matchingWithoutDates: number; withReadableDate: number; firstDay: string | null; lastDay: string | null; lastUploaded: string | null; inDates: number; inDatesOnMap: number; unreadableExamples: string[] }>(`/api/incidents/match-check${qs ? `?${qs}` : ""}`);
+  },
   getIncidentStats: (range: { from?: string; to?: string } & Partial<Record<PivotableField, string>> = {}) => {
     const qs = new URLSearchParams(Object.fromEntries(Object.entries(range).filter(([, v]) => v !== undefined)) as Record<string, string>).toString();
     return req<IncidentStats>(`/api/incidents/stats${qs ? `?${qs}` : ""}`);
