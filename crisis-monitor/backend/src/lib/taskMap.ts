@@ -370,13 +370,16 @@ export function renderMap(m: MapLayersInput, FR: Box, opts: { gratTicks?: boolea
   out.push(`<g data-layer="annotations">`);
   for (const p of placed) {
     const col = CLASS_INFO[p.c.cls].color;
-    out.push(`<g data-cls="${p.c.cls}">`);
+    // The map editor (TaskMapViewer) moves a callout's box (data-box) and redraws its leader (data-leader) from the
+    // incident (data-ax, data-ay) to the nearest point of the box.
+    out.push(`<g data-cls="${p.c.cls}" data-callout="1" data-ax="${f(p.pt[0])}" data-ay="${f(p.pt[1])}">`);
     const [ex, ey] = nearestOnBox(p.pt[0], p.pt[1], p.box);
     out.push(`<circle cx="${f(p.pt[0])}" cy="${f(p.pt[1])}" r="${f(SEVERITY_R[p.c.severity] + 4)}" fill="none" stroke="${col}" stroke-width="2"/>`);
-    out.push(`<line x1="${f(p.pt[0])}" y1="${f(p.pt[1])}" x2="${f(ex)}" y2="${f(ey)}" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>`);
-    out.push(`<line x1="${f(p.pt[0])}" y1="${f(p.pt[1])}" x2="${f(ex)}" y2="${f(ey)}" stroke="${col}" stroke-width="1.8" stroke-linecap="round"/>`);
-    out.push(`<circle cx="${f(ex)}" cy="${f(ey)}" r="2.6" fill="${col}"/>`);
+    out.push(`<line data-leader="1" x1="${f(p.pt[0])}" y1="${f(p.pt[1])}" x2="${f(ex)}" y2="${f(ey)}" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>`);
+    out.push(`<line data-leader="1" x1="${f(p.pt[0])}" y1="${f(p.pt[1])}" x2="${f(ex)}" y2="${f(ey)}" stroke="${col}" stroke-width="1.8" stroke-linecap="round"/>`);
+    out.push(`<circle data-leader-end="1" cx="${f(ex)}" cy="${f(ey)}" r="2.6" fill="${col}"/>`);
     const { x, y, w, h } = p.box;
+    out.push(`<g data-box="1" data-bx="${f(x)}" data-by="${f(y)}" data-bw="${w}" data-bh="${h}">`);
     out.push(`<g filter="url(#${id}shadow)"><rect x="${f(x)}" y="${f(y)}" width="${w}" height="${h}" rx="6" fill="#ffffff" stroke="${col}" stroke-opacity="0.55" stroke-width="1"/></g>`);
     out.push(`<path d="M${f(x)},${f(y + 24)} V${f(y + 6)} Q${f(x)},${f(y)} ${f(x + 6)},${f(y)} H${f(x + w - 6)} Q${f(x + w)},${f(y)} ${f(x + w)},${f(y + 6)} V${f(y + 24)} Z" fill="${col}"/>`);
     out.push(`<circle cx="${f(x + 13)}" cy="${f(y + 12)}" r="8.5" fill="#ffffff"/><text x="${f(x + 13)}" y="${f(y + 16)}" font-size="10.5" font-weight="700" fill="${col}" text-anchor="middle">${p.c.n}</text>`);
@@ -391,7 +394,7 @@ export function renderMap(m: MapLayersInput, FR: Box, opts: { gratTicks?: boolea
       ty += 14;
     }
     if (p.c.toll) out.push(`<text x="${f(x + 9)}" y="${f(ty + 2)}" font-size="11.5" font-weight="700" fill="${SEVERITY_COLOR[p.c.severity] === SEVERITY_COLOR.Medium ? "#8a6400" : SEVERITY_COLOR[p.c.severity]}">${esc(p.c.toll)}</text>`);
-    out.push(`</g>`);
+    out.push(`</g></g>`);
   }
   out.push(`</g>`);
   out.push(`</g>`);
