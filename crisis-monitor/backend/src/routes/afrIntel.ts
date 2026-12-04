@@ -5,7 +5,7 @@ import { newId } from "../ids";
 import { requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
 import { advance, askRun, assist, type AfrIntelRun } from "../lib/afrIntel";
-import { createTask, deleteTask, getTask, getTaskSvg, listTasks, runTask } from "../lib/afrIntelTasks";
+import { createTask, deleteTask, getTask, getTaskSvg, listTasks, runTask, saveTaskSvgEdit } from "../lib/afrIntelTasks";
 
 /**
  * AfrIntel: the prediction engine and the talk-to-the-map assistant (lib/afrIntel.ts). A forecast run is stored as one JSON
@@ -164,10 +164,24 @@ afrIntelRouter.post("/tasks/:id/run", async (c) => {
   return c.json(await runTask(c.env, c.req.param("id")));
 });
 
+/** The map as last edited (?original=1: as AfrIntel made it). */
 afrIntelRouter.get("/tasks/:id/map.svg", async (c) => {
-  const svg = await getTaskSvg(c.env, c.req.param("id"), c.get("userId"));
+  const svg = await getTaskSvg(c.env, c.req.param("id"), c.get("userId"), c.req.query("original") === "1");
   if (!svg) return c.json({ error: "Not found" }, 404);
-  return c.body(svg, 200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "private, max-age=3600" });
+  return c.body(svg, 200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "private, no-store"});
+});
+
+/** Saves the map as edited in the viewer. Scripts and outside references are refused: it is a picture. */
+afrIntelRouter.put("/tasks/:id/map.svg", async (c) => {
+  const svg = await c.req.text();
+  if (svg.length > 1_800_000) return c.json({ error: "The edited map is too large to save." }, 413);
+  if (!/^\s*<svg[\s>]/.test(svg) || /<script|<foreignObject|\son\w+\s*=|javascript:/i.test(svg)) return c.json({ error: "Not a map." }, 400);
+  if (!(await saveTaskSvgEdit(c.env, c.req.param("id"), c.get("userId"), svg))) return c.json({ error: "Not found" }, 404);
+  return c.json({ ok: true });
+});
+afrIntelRouter.delete("/tasks/:id/map.svg", async (c) => {
+  if (!(await saveTaskSvgEdit(c.env, c.req.param("id"), c.get("userId"), null))) return c.json({ error: "Not found" }, 404);
+  return c.json({ ok: true });
 });
 
 /** An analysis task's report: one self-contained page (its map and charts are inline SVG). */
