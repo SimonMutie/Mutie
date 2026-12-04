@@ -121,6 +121,22 @@ export interface FeedSearchHit {
   domain: string;
 }
 
+/**
+ * A news search feed (Bing News RSS) as a source: it gathers reports from every outlet and blog that mention its
+ * terms. Its links go through Bing; the outlet's own address is inside, and the item is credited to that outlet.
+ */
+function isSearchFeed(url: string): boolean {
+  return /(^|\.)bing\.com$/.test(domainOf(url));
+}
+function unwrapSearchLink(link: string): string {
+  try {
+    const u = new URL(link);
+    return u.hostname.endsWith("bing.com") ? u.searchParams.get("url") ?? link : link;
+  } catch {
+    return link;
+  }
+}
+
 function domainOf(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -294,7 +310,10 @@ export class AfricaWireActor implements DurableObject {
     try {
       const res = await fetch(feedUrl, { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "Mozilla/5.0 (compatible; TheLens/1.0)" } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const items = parseRSSItems(await res.text(), domainOf(source.url)).slice(0, ITEMS_PER_SOURCE);
+      const search = isSearchFeed(source.url);
+      const items = parseRSSItems(await res.text(), domainOf(source.url))
+        .map((it) => (search ? { ...it, link: unwrapSearchLink(it.link) } : it))
+        .slice(0, search ? ITEMS_PER_SOURCE * 2 : ITEMS_PER_SOURCE);
       const fresh = items.filter((it) => now - Date.parse(it.pubDate) <= MAX_ITEM_AGE_MS);
 
       // Each source is re-crawled every 5 minutes, and its feed mostly holds
@@ -328,7 +347,7 @@ export class AfricaWireActor implements DurableObject {
             id,
             index,
             country: source.country,
-            domain: domainOf(source.url),
+            domain: search ? domainOf(it.link) : domainOf(source.url),
             title: it.title,
             link: it.link,
             published: it.pubDate,
