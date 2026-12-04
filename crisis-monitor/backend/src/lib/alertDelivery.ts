@@ -46,6 +46,24 @@ const MAX_SECTIONS = 5;
 const MAX_AI_PER_RUN = 5;
 const QUERY_LOOKBACK_HOURS = 24;
 const MODEL_ITEMS = 24;
+/** An alert is about what is happening now: an incident whose latest event is older than this is not announced
+ *  (new, raised or updated), however late the reporting on it reached the platform. It stays on the map. */
+export const ALERT_FRESH_HOURS = 30;
+
+/** Whether an event date (a day, "2026-11-29", or a full timestamp) is recent enough to alert on. A day counts
+ *  from its end, so yesterday's events still go out today. No date: treated as current. */
+export function isFreshEvent(date: string | null | undefined, now = Date.now(), hours = ALERT_FRESH_HOURS): boolean {
+  if (!date) return true;
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T23:59:59Z`) : Date.parse(date);
+  if (!Number.isFinite(t)) return true;
+  return now - t <= hours * 3600_000;
+}
+
+/** "29 Nov" from an event date, for the alert text. */
+function eventDay(date: string | null | undefined): string | null {
+  const t = date ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date}T12:00:00Z` : date) : NaN;
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : null;
+}
 
 export interface Subscription {
   id: string;
@@ -149,7 +167,8 @@ function incidentSection(c: Change): NotificationSection {
     .filter(Boolean)
     .join(" ");
   const links: NotificationLink[] = i.sources.slice(0, 5).map((s) => ({ title: s.title ?? s.domain, url: s.url, source: s.domain }));
-  return { heading: `${i.level.toUpperCase()} · ${place}`, changed: tidy(changed), analysis: tidy(analysis), links, incidentId: i.id };
+  const day = eventDay(i.lastEventDate);
+  return { heading: `${i.level.toUpperCase()} · ${place}${day ? ` · ${day}` : ""}`, changed: tidy(changed), analysis: tidy(analysis), links, incidentId: i.id };
 }
 
 export function buildEscalationNotification(changes: Change[], testing = false): Notification {
@@ -213,11 +232,13 @@ export async function baselineEscalationSubscription(env: Env, subId: string, fl
   await run(env.DB, "UPDATE alert_subscriptions SET cursor_at = ? WHERE id = ?", [nowIso(), subId]);
 }
 
-export function detectChanges(flagged: IncidentView[], seen: Map<string, { level: string; report_count: number }>, minLevel: MinLevel): Change[] {
+export function detectChanges(flagged: IncidentView[], seen: Map<string, { level: string; report_count: number }>, minLevel: MinLevel, now = Date.now()): Change[] {
   const min = LEVEL_RANK[minLevel];
   const out: Change[] = [];
   for (const incident of flagged) {
     if (LEVEL_RANK[incident.level] < min) continue;
+    // Old news, however newly reported, is not an alert (see ALERT_FRESH_HOURS).
+    if (!isFreshEvent(incident.lastEventDate, now)) continue;
     const prev = seen.get(incident.id);
     if (!prev) out.push({ incident, kind: "new" });
     else if (LEVEL_RANK[incident.level] > LEVEL_RANK[prev.level]) out.push({ incident, kind: "escalated", prevLevel: prev.level });
@@ -236,7 +257,10 @@ async function runEscalationSub(env: Env, sub: Subscription, flagged: IncidentVi
   const live = new Set(flagged.map((i) => i.id));
   for (const id of seen.keys()) if (!live.has(id)) await run(env.DB, "DELETE FROM alert_subscription_seen WHERE subscription_id = ? AND incident_id = ?", [sub.id, id]);
 
-  const changes = detectChanges(flagged, seen, sub.min_level);
+  // Incidents whose events are already old are noted as told without a message, so they never go out later.
+  const stale = flagged.filter((i) => !isFreshEvent(i.lastEventDate, now) && !seen.has(i.id));
+  if (stale.length) await markSeen(env, sub.id, stale);
+  const changes = detectChanges(flagged, seen, sub.min_level, now);
   if (changes.length === 0) return;
   const urgent = changes.some((c) => c.kind !== "updated" && c.incident.level === "critical");
   if (!urgent && sub.last_sent_at && now - Date.parse(sub.last_sent_at) < sub.frequency_minutes * 60_000) return;
@@ -302,7 +326,11 @@ async function runGeofenceSub(env: Env, sub: Subscription, now: number): Promise
   const inside = new Set(hits.map((h) => h.key));
   for (const key of seen.keys()) if (!inside.has(key)) await run(env.DB, "DELETE FROM alert_subscription_seen WHERE subscription_id = ? AND incident_id = ?", [sub.id, key]);
 
-  const changes = detectFenceChanges(hits, seen, sub.min_level);
+  // As for the escalation feed: what happened more than ALERT_FRESH_HOURS ago is noted as told, not announced.
+  const hitDate = (h: FenceHit) => (h.kind === "incident" ? h.incident.lastEventDate : h.date);
+  const staleHits = hits.filter((h) => !isFreshEvent(hitDate(h), now) && !seen.has(h.key));
+  if (staleHits.length) await markFenceSeen(env, sub.id, staleHits);
+  const changes = detectFenceChanges(hits.filter((h) => isFreshEvent(hitDate(h), now)), seen, sub.min_level);
   if (changes.length === 0) return;
   const urgent = changes.some((c) => hitLevel(c.hit) === "critical");
   if (!urgent && sub.last_sent_at && now - Date.parse(sub.last_sent_at) < sub.frequency_minutes * 60_000) return;
@@ -387,15 +415,22 @@ interface QueryDigest {
 }
 
 export async function buildQueryNotification(env: Env, query: { id: string; name: string; boolean_query: string }, since: string, useAi: boolean, testing = false): Promise<QueryDigest | null> {
-  const count = await first<{ n: number }>(env.DB, "SELECT COUNT(*) AS n FROM query_matches WHERE query_id = ? AND matched_at > ?", [query.id, since]);
+  // Only items published in the last ALERT_FRESH_HOURS: an old story matched late (a feed catching up, a backfill)
+  // is not news. A test message shows what there is.
+  const fresh = testing ? "0000" : new Date(Date.now() - ALERT_FRESH_HOURS * 3600_000).toISOString();
+  const count = await first<{ n: number }>(
+    env.DB,
+    "SELECT COUNT(*) AS n FROM query_matches qm JOIN events e ON e.id = qm.event_id WHERE qm.query_id = ? AND qm.matched_at > ? AND COALESCE(e.published_at, qm.matched_at) >= ?",
+    [query.id, since, fresh]
+  );
   const total = Number(count?.n ?? 0);
   if (total === 0) return null;
   const rows = await all<MatchRow>(
     env.DB,
     `SELECT e.id, e.title, e.content, e.url, e.sentiment, e.geo_label, e.source_type, qm.matched_at
      FROM query_matches qm JOIN events e ON e.id = qm.event_id
-     WHERE qm.query_id = ? AND qm.matched_at > ? ORDER BY qm.matched_at DESC LIMIT 200`,
-    [query.id, since]
+     WHERE qm.query_id = ? AND qm.matched_at > ? AND COALESCE(e.published_at, qm.matched_at) >= ? ORDER BY qm.matched_at DESC LIMIT 200`,
+    [query.id, since, fresh]
   );
   const items = toItems(rows);
   const shown = items.slice(0, MODEL_ITEMS);
