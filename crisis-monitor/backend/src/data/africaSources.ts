@@ -471,4 +471,5 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   //    place in this list, so new entries go last.
   { url: "https://africa.dailynewsegypt.com/", country: PAN_AFRICAN },
   { url: "https://www.triplefrontiers.com/", country: GLOBAL_AFRICA_DESK },
+  { url: "https://www.criticalthreats.org/", country: INSTITUTION },
 ];
