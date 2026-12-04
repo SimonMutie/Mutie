@@ -125,6 +125,7 @@ export interface FeedSearchHit {
  * A news search feed (Bing News RSS) as a source: it gathers reports from every outlet and blog that mention its
  * terms. Its links go through Bing; the outlet's own address is inside, and the item is credited to that outlet.
  */
+const SEARCH_EVERY_MS = 20 * 60_000;
 function isSearchFeed(url: string): boolean {
   return /(^|\.)bing\.com$/.test(domainOf(url));
 }
@@ -280,6 +281,7 @@ export class AfricaWireActor implements DurableObject {
     const now = Date.now();
     const needsDiscovery =
       !existing ||
+      existing.url !== source.url || // the source's address changed (a news search reworded): start afresh
       existing.status === "error" ||
       now - Date.parse(existing.lastCheckedAt) > (existing.status === "no_feed" ? REDISCOVER_NO_FEED_MS : REDISCOVER_AFTER_MS);
 
@@ -306,6 +308,13 @@ export class AfricaWireActor implements DurableObject {
       return;
     }
     if (state.status !== "ok" || !feedUrl) return;
+    // A news search is asked every 20 minutes, not every 5: the search engine updates no faster, and asking it
+    // dozens of times a minute would get the platform turned away.
+    if (isSearchFeed(source.url)) {
+      const last = await this.state.storage.get<number>(`fetchedAt:${index}`);
+      if (last && now - last < SEARCH_EVERY_MS) return;
+      await this.state.storage.put(`fetchedAt:${index}`, now);
+    }
 
     try {
       const res = await fetch(feedUrl, { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "Mozilla/5.0 (compatible; TheLens/1.0)" } });
