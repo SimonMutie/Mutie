@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { fakeD1 } from "./fakeD1";
 import { cleanDestination, toHtml, toText, channelsAvailable } from "../src/lib/notify";
-import { detectChanges, dispatchAlertSubscriptions, ensureAlertTables, resetAlertTableCheck } from "../src/lib/alertDelivery";
+import { detectChanges, dispatchAlertSubscriptions, ensureAlertTables, isFreshEvent, resetAlertTableCheck } from "../src/lib/alertDelivery";
 import { getFlaggedIncidents, type IncidentView } from "../src/escalationIncidents";
 import type { Env } from "../src/bindings";
 
@@ -39,6 +39,20 @@ describe("rendering", () => {
   });
 });
 
+describe("fresh events only", () => {
+  it("alerts on today's and yesterday's events, not on ones from days ago, however late they were reported", () => {
+    const now = Date.parse("2026-12-02T09:00:00Z");
+    expect(isFreshEvent("2026-12-02", now)).toBe(true);
+    expect(isFreshEvent("2026-12-01", now)).toBe(true);
+    expect(isFreshEvent("2026-11-29", now)).toBe(false);
+    expect(isFreshEvent("2026-11-30T08:00:00Z", now)).toBe(false);
+    expect(isFreshEvent(null, now)).toBe(true);
+    const old = incident({ id: "old", level: "critical", lastEventDate: "2026-11-29" });
+    const today = incident({ id: "today", level: "critical", lastEventDate: "2026-12-02" });
+    expect(detectChanges([old, today], new Map(), "elevated", now).map((c) => c.incident.id)).toEqual(["today"]);
+  });
+});
+
 describe("detectChanges", () => {
   it("announces new, raised and re-reported incidents once, and respects the minimum level", () => {
     const seen = new Map([
@@ -71,7 +85,7 @@ describe("dispatch", () => {
     env = { DB: f.DB, RESEND_API_KEY: "k", ALERT_EMAIL_FROM: "The Lens <a@afrilensconsulting.com>", SIGNAL_API_URL: "https://sig.example", SIGNAL_SENDER_NUMBER: "+10000000000" } as unknown as Env;
     db.exec(`
       CREATE TABLE monitoring_queries (id TEXT PRIMARY KEY, name TEXT, boolean_query TEXT, is_active INTEGER DEFAULT 1);
-      CREATE TABLE events (id TEXT PRIMARY KEY, title TEXT, content TEXT, url TEXT, sentiment REAL, geo_label TEXT, source_type TEXT);
+      CREATE TABLE events (id TEXT PRIMARY KEY, title TEXT, content TEXT, url TEXT, sentiment REAL, geo_label TEXT, source_type TEXT, published_at TEXT);
       CREATE TABLE query_matches (id TEXT PRIMARY KEY, query_id TEXT, event_id TEXT, matched_at TEXT);
       CREATE TABLE alerts (id TEXT PRIMARY KEY, query_id TEXT, level TEXT, title TEXT, description TEXT, geo_label TEXT, created_at TEXT);
     `);
@@ -91,7 +105,7 @@ describe("dispatch", () => {
     );
   };
   const match = (id: string, title: string) => {
-    db.prepare("INSERT INTO events VALUES (?,?,?,?,?,?,?)").run(id, title, title, `https://news.example/${id}`, -0.5, "Mekelle", "news");
+    db.prepare("INSERT INTO events (id, title, content, url, sentiment, geo_label, source_type) VALUES (?,?,?,?,?,?,?)").run(id, title, title, `https://news.example/${id}`, -0.5, "Mekelle", "news");
     db.prepare("INSERT INTO query_matches VALUES (?,?,?,?)").run(`m${id}`, "q1", id, new Date().toISOString());
   };
 
@@ -110,6 +124,12 @@ describe("dispatch", () => {
     expect(sent[0].body.subject).toMatch(/Tigray watch: 2 new developments/);
     expect(sent[0].body.text).toContain("https://news.example/a");
 
+    await dispatchAlertSubscriptions(env);
+    expect(sent).toHaveLength(1);
+    // A story published days ago and matched only now is not sent.
+    db.prepare("INSERT INTO events (id, title, content, url, sentiment, geo_label, source_type, published_at) VALUES ('c','Old story','Old story','https://news.example/c',-0.5,'Mekelle','news',?)").run(new Date(Date.now() - 3 * 86400_000).toISOString());
+    db.prepare("INSERT INTO query_matches VALUES ('mc','q1','c',?)").run(new Date(Date.now() + 1000).toISOString());
+    db.prepare("UPDATE alert_subscriptions SET last_sent_at = NULL WHERE id = 's1'").run(); // not held back by the interval
     await dispatchAlertSubscriptions(env);
     expect(sent).toHaveLength(1);
     const row = db.prepare("SELECT last_status FROM alert_subscriptions WHERE id='s1'").get() as { last_status: string };
@@ -182,5 +202,15 @@ describe("dispatch", () => {
 
     await dispatchAlertSubscriptions(env);
     expect(sent).toHaveLength(1); // not repeated
+
+    // An incident whose events were days ago, newly flagged, is not announced, now or later.
+    const old = new Date(Date.now() - 3 * 86400_000).toISOString().slice(0, 10);
+    db.prepare(
+      `INSERT INTO escalation_incidents (id, country_code, country_name, region_key, location_label, lat, lon, geo_precision, level, status, headline, summary, assessment, outlook, detail, created_at, updated_at, last_event_date)
+       VALUES ('inc2','ET','Ethiopia','tigray','Badme, Tigray',14.7,37.8,'place','critical','active','Clashes near Badme','Old clash.','Old.','Old.',?,?,?,?)`
+    ).run(detail, now, now, old);
+    await dispatchAlertSubscriptions(env);
+    await dispatchAlertSubscriptions(env);
+    expect(sent).toHaveLength(1);
   });
 });
