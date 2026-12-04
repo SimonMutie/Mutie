@@ -22,13 +22,38 @@ export function svgPoint(svg: SVGSVGElement, clientX: number, clientY: number): 
 
 const layerOf = (el: Element) => el.closest("[data-layer]")?.getAttribute("data-layer") ?? null;
 
-/** What a click picks: a whole callout, an added item, the north arrow and scale, or the single element hit. */
+/**
+ * A town or start/end marker as one item: its dot and the label(s) drawn after it. Maps draw them as loose siblings,
+ * so they are grouped the first time one is picked.
+ */
+function placeOf(target: Element): SVGGElement | null {
+  const done = target.closest("[data-place]");
+  if (done) return done as SVGGElement;
+  let dot: Element | null = target.tagName.toLowerCase() === "circle" ? target : target;
+  while (dot && dot.tagName.toLowerCase() !== "circle") dot = dot.previousElementSibling;
+  if (!dot || !dot.parentNode) return null;
+  const members = [dot];
+  for (let n = dot.nextElementSibling; n && n.tagName.toLowerCase() === "text"; n = n.nextElementSibling) members.push(n);
+  const g = document.createElementNS(NS, "g");
+  g.setAttribute("data-place", "1");
+  dot.parentNode.insertBefore(g, dot);
+  for (const m of members) g.appendChild(m);
+  return g;
+}
+
+/** What a click picks: a whole callout, an added item, a place (dot and name), an incident, the north arrow and
+ *  scale, or the single element hit. */
 export function pick(target: Element, svg: SVGSVGElement): SVGGraphicsElement | null {
   if (target === svg || !svg.contains(target)) return null;
   const user = target.closest("[data-user]");
   if (user) return user as SVGGraphicsElement;
   const callout = target.closest("[data-callout]");
   if (callout) return callout as SVGGraphicsElement;
+  const layer = layerOf(target);
+  if (layer === "towns" || layer === "endpoints") {
+    const place = placeOf(target);
+    if (place) return place;
+  }
   if (target.tagName.toLowerCase() === "tspan") return target.closest("text") as SVGGraphicsElement;
   if (layerOf(target) === "furniture") return target.closest("[data-layer]") as SVGGraphicsElement;
   return target as SVGGraphicsElement;
@@ -38,7 +63,8 @@ export const isText = (el: Element | null): el is SVGTextElement => !!el && el.t
 
 /** Whether an element can be moved: not the base map, the route, the grid or an incident marker. */
 export function movable(el: Element): boolean {
-  if (el.hasAttribute("data-user") || el.hasAttribute("data-callout") || el.getAttribute("data-layer") === "furniture") return true;
+  if (el.hasAttribute("data-user") || el.hasAttribute("data-callout") || el.hasAttribute("data-place") || el.getAttribute("data-layer") === "furniture") return true;
+  if (layerOf(el) === "incidents") return true;
   if (!isText(el)) return false;
   return !["grid"].includes(layerOf(el) ?? "");
 }
@@ -69,27 +95,95 @@ function nearestOnBox(px: number, py: number, x: number, y: number, w: number, h
   return i === 0 ? [x, py] : i === 1 ? [x + w, py] : i === 2 ? [px, y] : [px, y + h];
 }
 
+/** Redraws a callout's leader: from its incident to the nearest point of its box, wherever either now is. */
+function relead(callout: Element) {
+  const box = callout.querySelector(":scope > [data-box]");
+  if (!box) return;
+  const { dx, dy } = offset(box);
+  const ax = Number(callout.getAttribute("data-ax")), ay = Number(callout.getAttribute("data-ay"));
+  const [ex, ey] = nearestOnBox(ax, ay, Number(box.getAttribute("data-bx")) + dx, Number(box.getAttribute("data-by")) + dy, Number(box.getAttribute("data-bw")), Number(box.getAttribute("data-bh")));
+  callout.querySelectorAll(":scope > [data-leader]").forEach((l) => {
+    l.setAttribute("x1", ax.toFixed(1));
+    l.setAttribute("y1", ay.toFixed(1));
+    l.setAttribute("x2", ex.toFixed(1));
+    l.setAttribute("y2", ey.toFixed(1));
+  });
+  callout.querySelectorAll(":scope > [data-leader-end]").forEach((c) => {
+    c.setAttribute("cx", ex.toFixed(1));
+    c.setAttribute("cy", ey.toFixed(1));
+  });
+  // The ring around the incident.
+  const ring = callout.querySelector(":scope > circle:not([data-leader-end])");
+  ring?.setAttribute("cx", ax.toFixed(1));
+  ring?.setAttribute("cy", ay.toFixed(1));
+}
+
+/** The centre of an element in the map's coordinates, before any move. */
+function centre(el: SVGGraphicsElement): { x: number; y: number } {
+  const b = el.getBBox();
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+
 /** Starts a move; the returned function takes the total movement and applies it. */
 export function beginMove(el: SVGGraphicsElement): (dx: number, dy: number) => void {
   const box = el.hasAttribute("data-callout") ? el.querySelector<SVGGElement>(":scope > [data-box]") : null;
   const moving = box ?? el;
   const start = offset(moving);
+  // An incident marker carries the callouts drawn for it: their ring and leader follow the marker.
+  const anchored: { c: Element; ax: number; ay: number }[] = [];
+  if (layerOf(el) === "incidents") {
+    const c0 = centre(el);
+    const at = { x: c0.x + start.dx, y: c0.y + start.dy };
+    el.ownerSVGElement?.querySelectorAll("[data-callout]").forEach((c) => {
+      const ax = Number(c.getAttribute("data-ax")), ay = Number(c.getAttribute("data-ay"));
+      if (Math.abs(ax - at.x) < 2 && Math.abs(ay - at.y) < 2) anchored.push({ c, ax, ay });
+    });
+  }
   return (dx, dy) => {
     const nx = start.dx + dx, ny = start.dy + dy;
     setOffset(moving, nx, ny);
-    if (!box) return;
-    // The callout's box moved: its leader runs from the incident to the nearest point of the box.
-    const ax = Number(el.getAttribute("data-ax")), ay = Number(el.getAttribute("data-ay"));
-    const [ex, ey] = nearestOnBox(ax, ay, Number(box.getAttribute("data-bx")) + nx, Number(box.getAttribute("data-by")) + ny, Number(box.getAttribute("data-bw")), Number(box.getAttribute("data-bh")));
-    el.querySelectorAll(":scope > [data-leader]").forEach((l) => {
-      l.setAttribute("x2", ex.toFixed(1));
-      l.setAttribute("y2", ey.toFixed(1));
-    });
-    el.querySelectorAll(":scope > [data-leader-end]").forEach((c) => {
-      c.setAttribute("cx", ex.toFixed(1));
-      c.setAttribute("cy", ey.toFixed(1));
-    });
+    if (box) relead(el);
+    for (const a of anchored) {
+      a.c.setAttribute("data-ax", (a.ax + dx).toFixed(1));
+      a.c.setAttribute("data-ay", (a.ay + dy).toFixed(1));
+      relead(a.c);
+    }
   };
+}
+
+/** Whether an element is a marker that can be made bigger or smaller: a dot, a place, a pin, an incident. */
+export function sizable(el: Element | null): boolean {
+  if (!el) return false;
+  const tag = el.tagName.toLowerCase();
+  return tag === "circle" || el.hasAttribute("data-place") || el.getAttribute("data-user") === "pin" || el.getAttribute("data-user") === "area" || (layerOf(el) === "incidents" && tag === "rect");
+}
+
+/** Makes a marker bigger or smaller about its centre. */
+export function resizeShape(el: Element, factor: number) {
+  const shapes = el.tagName.toLowerCase() === "g" ? [...el.querySelectorAll("circle, rect")] : [el];
+  for (const sh of shapes) {
+    if (sh.tagName.toLowerCase() === "circle") {
+      sh.setAttribute("r", Math.max(1, Math.min(200, Number(sh.getAttribute("r")) * factor)).toFixed(2));
+    } else {
+      const x = Number(sh.getAttribute("x")), y = Number(sh.getAttribute("y")), w = Number(sh.getAttribute("width")), h = Number(sh.getAttribute("height"));
+      const nw = Math.max(2, w * factor), nh = Math.max(2, h * factor);
+      sh.setAttribute("x", (x + (w - nw) / 2).toFixed(2));
+      sh.setAttribute("y", (y + (h - nh) / 2).toFixed(2));
+      sh.setAttribute("width", nw.toFixed(2));
+      sh.setAttribute("height", nh.toFixed(2));
+    }
+  }
+}
+
+/** The text to edit for a selected item: the text itself, or a place's name. */
+export function labelOf(el: Element | null): SVGTextElement | null {
+  if (!el) return null;
+  if (isText(el)) return el;
+  if (el.hasAttribute("data-place")) {
+    const texts = el.querySelectorAll("text");
+    return (texts[texts.length - 1] as SVGTextElement | undefined) ?? null;
+  }
+  return null;
 }
 
 /** The layer added items go into: on top of the map, below the title band and panel. */
