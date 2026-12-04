@@ -69,6 +69,10 @@ export const CONFLICT_GAZETTEER: GazetteerPlace[] = [
   P("ET", "Wukro", 13.7833, 39.6),
   P("ET", "Abiy Addi", 13.6231, 39.0019, ["Abi Adi", "Abiy Adi"]),
   P("ET", "Zalambessa", 14.5167, 39.3833, ["Zalanbessa"]),
+  // Irob (Erob): the woreda north-east of Adigrat on the Eritrean border, a different place from Badme, which is far west.
+  P("ET", "Irob", 14.45, 39.6, ["Erob", "Irob woreda", "Erob woreda", "Irob district"]),
+  P("ET", "Alitena", 14.48, 39.57, ["Alitiena", "Alitiéna"]),
+  P("ET", "Dawhan", 14.43, 39.64, ["Dauhan", "Dawhan town"]),
   P("ET", "Sheraro", 14.39, 37.77, ["Shiraro"]),
   P("ET", "Abala", 13.37, 39.75, ["Ab'ala", "Abaala"]),
   P("ET", "Dessie", 11.1333, 39.6333, ["Dese", "Dessie city"]),
