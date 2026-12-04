@@ -27,7 +27,7 @@ vi.mock("../src/lib/llm", async (orig) => ({
   callStructured: vi.fn(async (_env: unknown, opts: { toolName: string }) => opts.toolName === "write_analysis" ? { provider: "anthropic", model: "t", data: ANALYSIS } : opts.toolName === "write_briefing" ? { provider: "anthropic", model: "t", data: { ...ANALYSIS, ...DECK_EXTRA } } : ({ provider: "anthropic", model: "t", data: { callouts: [{ n: 1, place: "Elwak", text: "IED on a police vehicle" }], risk_level: "High", risk_rationale: "Two serious incidents in the north-east.", assessment: "Risk concentrates in the north-east, beyond Wajir." } })),
 }));
 
-import { createTask, getTask, getTaskSvg, haversineKm, indexRoute, locate, measure, resetTaskTable, runTask, specFrom } from "../src/lib/afrIntelTasks";
+import { createTask, getTask, getTaskSvg, haversineKm, indexRoute, locate, measure, resetTaskTable, runTask, saveTaskSvgEdit, specFrom } from "../src/lib/afrIntelTasks";
 import { listNotifications, resetNotificationTable } from "../src/lib/notifications";
 import type { Env } from "../src/bindings";
 import { fakeD1 } from "./fakeD1";
@@ -103,6 +103,17 @@ describe("AfrIntel route task", () => {
     expect(r.incidents.find((i) => i.id === "near1")?.cls).toBe("terrorism");
     expect(await getTaskSvg(env, t.id, "other")).toBeNull();
     expect(await getTask(env, t.id, "other")).toBeNull();
+    // Callouts carry what the map editor needs to move a box and redraw its leader.
+    expect(svg).toMatch(/data-callout="1" data-ax="[\d.]+" data-ay="[\d.]+"/);
+    expect(svg).toContain('data-box="1"');
+    // An edited map is kept beside the original, for its owner only, and can be reset.
+    const edited = svg.replace("Security incidents within 3 km", "Incidents near the road");
+    expect(await saveTaskSvgEdit(env, t.id, "other", edited)).toBe(false);
+    expect(await saveTaskSvgEdit(env, t.id, "me", edited)).toBe(true);
+    expect(await getTaskSvg(env, t.id, "me", false)).toContain("Incidents near the road");
+    expect(await getTaskSvg(env, t.id, "me")).toBe(svg);
+    await saveTaskSvgEdit(env, t.id, "me", null);
+    expect(await getTaskSvg(env, t.id, "me", false)).toBe(svg);
     const { notifications, unread } = await listNotifications(env, "me");
     expect(unread).toBe(1);
     expect(notifications[0]).toMatchObject({ link_kind: "afrintel_task", link_id: t.id, title: r.title });
