@@ -183,7 +183,7 @@ export const INCIDENT_KEYWORDS: Record<IncidentCategory, CategoryKeywords> = {
       "b13 gang", "mawoza", "wachokozi", "woza", "darfur gang", "ofunyu jerusalem", "china squad", "dimboa", "katalang", "g-unit", "jeshi ya rasia", "nkomori",
       "kamagira", "barsuliek", "kabaridi", "t9 gang", "trouble monkey brothers", "team somba", "kaburi moja", "siafu gang", "young killers", "young mulas", "young turks",
       "vijana wa labour", "vijiweni boys", "watalia", "wasasi", "ya moto", "kenda kenda", "lipa kwanza", "jikoni boys", "jimba lords", "egypt boys", "eleven crazy",
-      "corner stars", "culture boys", "cool base", "chunga chunga", "chini ya mnazi", "g15", "kawangware boys", "kisoda crew", "kaganalau", "vietnam gang", "team kazoo",
+      "corner stars", "culture boys", "cool base", "chunga chunga", "chini ya mnazi", "g15", "kawangware boys", "kisoda crew", "kaganalau", "vietnam gang",
       // criminal networks and actors
       "boda boda gang", "boda boda thugs", "carjackers", "conmen", "wash wash", "drug barons", "drug lords", "cartels", "smuggling ring",
       "trafficking ring", "poachers", "rustlers", "police imposters", "fake kdf officers",
@@ -264,8 +264,8 @@ export const INCIDENT_KEYWORDS: Record<IncidentCategory, CategoryKeywords> = {
       "kenya prisons service", "prison warders", "ipoa", "independent policing oversight authority", "knchr", "missing voices",
     ],
     kenya: [
-      "operation maliza uhalifu", "omu", "operation linda boni", "operation amani boni", "operation linda nchi", "operation usalama watch", "operation okoa maisha",
-      "operation komesha uhalifu", "operation fagia wote", "chemolingot", "kirimon", "kapedo", "kerio valley", "disturbed and dangerous", "dusk-to-dawn curfew",
+      "operation maliza uhalifu", "omu", "operation linda boni", "operation amani boni", "operation linda nchi", "operation usalama watch",
+      "chemolingot", "kirimon", "kapedo", "kerio valley", "disturbed and dangerous", "dusk-to-dawn curfew",
       "shoot-to-kill", "shoot to kill", "zero tolerance", "crime hotspot", "nyumba kumi", "fichua kwa dci", "occurrence book", "ob number", "gazette notice",
     ],
     searches: [
@@ -314,7 +314,7 @@ export const INCIDENT_KEYWORDS: Record<IncidentCategory, CategoryKeywords> = {
       "boni forest", "lamu", "mpeketoni", "kibaoni", "witu", "hindi", "bodhei", "basuba", "kiunga", "ishakani", "milimani", "baure", "sankuri", "mangai", "mararani",
       "kolbiyow", "badada", "ijara", "hulugho", "masalani", "fafi", "dadaab", "liboi", "garissa", "garissa university", "mandera", "el wak", "elwak", "lafey", "arabia",
       "fino", "qarsa", "quraqura", "wante", "bulla hawa", "banisa", "rhamu", "takaba", "wajir", "tarbaj", "kotulo", "konton", "bute", "dhamasa", "eldas", "khorof harar",
-      "manda bay", "camp simba", "westgate", "dusitd2", "dusit", "mpeketoni attack", "garissa university attack", "mandera quarry", "kapenguria", "linda boni",
+      "manda bay", "camp simba", "westgate", "dusitd2", "dusit", "mpeketoni attack", "garissa university attack", "mandera quarry", "linda boni",
       "amani boni", "atpu", "terror suspects arraigned", "somalia-bound", "travelling to somalia", "crossing into somalia", "joining al-shabaab",
     ],
     searches: [
@@ -466,9 +466,8 @@ export const INCIDENT_KEYWORDS: Record<IncidentCategory, CategoryKeywords> = {
       "bloggers", "influencers", "journalists", "activists", "human rights defenders", "goons", "youths", "hired goons",
     ],
     kenya: [
-      "2027 general election", "2027 polls", "august 2027", "ol kalou by-election", "by-election violence", "magarini", "mbeere north", "kasipul", "malava", "banissa",
-      "homa bay rally", "kisumu rally", "nyeri rally", "embu violence", "kamukunji grounds", "jacaranda grounds", "kibra", "kasarani", "state house", "statehouse",
-      "post-election violence 2007", "2007/08 violence", "pev 2007", "ruto", "gachagua", "kalonzo", "matiang'i", "raila", "sifuna", "babu owino", "mosiria",
+      "2027 general election", "2027 polls", "august 2027", "ol kalou by-election", "by-election violence", "homa bay rally", "kisumu rally", "nyeri rally", "embu violence", "kamukunji grounds", "jacaranda grounds", "kibra", "kasarani", "state house", "statehouse",
+      "post-election violence 2007", "2007/08 violence", "pev 2007",
     ],
     searches: [
       '"political violence" OR "election violence" OR "rally attacked" OR "chaos at rally" OR "rally disrupted" OR goons OR "hired goons"',
@@ -476,7 +475,7 @@ export const INCIDENT_KEYWORDS: Record<IncidentCategory, CategoryKeywords> = {
       'abducted OR abduction OR "enforced disappearance" OR "activist abducted" OR "blogger abducted" OR "journalist attacked"',
       '"hate speech" OR incitement OR NCIC OR "ethnic incitement" OR "death threats" OR "assassination" OR "plot to kill"',
       '"by-election" OR primaries OR nominations OR "polling station" OR IEBC OR "vote rigging" OR tallying OR "election officials"',
-      '"MCA" OR "MP" OR aspirant OR candidate OR governor OR senator) AND (attacked OR shot OR killed OR assaulted OR threatened',
+      '(MCA OR MP OR aspirant OR candidate OR governor OR senator) (attacked OR shot OR killed OR assaulted OR threatened)',
     ],
   },
 };
@@ -564,7 +563,7 @@ export function matchCategories(text: string): IncidentCategory[] {
 /** The news-search queries for a place (a country or town name), one per search group of each category. */
 export function categorySearches(place: string, categories: IncidentCategory[] = INCIDENT_CATEGORIES): { category: IncidentCategory; query: string }[] {
   const p = /\s/.test(place) ? `"${place}"` : place;
-  return categories.flatMap((category) => INCIDENT_KEYWORDS[category].searches.map((g) => ({ category, query: g.includes(") AND (") ? `${p} ((${g}))` : `${p} (${g})` })));
+  return categories.flatMap((category) => INCIDENT_KEYWORDS[category].searches.map((g) => ({ category, query: `${p} (${g})` })));
 }
 
 /** A count of words per category and kind, for the keyword page. */
