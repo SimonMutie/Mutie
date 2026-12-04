@@ -467,4 +467,8 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   { url: "https://www.sadc.int/", country: INSTITUTION },
   { url: "https://igad.int/", country: INSTITUTION },
   { url: "https://www.nilebasin.org/", country: INSTITUTION },
+  // ── Added 2026-12-04 (Simon): Ethiopia–Eritrea border coverage. Kept at the end: the crawl keys each source by its
+  //    place in this list, so new entries go last.
+  { url: "https://africa.dailynewsegypt.com/", country: PAN_AFRICAN },
+  { url: "https://www.triplefrontiers.com/", country: GLOBAL_AFRICA_DESK },
 ];
