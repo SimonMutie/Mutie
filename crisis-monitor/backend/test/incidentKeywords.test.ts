@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { INCIDENT_CATEGORIES, INCIDENT_KEYWORDS, categorySearches, gateWords, keywordCounts, matchCategories } from "../src/lib/incidentKeywords";
+import { INCIDENT_CATEGORIES, INCIDENT_KEYWORDS, categorySearches, gateWords, kenyaGangSearches, kenyaPlaceSearches, keywordCounts, matchCategories } from "../src/lib/incidentKeywords";
+import { CONSTITUENCIES, COUNTIES, kenyaPlaceNames } from "../src/lib/kenyaNames";
 import { titleIsRelevant } from "../src/lib/titleGate";
 import { AFRICA_SOURCES } from "../src/data/africaSources";
 
@@ -64,7 +65,23 @@ describe("collection keyword library", () => {
 
   it("runs Kenya's standing searches from the library", () => {
     const kenyaSearches = AFRICA_SOURCES.filter((s) => s.country === "KE" && s.url.includes("bing.com/news/search"));
-    expect(kenyaSearches.length).toBe(categorySearches("Kenya").length);
+    expect(kenyaSearches.length).toBe(categorySearches("Kenya").length + kenyaPlaceSearches().length + kenyaGangSearches().length);
     expect(new Set(kenyaSearches.map((s) => s.url)).size).toBe(kenyaSearches.length);
+  });
+
+  it("names every county and constituency, and searches places and gangs", () => {
+    expect(COUNTIES).toHaveLength(47);
+    expect(Object.keys(CONSTITUENCIES).sort()).toEqual([...COUNTIES].sort());
+    expect(Object.values(CONSTITUENCIES).flat()).toHaveLength(290);
+    expect(kenyaPlaceNames().length).toBeGreaterThan(800);
+    for (const q of [...kenyaPlaceSearches(), ...kenyaGangSearches()]) {
+      expect(q.length).toBeLessThan(400);
+      expect((q.match(/"/g) ?? []).length % 2).toBe(0);
+    }
+    expect(titleIsRelevant("Wakali Wao gang members arrested in Kisauni")).toBe(true);
+    expect(titleIsRelevant("Seven Lions gang terrorises Kitale residents")).toBe(true);
+    expect(titleIsRelevant("Elite schools post top results")).toBe(false);
+    expect(titleIsRelevant("KRA collects record revenue")).toBe(false);
+    expect(titleIsRelevant("Judiciary opens new court in Wajir")).toBe(false);
   });
 });
