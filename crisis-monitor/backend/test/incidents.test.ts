@@ -31,6 +31,17 @@ describe("incident assignment never crosses a border", () => {
   });
 });
 
+describe("a hand-placed incident takes only reports near its pin", () => {
+  const badme = anchor({ id: "badme", lat: 14.73, lon: 37.8, pinned: true });
+  it("fighting at Irob does not join the incident an admin placed at Badme", () => {
+    expect(assignIncident(report({ place: "Irob", geoLabel: "Irob", lat: 14.45, lon: 39.6 }), [badme])).toBeNull();
+    expect(assignIncident(report({ place: null, geoLabel: "Tigray", geoPrecision: "region", lat: 13.9, lon: 39.0 }), [badme])).toBeNull();
+  });
+  it("a report at Badme itself still joins it", () => {
+    expect(assignIncident(report({ place: "Badme", geoLabel: "Badme", lat: 14.72, lon: 37.82 }), [badme])).toBe("badme");
+  });
+});
+
 describe("computeIncident", () => {
   it("lists each indicator with its quote and the numbered source it came from", () => {
     const a = report({});
