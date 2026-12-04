@@ -2982,6 +2982,21 @@ export const api = {
   afrIntelRunTask: (id: string) => req<AfrTask>(`/api/afrintel/tasks/${id}/run`, { method: "POST" }),
   afrIntelDeleteTask: (id: string) => req<void>(`/api/afrintel/tasks/${id}`, { method: "DELETE" }),
   /** The task's map as SVG text. */
+  /** The map as AfrIntel made it, before any edits. */
+  afrIntelTaskSvgOriginal: async (id: string): Promise<string> => {
+    const res = await fetch(`${API_URL}/api/afrintel/tasks/${id}/map.svg?original=1`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
+    if (!res.ok) throw new Error("The map could not be loaded.");
+    return res.text();
+  },
+  /** Saves the map as edited in the viewer; null goes back to the original. */
+  saveAfrIntelMap: async (id: string, svg: string | null): Promise<void> => {
+    const res = await fetch(`${API_URL}/api/afrintel/tasks/${id}/map.svg`, {
+      method: svg === null ? "DELETE" : "PUT",
+      headers: { ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}), "Content-Type": "image/svg+xml" },
+      body: svg ?? undefined,
+    });
+    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "The map could not be saved.");
+  },
   afrIntelTaskSvg: async (id: string): Promise<string> => {
     const res = await fetch(`${API_URL}/api/afrintel/tasks/${id}/map.svg`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
     if (!res.ok) throw new Error("The map could not be loaded.");
