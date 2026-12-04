@@ -25,6 +25,8 @@
  * named actors, Kenya-specific). Nothing else needs changing.
  */
 
+import { ARMED_GROUPS, BODIES, COMMUNITIES, DISTINCTIVE_GANGS, GANGS, PARTIES, kenyaSearchPlaces } from "./kenyaNames";
+
 export type IncidentCategory = "conflict" | "crime" | "security_forces" | "terrorism_aog" | "intercommunal" | "protest" | "political_violence";
 
 export interface CategoryKeywords {
@@ -482,6 +484,22 @@ export const INCIDENT_KEYWORDS: Record<IncidentCategory, CategoryKeywords> = {
 
 export const INCIDENT_CATEGORIES = Object.keys(INCIDENT_KEYWORDS) as IncidentCategory[];
 
+// The full Kenyan name lists (kenyaNames.ts) join each category's actors, once each.
+const lower = (xs: string[]) => xs.map((x) => x.toLowerCase());
+const addActors = (c: IncidentCategory, xs: string[]) => {
+  INCIDENT_KEYWORDS[c].actors = [...new Set([...INCIDENT_KEYWORDS[c].actors, ...lower(xs)])];
+};
+addActors("crime", GANGS);
+addActors("terrorism_aog", ARMED_GROUPS);
+addActors("conflict", ARMED_GROUPS.filter((g) => /militia|raiders|army|forces|police|darawiish|liberation|onlf|ras kamboni/i.test(g)));
+addActors("intercommunal", COMMUNITIES);
+addActors("political_violence", PARTIES);
+addActors("security_forces", BODIES);
+
+/** Gang names that are ordinary words or phrases ("Elite", "Beasts", "Seven Lions") count only as "<name> gang". */
+const GANG_SET = new Set(lower(GANGS));
+const DISTINCTIVE = new Set(lower(DISTINCTIVE_GANGS));
+
 /** Every word of a category, all kinds together. */
 export function categoryWords(category: IncidentCategory): string[] {
   const k = INCIDENT_KEYWORDS[category];
@@ -532,10 +550,12 @@ const GATE_PLACE_RX = /operation|attack|violence|clash|curfew|shoot|tolerance|di
 export function gateWords(): string[] {
   const words = [
     ...INCIDENT_CATEGORIES.flatMap((c) => [...INCIDENT_KEYWORDS[c].terms, ...INCIDENT_KEYWORDS[c].swahili]),
-    ...GATE_ACTOR_CATEGORIES.flatMap((c) => INCIDENT_KEYWORDS[c].actors),
+    ...GATE_ACTOR_CATEGORIES.flatMap((c) => INCIDENT_KEYWORDS[c].actors).flatMap((a) => (GANG_SET.has(a) && !DISTINCTIVE.has(a) && !/\bgang\b/.test(a) ? [`${a} gang`] : [a])),
     ...INCIDENT_CATEGORIES.flatMap((c) => INCIDENT_KEYWORDS[c].kenya.filter((w) => GATE_PLACE_RX.test(w))),
   ];
-  return [...new Set(words.map((w) => w.trim().toLowerCase()))].filter((w) => w.length >= 3 && !GATE_EXCLUDE.has(w));
+  // State bodies (the Kenya Revenue Authority, the Judiciary, the Met Department…) are in ordinary news daily.
+  const bodies = new Set(lower(BODIES));
+  return [...new Set(words.map((w) => w.trim().toLowerCase()))].filter((w) => w.length >= 3 && !GATE_EXCLUDE.has(w) && !bodies.has(w));
 }
 
 const escapeTerm = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[ -]/g, "[\\s-]*").replace(/['’]/g, "['’]?");
@@ -564,6 +584,25 @@ export function matchCategories(text: string): IncidentCategory[] {
 export function categorySearches(place: string, categories: IncidentCategory[] = INCIDENT_CATEGORIES): { category: IncidentCategory; query: string }[] {
   const p = /\s/.test(place) ? `"${place}"` : place;
   return categories.flatMap((category) => INCIDENT_KEYWORDS[category].searches.map((g) => ({ category, query: `${p} (${g})` })));
+}
+
+/** Incident words for place searches: the commonest words reports of any category use. */
+const PLACE_SEARCH_TERMS = '(killed OR attack OR shot OR police OR arrested OR bandits OR clashes OR protest OR robbery OR "body found" OR abducted OR explosion)';
+
+/** Kenya's place searches: the counties, hotspots and recurring towns, ten to a search, each with the incident words. */
+export function kenyaPlaceSearches(): string[] {
+  const places = kenyaSearchPlaces().map((p) => (/[\s'-]/.test(p) ? `"${p}"` : p));
+  const out: string[] = [];
+  for (let i = 0; i < places.length; i += 10) out.push(`(${places.slice(i, i + 10).join(" OR ")}) ${PLACE_SEARCH_TERMS}`);
+  return out;
+}
+
+/** Kenya's gang searches: the most notorious gangs by name, eight to a search. */
+export function kenyaGangSearches(): string[] {
+  const names = DISTINCTIVE_GANGS.slice(0, 48).map((g) => `"${g}"`);
+  const out: string[] = [];
+  for (let i = 0; i < names.length; i += 8) out.push(`(${names.slice(i, i + 8).join(" OR ")})`);
+  return out;
 }
 
 /** A count of words per category and kind, for the keyword page. */
