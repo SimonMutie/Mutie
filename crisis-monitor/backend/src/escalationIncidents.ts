@@ -396,6 +396,18 @@ export function candidateCountry(c: Pick<Candidate, "title" | "feedText">): stri
 }
 
 /** A list reordered to take one candidate per country in turn, keeping each country's own order. */
+/** Reading order: what was published in the last six hours first, then the last day, then the rest; within each,
+ *  the more serious first, then the newest. So a backlog never holds today's news behind yesterday's. */
+export function freshFirst<T extends { priority?: number; publishedAt?: string | null }>(list: T[], now = Date.now()): T[] {
+  const band = (c: T) => {
+    const t = Date.parse(c.publishedAt ?? "");
+    if (!Number.isFinite(t)) return 1;
+    const h = (now - t) / 3600_000;
+    return h <= 6 ? 0 : h <= 24 ? 1 : 2;
+  };
+  return [...list].sort((a, b) => band(a) - band(b) || (b.priority ?? 0) - (a.priority ?? 0) || (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
+}
+
 export function shareByCountry(list: Candidate[]): Candidate[] {
   return interleaveByKey(list, candidateCountry, list.length);
 }
@@ -1586,7 +1598,9 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
       const [africaWire, wireFeeds, gdelt, telegram] = await Promise.all([gatherAfricaWire(env), gatherWireFeeds(), reading ? gatherGdelt(env) : Promise.resolve([] as Candidate[]), gatherTelegram(env)]);
       // Wire feeds are generalist (world news); order them by priority so the
       // Africa-relevant conflict items are read first.
-      wireFeeds.sort((a, b) => b.priority - a.priority || (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
+      // Each source's list is read newest first (freshFirst), so the latest reports are reached within a round.
+      const now0 = Date.now();
+      for (const list of [africaWire, wireFeeds, telegram]) list.splice(0, list.length, ...freshFirst(list, now0));
       stats.candidates = africaWire.length + wireFeeds.length + gdelt.length + telegram.length;
 
       // What is already on record. (Candidates are at most
