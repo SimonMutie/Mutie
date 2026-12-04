@@ -1,4 +1,4 @@
-import { categorySearches } from "../lib/incidentKeywords";
+import { categorySearches, kenyaGangSearches, kenyaPlaceSearches } from "../lib/incidentKeywords";
 /**
  * Country-by-country (plus pan-African and institutional) source list for
  * the "Africa Wire" crawl — see durableObjects/africaWireActor.ts.
@@ -526,7 +526,9 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   ...kenyaSearchSources(),
 ];
 
-/** Kenya's standing news searches, one per search group of each incident category. */
+/** Kenya's standing news searches: one per search group of each incident category, then the counties, hotspots and
+ *  towns ten to a search, then the most notorious gangs by name. */
 function kenyaSearchSources(): { url: string; country: string }[] {
-  return categorySearches("Kenya").map(({ query }) => ({ url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=en&cc=KE`, country: "KE" }));
+  const queries = [...categorySearches("Kenya").map(({ query }) => query), ...kenyaPlaceSearches(), ...kenyaGangSearches().map((q) => `${q} Kenya`)];
+  return queries.map((query) => ({ url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=en&cc=KE`, country: "KE" }));
 }
