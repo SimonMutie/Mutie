@@ -2,6 +2,7 @@ import type { Env } from "../bindings";
 import { AFRICA_SOURCES, PAN_AFRICAN, INSTITUTION } from "../data/africaSources";
 import { AFRICA_CENTROIDS } from "../lib/africaGeo";
 import { discoverFeed } from "../lib/feedDiscovery";
+import { extractArticleLinks } from "../lib/pageLinks";
 import { parseRSSItems, hashId, scoreRisk } from "../lib/osintFeed";
 import { evaluate, parseBooleanQuery, type ParsedQuery } from "../booleanQuery";
 import { detectNonEnglish, translateToEnglish } from "../lib/translate";
@@ -64,7 +65,13 @@ interface SourceState {
   feedUrl?: string;
   lastCheckedAt: string;
   lastError?: string;
+  /** A source with no feed is read from its homepage's article links instead (lib/pageLinks.ts). */
+  mode?: "page";
+  pageItems?: number;
 }
+
+/** A source with no feed is checked for one again daily, not every tick; in between its homepage is read. */
+const REDISCOVER_NO_FEED_MS = 24 * 3_600_000;
 
 interface WireItem {
   id: string;
@@ -150,7 +157,8 @@ export class AfricaWireActor implements DurableObject {
       const sourceEntries = await this.state.storage.list<SourceState>({ prefix: "source:" });
       let ok = 0, noFeed = 0, error = 0;
       for (const s of sourceEntries.values()) {
-        if (s.status === "ok") ok++;
+        // A source read from its homepage (no feed) counts as working when it gave article links.
+        if (s.status === "ok" || (s.mode === "page" && (s.pageItems ?? 0) > 0)) ok++;
         else if (s.status === "no_feed") noFeed++;
         else error++;
       }
@@ -254,7 +262,10 @@ export class AfricaWireActor implements DurableObject {
     const key = `source:${index}`;
     const existing = await this.state.storage.get<SourceState>(key);
     const now = Date.now();
-    const needsDiscovery = !existing || existing.status !== "ok" || now - Date.parse(existing.lastCheckedAt) > REDISCOVER_AFTER_MS;
+    const needsDiscovery =
+      !existing ||
+      existing.status === "error" ||
+      now - Date.parse(existing.lastCheckedAt) > (existing.status === "no_feed" ? REDISCOVER_NO_FEED_MS : REDISCOVER_AFTER_MS);
 
     let feedUrl: string | undefined = existing?.status === "ok" ? existing.feedUrl : undefined;
     let state: SourceState;
@@ -274,6 +285,10 @@ export class AfricaWireActor implements DurableObject {
       state = existing!;
     }
 
+    if (state.status === "no_feed") {
+      await this.readHomepage(index, source, state, now);
+      return;
+    }
     if (state.status !== "ok" || !feedUrl) return;
 
     try {
@@ -332,6 +347,42 @@ export class AfricaWireActor implements DurableObject {
     }
   }
 
+  /**
+   * A source without a feed: the article links on its homepage become its items. Each story is dated from its
+   * address when it carries a date, else from when it first appeared on the homepage. What is on the homepage the
+   * first time it is read is noted as already there, so the backlog is not taken for news.
+   */
+  private async readHomepage(index: number, source: { url: string; country: string }, state: SourceState, now: number): Promise<void> {
+    const key = `source:${index}`;
+    try {
+      const res = await fetch(source.url, { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const links = extractArticleLinks(await res.text(), res.url || source.url);
+      const seenKey = `pageSeen:${index}`;
+      const stored = await this.state.storage.get<Record<string, string>>(seenKey);
+      const firstRead = !stored;
+      const seenAt: Record<string, string> = {};
+      const keepAfter = now - 10 * 24 * 3_600_000;
+      for (const [id, at] of Object.entries(stored ?? {})) if (Date.parse(at) >= keepAfter || at.startsWith("1970")) seenAt[id] = at;
+      const items: WireItem[] = [];
+      for (const l of links) {
+        const id = hashId(`${index}:${l.link}`);
+        seenAt[id] ??= firstRead ? new Date(0).toISOString() : new Date(now).toISOString();
+        const published = l.published ?? seenAt[id];
+        if (now - Date.parse(published) > MAX_ITEM_AGE_MS) continue;
+        items.push({ id, index, country: source.country, domain: domainOf(source.url), title: l.title, link: l.link, published, description: l.title, translationTried: true });
+      }
+      // The baseline marks are dropped once those links have left the homepage.
+      const onPage = new Set(links.map((l) => hashId(`${index}:${l.link}`)));
+      for (const [id, at] of Object.entries(seenAt)) if (at.startsWith("1970") && !onPage.has(id)) delete seenAt[id];
+      await this.state.storage.put(seenKey, seenAt);
+      await this.state.storage.put(`items:${index}`, items.slice(0, ITEMS_PER_SOURCE));
+      await this.state.storage.put(key, { ...state, mode: "page", pageItems: links.length, lastError: links.length ? undefined : "no article links found on the homepage" });
+    } catch (err) {
+      await this.state.storage.put(key, { ...state, mode: "page", lastError: err instanceof Error ? err.message : "homepage fetch failed" });
+    }
+  }
+
   private async buildSnapshot(): Promise<{
     alerts: (WireItem & { risk_score: number; risk_keywords: string[]; coords: [number, number] | null; coords_default: boolean })[];
     sourceHealth: { total: number; ok: number; no_feed: number; error: number; pending: number };
@@ -342,7 +393,7 @@ export class AfricaWireActor implements DurableObject {
 
     let ok = 0, noFeed = 0, error = 0;
     for (const s of sourceEntries.values()) {
-      if (s.status === "ok") ok++;
+      if (s.status === "ok" || (s.mode === "page" && (s.pageItems ?? 0) > 0)) ok++;
       else if (s.status === "no_feed") noFeed++;
       else error++;
     }
