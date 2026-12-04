@@ -2982,6 +2982,16 @@ export const api = {
   afrIntelRunTask: (id: string) => req<AfrTask>(`/api/afrintel/tasks/${id}/run`, { method: "POST" }),
   afrIntelDeleteTask: (id: string) => req<void>(`/api/afrintel/tasks/${id}`, { method: "DELETE" }),
   /** The task's map as SVG text. */
+  /** A map's public link: whether it has one, make one, stop it. */
+  afrIntelMapShare: (id: string) => req<{ token: string | null; sharedAt: string | null }>(`/api/afrintel/tasks/${id}/share`),
+  shareAfrIntelMap: (id: string) => req<{ token: string; sharedAt: string }>(`/api/afrintel/tasks/${id}/share`, { method: "POST" }),
+  unshareAfrIntelMap: (id: string) => req<{ ok: boolean }>(`/api/afrintel/tasks/${id}/share`, { method: "DELETE" }),
+  /** A shared map, opened from its link without signing in. */
+  sharedAfrIntelMap: async (token: string): Promise<{ title: string; subtitle: string; svg: string; sharedAt: string }> => {
+    const res = await fetch(`${API_URL}/api/public/afrintel-maps/${encodeURIComponent(token)}`);
+    if (!res.ok) throw new Error("This link is not active.");
+    return res.json();
+  },
   /** The map as AfrIntel made it, before any edits. */
   afrIntelTaskSvgOriginal: async (id: string): Promise<string> => {
     const res = await fetch(`${API_URL}/api/afrintel/tasks/${id}/map.svg?original=1`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
