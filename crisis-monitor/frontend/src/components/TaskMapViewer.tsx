@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { api, type AfrTask } from "../api";
 import DeckStudio from "../deck/DeckStudio";
 import type { DeckData } from "../deck/types";
-import { addArea, addArrow, addPin, addText, beginMove, colorOf, deletable, isText, movable, pick, recolor, resizeText, serializeMap, svgPoint, tooSmall, type EditTool } from "./mapEditor";
+import { addArea, addArrow, addPin, addText, beginMove, colorOf, deletable, isText, labelOf, movable, pick, recolor, resizeShape, resizeText, serializeMap, sizable, svgPoint, tooSmall, type EditTool } from "./mapEditor";
 
 /** The map's layers the viewer can switch, by the data-layer names the map is drawn with (lib/taskMap.ts). */
 const LAYERS: { key: string; label: string }[] = [
@@ -266,9 +266,10 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
     changed(before);
   };
   const resizeSel = (by: number) => {
-    if (!isText(sel)) return;
+    if (!sel || (!isText(sel) && !sizable(sel))) return;
     const before = snapshot();
-    resizeText(sel, by);
+    if (isText(sel)) resizeText(sel, by);
+    else resizeShape(sel, by > 0 ? 1.25 : 0.8);
     changed(before);
   };
   useEffect(() => {
@@ -346,8 +347,10 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
     // The pointer is captured by the editor while dragging, so the double-click's own target is the editor: look
     // at what is under the pointer instead.
     const under = document.elementFromPoint(e.clientX, e.clientY);
-    const t = under ? pick(under, el) : null;
-    if (isText(t)) openText(t);
+    const direct = under?.closest("text");
+    if (direct && el.contains(direct)) return openText(direct as SVGTextElement);
+    const t = labelOf(under ? pick(under, el) : null);
+    if (t) openText(t);
   };
   const textBox = () => {
     const w = wrap.current, el = live();
@@ -420,11 +423,19 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
             Colour
             <input type="color" value={sel ? colorOf(sel) : color} onChange={(e) => recolorSel(e.target.value)} style={{ width: 30, height: 22, padding: 0, border: "none", background: "none", cursor: "pointer" }} />
           </label>
-          {isText(sel) && (
+          {labelOf(sel) && (
+            <button style={{ ...chip(true), textDecoration: "none" }} onClick={() => openText(labelOf(sel)!)}>
+              Edit text
+            </button>
+          )}
+          {(isText(sel) || sizable(sel)) && (
             <>
-              <button style={{ ...chip(true), textDecoration: "none" }} onClick={() => openText(sel)}>Edit text</button>
-              <button style={{ ...chip(true), textDecoration: "none" }} onClick={() => resizeSel(-1)} title="Smaller">A−</button>
-              <button style={{ ...chip(true), textDecoration: "none" }} onClick={() => resizeSel(1)} title="Larger">A+</button>
+              <button style={{ ...chip(true), textDecoration: "none" }} onClick={() => resizeSel(-1)} title="Smaller">
+                {isText(sel) ? "A−" : "Smaller"}
+              </button>
+              <button style={{ ...chip(true), textDecoration: "none" }} onClick={() => resizeSel(1)} title="Larger">
+                {isText(sel) ? "A+" : "Larger"}
+              </button>
             </>
           )}
           {sel && live() && deletable(sel, live()!) && (
@@ -478,6 +489,9 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
               onPointerUp={onUp}
               onDoubleClick={onDouble}
             >
+              {/* While editing, a callout is picked by its box: its ring and leader let clicks through to the incident
+                  and places beneath them. */}
+              {editing && <style>{`.tmv [data-callout] > :not([data-box]) { pointer-events: none; }`}</style>}
               <div ref={holder} className="tmv" />
               {editing && sel && selBox && !textEdit && (
                 <div style={{ position: "absolute", left: selBox.left, top: selBox.top, width: selBox.width, height: selBox.height, border: "1.5px dashed #d4af37", borderRadius: 3, pointerEvents: "none", boxShadow: "0 0 0 1px rgba(20,33,61,0.35)" }} />
