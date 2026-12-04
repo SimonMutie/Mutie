@@ -24,6 +24,7 @@ function lazyView<T extends React.ComponentType<any>>(load: () => Promise<{ defa
 }
 const QueryDashboard = lazyView(() => import("./components/QueryDashboard"));
 const SharedVisual = lazyView(() => import("./components/SharedVisual"));
+const SharedAfrMap = lazyView(() => import("./components/SharedAfrMap"));
 const QueryEditor = lazyView(() => import("./components/QueryEditor"));
 const AdminPanel = lazyView(() => import("./components/AdminPanel"));
 const BroadcastAlerts = lazyView(() => import("./components/BroadcastAlerts"));
@@ -81,6 +82,12 @@ function usePublicShareToken(): string | null {
   return match ? match[1] : null;
 }
 
+/** An AfrIntel map shared by link (/map/<token>). */
+function usePublicMapToken(): string | null {
+  const match = /^\/map\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
+  return match ? match[1] : null;
+}
+
 /** A point-of-interest dashboard shared by link (/shared-poi/<token>). */
 function usePublicPoiToken(): string | null {
   const match = /^\/shared-poi\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
@@ -100,8 +107,9 @@ export default function App() {
   const sharedReportToken = usePublicReportToken();
   const sharedVisualToken = usePublicVisualToken();
   const sharedPoiToken = usePublicPoiToken();
+  const sharedMapToken = usePublicMapToken();
   // Either public path skips the whole sign-in flow below.
-  const shareToken = sharedReportToken ?? sharedVisualToken ?? sharedDashboardToken ?? sharedPoiToken ?? publicSpotlightId;
+  const shareToken = sharedReportToken ?? sharedVisualToken ?? sharedMapToken ?? sharedDashboardToken ?? sharedPoiToken ?? publicSpotlightId;
   // A published dashboard or point of interest draws its maps and layers through its own link, with no account.
   const liveShare = sharedDashboardToken ?? sharedPoiToken;
   if (liveShare) setShareViewToken(liveShare);
@@ -220,6 +228,14 @@ export default function App() {
     return (
       <Suspense fallback={viewLoadingFallback}>
         <PublicSpotlightView id={publicSpotlightId} />
+      </Suspense>
+    );
+  }
+
+  if (sharedMapToken) {
+    return (
+      <Suspense fallback={viewLoadingFallback}>
+        <SharedAfrMap token={sharedMapToken} />
       </Suspense>
     );
   }
