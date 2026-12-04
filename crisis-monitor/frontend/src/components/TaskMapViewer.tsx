@@ -68,6 +68,37 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
   const [undoCount, setUndoCount] = useState(0);
   const [confirmReset, setConfirmReset] = useState(false);
   const undoStack = useRef<string[]>([]);
+  // ── The map's public link.
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareToken, setShareToken] = useState<string | null | undefined>(undefined);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareMsg, setShareMsg] = useState("");
+  const shareUrl = shareToken ? `${window.location.origin}/map/${shareToken}` : "";
+  const openShare = () => {
+    setShareOpen(!shareOpen);
+    setShareMsg("");
+    if (shareToken === undefined) api.afrIntelMapShare(taskId).then((s) => setShareToken(s.token)).catch(() => setShareToken(null));
+  };
+  const shareAct = async (make: boolean) => {
+    setShareBusy(true);
+    setShareMsg("");
+    try {
+      if (make) {
+        if (saveState === "unsaved" || saveTimer.current) saveRef.current(); // the link shows the latest edits
+        const s = await api.shareAfrIntelMap(taskId);
+        setShareToken(s.token);
+        await navigator.clipboard?.writeText(`${window.location.origin}/map/${s.token}`).then(() => setShareMsg("Link copied.")).catch(() => undefined);
+      } else {
+        await api.unshareAfrIntelMap(taskId);
+        setShareToken(null);
+        setShareMsg("The link no longer works.");
+      }
+    } catch (e) {
+      setShareMsg(e instanceof Error ? e.message : "Could not change the link.");
+    } finally {
+      setShareBusy(false);
+    }
+  };
   const saveTimer = useRef<number | null>(null);
   const drag = useRef<
     | { kind: "move"; apply: (dx: number, dy: number) => void; x: number; y: number; before: string; moved: boolean }
@@ -397,6 +428,36 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
             >
               {editing ? "Done editing" : "Edit map"}
             </button>
+            <span style={{ position: "relative" }}>
+              <button style={{ ...btn, ...(shareToken ? { background: "rgba(34,197,94,0.15)", borderColor: "#22c55e", color: "#bbf7d0" } : {}) }} onClick={openShare} aria-expanded={shareOpen}>
+                {shareToken ? "Shared link" : "Share link"}
+              </button>
+              {shareOpen && (
+                <div style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", width: 380, zIndex: 10, background: "#0f1626", border: "1px solid rgba(212,175,55,0.5)", borderRadius: 8, padding: 12, boxShadow: "0 8px 30px rgba(0,0,0,0.5)", fontSize: 12.5, color: "#cbd5e1", fontWeight: 400 }}>
+                  <div style={{ fontWeight: 700, color: "#f3e3a6", marginBottom: 6 }}>Publish this map by link</div>
+                  <div style={{ marginBottom: 8, lineHeight: 1.45 }}>Anyone with the link can view and download the map, without signing in. They see it as you last edited it, and cannot change it.</div>
+                  {shareToken === undefined && <div>Checking…</div>}
+                  {shareToken === null && (
+                    <button style={btn} disabled={shareBusy} onClick={() => void shareAct(true)}>
+                      {shareBusy ? "Creating…" : "Create link"}
+                    </button>
+                  )}
+                  {shareToken && (
+                    <>
+                      <input readOnly value={shareUrl} onFocus={(e) => e.target.select()} style={{ width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 5, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(0,0,0,0.3)", color: "#e6edf7", fontSize: 12 }} />
+                      <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                        <button style={btn} onClick={() => void navigator.clipboard?.writeText(shareUrl).then(() => setShareMsg("Link copied."))}>Copy</button>
+                        <a href={shareUrl} target="_blank" rel="noreferrer" style={{ ...btn, textDecoration: "none" }}>Open</a>
+                        <button style={{ ...btn, borderColor: "rgba(239,68,68,0.6)", color: "#fca5a5", background: "rgba(239,68,68,0.1)" }} disabled={shareBusy} onClick={() => void shareAct(false)}>
+                          Stop sharing
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {shareMsg && <div style={{ marginTop: 7, color: "#a7f3d0" }}>{shareMsg}</div>}
+                </div>
+              )}
+            </span>
             <button style={btn} onClick={png}>Download PNG</button>
             <button style={btn} onClick={() => { const s = shownSvg(); if (s) save(new Blob([s], { type: "image/svg+xml" }), `${name}.svg`); }}>Download SVG</button>
             <button style={btn} onClick={csv}>Incidents (CSV)</button>
