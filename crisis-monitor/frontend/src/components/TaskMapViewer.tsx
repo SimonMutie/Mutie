@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { api, type AfrTask } from "../api";
 import DeckStudio from "../deck/DeckStudio";
 import type { DeckData } from "../deck/types";
+import { addArea, addArrow, addPin, addText, beginMove, colorOf, deletable, isText, movable, pick, recolor, resizeText, serializeMap, svgPoint, tooSmall, type EditTool } from "./mapEditor";
 
 /** The map's layers the viewer can switch, by the data-layer names the map is drawn with (lib/taskMap.ts). */
 const LAYERS: { key: string; label: string }[] = [
@@ -14,6 +15,14 @@ const LAYERS: { key: string; label: string }[] = [
   { key: "endpoints", label: "Start & end" },
   { key: "labels", label: "Place names" },
   { key: "grid", label: "Grid" },
+  { key: "user", label: "Your additions" },
+];
+const TOOLS: { key: EditTool; label: string; hint: string }[] = [
+  { key: "select", label: "Select", hint: "Click to select; drag labels and callouts to move them" },
+  { key: "text", label: "Text", hint: "Click where the note goes" },
+  { key: "arrow", label: "Arrow", hint: "Drag from the start to the point" },
+  { key: "area", label: "Area", hint: "Drag from the centre outwards" },
+  { key: "pin", label: "Pin", hint: "Click where the pin goes" },
 ];
 const KIND: Record<string, { label: string; color: string }> = {
   armed_conflict: { label: "Armed clash", color: "#c62828" },
@@ -44,7 +53,27 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
   const [hiddenKinds, setHiddenKinds] = useState<Set<string>>(new Set());
   const [zoom, setZoom] = useState(1);
   const holder = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
+
+  // ── Editing the map before download (mapEditor.ts). Edits are saved with the task, so the map reopens as edited.
+  const [editing, setEditing] = useState(false);
+  const [tool, setTool] = useState<EditTool>("select");
+  const [color, setColor] = useState("#b71c1c");
+  const [sel, setSel] = useState<SVGGraphicsElement | null>(null);
+  const [selBox, setSelBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const [textEdit, setTextEdit] = useState<{ el: SVGTextElement; value: string; before: string } | null>(null);
+  const [saveState, setSaveState] = useState<"saving" | "saved" | "unsaved" | "error" | null>(null);
+  const [saveError, setSaveError] = useState("");
+  const [undoCount, setUndoCount] = useState(0);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const undoStack = useRef<string[]>([]);
+  const saveTimer = useRef<number | null>(null);
+  const drag = useRef<
+    | { kind: "move"; apply: (dx: number, dy: number) => void; x: number; y: number; before: string; moved: boolean }
+    | { kind: "draw"; el: Element; update: (x: number, y: number) => void; before: string }
+    | null
+  >(null);
 
   useEffect(() => {
     let live = true;
@@ -130,8 +159,207 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
     save(new Blob(["﻿" + lines.join("\n")], { type: "text/csv" }), `${name}-${analysis ? "events" : "incidents"}.csv`);
   };
 
+  const size = useMemo(() => ({ w: svg?.match(/width="(\d+)"/)?.[1] ?? null, h: svg?.match(/height="([\d.]+)"/)?.[1] ?? null }), [svg]);
+  const live = () => holder.current?.querySelector("svg") ?? null;
+  const display = (s: string) => s.replace(/<svg ([^>]*?)width="\d+" height="[\d.]+"/, '<svg $1width="100%" height="auto"');
+  // The map is put on the page once per version (load, reset), then edited in place.
+  useEffect(() => {
+    if (!svg || !holder.current) return;
+    holder.current.innerHTML = display(svg);
+    undoStack.current = [];
+    setUndoCount(0);
+    setSel(null);
+  }, [svg]);
+  const placeSel = () => {
+    const w = wrap.current;
+    if (!sel || !w || !sel.isConnected) return setSelBox(null);
+    const r = sel.getBoundingClientRect(), o = w.getBoundingClientRect();
+    setSelBox({ left: r.left - o.left - 4, top: r.top - o.top - 4, width: r.width + 8, height: r.height + 8 });
+  };
+  useEffect(placeSel, [sel, zoom, hidden, hiddenKinds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saveEdits = () => {
+    const el = live();
+    if (!el) return;
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    setSaveState("saving");
+    api
+      .saveAfrIntelMap(taskId, serializeMap(el, size.w, size.h))
+      .then(() => setSaveState("saved"))
+      .catch((e) => {
+        setSaveState("error");
+        setSaveError(e instanceof Error ? e.message : "Could not save.");
+      });
+  };
+  const saveRef = useRef(saveEdits);
+  saveRef.current = saveEdits;
+  useEffect(() => () => {
+    // Closing with an edit not yet saved: save it now.
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current);
+      saveRef.current();
+    }
+  }, []);
+  /** Records a change: undo goes back to `before`, and the map is saved shortly. */
+  const changed = (before: string) => {
+    undoStack.current.push(before);
+    if (undoStack.current.length > 60) undoStack.current.shift();
+    setUndoCount(undoStack.current.length);
+    setSaveState("unsaved");
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => saveRef.current(), 1200);
+    requestAnimationFrame(placeSel);
+  };
+  const snapshot = () => live()?.outerHTML ?? "";
+  const undo = () => {
+    const prev = undoStack.current.pop();
+    if (prev === undefined || !holder.current) return;
+    holder.current.innerHTML = prev;
+    setUndoCount(undoStack.current.length);
+    setSel(null);
+    setSaveState("unsaved");
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => saveRef.current(), 1200);
+  };
+  const reset = async () => {
+    setConfirmReset(false);
+    try {
+      await api.saveAfrIntelMap(taskId, null);
+      if (saveTimer.current) window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      setSvg(await api.afrIntelTaskSvgOriginal(taskId));
+      setSaveState(null);
+    } catch (e) {
+      setSaveState("error");
+      setSaveError(e instanceof Error ? e.message : "Could not reset.");
+    }
+  };
+  const openText = (el: SVGTextElement) => {
+    setSel(el);
+    setTextEdit({ el, value: el.textContent ?? "", before: snapshot() });
+  };
+  const finishText = (keep: boolean) => {
+    const t = textEdit;
+    setTextEdit(null);
+    if (!t || !keep) return;
+    const v = t.value.trim();
+    if (v === (t.el.textContent ?? "")) return;
+    if (!v && t.el.hasAttribute("data-user")) {
+      t.el.remove();
+      setSel(null);
+    } else t.el.textContent = v || " ";
+    changed(t.before);
+  };
+  const removeSel = () => {
+    const el = live();
+    if (!sel || !el || !deletable(sel, el)) return;
+    const before = snapshot();
+    sel.remove();
+    setSel(null);
+    changed(before);
+  };
+  const recolorSel = (c: string) => {
+    setColor(c);
+    if (!sel) return;
+    const before = snapshot();
+    recolor(sel, c);
+    changed(before);
+  };
+  const resizeSel = (by: number) => {
+    if (!isText(sel)) return;
+    const before = snapshot();
+    resizeText(sel, by);
+    changed(before);
+  };
+  useEffect(() => {
+    if (!editing) return;
+    const key = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest?.("input,textarea,select")) return;
+      if ((e.key === "Delete" || e.key === "Backspace") && sel) {
+        e.preventDefault();
+        removeSel();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        undo();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+  const onDown = (e: React.PointerEvent) => {
+    const el = live();
+    if (!editing || !el || e.button !== 0) return;
+    if (textEdit) return finishText(true);
+    const p = svgPoint(el, e.clientX, e.clientY);
+    const before = snapshot();
+    if (tool === "text" || tool === "pin") {
+      e.preventDefault();
+      const made = tool === "text" ? addText(el, p.x, p.y, color) : addPin(el, p.x, p.y, color);
+      setTool("select");
+      changed(before);
+      if (isText(made)) openText(made);
+      else setSel(made);
+      return;
+    }
+    if (tool === "arrow" || tool === "area") {
+      e.preventDefault();
+      const d = tool === "arrow" ? addArrow(el, p.x, p.y, color) : addArea(el, p.x, p.y, color);
+      drag.current = { kind: "draw", el: d.el, update: d.update, before };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      return;
+    }
+    const target = pick(e.target as Element, el);
+    setSel(target);
+    if (target && movable(target)) {
+      e.preventDefault();
+      drag.current = { kind: "move", apply: beginMove(target), x: p.x, y: p.y, before, moved: false };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    }
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current, el = live();
+    if (!d || !el) return;
+    const p = svgPoint(el, e.clientX, e.clientY);
+    if (d.kind === "draw") d.update(p.x, p.y);
+    else {
+      d.apply(p.x - d.x, p.y - d.y);
+      d.moved = true;
+      placeSel();
+    }
+  };
+  const onUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    if (d.kind === "draw") {
+      setTool("select");
+      if (tooSmall(d.el)) d.el.remove();
+      else {
+        setSel(d.el as SVGGraphicsElement);
+        changed(d.before);
+      }
+    } else if (d.moved) changed(d.before);
+  };
+  const onDouble = (e: React.MouseEvent) => {
+    const el = live();
+    if (!editing || !el) return;
+    // The pointer is captured by the editor while dragging, so the double-click's own target is the editor: look
+    // at what is under the pointer instead.
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const t = under ? pick(under, el) : null;
+    if (isText(t)) openText(t);
+  };
+  const textBox = () => {
+    const w = wrap.current, el = live();
+    if (!textEdit || !w || !el) return null;
+    const r = textEdit.el.getBoundingClientRect(), o = w.getBoundingClientRect();
+    const scale = el.getBoundingClientRect().width / Number(size.w ?? el.viewBox.baseVal.width ?? 1);
+    const fs = Number(textEdit.el.getAttribute("font-size") ?? 12) * scale;
+    return { left: r.left - o.left - 6, top: r.top - o.top - 4, width: Math.max(r.width + 60, 220), fontSize: Math.max(12, fs) };
+  };
+
   const kinds = useMemo(() => Object.entries(task?.result?.counts.byKind ?? {}).filter(([, n]) => n).sort((a, b) => b[1] - a[1]), [task]);
-  const presentLayers = useMemo(() => LAYERS.filter((l) => svg?.includes(`data-layer="${l.key}"`)), [svg]);
+  const presentLayers = useMemo(() => LAYERS.filter((l) => svg?.includes(`data-layer="${l.key}"`) || (l.key === "user" && undoCount >= 0 && !!holder.current?.querySelector('[data-layer="user"]'))), [svg, undoCount]);
   const toggle = (set: Set<string>, k: string, apply: (s: Set<string>) => void) => {
     const n = new Set(set);
     if (n.has(k)) n.delete(k);
@@ -154,6 +382,18 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
         </b>
         {svg && (
           <>
+            <button
+              style={{ ...btn, ...(editing ? { background: "#d4af37", color: "#14213d" } : {}) }}
+              onClick={() => {
+                setEditing(!editing);
+                setSel(null);
+                setTool("select");
+                setTextEdit(null);
+              }}
+              aria-pressed={editing}
+            >
+              {editing ? "Done editing" : "Edit map"}
+            </button>
             <button style={btn} onClick={png}>Download PNG</button>
             <button style={btn} onClick={() => { const s = shownSvg(); if (s) save(new Blob([s], { type: "image/svg+xml" }), `${name}.svg`); }}>Download SVG</button>
             <button style={btn} onClick={csv}>Incidents (CSV)</button>
@@ -168,6 +408,41 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
         )}
         <button style={{ ...btn, borderColor: "#888", background: "transparent", color: "#ddd" }} onClick={onClose}>Close</button>
       </div>
+      {svg && editing && (
+        <div onClick={(e) => e.stopPropagation()} style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap", padding: "6px 8px", borderRadius: 6, background: "rgba(212,175,55,0.08)", border: "1px solid rgba(212,175,55,0.35)" }}>
+          <span style={{ fontSize: 11, letterSpacing: "0.12em", color: "#d4af37", fontWeight: 700, marginRight: 2 }}>EDIT</span>
+          {TOOLS.map((t) => (
+            <button key={t.key} title={t.hint} style={{ ...chip(tool === t.key), textDecoration: "none" }} onClick={() => setTool(t.key)} aria-pressed={tool === t.key}>
+              {t.label}
+            </button>
+          ))}
+          <label title={sel ? "Colour of the selected item" : "Colour for new items"} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "#cbd5e1", marginLeft: 6 }}>
+            Colour
+            <input type="color" value={sel ? colorOf(sel) : color} onChange={(e) => recolorSel(e.target.value)} style={{ width: 30, height: 22, padding: 0, border: "none", background: "none", cursor: "pointer" }} />
+          </label>
+          {isText(sel) && (
+            <>
+              <button style={{ ...chip(true), textDecoration: "none" }} onClick={() => openText(sel)}>Edit text</button>
+              <button style={{ ...chip(true), textDecoration: "none" }} onClick={() => resizeSel(-1)} title="Smaller">A−</button>
+              <button style={{ ...chip(true), textDecoration: "none" }} onClick={() => resizeSel(1)} title="Larger">A+</button>
+            </>
+          )}
+          {sel && live() && deletable(sel, live()!) && (
+            <button style={{ ...chip(true), textDecoration: "none", borderColor: "rgba(239,68,68,0.6)", color: "#fca5a5", background: "rgba(239,68,68,0.1)" }} onClick={removeSel}>
+              Delete
+            </button>
+          )}
+          <button style={{ ...chip(undoCount > 0), textDecoration: "none" }} disabled={!undoCount} onClick={undo} title="Undo (Ctrl+Z)">
+            Undo
+          </button>
+          <button style={{ ...chip(confirmReset), textDecoration: "none" }} onClick={() => (confirmReset ? void reset() : setConfirmReset(true))} onBlur={() => setConfirmReset(false)}>
+            {confirmReset ? "Click again to reset" : "Reset to original"}
+          </button>
+          <span style={{ marginLeft: "auto", fontSize: 11.5, color: saveState === "error" ? "#f87171" : "#8b93a3" }}>
+            {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Edits saved" : saveState === "unsaved" ? "Unsaved changes…" : saveState === "error" ? saveError : "Double-click any text to change it · Delete removes the selected item"}
+          </span>
+        </div>
+      )}
       {svg && (
         <div onClick={(e) => e.stopPropagation()} style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 8, flexWrap: "wrap" }}>
           <span style={{ fontSize: 11, letterSpacing: "0.12em", color: "#8b93a3", fontWeight: 700, marginRight: 2 }}>LAYERS</span>
@@ -195,7 +470,38 @@ export default function TaskMapViewer({ taskId, onClose }: { taskId: string; onC
         {svg && (
           <>
             {hideCss && <style>{`${hideCss}{display:none}`}</style>}
-            <div ref={holder} className="tmv" style={{ width: `${zoom * 100}%` }} dangerouslySetInnerHTML={{ __html: svg.replace(/<svg ([^>]*?)width="\d+" height="[\d.]+"/, '<svg $1width="100%" height="auto"') }} />
+            <div
+              ref={wrap}
+              style={{ position: "relative", width: `${zoom * 100}%`, cursor: editing ? (tool === "select" ? "default" : "crosshair") : undefined, userSelect: editing ? "none" : undefined, touchAction: editing ? "none" : undefined }}
+              onPointerDown={onDown}
+              onPointerMove={onMove}
+              onPointerUp={onUp}
+              onDoubleClick={onDouble}
+            >
+              <div ref={holder} className="tmv" />
+              {editing && sel && selBox && !textEdit && (
+                <div style={{ position: "absolute", left: selBox.left, top: selBox.top, width: selBox.width, height: selBox.height, border: "1.5px dashed #d4af37", borderRadius: 3, pointerEvents: "none", boxShadow: "0 0 0 1px rgba(20,33,61,0.35)" }} />
+              )}
+              {editing && textEdit && (() => {
+                const b = textBox();
+                return b ? (
+                  <input
+                    autoFocus
+                    onFocus={(e) => e.target.select()}
+                    value={textEdit.value}
+                    onChange={(e) => setTextEdit({ ...textEdit, value: e.target.value })}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter") finishText(true);
+                      if (e.key === "Escape") finishText(false);
+                    }}
+                    onBlur={() => finishText(true)}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    style={{ position: "absolute", left: b.left, top: b.top, width: b.width, fontSize: b.fontSize, padding: "2px 5px", border: "2px solid #d4af37", borderRadius: 4, background: "#fff", color: "#14213d", fontWeight: 600, zIndex: 2, outline: "none" }}
+                  />
+                ) : null;
+              })()}
+            </div>
           </>
         )}
         {html && <iframe ref={frame} title={task?.result?.title ?? "Analysis"} srcDoc={html} sandbox="allow-same-origin allow-modals" style={{ width: "100%", height: "100%", border: 0, background: "#eef0f3" }} />}
