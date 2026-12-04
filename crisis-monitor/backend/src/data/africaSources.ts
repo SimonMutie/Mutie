@@ -1,3 +1,4 @@
+import { categorySearches } from "../lib/incidentKeywords";
 /**
  * Country-by-country (plus pan-African and institutional) source list for
  * the "Africa Wire" crawl — see durableObjects/africaWireActor.ts.
@@ -519,18 +520,13 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   { url: "https://muhuri.org/", country: "KE" },
   { url: "https://usalamaforum.org/", country: "KE" },
   { url: "https://www.redcross.or.ke/", country: "KE" },
-  //    News searches (Bing News RSS): every outlet and blog reporting these terms, each item credited to its outlet.
-  { url: "https://www.bing.com/news/search?q=Kenya%20%28attack%20OR%20killed%20OR%20ambush%20OR%20shot%20dead%20OR%20gunmen%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=al-Shabaab%20%28Kenya%20OR%20Mandera%20OR%20Garissa%20OR%20Lamu%20OR%20Wajir%20OR%20Boni%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=bandits%20%28Baringo%20OR%20Turkana%20OR%20Samburu%20OR%20%22Kerio%20Valley%22%20OR%20Marsabit%20OR%20Isiolo%20OR%20%22West%20Pokot%22%20OR%20Laikipia%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=Kenya%20%28protest%20OR%20protesters%20OR%20teargas%20OR%20demonstrations%20OR%20riots%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=Kenya%20police%20%28arrested%20OR%20raid%20OR%20shooting%20OR%20%22police%20officer%20killed%22%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=Kenya%20%28abducted%20OR%20abduction%20OR%20kidnapped%20OR%20%22enforced%20disappearance%22%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=Kenya%20%28IED%20OR%20explosive%20OR%20grenade%20OR%20%22security%20operation%22%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=Nairobi%20%28shooting%20OR%20robbery%20OR%20gang%20OR%20%22mob%20justice%22%20OR%20murdered%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=%28Mombasa%20OR%20Kilifi%20OR%20Kwale%20OR%20%22Tana%20River%22%29%20%28killed%20OR%20attack%20OR%20police%20OR%20clashes%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=%28Kisumu%20OR%20Nakuru%20OR%20Eldoret%20OR%20Kisii%20OR%20Migori%20OR%20Kakamega%20OR%20Bungoma%29%20%28killed%20OR%20clashes%20OR%20police%20OR%20protest%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=Kenya%20%28cattle%20rustling%20OR%20%22inter-communal%22%20OR%20%22border%20clashes%22%20OR%20%22land%20clashes%22%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=Kenya%20%28floods%20OR%20landslide%20OR%20drought%20OR%20%22fire%22%20%29%20%28dead%20OR%20displaced%20OR%20killed%29&format=rss&setlang=en&cc=KE", country: "KE" },
-  { url: "https://www.bing.com/news/search?q=Kenya%20%28polisi%20OR%20majambazi%20OR%20shambulio%20OR%20wameuawa%29&format=rss&setlang=en&cc=KE", country: "KE" },
+  //    News searches (Bing News RSS): every outlet and blog reporting an incident in Kenya, built from the collection
+  //    keyword library (lib/incidentKeywords.ts), one search per group of each category. Each item is credited to
+  //    its outlet. Rewording a search there rewords it here; the crawler notices the change and starts it afresh.
+  ...kenyaSearchSources(),
 ];
+
+/** Kenya's standing news searches, one per search group of each incident category. */
+function kenyaSearchSources(): { url: string; country: string }[] {
+  return categorySearches("Kenya").map(({ query }) => ({ url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=en&cc=KE`, country: "KE" }));
+}
