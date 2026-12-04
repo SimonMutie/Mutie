@@ -960,6 +960,10 @@ export interface IncidentAnchor {
   lon: number;
   geoPrecision: GeoPrecision;
   reportCount: number;
+  /** An admin set this incident's position by hand. It then takes only reports located within CLUSTER_RADIUS_KM
+   *  of that spot: a report naming just the region, or a place elsewhere in it, opens or joins its own incident,
+   *  so a pinned Badme incident cannot take in fighting reported at Irob and keep showing Badme. */
+  pinned?: boolean;
 }
 
 const isPointLevel = (p: GeoPrecision) => p === "place" || p === "approximate";
@@ -988,7 +992,7 @@ export function assignIncident(report: Pick<StoredReport, "countryCode" | "admin
   }
   if (report.geoPrecision === "region") {
     if (!regionKey) return null;
-    const matches = sameCountry.filter((i) => i.regionKey === regionKey).sort((a, b) => b.reportCount - a.reportCount);
+    const matches = sameCountry.filter((i) => i.regionKey === regionKey && !i.pinned).sort((a, b) => b.reportCount - a.reportCount);
     return matches[0]?.id ?? null;
   }
   return sameCountry.find((i) => i.geoPrecision === "country")?.id ?? null;
@@ -1317,7 +1321,7 @@ async function assignNewReports(env: Env): Promise<void> {
     env.DB,
     `SELECT i.*, (SELECT COUNT(*) FROM escalation_reports r WHERE r.incident_id = i.id) AS report_count FROM escalation_incidents i WHERE i.status = 'active'`
   );
-  const anchors: IncidentAnchor[] = rows.map((i) => ({ id: i.id, countryCode: i.country_code, regionKey: i.region_key, lat: i.lat, lon: i.lon, geoPrecision: i.geo_precision, reportCount: i.report_count }));
+  const anchors: IncidentAnchor[] = rows.map((i) => ({ id: i.id, countryCode: i.country_code, regionKey: i.region_key, lat: i.lat, lon: i.lon, geoPrecision: i.geo_precision, reportCount: i.report_count, pinned: i.manual_lat != null }));
 
   // Most specifically located first, so a vaguer report joins the incident a
   // precise one has already anchored rather than the other way round.
@@ -1708,6 +1712,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await relocateRecentReports(env).catch((err) => console.error("[escalation] relocation failed", err));
     await restoreMovedIncidentsOnce(env).catch((err) => console.error("[escalation] restoring moved incidents failed", err));
     await restoreRemovedAxumOnce(env).catch((err) => console.error("[escalation] restoring removed incidents failed", err));
+    await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
     await correctStoredCountries(env).catch((err) => console.error("[escalation] country correction failed", err));
     await assignNewReports(env);
     const incidents = await refreshIncidents(env);
@@ -2003,6 +2008,32 @@ export async function restoreRemovedAxumOnce(env: Env): Promise<number> {
   await setState(env, RESTORE_REMOVED_KEY, "1");
   if (rows.length) console.log(`[escalation] brought back ${rows.length} removed Tigray incident(s)`);
   return rows.length;
+}
+
+/** One-off (5 Dec 2026): reports that joined a hand-placed incident after it was placed, though they name only its
+ *  region or a place more than CLUSTER_RADIUS_KM from the pin (the Badme incident took in fighting reported at Irob),
+ *  are let go. Each is located again (the gazetteer now knows Irob and its towns) and joins or opens the incident it
+ *  belongs to on the next assignment, and the pinned incident is written again from the reports that are its own. */
+const RELEASE_STRAY_KEY = "release_stray_pinned_2026_12_05";
+export async function releaseStrayReportsOnce(env: Env): Promise<number> {
+  await ensureTables(env);
+  if ((await getState(env, RELEASE_STRAY_KEY)) === "1") return 0;
+  const pinned = await all<IncidentDbRow>(env.DB, "SELECT * FROM escalation_incidents WHERE manual_lat IS NOT NULL AND manual_at IS NOT NULL AND status != 'dismissed'");
+  const budget: GeocodeBudget = { remaining: 4 };
+  let released = 0;
+  for (const inc of pinned) {
+    const rows = (await all<ReportDbRow>(env.DB, `${REPORT_SELECT} WHERE r.incident_id = ? AND r.created_at > ?`, [inc.id, inc.manual_at])).map(toStoredReport);
+    for (const r of rows) {
+      if (isPointLevel(r.geoPrecision) && distanceKm(r.lat, r.lon, inc.manual_lat!, inc.manual_lon!) <= CLUSTER_RADIUS_KM) continue;
+      const loc = await resolvePlace(env, { countryCode: r.countryCode, place: r.place, admin1: r.admin1, modelLat: null, modelLon: null }, budget);
+      await run(env.DB, "UPDATE escalation_reports SET lat = ?, lon = ?, geo_precision = ?, geo_method = ?, geo_label = ?, incident_id = NULL WHERE id = ?", [loc.lat, loc.lon, loc.precision, loc.method, loc.label, r.id]);
+      released++;
+    }
+    if (rows.length) await run(env.DB, "UPDATE escalation_incidents SET state_hash = NULL WHERE id = ?", [inc.id]);
+  }
+  await setState(env, RELEASE_STRAY_KEY, "1");
+  if (released) console.log(`[escalation] released ${released} report(s) from hand-placed incidents they did not belong to`);
+  return released;
 }
 
 /**
