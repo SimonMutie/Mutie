@@ -5,7 +5,7 @@ import { newId } from "../ids";
 import { requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
 import { advance, askRun, assist, type AfrIntelRun } from "../lib/afrIntel";
-import { createTask, deleteTask, getTask, getTaskSvg, listTasks, runTask, saveTaskSvgEdit } from "../lib/afrIntelTasks";
+import { createTask, deleteTask, getTask, getTaskSvg, listTasks, runTask, saveTaskSvgEdit, shareTaskMap, sharedTaskMap, taskShare, unshareTaskMap } from "../lib/afrIntelTasks";
 
 /**
  * AfrIntel: the prediction engine and the talk-to-the-map assistant (lib/afrIntel.ts). A forecast run is stored as one JSON
@@ -179,6 +179,27 @@ afrIntelRouter.put("/tasks/:id/map.svg", async (c) => {
   if (!(await saveTaskSvgEdit(c.env, c.req.param("id"), c.get("userId"), svg))) return c.json({ error: "Not found" }, 404);
   return c.json({ ok: true });
 });
+/** The map's public link: GET says whether it has one, POST makes it, DELETE stops it. */
+afrIntelRouter.get("/tasks/:id/share", async (c) => {
+  const s = await taskShare(c.env, c.req.param("id"), c.get("userId"));
+  return s ? c.json(s) : c.json({ error: "Not found" }, 404);
+});
+afrIntelRouter.post("/tasks/:id/share", async (c) => {
+  const s = await shareTaskMap(c.env, c.req.param("id"), c.get("userId"));
+  return s ? c.json(s) : c.json({ error: "Only a finished map can be shared." }, 404);
+});
+afrIntelRouter.delete("/tasks/:id/share", async (c) => {
+  return (await unshareTaskMap(c.env, c.req.param("id"), c.get("userId"))) ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404);
+});
+
+/** A shared map, without signing in (/map/<token> on the site). */
+export const publicAfrIntelMapsRouter = new Hono<{ Bindings: Env }>();
+publicAfrIntelMapsRouter.get("/:token", async (c) => {
+  const m = await sharedTaskMap(c.env, c.req.param("token"));
+  if (!m) return c.json({ error: "This link is not active." }, 404);
+  return c.json(m, 200, { "Cache-Control": "public, max-age=60" });
+});
+
 afrIntelRouter.delete("/tasks/:id/map.svg", async (c) => {
   if (!(await saveTaskSvgEdit(c.env, c.req.param("id"), c.get("userId"), null))) return c.json({ error: "Not found" }, 404);
   return c.json({ ok: true });
