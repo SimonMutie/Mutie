@@ -27,7 +27,7 @@ vi.mock("../src/lib/llm", async (orig) => ({
   callStructured: vi.fn(async (_env: unknown, opts: { toolName: string }) => opts.toolName === "write_analysis" ? { provider: "anthropic", model: "t", data: ANALYSIS } : opts.toolName === "write_briefing" ? { provider: "anthropic", model: "t", data: { ...ANALYSIS, ...DECK_EXTRA } } : ({ provider: "anthropic", model: "t", data: { callouts: [{ n: 1, place: "Elwak", text: "IED on a police vehicle" }], risk_level: "High", risk_rationale: "Two serious incidents in the north-east.", assessment: "Risk concentrates in the north-east, beyond Wajir." } })),
 }));
 
-import { createTask, getTask, getTaskSvg, haversineKm, indexRoute, locate, measure, resetTaskTable, runTask, saveTaskSvgEdit, specFrom } from "../src/lib/afrIntelTasks";
+import { createTask, getTask, getTaskSvg, haversineKm, indexRoute, locate, measure, resetTaskTable, runTask, saveTaskSvgEdit, shareTaskMap, sharedTaskMap, specFrom, unshareTaskMap } from "../src/lib/afrIntelTasks";
 import { listNotifications, resetNotificationTable } from "../src/lib/notifications";
 import type { Env } from "../src/bindings";
 import { fakeD1 } from "./fakeD1";
@@ -114,6 +114,15 @@ describe("AfrIntel route task", () => {
     expect(await getTaskSvg(env, t.id, "me")).toBe(svg);
     await saveTaskSvgEdit(env, t.id, "me", null);
     expect(await getTaskSvg(env, t.id, "me", false)).toBe(svg);
+    // A public link shows the map as last edited, only for its owner to make, and stops when unshared.
+    expect(await shareTaskMap(env, t.id, "other")).toBeNull();
+    const link = (await shareTaskMap(env, t.id, "me"))!;
+    expect((await shareTaskMap(env, t.id, "me"))!.token).toBe(link.token);
+    await saveTaskSvgEdit(env, t.id, "me", edited);
+    expect(await sharedTaskMap(env, link.token)).toMatchObject({ title: "Security incidents within 3 km of the Nairobi–Mandera road", svg: edited });
+    await unshareTaskMap(env, t.id, "me");
+    expect(await sharedTaskMap(env, link.token)).toBeNull();
+    expect((await shareTaskMap(env, t.id, "me"))!.token).not.toBe(link.token);
     const { notifications, unread } = await listNotifications(env, "me");
     expect(unread).toBe(1);
     expect(notifications[0]).toMatchObject({ link_kind: "afrintel_task", link_id: t.id, title: r.title });
