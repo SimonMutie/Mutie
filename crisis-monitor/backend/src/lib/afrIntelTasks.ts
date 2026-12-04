@@ -292,6 +292,8 @@ async function ensure(env: Env): Promise<void> {
     )`
   ).run();
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_afrintel_tasks_owner ON afrintel_tasks (owner, created_at)`).run();
+  // A map as edited in the viewer (text, moved callouts, notes, arrows); the original stays in svg.
+  await env.DB.prepare(`ALTER TABLE afrintel_tasks ADD COLUMN svg_edited TEXT`).run().catch(() => undefined);
   ready.add(env.DB);
 }
 
@@ -309,10 +311,19 @@ export async function getTask(env: Env, id: string, owner: string): Promise<AfrT
   const r = await first<TaskRow>(env.DB, "SELECT id, owner, request, spec, status, error, result, created_at, started_at, finished_at FROM afrintel_tasks WHERE id = ?", [id]);
   return r && r.owner === owner ? toTask(r) : null;
 }
-export async function getTaskSvg(env: Env, id: string, owner: string): Promise<string | null> {
+export async function getTaskSvg(env: Env, id: string, owner: string, original = true): Promise<string | null> {
+  await ensure(env);
+  const r = await first<{ owner: string; svg: string | null; svg_edited: string | null }>(env.DB, "SELECT owner, svg, svg_edited FROM afrintel_tasks WHERE id = ?", [id]);
+  if (!r || r.owner !== owner) return null;
+  return original ? r.svg : r.svg_edited ?? r.svg;
+}
+/** Saves the map as edited, or with null goes back to the original. False when the task is not the owner's map. */
+export async function saveTaskSvgEdit(env: Env, id: string, owner: string, svg: string | null): Promise<boolean> {
   await ensure(env);
   const r = await first<{ owner: string; svg: string | null }>(env.DB, "SELECT owner, svg FROM afrintel_tasks WHERE id = ?", [id]);
-  return r && r.owner === owner ? r.svg : null;
+  if (!r || r.owner !== owner || !r.svg?.trimStart().startsWith("<svg")) return false;
+  await run(env.DB, "UPDATE afrintel_tasks SET svg_edited = ? WHERE id = ?", [svg, id]);
+  return true;
 }
 export async function listTasks(env: Env, owner: string): Promise<Omit<AfrTask, "result">[]> {
   await ensure(env);
