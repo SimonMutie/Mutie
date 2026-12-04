@@ -9,6 +9,8 @@ import { readArticle, normalizeForMatch } from "./articleReader";
 import { resolvePlace } from "./geocoder";
 import { fetchTelegramPostItems } from "./osintFeed";
 import { searchFeeds } from "./feedSearch";
+import { categorySearches } from "./incidentKeywords";
+import { titleIsRelevant } from "./titleGate";
 import { parseBooleanQuery } from "../booleanQuery";
 import { parseFeed } from "./strategicAnalysis";
 import { categoryLabel, categorySector, codeSecurityText, sameIncident, severityOf, type CodedIncident } from "./securityCoder";
@@ -395,12 +397,15 @@ export async function findCandidates(env: Env, code: string, hours: number): Pro
 
   // News search: Bing News for each group of security words, and GDELT across all of them.
   const queries = [
-    ...SEARCH_GROUPS.map((g) => `"${name}" (${g})`),
+    // Each kind of incident's search groups (incidentKeywords.ts), then the groups kept from before the library
+    // (accidents, fires and floods, which no category covers).
+    ...categorySearches(name).map((q) => q.query),
+    ...SEARCH_GROUPS.slice(-1).map((g) => `"${name}" (${g})`),
     ...searchPlaces(code).map((p) => `"${p}" (killed OR attack OR police OR arrested OR clashes OR protest OR kidnapped OR robbery OR murdered OR "shot dead" OR accident)`),
     ...(COUNTRY_LANGS[code] ?? []).flatMap((l) => LOCAL_GROUPS[l] ?? []).map((g) => `(${[name, ...(DEMONYMS[code] ?? []).slice(1)].slice(0, 3).map((t) => `"${t}"`).join(" OR ")}) (${g})`),
   ];
   const bing = await Promise.all(queries.map((q) => bingNews(q)));
-  for (const list of bing) for (const a of list) if (SECURITY_RE.test(`${a.title} ${a.summary}`)) add({ url: a.url, title: a.title, snippet: a.summary, published: a.published, origin: "bing", domain: hostOf(a.url), channel: null });
+  for (const list of bing) for (const a of list) if (SECURITY_RE.test(`${a.title} ${a.summary}`) || titleIsRelevant(a.title)) add({ url: a.url, title: a.title, snippet: a.summary, published: a.published, origin: "bing", domain: hostOf(a.url), channel: null });
   // GDELT: the country by name in any outlet, then anything from the country's own outlets (any language).
   const gdeltTerms = "(killed OR attack OR clashes OR drone OR airstrike OR arrested OR protest OR kidnapped OR militia OR bandits OR humanitarian OR robbery OR murder OR shot OR suspects OR accident)";
   const gd1 = await gdeltSearch(`"${name}" ${gdeltTerms}`, hours);
