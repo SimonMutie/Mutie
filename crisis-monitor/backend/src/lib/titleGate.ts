@@ -1,5 +1,6 @@
 import { candidatePriority, isCandidateText } from "./escalationKeywords";
 import { aiSettingsNow } from "./aiSettings";
+import { gateWords, stemsRegExp } from "./incidentKeywords";
 
 /**
  * The headline gate: an article is read (and costs an AI call) only when its headline is about conflict, security,
@@ -14,7 +15,9 @@ import { aiSettingsNow } from "./aiSettings";
  *   1. the escalation pipeline's own lexicons: its conflict terms, armed groups and militaries by name, and its
  *      English, French, Portuguese, Arabic, Amharic, Tigrinya, Oromo, Somali and Swahili word lists
  *      (escalationKeywords.ts);
- *   2. the stems below, by category and language;
+ *   2. the stems below, by category and language, and the collection keyword library's words for each kind of
+ *      incident (incidentKeywords.ts: conflict, crime, security forces action, terrorism/AOG, intercommunal
+ *      violence, protests, political violence);
  *   3. any extra words an admin adds in Settings → AI reading.
  */
 
@@ -125,6 +128,9 @@ const STEM_RE = new RegExp(
   "iu"
 );
 
+/** The collection keyword library (incidentKeywords.ts). */
+const LIBRARY_RE = stemsRegExp(gateWords());
+
 let extraFor = "";
 let extraRe: RegExp | null = null;
 /** The admin's own extra words (Settings → AI reading), one per line or comma-separated; each matched as a stem. */
@@ -144,7 +150,7 @@ function extraWords(): RegExp | null {
 export function titleIsRelevant(title: string | null | undefined): boolean {
   const t = (title ?? "").trim();
   if (!t) return false;
-  return STEM_RE.test(t) || NON_LATIN.some((w) => t.includes(w)) || isCandidateText(t) || candidatePriority(t) > 0 || !!extraWords()?.test(t);
+  return STEM_RE.test(t) || LIBRARY_RE.test(t) || NON_LATIN.some((w) => t.includes(w)) || isCandidateText(t) || candidatePriority(t) > 0 || !!extraWords()?.test(t);
 }
 
 /** What an item is judged by: its headline and the start of its text (a feed's summary, or a post's opening).
