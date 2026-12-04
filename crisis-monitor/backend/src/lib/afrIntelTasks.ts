@@ -294,6 +294,10 @@ async function ensure(env: Env): Promise<void> {
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_afrintel_tasks_owner ON afrintel_tasks (owner, created_at)`).run();
   // A map as edited in the viewer (text, moved callouts, notes, arrows); the original stays in svg.
   await env.DB.prepare(`ALTER TABLE afrintel_tasks ADD COLUMN svg_edited TEXT`).run().catch(() => undefined);
+  // A map published by link: anyone with the link sees it, as last edited, until the owner stops sharing it.
+  await env.DB.prepare(`ALTER TABLE afrintel_tasks ADD COLUMN share_token TEXT`).run().catch(() => undefined);
+  await env.DB.prepare(`ALTER TABLE afrintel_tasks ADD COLUMN shared_at TEXT`).run().catch(() => undefined);
+  await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_afrintel_tasks_share ON afrintel_tasks (share_token)`).run().catch(() => undefined);
   ready.add(env.DB);
 }
 
@@ -317,6 +321,48 @@ export async function getTaskSvg(env: Env, id: string, owner: string, original =
   if (!r || r.owner !== owner) return null;
   return original ? r.svg : r.svg_edited ?? r.svg;
 }
+/** A share token: 18 random bytes, URL-safe. */
+function shareToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** The map's public link token, made the first time; null when the task is not the owner's finished map. */
+export async function shareTaskMap(env: Env, id: string, owner: string): Promise<{ token: string; sharedAt: string } | null> {
+  await ensure(env);
+  const r = await first<{ owner: string; svg: string | null; share_token: string | null; shared_at: string | null }>(env.DB, "SELECT owner, svg, share_token, shared_at FROM afrintel_tasks WHERE id = ?", [id]);
+  if (!r || r.owner !== owner || !r.svg?.trimStart().startsWith("<svg")) return null;
+  if (r.share_token) return { token: r.share_token, sharedAt: r.shared_at ?? nowIso() };
+  const token = shareToken();
+  const sharedAt = nowIso();
+  await run(env.DB, "UPDATE afrintel_tasks SET share_token = ?, shared_at = ? WHERE id = ?", [token, sharedAt, id]);
+  return { token, sharedAt };
+}
+/** The map's link, if it has one. */
+export async function taskShare(env: Env, id: string, owner: string): Promise<{ token: string | null; sharedAt: string | null } | null> {
+  await ensure(env);
+  const r = await first<{ owner: string; share_token: string | null; shared_at: string | null }>(env.DB, "SELECT owner, share_token, shared_at FROM afrintel_tasks WHERE id = ?", [id]);
+  return r && r.owner === owner ? { token: r.share_token, sharedAt: r.shared_at } : null;
+}
+/** Stops sharing: the link stops working; sharing again makes a new link. */
+export async function unshareTaskMap(env: Env, id: string, owner: string): Promise<boolean> {
+  await ensure(env);
+  const r = await first<{ owner: string }>(env.DB, "SELECT owner FROM afrintel_tasks WHERE id = ?", [id]);
+  if (!r || r.owner !== owner) return false;
+  await run(env.DB, "UPDATE afrintel_tasks SET share_token = NULL, shared_at = NULL WHERE id = ?", [id]);
+  return true;
+}
+/** A shared map, for its public link: the title and the map as last edited. */
+export async function sharedTaskMap(env: Env, token: string): Promise<{ title: string; subtitle: string; svg: string; sharedAt: string } | null> {
+  await ensure(env);
+  if (!/^[A-Za-z0-9_-]{16,40}$/.test(token)) return null;
+  const r = await first<{ result: string | null; svg: string | null; svg_edited: string | null; shared_at: string | null }>(env.DB, "SELECT result, svg, svg_edited, shared_at FROM afrintel_tasks WHERE share_token = ?", [token]);
+  const svg = r?.svg_edited ?? r?.svg;
+  if (!r || !svg?.trimStart().startsWith("<svg")) return null;
+  const result = r.result ? (JSON.parse(r.result) as { title?: string; subtitle?: string }) : {};
+  return { title: result.title ?? "Map", subtitle: result.subtitle ?? "", svg, sharedAt: r.shared_at ?? "" };
+}
+
 /** Saves the map as edited, or with null goes back to the original. False when the task is not the owner's map. */
 export async function saveTaskSvgEdit(env: Env, id: string, owner: string, svg: string | null): Promise<boolean> {
   await ensure(env);
