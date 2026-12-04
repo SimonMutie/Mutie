@@ -84,7 +84,7 @@ describe("the headline gate", () => {
   });
 });
 
-import { candidateCountry, shareByCountry } from "../src/escalationIncidents";
+import { candidateCountry, freshFirst, shareByCountry } from "../src/escalationIncidents";
 describe("sharing reading slots by country", () => {
   it("lets Ethiopia in between a run of Sudan stories", () => {
     const c = (id: string, title: string) => ({ id, url: id, domain: "x", origin: "africa-wire" as const, title, feedText: null, publishedAt: null, priority: 1 });
@@ -116,5 +116,19 @@ describe("Telegram posts are judged by their first two paragraphs", () => {
     expect(firstParagraphs(text, 2)).toBe("የዛሬ ዜና በምዕራብ ጎጃም ዞን በተፈጸመ ጥቃት 12 ሰዎች ተገደሉ።");
     expect(titleIsRelevant(gateText({ title: "#Tikvah (Telegram: Tikvah-Ethiopia)", feedText: text, origin: "telegram" }))).toBe(true);
     expect(titleIsRelevant(gateText({ title: "x", feedText: "Weather today\nPrices rise\nGunmen kill 5 in Gondar", origin: "telegram" }))).toBe(false);
+  });
+});
+
+describe("freshFirst", () => {
+  it("reads the last six hours first, then the last day, whatever an older item's priority", () => {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const at = (h: number) => new Date(now - h * 3600_000).toISOString();
+    const list = [
+      { id: "old-urgent", priority: 9, publishedAt: at(40) },
+      { id: "day", priority: 5, publishedAt: at(12) },
+      { id: "new-minor", priority: 1, publishedAt: at(1) },
+      { id: "new-urgent", priority: 8, publishedAt: at(2) },
+    ];
+    expect(freshFirst(list, now).map((c) => c.id)).toEqual(["new-urgent", "new-minor", "day", "old-urgent"]);
   });
 });
