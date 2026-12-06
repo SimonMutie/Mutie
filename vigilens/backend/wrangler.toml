@@ -1,0 +1,22 @@
+name = "vigilens"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+# Escalation sweep: missed check-ins and unacknowledged SOS
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vigilens"
+database_id = "REPLACE_WITH_ID_FROM_wrangler_d1_create"   # tables create themselves on first use
+
+[vars]
+SMS_NUMBER = ""          # e.g. your Africa's Talking shortcode or virtual number
+INGEST_EMAIL = ""        # e.g. hq@vigilens.afrilensconsulting.com (Email Routing -> this Worker)
+GATEWAY_IMEIS = ""       # RockBLOCK IMEIs of satellite-only base gateways
+AT_SANDBOX = "1"
+ALLOWED_ORIGIN = "*"
+
+# Secrets — set with `npx wrangler secret put NAME`, never commit:
+#   LENS_LINK_KEY (the same value as the Lens Worker's VIGILENS_LINK_KEY), INGEST_KEY, GATEWAY_TOKEN, AT_USERNAME, AT_API_KEY, AT_SENDER, ROCKBLOCK_USER, ROCKBLOCK_PASS

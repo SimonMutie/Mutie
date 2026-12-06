@@ -1,0 +1,12 @@
+[Unit]
+Description=Vigilens mesh gateway
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/vigilens-gateway.env
+ExecStart=/usr/bin/python3 /opt/vigilens/vigilens_gateway.py --mesh /dev/ttyUSB0 --sbd /dev/ttyUSB1 --name garissa
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

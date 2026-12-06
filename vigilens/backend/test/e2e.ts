@@ -1,0 +1,178 @@
+// End-to-end test against a running `wrangler dev` (default http://localhost:8787).
+// Run: node --experimental-strip-types test/e2e.ts
+import { encodeStatus } from '../../shared/codec.ts';
+
+const API = process.env.API || 'http://localhost:8787';
+let fails = 0;
+const check = (c: unknown, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+const LENS = 'dev-lens-key';
+// Duty officers come through The Lens: the Lens Worker's key plus the signed-in Lens user.
+const lensUser = (u: object) => 'lens:' + btoa(JSON.stringify(u));
+async function call(method: string, path: string, opts: { token?: string; json?: unknown; form?: Record<string, string> } = {}) {
+  const headers: Record<string, string> = {};
+  if (opts.token?.startsWith('lens:')) { headers.Authorization = 'Bearer ' + LENS; headers['X-Lens-User'] = opts.token.slice(5); }
+  else if (opts.token) headers.Authorization = 'Bearer ' + opts.token;
+  let body: BodyInit | undefined;
+  if (opts.json) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(opts.json); }
+  if (opts.form) { headers['Content-Type'] = 'application/x-www-form-urlencoded'; body = new URLSearchParams(opts.form); }
+  const r = await fetch(API + path, { method, headers, body });
+  const txt = await r.text();
+  try { return { status: r.status, data: JSON.parse(txt) }; } catch { return { status: r.status, data: txt }; }
+}
+const KEY = 'dev-ingest-key', GW = 'dev-gateway-token';
+
+const T = lensUser({ id: 'u-admin', name: 'Ops Admin', role: 'admin', clientId: null, clientName: null, clientAdmin: false, readOnly: false });
+check((await call('GET', '/api/ops/orgs', { token: T })).data.orgs?.some((o: { lens_client_id: string }) => o.lens_client_id === 'house'), 'Lens admin sees the Afrilens house organisation');
+const bare = await fetch(API + '/api/ops/orgs', { headers: { 'X-Lens-User': btoa(JSON.stringify({ id: 'x', role: 'admin' })) } });
+check(bare.status === 403, 'console routes refuse anyone but The Lens');
+const ngo = await call('POST', '/api/ops/orgs', { token: T, json: { name: 'Test NGO ' + Date.now(), dutyPhones: '0712000001' } });
+const org = ngo.data.id;
+check(org, 'create client organisation');
+await call('PATCH', `/api/ops/orgs/${org}`, { token: T, json: { dutyPhones: '0712000001, +254733000002' } });
+
+const add = await call('POST', '/api/ops/staff', { token: T, json: { org, name: 'Halima Noor', role: 'Protection officer', phone: '0722 111222', base: 'Dadaab', kit: 'mesh,sat', satImei: '300434060000001', interval: 240 } });
+check(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(add.data.enrollCode), 'staff added with enrollment code ' + add.data.enrollCode);
+const enr = await call('POST', '/api/enroll', { json: { code: add.data.enrollCode.toLowerCase().replace('-', ' ') } });
+check(enr.data.secret && enr.data.deviceId, `device enrolled as #${enr.data.deviceId}`);
+check((await call('POST', '/api/enroll', { json: { code: add.data.enrollCode } })).status === 404, 'enrollment code is single-use');
+const { secret, deviceId, token: DT } = enr.data;
+
+const t0 = Math.floor(Date.now() / 60000) * 60000;
+const p1 = await encodeStatus({ type: 'ok', deviceId, seq: 1, lat: -0.0617, lon: 40.3127, sentAt: t0 - 120000 }, secret);
+const r1 = await call('POST', '/api/device/messages', { token: DT, json: { packets: [p1] } });
+check(r1.data.results?.[0]?.ok && !r1.data.results[0].duplicate, 'check-in over internet');
+
+const sms = await call('POST', `/api/ingest/sms?key=${KEY}`, { form: { from: '+254722111222', text: p1 } });
+check(sms.data === 'ok', 'same packet via SMS accepted as duplicate');
+check((await call('POST', '/api/ingest/sms?key=wrong', { form: { from: '+254722111222', text: p1 } })).status === 403, 'webhook with bad key refused');
+
+const p2 = await encodeStatus({ type: 'sos', deviceId, seq: 2, lat: 0.0587, lon: 40.3101, sentAt: t0 }, secret);
+const hex = [...new TextEncoder().encode(p2)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const ir = await call('POST', `/api/ingest/iridium?key=${KEY}`, { form: { imei: '300434060000001', momsn: '12', data: hex } });
+check(ir.data.results?.[0]?.ok && ir.data.results[0].type === 'sos', 'SOS via Iridium satellite');
+
+let ov = await call('GET', `/api/ops/overview?org=${org}`, { token: T });
+let h = ov.data.staff.find((s: { name: string }) => s.name === 'Halima Noor');
+check(h.status === 'sos' && h.channel === 'Satellite', `dashboard shows SOS via ${h.channel}`);
+
+const g = await call('POST', '/api/ingest/gateway', { token: GW, json: { gateway: 'dadaab', packets: [p2, p1] } });
+check(g.data.results.length === 2 && g.data.results.every((x: { duplicate: boolean }) => x.duplicate), 'mesh gateway relay deduplicated');
+const msgs = await call('GET', `/api/ops/staff/${h.id}/trail?org=${org}`, { token: T });
+const sosRow = msgs.data.messages.find((m: { seq: number }) => m.seq === 2);
+check(sosRow.channels === 'sat,mesh', 'trail records every channel the SOS arrived by: ' + sosRow.channels);
+
+// Older packet arriving late must not overwrite a newer SOS
+const late = await encodeStatus({ type: 'ok', deviceId, seq: 3, lat: null, lon: null, sentAt: t0 - 600000 }, secret);
+await call('POST', `/api/ingest/sms?key=${KEY}`, { form: { from: '+254722111222', text: 'fwd ' + late } });
+ov = await call('GET', `/api/ops/overview?org=${org}`, { token: T });
+h = ov.data.staff.find((s: { name: string }) => s.name === 'Halima Noor');
+check(h.status === 'sos', 'late, older check-in does not clear an SOS');
+
+const tampered = p2.slice(0, 20) + (p2[20] === 'A' ? 'B' : 'A') + p2.slice(21);
+const tr = await call('POST', '/api/device/messages', { token: DT, json: { packets: [tampered] } });
+check(tr.data.results[0].ok === false, 'tampered packet rejected');
+
+const ack = await call('POST', `/api/ops/staff/${h.id}/ack`, { token: T, json: { org } });
+check(ack.data.ok && ack.data.paths.length === 2, 'acknowledgement sent down by SMS and satellite');
+const sync1 = await call('GET', '/api/device/sync', { token: DT });
+check(sync1.data.alerts.some((a: { kind: string }) => a.kind === 'ack') && sync1.data.received.length >= 2, 'device sync gets HQ ack and receipt list');
+await call('POST', `/api/ops/staff/${h.id}/resolve`, { token: T, json: { org, note: 'Team reached her' } });
+
+// Basic-phone keyword path
+const add2 = await call('POST', '/api/ops/staff', { token: T, json: { org, name: 'Joseph Kiprop', role: 'Driver', phone: '+254700333444', base: 'Marsabit' } });
+const kw = await call('POST', `/api/ingest/sms?key=${KEY}`, { form: { from: '0700333444', text: 'salama' } });
+check(kw.data === 'ok', 'basic phone keyword SALAMA (Swahili) accepted');
+ov = await call('GET', `/api/ops/overview?org=${org}`, { token: T });
+const j = ov.data.staff.find((s: { id: number }) => s.id === add2.data.id);
+check(j.status === 'ok' && j.channel === 'SMS (keyword)', 'keyword check-in shown with lower-assurance label');
+check((await call('POST', `/api/ingest/sms?key=${KEY}`, { form: { from: '+254799999999', text: 'SOS' } })).data === 'unknown sender', 'unknown number ignored');
+
+const rc = await call('POST', '/api/ops/alerts', { token: T, json: { org, kind: 'rollcall' } });
+check(rc.data.id && rc.data.sms === 2 && rc.data.sat === 1, `roll call fanned out (sms ${rc.data.sms}, sat ${rc.data.sat})`);
+const p4 = await encodeStatus({ type: 'ok', deviceId, seq: 4, lat: -0.06, lon: 40.31, sentAt: Date.now() }, secret);
+await call('POST', '/api/device/messages', { token: DT, json: { packets: [p4] } });
+ov = await call('GET', `/api/ops/overview?org=${org}`, { token: T });
+check(ov.data.rollcall?.replied.includes(h.id) && ov.data.rollcall.total === 2, `roll call tally ${ov.data.rollcall?.replied.length}/${ov.data.rollcall?.total}`);
+const out = await call('GET', '/api/ingest/gateway/outbox?after=0', { token: GW });
+check(out.data.alerts.length > 0, 'gateway outbox serves alerts for mesh rebroadcast');
+
+const re = await call('POST', `/api/ops/staff/${h.id}/reenroll`, { token: T, json: { org } });
+check(re.data.enrollCode && (await call('GET', '/api/device/sync', { token: DT })).status === 401, 're-enrollment revokes the old device');
+
+// Tenant isolation: a Lens client login sees only its own client's organisation
+const C1 = lensUser({ id: 'u-c1', name: 'Client Officer', role: 'client', clientId: 'client-' + Date.now(), clientName: 'Client One', clientAdmin: false, readOnly: false });
+const co = await call('GET', '/api/ops/orgs', { token: C1 });
+check(co.data.orgs.length === 1 && co.data.orgs[0].name === 'Client One', 'client login gets its own organisation, created on first use');
+check((await call('GET', `/api/ops/overview?org=${org}`, { token: C1 })).data.org.id !== org, 'client login cannot open another organisation');
+const RO = lensUser({ id: 'u-ro', name: 'Viewer', role: 'client', clientId: 'client-ro', clientName: 'RO', clientAdmin: false, readOnly: true });
+check((await call('POST', '/api/ops/alerts', { token: RO, json: { kind: 'rollcall' } })).status === 403, 'read-only Lens login cannot send');
+console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
+if (fails) process.exit(1);
+
+// ── team board ──
+{
+  const { encodeNote, decodeNote } = await import('../../shared/codec.ts');
+  const a = await call('POST', '/api/ops/staff', { token: T, json: { org, name: 'Board Tester', phone: '+254700555666', base: 'Garissa' } });
+  const e = await call('POST', '/api/enroll', { json: { code: a.data.enrollCode } });
+  check(e.data.orgKey && e.data.orgId === org, 'enrollment hands out the organisation board key');
+  const basic = await call('POST', '/api/ops/staff', { token: T, json: { org, name: 'Basic Phone', phone: '+254700777888' } });
+  void basic;
+  const n1 = await encodeNote({ orgId: org, deviceId: e.data.deviceId, seq: 1, sentAt: Date.now(), author: 'Board T.', text: 'Roadblock at Modika junction, use the airport road' }, e.data.orgKey);
+  const r1 = await call('POST', '/api/device/messages', { token: e.data.token, json: { packets: [n1] } });
+  check(r1.data.results.some((x: { board?: boolean; ok: boolean }) => x.board && x.ok), 'note posted over internet');
+  const gw = await call('POST', '/api/ingest/gateway', { token: GW, json: { packets: [n1] } });
+  check(gw.data.results[0].duplicate, 'same note relayed by mesh gateway counted once');
+  const forged = await encodeNote({ orgId: org, deviceId: e.data.deviceId + 1000, seq: 1, sentAt: Date.now(), author: 'x', text: 'spoof' }, e.data.orgKey);
+  const rf = await call('POST', '/api/device/messages', { token: e.data.token, json: { packets: [forged] } });
+  check(rf.data.results[0].ok === false, 'phone cannot post as another device');
+  const n2 = await encodeNote({ orgId: org, deviceId: e.data.deviceId, seq: 2, sentAt: Date.now(), author: 'Board T.', text: 'Safe at the compound' }, e.data.orgKey);
+  const s2 = await call('POST', `/api/ingest/sms?key=${KEY}`, { form: { from: '+254700555666', text: n2 } });
+  check(s2.status === 200, 'note posted by SMS');
+  const hq = await call('POST', '/api/ops/board', { token: T, json: { org, text: 'All teams: curfew from 19:00 tonight' } });
+  check(hq.data.ok, 'HQ posts to the board');
+  const board = await call('GET', `/api/ops/board?org=${org}`, { token: T });
+  check(board.data.notes.length === 3 && board.data.notes.some((x: { author: string }) => x.author.startsWith('HQ')), `console shows ${board.data.notes.length} notes`);
+  const sync = await call('GET', '/api/device/sync?board=0', { token: e.data.token });
+  const texts = await Promise.all(sync.data.board.map(async (b: { packet: string }) => (await decodeNote(b.packet, sync.data.orgKey)).text));
+  check(texts.includes('All teams: curfew from 19:00 tonight') && texts.length === 3, 'phone syncs and decrypts every note');
+  const out = await call('GET', '/api/ingest/gateway/outbox?after=0&board=0', { token: GW });
+  check(out.data.board.some((b: { packet: string }) => b.packet === n1), 'gateway outbox carries encrypted notes for mesh rebroadcast');
+  const hex = [...new TextEncoder().encode(n2.replace('VGB', 'VGB'))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const ir = await call('POST', `/api/ingest/iridium?key=${KEY}`, { form: { imei: '300434069999999', data: hex } });
+  check(ir.data.results[0].duplicate, 'note via Iridium deduplicated');
+}
+console.log(fails ? `\n${fails} FAILED` : '\nBOARD PASSED');
+if (fails) process.exit(1);
+
+// ── field incident reports and the Lens link ──
+{
+  const { encodeIncident } = await import('../../shared/codec.ts');
+  const a = await call('POST', '/api/ops/staff', { token: T, json: { org, name: 'Reporter One', phone: '+254700999111', base: 'Mandera' } });
+  const e = await call('POST', '/api/enroll', { json: { code: a.data.enrollCode } });
+  const before = await call('GET', '/api/lens/incidents?after=0', { token: LENS });
+  const cursor = Math.max(0, ...before.data.incidents.map((x: { id: number }) => x.id));
+  const pkt = await encodeIncident({ deviceId: e.data.deviceId, seq: 1, occurredAt: Date.now() - 20 * 60000, lat: 3.9366, lon: 41.867, tactic: 'AOG-01-07', actor: 'al-Shabaab', killed: 2, injured: 5, kidnapped: null, details: 'Mortar rounds near Mandera market' }, e.data.secret);
+  const r = await call('POST', `/api/ingest/sms?key=${KEY}`, { form: { from: '+254700999111', text: pkt } });
+  check(r.status === 200, 'incident report accepted by SMS');
+  const r2 = await call('POST', '/api/device/messages', { token: e.data.token, json: { packets: [pkt] } });
+  check(r2.data.results.some((x: { incident?: boolean; duplicate?: boolean }) => x.incident && x.duplicate), 'same report over internet counted once');
+  const list = await call('GET', `/api/ops/incidents?org=${org}`, { token: T });
+  const got = list.data.incidents.find((x: { reporter: string }) => x.reporter === 'Reporter One');
+  check(got && got.coded?.sectorCode === 'AOG' && got.killed === 2 && got.channels === 'sms,internet', `console shows the coded report (${got?.coded?.operation} — ${got?.coded?.tactic})`);
+  const lensPull = await call('GET', `/api/lens/incidents?after=${cursor}`, { token: LENS });
+  check(lensPull.data.incidents.length === 1 && lensPull.data.incidents[0].org, 'The Lens can collect new field reports with their organisation');
+  check((await call('GET', '/api/lens/incidents?after=0', { token: 'wrong' })).status === 403, 'collection refuses without the link key');
+  const urgent = await call('GET', '/api/lens/urgent?after=0', { token: LENS });
+  check(urgent.data.events.some((x: { kind: string }) => x.kind === 'incident') && urgent.data.events.some((x: { kind: string }) => x.kind === 'sos'), 'urgent feed carries SOS and field reports for the Lens bell');
+  const sync = await call('GET', '/api/device/sync', { token: e.data.token });
+  check(sync.data.incidents.some((x: { seq: number }) => x.seq === 1), 'phone learns its report reached HQ');
+  // Targeted alert: only the person named receives it, and it is not put out on the mesh
+  const tgt = await call('POST', '/api/ops/alerts', { token: T, json: { org, body: 'Escalation 5 km from you. Stay inside.', staffIds: [a.data.id] } });
+  check(tgt.data.staff === 1, 'targeted alert goes to the one person named');
+  const s2 = await call('GET', '/api/device/sync?after=0', { token: e.data.token });
+  check(s2.data.alerts.some((x: { body: string }) => x.body.startsWith('Escalation 5 km')), 'named person receives the targeted alert');
+  const outbox = await call('GET', '/api/ingest/gateway/outbox?after=0', { token: GW });
+  check(!outbox.data.alerts.some((x: { body: string }) => x.body.startsWith('Escalation 5 km')), 'targeted alert is not broadcast on the mesh');
+}
+console.log(fails ? `\n${fails} FAILED` : '\nLENS LINK PASSED');
+if (fails) process.exit(1);
