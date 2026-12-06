@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AuthUser } from "../api";
+import { api, type AuthUser } from "../api";
 import Logo from "./Logo";
 import NotificationBell from "./NotificationBell";
 import Tagline from "./Tagline";
@@ -22,6 +22,13 @@ interface Props {
 }
 
 export default function TopBar({ connected, user, view, onNavigate, spotlightScope, onOpenSpotlight, ddKind, onOpenDueDiligence, onLogout }: Props) {
+  // Duty of Care: the admin always sees it (with set-up steps until Vigilens is connected); client logins only once
+  // it is connected, so nobody outside Afrilens meets a "not connected" page.
+  const [dutyConnected, setDutyConnected] = useState(false);
+  useEffect(() => {
+    if (user.role === "admin" || !user.client_id) return;
+    api.dutyOfCare<{ connected: boolean }>("/status").then((r) => setDutyConnected(!!r.connected)).catch(() => setDutyConnected(false));
+  }, [user.role, user.client_id]);
   return (
     <header
       className="lens-topbar"
@@ -100,7 +107,7 @@ export default function TopBar({ connected, user, view, onNavigate, spotlightSco
           {/* Publications by region. Hovering shows the regions; see SpotlightMenu. */}
           {(user.role === "admin" || user.can_view_spotlight) && <SpotlightMenu current={spotlightScope} onSelect={onOpenSpotlight} buttonStyle={navBtnStyle(view === "spotlight")} />}
           {/* Duty of Care (Vigilens): the admin and any client organisation's logins; each sees only its own staff. */}
-          {(user.role === "admin" || user.client_id) && (
+          {(user.role === "admin" || (user.client_id && dutyConnected)) && (
             <button onClick={() => onNavigate("duty-of-care")} style={navBtnStyle(view === "duty-of-care")}>
               Duty of Care
             </button>
