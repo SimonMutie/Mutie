@@ -1,11 +1,16 @@
 {
-  // The Vigilens field app, served as static files by a Worker (Workers & Pages → From Git repository).
-  // Build: npm run build · Deploy: npx wrangler deploy · Root directory: vigilens/web
+  // The Vigilens field app (Workers & Pages → From Git repository; root vigilens/web,
+  // build "npm run build", deploy "npx wrangler deploy").
   "name": "vigilens-app",
+  "main": "src/worker.ts",
   "compatibility_date": "2025-11-01",
   "assets": {
     "directory": "./dist",
-    // Any path that isn't a file opens the app itself (it is a single-page app that works offline).
-    "not_found_handling": "single-page-application"
-  }
+    "binding": "ASSETS",
+    // Any path that isn't a file opens the app itself (a single-page app that works offline).
+    "not_found_handling": "single-page-application",
+    // API calls go to the Worker script, which hands them to Vigilens.
+    "run_worker_first": ["/api/*"]
+  },
+  "services": [{ "binding": "VIGILENS", "service": "vigilens" }]
 }
