@@ -74,6 +74,9 @@ export interface MapSpot {
   lines: string[];
   url: string | null;
   color: string;
+  /** For the PDF: the short facts, and the full text unwrapped. */
+  meta?: string[];
+  full?: string;
 }
 export interface DigestMap {
   svg: string;
@@ -293,7 +296,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
       ...(rd.approximate ? ["Approximate line until the road is fetched"] : []),
     ];
     card(id, mx, my, c, "Road · travel risk", rd.name, body, false);
-    spots.push({ id, kind: "road", x: mx, y: my, r: 10, title: rd.name, lines: body, url: null, color: c });
+    spots.push({ id, kind: "road", x: mx, y: my, r: 10, title: rd.name, lines: body, url: null, color: c, meta: [body[0], ...(rd.threats.length ? [`Threats: ${rd.threats.slice(0, 3).join(", ")}`] : [])], full: rd.advice + (rd.approximate ? " Approximate line until the road is fetched." : "") });
   });
 
   // Incidents of the past week from the incident database: actor-coloured pins, older ones fainter.
@@ -312,7 +315,8 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
       ...(i.reviewed ? [] : ["Awaiting review in the incident queue"]),
     ];
     card(id, x, y - 6, i.color, `Incident · ${age === 0 ? "on the day" : age === 1 ? "1 day earlier" : `${age} days earlier`}`, i.place || "Incident", body, false);
-    spots.push({ id, kind: "incident", x, y: y - 6, r: 9, title: i.place || "Incident", lines: body, url: null, color: i.color });
+    spots.push({ id, kind: "incident", x, y: y - 6, r: 9, title: i.place || "Incident", lines: body, url: null, color: i.color,
+      meta: [`${i.actor} · ${i.tactic}`, age === 0 ? "on the day" : `${age} day${age === 1 ? "" : "s"} earlier`, ...(i.deaths ? [`${i.deaths} civilian death${i.deaths === 1 ? "" : "s"}`] : []), ...(i.reviewed ? [] : ["awaiting review"])], full: i.details || "No details recorded." });
   });
 
   // Escalations flagged by the Lens: pulsing diamonds.
@@ -323,7 +327,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     o.push(`<g id="${id}" class="dghv" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="20" fill="none" stroke="${c}" stroke-width="2" class="dgPulse"/><rect x="${f(x - 8)}" y="${f(y - 8)}" width="16" height="16" transform="rotate(45 ${f(x)} ${f(y)})" fill="${c}" stroke="#fff" stroke-width="1.6" filter="url(#dgShadow)"/><text x="${f(x)}" y="${f(y + 4)}" text-anchor="middle" font-size="11" font-weight="900" fill="#1a0a0a">!</text></g>`);
     const body = [clip(`${e.place}`, 46), ...wrap(e.summary || "", 46, 5)].filter(Boolean);
     card(id, x, y, c, `Escalation · ${e.level}`, e.headline, body, false);
-    spots.push({ id, kind: "escalation", x, y, r: 14, title: e.headline, lines: [`${e.level.toUpperCase()} escalation`, ...body], url: null, color: c });
+    spots.push({ id, kind: "escalation", x, y, r: 14, title: e.headline, lines: [`${e.level.toUpperCase()} escalation`, ...body], url: null, color: c, meta: [`${e.level} escalation`, e.place].filter(Boolean), full: e.summary || "" });
   });
 
   // The digest's security developments: numbered pins by risk, linked to their source.
@@ -352,7 +356,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
       ...wrap(pin.summary ?? "", 46, 5),
     ].filter(Boolean);
     card(id, x, y - 18, color, `Development ${pin.n}`, pin.title, body, !!pin.url);
-    spots.push({ id, kind: "development", x, y: y - 18, r: 15, title: `${pin.n}. ${pin.title}`, lines: body, url: pin.url ?? null, color });
+    spots.push({ id, kind: "development", x, y: y - 18, r: 15, title: `${pin.n}. ${pin.title}`, lines: body, url: pin.url ?? null, color, meta: body.slice(0, 2), full: pin.summary ?? "" });
   }
   o.push(`</g>`);
 

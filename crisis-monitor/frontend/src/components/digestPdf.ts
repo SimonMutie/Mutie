@@ -54,7 +54,7 @@ export interface DigestPdfData {
   threat?: string;
   regional?: DigestPdfData["map"];
   warnings?: DigestPdfData["map"];
-  map: { svg: string; w: number; h: number; spots: { id: string; kind: string; x: number; y: number; r: number; title: string; lines: string[]; url: string | null; color: string }[] } | null;
+  map: { svg: string; w: number; h: number; spots: { id: string; kind: string; x: number; y: number; r: number; title: string; lines: string[]; url: string | null; color: string; meta?: string[]; full?: string }[] } | null;
   dashboard: string | null;
 }
 
@@ -310,8 +310,11 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     w.page.drawRectangle({ x: w.M, y: w.y, width: 3, height: top - w.y, color: GOLD });
   }
 
-  // A map on its own landscape page, with hover cards and links.
-  const mapPage = async (m: NonNullable<DigestPdfData["map"]>, caption: string) => {
+  // A map on its own landscape page, then its details page. Every marker carries a PDF comment with its details,
+  // which hover-capable viewers (Adobe Acrobat and Reader, Firefox, Foxit, PDF-XChange and most web viewers built on
+  // pdf.js) show as a pop-up when the pointer is over it; under the comment, a link to the marker's entry on the
+  // details page, so a tap or click works in every viewer, phones and Chrome included.
+  const mapPage = async (m: NonNullable<DigestPdfData["map"]>, caption: string, keyTitle: string) => {
     const png = await doc.embedPng(await svgToPng(m.svg, m.w, m.h));
     const [LW, LH] = [PageSizes.A4[1], PageSizes.A4[0]];
     const page = doc.addPage([LW, LH]);
@@ -322,9 +325,62 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     const my = Math.max(46, (LH - mh) / 2 + 8);
     page.drawImage(png, { x: mx, y: my, width: mw, height: mh });
     page.drawText(safe(caption), { x: mx, y: my - 13, size: 8, font: reg, color: MUTE });
-    addHoverSpots(doc, page, reg, bold, m, { mx, my, mw, mh });
+    const spots = mapSpots(m, { mx, my, mw, mh });
+    // The details page: every marker in full, with its source.
+    w.newPage();
+    const backY = w.y;
+    w.heading("•", keyTitle, "#0f1b2d");
+    w.page.drawText("< Back to the map", { x: w.W - w.M - bold.widthOfTextAtSize("< Back to the map", 8.5), y: backY - 12, size: 8.5, font: bold, color: LINK });
+    internalLink(w.page, [w.W - w.M - bold.widthOfTextAtSize("< Back to the map", 8.5), backY - 15, w.W - w.M, backY - 2], page, LH);
+    const anchors = new Map<string, { page: PDFPage; y: number }>();
+    const groups: [string, string][] = [["development", "Developments"], ["escalation", "Escalations and warnings"], ["road", "Roads"], ["incident", "Incidents, past 7 days"]];
+    for (const [kind, label] of groups) {
+      const num = (t: string) => Number(/^(?:Early warning )?(\d+)/.exec(t)?.[1] ?? 999);
+      const list = spots.filter((s) => s.kind === kind).sort((a, b) => num(a.title) - num(b.title));
+      if (!list.length) continue;
+      w.sub(label);
+      for (const s of list) {
+        w.ensure(kind === "incident" ? 26 : 44);
+        anchors.set(s.id, { page: w.page, y: w.y + 6 });
+        const top = w.y;
+        w.text(s.title, { x: w.M + 10, font: bold, size: kind === "incident" ? 8.8 : 9.8, gap: 1 });
+        w.text(s.meta.join("  ·  "), { x: w.M + 10, size: kind === "incident" ? 7.8 : 8.3, font: bold, color: MUTE, gap: 1 });
+        if (s.full) w.text(s.full, { x: w.M + 10, size: kind === "incident" ? 8 : 8.8, color: hex("#26313d"), gap: 2 });
+        if (s.url) w.links("Source:", [{ text: s.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 70), url: s.url }], w.M + 10);
+        w.page.drawRectangle({ x: w.M, y: w.y + 3, width: 3, height: Math.max(4, top - w.y - 3), color: hex(s.color) });
+        w.y -= 3;
+      }
+    }
+    // The markers' comments and links, now that their entries have a place.
+    for (const s of spots) {
+      const a = anchors.get(s.id);
+      if (a) internalLink(page, s.rect, a.page, a.y);
+      addComment(page, s);
+    }
   };
-  if (data.map) await mapPage(data.map, "Conflict and security, past 7 days. Hover a marker or road for details (Adobe Acrobat / Reader); click a numbered pin to open its source.");
+  const internalLink = (from: PDFPage, rect: [number, number, number, number], to: PDFPage, y: number) => {
+    const ctx = doc.context;
+    from.node.addAnnot(ctx.register(ctx.obj({ Type: "Annot", Subtype: "Link", Rect: rect, Border: [0, 0, 0], Dest: [to.ref, PDFName.of("XYZ"), null, y, null] })));
+  };
+  const addComment = (page: PDFPage, s: Spot) => {
+    const ctx = doc.context;
+    const [x1, y1, x2, y2] = s.rect;
+    const ap = ctx.register(ctx.stream("", { Type: "XObject", Subtype: "Form", BBox: [0, 0, x2 - x1, y2 - y1] }));
+    const col = hex(s.color);
+    page.node.addAnnot(
+      ctx.register(
+        ctx.obj({
+          Type: "Annot", Subtype: "Circle", Rect: s.rect, F: 4,
+          T: PDFHexString.fromText(s.kicker),
+          Subj: PDFHexString.fromText(s.kicker),
+          Contents: PDFHexString.fromText([s.title, s.meta.join(" · "), s.full, s.url ? "Tap or click for the source." : "Tap or click for the full entry."].filter(Boolean).join("\n")),
+          C: [col.red, col.green, col.blue], CA: 0, BS: { W: 0 }, AP: { N: ap },
+          NM: PDFHexString.fromText(s.id),
+        })
+      )
+    );
+  };
+  if (data.map) await mapPage(data.map, "Conflict and security, past 7 days. Hover a marker for its details, or tap it for the full entry and source.", "Map details - conflict and security, past 7 days");
 
   // The conflict picture.
   if (c.picture) {
@@ -399,7 +455,7 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     const list = entries.map((e, i) => ({ e, n: i + 1 })).filter((x) => x.e.section === sec);
     if (!list.length) continue;
     if (sec === "neighbours" && data.regional) {
-      await mapPage(data.regional, continent ? "Developments beyond Africa. Hover a marker for details; click to open its source." : "The neighbours' developments. Hover a marker for details; click to open its source. Dashed lines: distance to the border.");
+      await mapPage(data.regional, continent ? "Developments beyond Africa. Hover a marker for its details, or tap it for the full entry and source." : "The neighbours' developments. Hover a marker for its details, or tap it for the full entry and source. Dashed lines: distance to the border.", "Map details - regional developments");
       w.newPage();
     }
     w.heading(String(++no), titles[sec], SECTION_COLOR[sec]);
@@ -435,7 +491,7 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
 
   if (c.earlyWarnings?.length) {
     if (data.warnings) {
-      await mapPage(data.warnings, "Early warnings: assessments, not confirmed events. Zone size shows the reach of the risk, colour the confidence. Hover a zone for details.");
+      await mapPage(data.warnings, "Early warnings: assessments, not confirmed events. Zone size shows the reach, colour the confidence. Hover a zone for details, or tap it.", "Map details - early warnings");
       w.newPage();
     }
     w.heading(String(++no), "Early Warning & Emerging Risks", "#7c2d12");
@@ -492,91 +548,22 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
   return doc.save({ updateFieldAppearances: false });
 }
 
-/** For each map marker: an invisible button over it (tooltip, click link, and the actions that show and hide its
- *  card) and the card itself, a hidden read-only button drawn as a dark panel. */
-function addHoverSpots(
-  doc: PDFDocument,
-  page: PDFPage,
-  reg: PDFFont,
-  bold: PDFFont,
-  map: NonNullable<DigestPdfData["map"]>,
-  box: { mx: number; my: number; mw: number; mh: number }
-) {
-  const ctx = doc.context;
-  const form = doc.getForm();
-  const k = box.mw / map.w;
-  const fonts = ctx.obj({ Font: { Helv: reg.ref, HeBo: bold.ref } });
-  const spots = [...map.spots.filter((s) => s.kind !== "incident"), ...map.spots.filter((s) => s.kind === "incident").slice(0, 180)];
-  const empty = (w: number, h: number) => ctx.register(ctx.stream("", { Type: "XObject", Subtype: "Form", BBox: [0, 0, w, h] }));
-  const add = (ref: PDFRef) => {
-    page.node.addAnnot(ref);
-    form.acroForm.addField(ref);
-  };
-  const enc = (font: PDFFont, t: string) => font.encodeText(safe(t)).toString();
+interface Spot { id: string; kind: string; rect: [number, number, number, number]; title: string; kicker: string; lines: string[]; meta: string[]; full: string; url: string | null; color: string }
+const KICKER: Record<string, string> = { development: "Development", incident: "Incident", escalation: "Escalation / warning", road: "Road - travel risk" };
 
-  for (const s of spots) {
+/** The map's markers in page coordinates (incidents capped, so the page stays light). */
+function mapSpots(map: NonNullable<DigestPdfData["map"]>, box: { mx: number; my: number; mw: number; mh: number }): Spot[] {
+  const k = box.mw / map.w;
+  const list = [...map.spots.filter((s) => s.kind !== "incident"), ...map.spots.filter((s) => s.kind === "incident").slice(0, 150)];
+  return list.map((s) => {
     const px = box.mx + s.x * k;
     const py = box.my + box.mh - s.y * k;
-    const r = Math.max(6, s.r * k);
-    const name = s.id.replace(/[^a-z0-9]/gi, "");
-    const tooltip = [s.title, ...s.lines, s.url ? "Click to open the source." : ""].filter(Boolean).map(safe).join("\n");
-
-    // The card: wrapped lines, a dark panel with a coloured edge, placed beside the marker inside the map.
-    const cw = 210;
-    const titleLines: string[] = [];
-    let line = "";
-    for (const word of safe(s.title).split(/\s+/)) {
-      const t = line ? `${line} ${word}` : word;
-      if (bold.widthOfTextAtSize(t, 8.6) > cw - 20 && line) {
-        titleLines.push(line);
-        line = word;
-      } else line = t;
-    }
-    if (line) titleLines.push(line);
-    const body = s.lines.map(safe).filter(Boolean);
-    const ch = 14 + titleLines.length * 11 + body.length * 9.6 + (s.url ? 12 : 0) + 6;
-    let cx = px + r + 6;
-    if (cx + cw > box.mx + box.mw - 4) cx = px - r - 6 - cw;
-    const cy = Math.min(Math.max(box.my + 4, py - ch / 2), box.my + box.mh - ch - 4);
-    const col = hex(s.color);
-    const ops: string[] = [
-      "q 0.035 0.075 0.14 rg 0 0 " + `${cw} ${ch} re f Q`,
-      `q ${col.red} ${col.green} ${col.blue} rg 0 0 4 ${ch} re f Q`,
-      `q ${col.red} ${col.green} ${col.blue} RG 1 w 0.5 0.5 ${cw - 1} ${ch - 1} re S Q`,
-      "BT",
-    ];
-    let ly = ch - 14;
-    for (const t of titleLines) {
-      ops.push(`/HeBo 8.6 Tf 1 1 1 rg 1 0 0 1 10 ${ly.toFixed(1)} Tm ${enc(bold, t)} Tj`);
-      ly -= 11;
-    }
-    ly -= 1;
-    for (const t of body) {
-      ops.push(`/Helv 7.4 Tf 0.79 0.84 0.91 rg 1 0 0 1 10 ${ly.toFixed(1)} Tm ${enc(reg, t)} Tj`);
-      ly -= 9.6;
-    }
-    if (s.url) ops.push(`/HeBo 7.4 Tf 0.95 0.84 0.48 rg 1 0 0 1 10 ${(ly - 2).toFixed(1)} Tm ${enc(bold, "Click the marker to open the source >")} Tj`);
-    ops.push("ET");
-    const ap = ctx.register(ctx.stream(ops.join("\n"), { Type: "XObject", Subtype: "Form", BBox: [0, 0, cw, ch], Resources: fonts }));
-    const card = ctx.register(
-      ctx.obj({
-        Type: "Annot", Subtype: "Widget", FT: "Btn", Ff: 65536, T: PDFString.of(`c${name}`), Rect: [cx, cy, cx + cw, cy + ch],
-        F: 2, P: page.ref, AP: { N: ap }, MK: {},
-      })
-    );
-    add(card);
-
-    // The marker's button.
-    const show = `var f=this.getField("c${name}"); if(f) f.display=display.visible;`;
-    const hide = `var f=this.getField("c${name}"); if(f) f.display=display.hidden;`;
-    const btn = ctx.register(
-      ctx.obj({
-        Type: "Annot", Subtype: "Widget", FT: "Btn", Ff: 65536, T: PDFString.of(`m${name}`), TU: PDFHexString.fromText(tooltip),
-        Rect: [px - r, py - r, px + r, py + r], F: 4, P: page.ref, H: PDFName.of("N"), MK: {}, AP: { N: empty(2 * r, 2 * r) },
-        ...(s.url ? { A: { S: "URI", URI: PDFString.of(s.url) } } : {}),
-        AA: { E: { S: "JavaScript", JS: PDFHexString.fromText(show) }, X: { S: "JavaScript", JS: PDFHexString.fromText(hide) } },
-      })
-    );
-    add(btn);
-  }
+    const r = Math.max(7, s.r * k);
+    return {
+      id: s.id, kind: s.kind, rect: [px - r, py - r, px + r, py + r] as [number, number, number, number],
+      title: safe(s.title), kicker: safe(s.kind === "escalation" && /^Early warning/.test(s.title) ? "Early warning (assessment)" : KICKER[s.kind] ?? "Marker"),
+      lines: s.lines.map(safe).filter(Boolean), url: s.url, color: s.color,
+      meta: (s.meta ?? s.lines.slice(0, 1)).map(safe).filter(Boolean), full: safe(s.full ?? s.lines.slice(1).join(" ")),
+    };
+  });
 }

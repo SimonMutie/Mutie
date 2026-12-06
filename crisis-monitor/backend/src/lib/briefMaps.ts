@@ -299,7 +299,7 @@ export function regionalMap(opts: { scope: string; scopeName: string; dayLabel: 
       ...wrap(p.summary, 46, 5),
     ];
     c.card(id, x, y - 20, color, `${countryName(p.country)} · development ${p.n}`, p.title, body, !!p.url);
-    c.spots.push({ id, kind: "development", x, y: y - 20, r: 16, title: `${p.n}. ${p.title}`, lines: body, url: p.url, color });
+    c.spots.push({ id, kind: "development", x, y: y - 20, r: 16, title: `${p.n}. ${p.title}`, lines: body, url: p.url, color, meta: body.slice(0, toBorder != null ? 3 : 2), full: p.summary });
   }
   o.push(lines.join(""), marks.join(""), tags.join(""), `</g>`);
   c.scaleBar(o);
@@ -407,7 +407,8 @@ export function warningMap(opts: { scope: string; scopeName: string; dayLabel: s
       ...wrap(`Watch: ${z.watch}`, 46, 2),
     ];
     c.card(id, x, y, color, `Early warning ${z.n} · assessment`, z.indicator, body, false);
-    c.spots.push({ id, kind: "escalation", x, y, r: Math.min(r, 40), title: `Early warning ${z.n}: ${z.indicator}`, lines: body, url: null, color });
+    c.spots.push({ id, kind: "escalation", x, y, r: Math.min(r, 40), title: `Early warning ${z.n}: ${z.indicator}`, lines: body, url: null, color,
+      meta: [`${z.confidence} confidence`, `${z.scale} reach`, z.geography], full: `Evidence: ${z.evidence} Could mean: ${z.implications} Watch next: ${z.watch}` });
   }
   o.push(labels.join(""), `</g>`);
   c.scaleBar(o);
