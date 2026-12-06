@@ -1,6 +1,7 @@
 import { EscalationMap } from "./EscalationMap";
 import { useEffect, useRef, useState } from "react";
-import type { AlertItem } from "../api";
+import type { AlertItem, BroadcastMessage } from "../api";
+import AlertBroadcast, { alertDraft } from "./AlertBroadcast";
 import AlertGlobe from "./AlertGlobe";
 import { alertsPaused, setAlertsPaused, useAlertsPaused } from "../alertPrefs";
 
@@ -10,6 +11,7 @@ import { alertsPaused, setAlertsPaused, useAlertsPaused } from "../alertPrefs";
  * corner of whatever page is showing, with what happened, where, why it was flagged and the headlines behind it,
  * and a short tone plays (a rising three-note alarm for Critical, two notes for Elevated). Critical cards stay
  * until dismissed. Sound can be switched off from the card stack; the choice is remembered in this browser.
+ * Admins can edit a card's text and push it to clients as a broadcast from the card itself (AlertBroadcast).
  */
 
 const SOUND_KEY = "lens.alertSound";
@@ -61,17 +63,23 @@ export default function AlertPopups({
   liveMessage,
   onOpenQuery,
   onShowOnMap,
+  isAdmin = false,
+  onOpenComposer,
 }: {
   liveMessage: { type: string; payload: unknown } | null;
   onOpenQuery: (queryId: string) => void;
   onShowOnMap: () => void;
+  isAdmin?: boolean;
+  onOpenComposer?: (draft: BroadcastMessage) => void;
 }) {
   const [cards, setCards] = useState<AlertItem[]>([]);
   const [sound, setSound] = useState(soundOn);
   const seen = useRef(new Set<string>());
   const [silenced, setSilenced] = useState<Set<string>>(new Set());
   const paused = useAlertsPaused();
-  const [pulse, setPulse] = useState(0); // bumped on every note of the alarm, so each globe sends out a burst with it
+  const [pulse, setPulse] = useState(0);
+  // Cards being edited for a broadcast, with their draft text. An edited card stays open until closed.
+  const [drafts, setDrafts] = useState<Record<string, BroadcastMessage>>({}); // bumped on every note of the alarm, so each globe sends out a burst with it
 
   useEffect(() => {
     if (!liveMessage || liveMessage.type !== "alert") return;
@@ -99,7 +107,10 @@ export default function AlertPopups({
   }, [paused]);
 
   if (cards.length === 0) return null;
-  const dismiss = (id: string) => setCards((prev) => prev.filter((c) => c.id !== id));
+  const dismiss = (id: string) => {
+    setCards((prev) => prev.filter((c) => c.id !== id));
+    setDrafts(({ [id]: _, ...rest }) => rest);
+  };
   const toggleSound = () => {
     const next = !sound;
     setSound(next);
@@ -130,7 +141,15 @@ export default function AlertPopups({
             <div style={{ fontWeight: 700, marginBottom: 3 }}>{al.title}</div>
             {al.geo_label && <div style={{ color: "#f0d060", fontSize: 12, marginBottom: 3 }}>📍 {al.geo_label}</div>}
             {snap?.incidentId && (al.level === "elevated" || al.level === "critical") && <EscalationMap incidentId={snap.incidentId} />}
-            {al.description && <div style={{ opacity: 0.9, marginBottom: 4 }}>{al.description.length > 320 ? `${al.description.slice(0, 320)}…` : al.description}</div>}
+            {drafts[al.id] && (
+              <AlertBroadcast
+                draft={drafts[al.id]}
+                onChange={(d) => setDrafts((p) => ({ ...p, [al.id]: d }))}
+                onClose={() => setDrafts(({ [al.id]: _, ...rest }) => rest)}
+                onOpenComposer={(d) => { onOpenComposer?.(d); dismiss(al.id); }}
+              />
+            )}
+            {!drafts[al.id] && al.description && <div style={{ opacity: 0.9, marginBottom: 4 }}>{al.description.length > 320 ? `${al.description.slice(0, 320)}…` : al.description}</div>}
             {snap?.criteriaMet && snap.criteriaMet.length > 0 && (
               <ul style={{ margin: "4px 0", paddingLeft: 18, opacity: 0.8, fontSize: 12 }}>
                 {snap.criteriaMet.slice(0, 3).map((c, i) => <li key={i}>{c}</li>)}
@@ -153,6 +172,9 @@ export default function AlertPopups({
                 <button onClick={() => { onShowOnMap(); dismiss(al.id); }} style={btn}>View on map</button>
               )}
               <button onClick={() => dismiss(al.id)} style={btn}>Dismiss</button>
+              {isAdmin && !drafts[al.id] && (
+                <button onClick={() => { setDrafts((p) => ({ ...p, [al.id]: alertDraft(al) })); setSilenced((p) => new Set(p).add(al.id)); }} style={btn} title="Edit this alert and push it to clients">✏️ Edit & push</button>
+              )}
               {sound && !silenced.has(al.id) && (
                 <button onClick={() => setSilenced((p) => new Set(p).add(al.id))} style={{ ...btn, borderColor: st.color }}>🔇 Stop sound</button>
               )}
