@@ -9,7 +9,7 @@ crons = ["*/5 * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "vigilens"
-database_id = "REPLACE_WITH_ID_FROM_wrangler_d1_create"   # tables create themselves on first use
+database_id = "f251201c-be79-40e7-bc8d-c8544cca282d"   # tables create themselves on first use
 
 [vars]
 SMS_NUMBER = ""          # e.g. your Africa's Talking shortcode or virtual number
