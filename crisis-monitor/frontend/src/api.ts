@@ -1549,6 +1549,8 @@ export interface EscalationIncident {
   assessment: string;
   outlook: string;
   caveats: string | null;
+  /** Practical advice for organisations nearby (the analyst's, or rule-based until it has written some). */
+  advice?: string[];
   analystWritten: boolean;
   /** True while the incident is known only from headlines — no article
    *  behind it has yet been read in full. */
@@ -3124,6 +3126,7 @@ export const api = {
   getSpaceWeather: () => req<SpaceWeather>("/api/global-status/space-weather"),
   getCyberThreats: () => req<CyberThreats>("/api/global-status/cyber-threats"),
   dismissIncident: (id: string) => req<{ ok: boolean }>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/dismiss`, { method: "POST" }),
+  getIncident: (id: string) => req<EscalationIncident>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}`),
   getIncidentMap: (id: string) => req<{ svg: string; caption: string; province: string | null }>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/map`),
   getConflictZones: () => req<ConflictZones>(`/api/live-layers/conflict-zones${escalationBust ? `?v=${escalationBust}` : ""}`),
   getActiveConflicts: () => req<ActiveConflicts>("/api/live-layers/active-conflicts"),
