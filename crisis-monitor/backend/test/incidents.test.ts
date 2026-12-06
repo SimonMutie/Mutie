@@ -64,11 +64,11 @@ describe("computeIncident", () => {
   it("counts syndicated copies of one wire story as a single source", () => {
     const quote = "Rapid Support Forces shelled the Abu Shouk displacement camp on Thursday, killing at least four people";
     const mk = () => report({ countryCode: "SD", confidence: "low", indicators: [{ id: "heavy_weapons", label: "Heavy weapons use", quote }] });
-    // Same quote on two sites, both low confidence: still one source, so not corroborated.
-    expect(computeIncident([mk(), mk()]).level).toBe("watch");
-    // A genuinely different report corroborates it.
+    // Same quote on two sites: still one source (alerted at once, marked as resting on one source so far).
+    expect(computeIncident([mk(), mk()]).criteriaMet.join(" ")).toMatch(/one source so far/);
+    // A genuinely different report is a second source.
     const other = report({ countryCode: "SD", confidence: "low", indicators: [{ id: "heavy_weapons", label: "Heavy weapons use", quote: "artillery fire struck the camp for a second day, according to the local resistance committee" }] });
-    expect(computeIncident([mk(), other]).level).toBe("elevated");
+    expect(computeIncident([mk(), other]).criteriaMet.join(" ")).not.toMatch(/one source so far/);
   });
   it("labels a country-level location as unspecified", () => {
     const c = computeIncident([report({ place: null, admin1: null, geoLabel: null, geoPrecision: "country", geoMethod: "country-centroid", lat: 9.1, lon: 40.5 })]);
