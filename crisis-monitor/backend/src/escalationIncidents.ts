@@ -12,6 +12,7 @@ import { normalizeForMatch, readArticle } from "./lib/articleReader";
 import { codeArticle, verifyCoding, verifySituation, type VerifiedSituation, synthesizeIncident, fallbackSynthesis, headlineSynthesis, type ArticleForCoding, type VerifiedIndicator, type VerifiedReport, type IncidentSynthesis, type SynthesisSource } from "./lib/escalationCoder";
 import { resolvePlace, type GeocodeBudget } from "./lib/geocoder";
 import { isFreshEvent } from "./lib/freshness";
+import { defaultAdvice } from "./lib/incidentAdvice";
 import { restrictedCountries, restrictionFor, type RestrictionReport } from "./lib/commsRestrictions";
 import { countryAt, countryName, distanceKm, locateText, lookupKnownPlace, looseKey, mentionsAfrica, normalizeName, resolveCountryCode, type GeoPrecision } from "./lib/africaGeo";
 import { ACTIVE_WINDOW_HOURS, RESTRICTED_WINDOW_HOURS, decideLevel, INDICATOR_BY_ID, MASS_CASUALTY_THRESHOLD, SEVERE_WINDOW_HOURS, type Confidence, type EscalationLevel, type IndicatorId, type Trajectory } from "./lib/escalationCodebook";
@@ -203,7 +204,7 @@ async function ensureTables(env: Env): Promise<void> {
   for (const sql of stmts) await env.DB.prepare(sql).run();
   // Where an admin has moved an incident by hand (relocateIncident). Added to tables made before this existed;
   // the statement fails harmlessly when the column is already there.
-  for (const col of ["manual_lat REAL", "manual_lon REAL", "manual_label TEXT", "manual_admin1 TEXT", "manual_by TEXT", "manual_at TEXT", "keep_until TEXT"]) {
+  for (const col of ["manual_lat REAL", "manual_lon REAL", "manual_label TEXT", "manual_admin1 TEXT", "manual_by TEXT", "manual_at TEXT", "keep_until TEXT", "advice TEXT"]) {
     try {
       await env.DB.prepare(`ALTER TABLE escalation_incidents ADD COLUMN ${col}`).run();
     } catch {
@@ -1173,7 +1174,7 @@ async function broadcast(env: Env, type: string, payload: unknown) {
 interface IncidentDbRow {
   id: string; country_code: string; country_name: string; region_key: string; location_label: string | null; admin1: string | null; lat: number; lon: number;
   geo_precision: GeoPrecision; level: EscalationLevel; status: string; headline: string | null; summary: string | null; assessment: string | null;
-  outlook: string | null; caveats: string | null; detail: string; content_hash: string | null; state_hash: string | null; synthesis_model: string | null; alerted_level: string | null;
+  outlook: string | null; caveats: string | null; advice?: string | null; detail: string; content_hash: string | null; state_hash: string | null; synthesis_model: string | null; alerted_level: string | null;
   alert_id: string | null; first_event_date: string | null; last_event_date: string | null; created_at: string; updated_at: string;
   keep_until?: string | null; manual_lat?: number | null; manual_lon?: number | null; manual_label?: string | null; manual_admin1?: string | null; manual_by?: string | null; manual_at?: string | null;
 }
@@ -1410,7 +1411,7 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
     // come out of the same budget as reading the articles.
     const headlinesOnly = c.sources.length > 0 && c.sources.every((s) => s.textBasis === HEADLINE_TEXT_BASIS);
 
-    let synthesis: IncidentSynthesis | null = inc.headline && inc.summary ? { headline: inc.headline, summary: inc.summary, assessment: inc.assessment ?? "", outlook: inc.outlook ?? "", caveats: inc.caveats } : null;
+    let synthesis: IncidentSynthesis | null = inc.headline && inc.summary ? { headline: inc.headline, summary: inc.summary, assessment: inc.assessment ?? "", outlook: inc.outlook ?? "", caveats: inc.caveats, advice: parseJson<string[]>(inc.advice ?? null, []) } : null;
     let synthesisModel = inc.synthesis_model;
     let storedHash = inc.content_hash;
     if (flagged && (c.contentHash !== inc.content_hash || !synthesis || inc.synthesis_model === "fallback")) {
@@ -1474,11 +1475,11 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
       env.DB,
       // A position an admin set by hand stands until they undo it; the reports only move incidents nobody has moved.
       `UPDATE escalation_incidents SET location_label = COALESCE(manual_label, ?), admin1 = COALESCE(manual_admin1, ?), lat = COALESCE(manual_lat, ?), lon = COALESCE(manual_lon, ?),
-         geo_precision = CASE WHEN manual_lat IS NOT NULL THEN 'place' ELSE ? END, level = ?, headline = ?, summary = ?, assessment = ?, outlook = ?, caveats = ?,
+         geo_precision = CASE WHEN manual_lat IS NOT NULL THEN 'place' ELSE ? END, level = ?, headline = ?, summary = ?, assessment = ?, outlook = ?, caveats = ?, advice = ?,
          detail = ?, content_hash = ?, state_hash = ?, synthesis_model = ?, first_event_date = ?, last_event_date = ?, updated_at = ? WHERE id = ?`,
       [
         label, c.location.admin1, c.location.lat, c.location.lon, c.location.precision, c.level,
-        synthesis?.headline ?? null, synthesis?.summary ?? null, synthesis?.assessment ?? null, synthesis?.outlook ?? null, synthesis?.caveats ?? null,
+        synthesis?.headline ?? null, synthesis?.summary ?? null, synthesis?.assessment ?? null, synthesis?.outlook ?? null, synthesis?.caveats ?? null, synthesis?.advice?.length ? JSON.stringify(synthesis.advice) : null,
         JSON.stringify(detail), flagged ? storedHash : inc.content_hash, c.contentHash, synthesisModel, c.firstEventDate, c.lastEventDate, nowIso(), inc.id,
       ]
     );
@@ -1755,6 +1756,8 @@ export interface IncidentView {
   assessment: string;
   outlook: string;
   caveats: string | null;
+  /** Practical advice for organisations nearby: the analyst's, or rule-based until it has written some. */
+  advice: string[];
   /** True when the text was written by the analyst model; false when it was
    *  assembled directly from the coded reports because that call failed. */
   analystWritten: boolean;
@@ -1807,6 +1810,18 @@ function toIncidentView(r: IncidentDbRow): IncidentView {
     assessment: r.assessment ?? "",
     outlook: r.outlook ?? "",
     caveats: r.caveats,
+    advice: (() => {
+      const own = parseJson<string[]>(r.advice ?? null, []);
+      if (own.length) return own;
+      return defaultAdvice({
+        level: r.level as "watch" | "elevated" | "critical",
+        locationLabel: r.location_label,
+        countryName: r.country_name,
+        geoPrecision: r.geo_precision,
+        indicatorIds: (d.indicators ?? []).map((x: { id: string }) => x.id),
+        preliminary: (d.sources ?? []).length > 0 && (d.sources ?? []).every((x) => x.textBasis === HEADLINE_TEXT_BASIS),
+      });
+    })(),
     analystWritten: !!r.synthesis_model && r.synthesis_model !== "fallback" && r.synthesis_model !== HEADLINE_SYNTHESIS,
     preliminary: (d.sources ?? []).length > 0 && (d.sources ?? []).every((s) => s.textBasis === HEADLINE_TEXT_BASIS),
     criteriaMet: d.criteriaMet ?? [],
