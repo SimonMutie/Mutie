@@ -673,18 +673,25 @@ export interface IncidentSynthesis {
   assessment: string;
   outlook: string;
   caveats: string | null;
+  /** Practical advice for organisations with people or operations nearby (written by the analyst model). */
+  advice?: string[];
 }
 
 const SYNTHESIS_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["headline", "summary", "assessment", "outlook", "caveats"],
+  required: ["headline", "summary", "assessment", "outlook", "caveats", "advice"],
   properties: {
     headline: { type: "string", description: "Under 110 characters. The specific development: actor, action, place. No level words ('escalation', 'alert'), no country-only headlines." },
     summary: { type: "string", description: "3-5 sentences of prose: what has happened, who is involved, where and when, with the reported figures. Cite sources inline as [1], [2]." },
     assessment: { type: "string", description: "2-4 sentences of interpretation: what this development indicates about the actors' intent, capability or the direction of the conflict, and how it differs from the pattern before it. Grounded in the source material; cite as [n]." },
     outlook: { type: "string", description: "1-2 sentences, forward-looking: the specific developments that would confirm further escalation or point to de-escalation here." },
     caveats: { type: ["string", "null"], description: "One sentence on sourcing limits that matter: single source, one party's claim, conflicting figures, unverified location. Null if none." },
+    advice: {
+      type: "array",
+      items: { type: "string" },
+      description: "2-4 short, practical recommendations for organisations with staff or operations in or near the area, specific to this incident: movement and routes, places to avoid, staff posture, communications, what to monitor. One sentence each, imperative. No generic advice that would fit any incident.",
+    },
   },
 } as const;
 
@@ -700,7 +707,8 @@ How to write:
 - Cover who, what, where, when and how: the attacker and the target, the event and its toll, the exact place, the date, and the weapon or method. Fold any claim of responsibility, admission or later confirmation into the account of the attack itself (who claimed it, when, and whether it is corroborated); it is not a separate event.
 - Cite the reports inline by their number, like [1] or [2][3], after the claims they support.
 - Do not restate the alert level or the criteria; the reader sees those separately.
-- Do not hedge with stock phrases ("the situation remains fluid", "it remains to be seen").`;
+- Do not hedge with stock phrases ("the situation remains fluid", "it remains to be seen").
+- Advice: practical security advice for an NGO, company or mission with people nearby, tied to this incident's place, actors and method (e.g. which roads or sites to avoid, whether to suspend movement, what to check before travelling). No citations in the advice.`;
 
 export function buildAnalystUserMessage(input: IncidentSynthesisInput): string {
   const sources = input.sources
@@ -748,7 +756,10 @@ export async function synthesizeIncident(env: Env, input: IncidentSynthesisInput
   const summary = fixCites(s.summary);
   if (!headline || summary.length < 40) return null;
   return {
-    synthesis: { headline, summary, assessment: fixCites(s.assessment), outlook: fixCites(s.outlook), caveats: cleanSentence(s.caveats, 300) },
+    synthesis: {
+      headline, summary, assessment: fixCites(s.assessment), outlook: fixCites(s.outlook), caveats: cleanSentence(s.caveats, 300),
+      advice: (Array.isArray(s.advice) ? s.advice : []).map((a) => cleanSentence(String(a).replace(/\s*\[\d+\]/g, ""), 260)).filter((a): a is string => !!a).slice(0, 4),
+    },
     provider: result.provider,
     model: result.model,
   };
