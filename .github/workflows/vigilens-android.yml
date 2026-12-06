@@ -1,0 +1,75 @@
+# Builds the Vigilens Android app (vigilens/web + vigilens/web/android) whenever the field app changes on the live
+# branch, and publishes the APK on the field app's own site: https://vigilens.afrilensconsulting.com/download/vigilens.apk
+# (committing it under vigilens/web/public/download, which the vigilens-app Worker then serves).
+name: Vigilens Android app
+
+on:
+  push:
+    branches: [claude/going-live-gp8zyf]
+    paths:
+      - 'vigilens/web/**'
+      - 'vigilens/shared/**'
+      - '.github/workflows/vigilens-android.yml'
+      - '!vigilens/web/public/download/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vigilens-android
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: vigilens/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the app for Android
+        # Inside the app there is no site of its own: it talks to Vigilens at the field app's address.
+        env:
+          VITE_API_URL: https://vigilens.afrilensconsulting.com
+        run: npm run build && npx cap sync android
+
+      - name: Build the APK
+        working-directory: vigilens/web/android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Publish the APK on the field app site
+        run: |
+          mkdir -p public/download
+          cp android/app/build/outputs/apk/release/app-release.apk public/download/vigilens.apk
+          echo "{\"version\":\"1.0.${{ github.run_number }}\",\"built\":\"$(date -u +%Y-%m-%dT%H:%MZ)\"}" > public/download/version.json
+          git config user.name "Vigilens build"
+          git config user.email "noreply@afrilensconsulting.com"
+          git add -f public/download/vigilens.apk public/download/version.json
+          git commit -m "Vigilens Android app 1.0.${{ github.run_number }}"
+          for i in 1 2 3; do git pull --rebase origin claude/going-live-gp8zyf && git push origin HEAD:claude/going-live-gp8zyf && break; sleep 5; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vigilens-apk
+          path: vigilens/web/android/app/build/outputs/apk/release/app-release.apk
