@@ -300,39 +300,26 @@ function plural(n: number, word: string): string {
 }
 
 /**
- * Turns the verified reports for one incident into a level.
+ * Turns the verified reports for one incident into a level. A major development is alerted on the FIRST report of
+ * it: no second source is waited for. The alert says it rests on one source so far, and its sources, summary and
+ * analysis are updated as other outlets report it.
  *
  * CRITICAL — any one of:
- *   C1. a critical-tier indicator in a report coded with medium or high
- *       confidence, or in two or more independent sources;
- *   C2. MASS_CASUALTY_THRESHOLD or more deaths reported for a single event,
- *       in a report coded with medium or high confidence or with two or more
- *       independent sources on the incident (one low-confidence source —
- *       typically a headline not yet read in full — makes it Elevated);
- *   C3. MULTI_DOMAIN_POSTURE_COUNT or more distinct military-posture
- *       indicators, reported by two or more independent sources.
+ *   C1. a critical-tier indicator (from a single unread headline it is alerted as Elevated until the article is
+ *       read or a second source reports it);
+ *   C2. MASS_CASUALTY_THRESHOLD or more deaths reported for a single event;
+ *   C3. MULTI_DOMAIN_POSTURE_COUNT or more distinct military-posture indicators.
  *
  * ELEVATED — any one of:
- *   E1. a military-posture indicator in a report coded with medium or high
- *       confidence, or in two or more independent sources;
- *   E2. a contextual indicator AND at least one of: two or more independent
- *       sources; NOTABLE_FATALITY_THRESHOLD or more deaths; the article
- *       itself describes the event as an escalation. (Several contextual
- *       indicators from ONE report do not qualify on their own — a single
- *       roadside bomb that hits a patrol is both a bombing and an attack on
- *       security forces, and is still one routine event.)
- *   E3. a military-posture or critical-tier indicator that does not count on
- *       its own (one low-confidence source — typically a headline not yet
- *       read in full) AND at least one of: NOTABLE_FATALITY_THRESHOLD or
- *       more deaths; a second independent source reporting an armed event at
- *       the same place. A lone low-confidence report of a strike with no
- *       stated deaths still flags nothing.
+ *   E1. a military-posture indicator;
+ *   E2. a contextual indicator AND at least one of: two or more independent sources; NOTABLE_FATALITY_THRESHOLD
+ *       or more deaths; the reporting describes the event as an escalation. (Several contextual indicators from ONE
+ *       report do not qualify on their own — a single roadside bomb that hits a patrol is both a bombing and an
+ *       attack on security forces, and is still one routine event.)
  *
- * WATCH — a real, coded event that meets none of the above (kept in the
- * audit log, not shown as an alert).
+ * WATCH — a real, coded event that meets none of the above (kept in the audit log, not shown as an alert).
  *
- * A report the article itself frames as de-escalation (withdrawal, truce
- * taking hold) contributes nothing.
+ * A report the article itself frames as de-escalation (withdrawal, truce taking hold) contributes nothing.
  */
 export function decideLevel(reports: ScoringReport[]): LevelDecision {
   const criteriaMet: string[] = [];
@@ -342,53 +329,39 @@ export function decideLevel(reports: ScoringReport[]): LevelDecision {
 
   const sources = new Set(live.map((r) => r.sourceKey));
   const sourcesFor = (id: IndicatorId) => new Set(live.filter((r) => r.indicators.includes(id)).map((r) => r.sourceKey));
-  const confidentFor = (id: IndicatorId) => live.some((r) => r.indicators.includes(id) && r.confidence !== "low");
   const present = (tier: IndicatorTier) => INDICATORS.filter((d) => d.tier === tier && live.some((r) => r.indicators.includes(d.id)));
-  const qualifies = (id: IndicatorId) => confidentFor(id) || sourcesFor(id).size >= 2;
 
   let level: EscalationLevel = "watch";
 
-  // C1
+  // C1. Taken from one unread headline (low confidence) a critical-tier word is alerted at once as Elevated, and
+  // becomes Critical as soon as the article is read or a second outlet reports it.
   for (const d of present("critical")) {
-    if (qualifies(d.id)) {
+    const firm = live.some((r) => r.indicators.includes(d.id) && r.confidence !== "low") || sourcesFor(d.id).size >= 2;
+    if (firm) {
       level = "critical";
       criteriaMet.push(`${d.label} reported (${plural(sourcesFor(d.id).size, "source")}) — a critical-tier indicator.`);
     } else {
-      notes.push(`${d.label} reported by a single low-confidence source — not counted until corroborated.`);
+      if (level !== "critical") level = "elevated";
+      criteriaMet.push(`${d.label} reported in one headline not yet read in full — alerted now, Critical once the article is read or a second source reports it.`);
     }
   }
 
   // C2
   const maxFatalities = Math.max(0, ...live.map((r) => r.fatalities ?? 0));
   if (maxFatalities >= MASS_CASUALTY_THRESHOLD) {
-    // A toll this high makes an incident Critical once it rests on more than
-    // one unread headline: a report coded with medium or high confidence, or
-    // two independent sources. Until then it is Elevated.
-    if (sources.size >= 2 || live.some((r) => (r.fatalities ?? 0) >= MASS_CASUALTY_THRESHOLD && r.confidence !== "low")) {
-      level = "critical";
-      criteriaMet.push(`${maxFatalities} deaths reported in a single event (threshold for Critical: ${MASS_CASUALTY_THRESHOLD}).`);
-    } else {
-      if (level !== "critical") level = "elevated";
-      criteriaMet.push(`${maxFatalities} deaths reported by one source at low confidence — Elevated until a second source reports it or the article is read in full (threshold for Critical: ${MASS_CASUALTY_THRESHOLD}).`);
-    }
+    level = "critical";
+    criteriaMet.push(`${maxFatalities} deaths reported in a single event (threshold for Critical: ${MASS_CASUALTY_THRESHOLD}).`);
   }
 
   // C3 / E1
   const posture = present("posture");
-  const qualifyingPosture = posture.filter((d) => qualifies(d.id));
-  if (qualifyingPosture.length >= MULTI_DOMAIN_POSTURE_COUNT && sources.size >= 2) {
+  if (posture.length >= MULTI_DOMAIN_POSTURE_COUNT) {
     level = "critical";
-    criteriaMet.push(
-      `${qualifyingPosture.length} distinct military-posture indicators (${qualifyingPosture.map((d) => d.label.toLowerCase()).join(", ")}) across ${plural(sources.size, "independent source")}.`
-    );
+    criteriaMet.push(`${posture.length} distinct military-posture indicators (${posture.map((d) => d.label.toLowerCase()).join(", ")}) across ${plural(sources.size, "source")}.`);
   }
   for (const d of posture) {
-    if (qualifies(d.id)) {
-      if (level !== "critical") level = "elevated";
-      criteriaMet.push(`${d.label} reported (${plural(sourcesFor(d.id).size, "source")}).`);
-    } else {
-      notes.push(`${d.label} reported by a single low-confidence source — not counted until corroborated.`);
-    }
+    if (level !== "critical") level = "elevated";
+    criteriaMet.push(`${d.label} reported (${plural(sourcesFor(d.id).size, "source")}).`);
   }
 
   // E2
@@ -398,7 +371,7 @@ export function decideLevel(reports: ScoringReport[]): LevelDecision {
     const contextualSources = new Set(live.filter((r) => r.indicators.some((id) => INDICATOR_BY_ID[id]?.tier === "contextual")).map((r) => r.sourceKey));
     if (contextualSources.size >= 2) reasons.push(`${contextualSources.size} independent sources`);
     if (maxFatalities >= NOTABLE_FATALITY_THRESHOLD) reasons.push(`${maxFatalities} deaths reported`);
-    if (live.some((r) => r.trajectory === "escalation" && r.confidence !== "low")) reasons.push("described in the reporting as an escalation");
+    if (live.some((r) => r.trajectory === "escalation")) reasons.push("described in the reporting as an escalation");
     const labels = contextual.map((d) => d.label.toLowerCase()).join(", ");
     if (reasons.length > 0) {
       if (level === "watch") level = "elevated";
@@ -408,21 +381,7 @@ export function decideLevel(reports: ScoringReport[]): LevelDecision {
     }
   }
 
-  // E3
-  const uncorroborated = [...present("critical"), ...posture].filter((d) => !qualifies(d.id));
-  if (level === "watch" && uncorroborated.length > 0) {
-    const reps = live.filter((r) => r.indicators.some((id) => uncorroborated.some((d) => d.id === id)));
-    const deaths = Math.max(0, ...reps.map((r) => r.fatalities ?? 0));
-    const reasons: string[] = [];
-    if (sources.size >= 2) reasons.push(`${sources.size} independent sources reporting armed events here`);
-    if (deaths >= NOTABLE_FATALITY_THRESHOLD) reasons.push(`${deaths} deaths reported`);
-    if (reasons.length > 0) {
-      level = "elevated";
-      const labels = uncorroborated.map((d) => d.label.toLowerCase()).join(", ");
-      criteriaMet.push(`${labels.charAt(0).toUpperCase()}${labels.slice(1)} reported by one source not yet corroborated, with ${reasons.join("; ")}.`);
-    }
-  }
-
+  if (level !== "watch" && sources.size === 1) criteriaMet.push("Reported by one source so far: alerted on first report, and updated as other sources report it.");
   if (level === "watch") notes.push("Coded as a real event but below every Elevated criterion.");
   return { level, criteriaMet, notes };
 }
