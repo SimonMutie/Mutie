@@ -11,6 +11,7 @@ import { candidatePriority, isCandidateText } from "./lib/escalationKeywords";
 import { normalizeForMatch, readArticle } from "./lib/articleReader";
 import { codeArticle, verifyCoding, verifySituation, type VerifiedSituation, synthesizeIncident, fallbackSynthesis, headlineSynthesis, type ArticleForCoding, type VerifiedIndicator, type VerifiedReport, type IncidentSynthesis, type SynthesisSource } from "./lib/escalationCoder";
 import { resolvePlace, type GeocodeBudget } from "./lib/geocoder";
+import { isFreshEvent } from "./lib/freshness";
 import { restrictedCountries, restrictionFor, type RestrictionReport } from "./lib/commsRestrictions";
 import { countryAt, countryName, distanceKm, locateText, lookupKnownPlace, looseKey, mentionsAfrica, normalizeName, resolveCountryCode, type GeoPrecision } from "./lib/africaGeo";
 import { ACTIVE_WINDOW_HOURS, RESTRICTED_WINDOW_HOURS, decideLevel, INDICATOR_BY_ID, MASS_CASUALTY_THRESHOLD, SEVERE_WINDOW_HOURS, type Confidence, type EscalationLevel, type IndicatorId, type Trajectory } from "./lib/escalationCodebook";
@@ -1503,8 +1504,13 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
       fatalitiesMax: c.fatalitiesMax,
       geoPrecision: c.location.precision,
     });
+    // An alert is raised only for what is happening now: an incident whose latest event is from an earlier day
+    // (reported late, or a feed catching up) stays on the map but raises no alert (lib/freshness.ts).
     const needsNewAlert = !inc.alert_id || (inc.alerted_level === "elevated" && c.level === "critical");
-    if (needsNewAlert) {
+    if (needsNewAlert && !isFreshEvent(c.lastEventDate)) {
+      if (!inc.alert_id) continue;
+      await run(env.DB, "UPDATE alerts SET description = ?, metric_snapshot = ?, geo_label = ?, geo_lat = ?, geo_lng = ? WHERE id = ?", [description, snapshot, geoLabel, c.location.lat, c.location.lon, inc.alert_id]);
+    } else if (needsNewAlert) {
       await resolveAlert(env, inc.alert_id);
       const alertId = newId();
       const rows = await all<Record<string, unknown>>(
