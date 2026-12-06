@@ -8,7 +8,9 @@ const at = (hhmmEat: string, d = day) => new Date(Date.parse(`${d}T${hhmmEat}:00
 vi.mock("../src/lib/reviewCollector", async (orig) => ({
   ...(await orig<typeof import("../src/lib/reviewCollector")>()),
   bingNews: vi.fn(async (q: string) =>
-    q === '"South Sudan"'
+    q.includes("UNHCR") && q.startsWith('"South Sudan"')
+      ? [{ title: "WFP resumes food drops in Pibor", url: "https://reliefweb.int/h", published: at("11:00"), summary: "" }]
+      : q === '"South Sudan"'
       ? [
           { title: "Fighting in Nasir displaces thousands", url: "https://radiotamazuj.org/a", published: at("10:00"), summary: "SSPDF and White Army clash" },
           { title: "Old story from Thursday", url: "https://eyeradio.org/old", published: at("10:00", "2026-12-04"), summary: "" },
@@ -20,22 +22,33 @@ vi.mock("../src/lib/reviewCollector", async (orig) => ({
   ),
 }));
 vi.mock("../src/lib/feedSearch", () => ({ searchFeeds: vi.fn(async () => new Map()) }));
+vi.mock("../src/lib/geocoder", () => ({
+  resolvePlace: vi.fn(async (_e: unknown, q: { place: string | null }) =>
+    q.place === "Nasir" ? { lat: 8.6, lon: 33.07, precision: "place", label: "Nasir", method: "curated" } : { lat: 7, lon: 30, precision: "country", label: null, method: "country-centroid" }
+  ),
+}));
 vi.mock("../src/lib/articleReader", () => ({ readArticle: vi.fn(async () => ({ title: null, text: "Full article text.", publishedAt: null })) }));
-const llm = vi.hoisted(() => ({ calls: [] as { toolName: string; user: string }[] }));
+const llm = vi.hoisted(() => ({ calls: [] as { toolName: string; user: string; system: string }[] }));
 vi.mock("../src/lib/llm", () => ({
-  callStructured: vi.fn(async (_env: unknown, call: { toolName: string; user: string }) => {
+  callStructured: vi.fn(async (_env: unknown, call: { toolName: string; user: string; system: string }) => {
     llm.calls.push(call);
+    const nums = (t: string) => Number(call.user.split("\n").find((l) => l.includes(t))?.match(/^\[(\d+)\]/)?.[1]);
+    if (call.toolName === "select_developments" && call.system.includes("ONE section only"))
+      return { provider: "test", model: "t", data: { developments: nums("WFP") ? [{ section: "humanitarian", country: "SS", items: [nums("WFP")], importance: 2 }] : [] } };
     if (call.toolName === "select_developments")
       return { provider: "test", model: "t", data: { developments: [
-        { section: "security", country: "SS", items: [2], importance: 5 },
-        { section: "politics", country: "SS", items: [1], importance: 4 },
-        { section: "neighbours", country: "SD", items: [3], importance: 4 },
+        { section: "security", country: "SS", items: [nums("Nasir")], importance: 5 },
+        { section: "politics", country: "SS", items: [nums("Kiir")], importance: 4 },
+        { section: "neighbours", country: "SD", items: [nums("El Obeid")], importance: 4 },
       ] } };
+    const blocks = call.user.split("\n\n");
+    const n = (t: string) => blocks.findIndex((b) => b.includes(t)) + 1;
     return { provider: "test", model: "t", data: { overview: "Fighting in Nasir and a reshuffle in Juba.", entries: [
-      { n: 1, title: "Clashes in Nasir displace thousands", place: "Nasir, Upper Nile", summary: "word ".repeat(200) },
-      { n: 2, title: "Kiir reshuffles cabinet", place: "Juba", summary: "The president replaced two ministers." },
-      { n: 3, title: "RSF drone strikes El Obeid", place: "El Obeid", summary: "A drone struck the city." },
-    ] } };
+      { n: n("Nasir"), title: "Clashes in Nasir displace thousands", place: "Nasir", state: "Upper Nile", risk: "High", summary: "word ".repeat(200) },
+      { n: n("Kiir"), title: "Kiir reshuffles cabinet", place: "Juba", risk: "Low", summary: "The president replaced two ministers." },
+      { n: n("WFP"), title: "WFP resumes food drops in Pibor", place: "Pibor", risk: "Low", summary: "Food drops resumed." },
+      { n: n("El Obeid"), title: "RSF drone strikes El Obeid", place: "El Obeid", risk: "High", summary: "A drone struck the city." },
+    ].filter((e) => e.n > 0) } };
   }),
 }));
 
@@ -74,7 +87,9 @@ describe("writing and delivering the South Sudan digest", () => {
     expect(row.status).toBe("ready");
     expect(llm.calls[0].user).not.toContain("Old story from Thursday");
     const content = JSON.parse(row.content);
-    expect(content.entries.map((e: { section: string }) => e.section)).toEqual(["security", "politics", "neighbours"]);
+    // Every section has developments: humanitarian was found by the second, section-only pass.
+    expect(content.entries.map((e: { section: string }) => e.section)).toEqual(["security", "politics", "humanitarian", "neighbours"]);
+    expect(content.entries[0]).toMatchObject({ risk: "High", lat: 8.6, lon: 33.07 });
     expect(content.entries[0].summary.split(/\s+/).length).toBeLessThanOrEqual(151);
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications").first<{ n: number }>().catch(() => null))?.n ?? 0).toBe(0);
 
@@ -91,8 +106,26 @@ describe("writing and delivering the South Sudan digest", () => {
   it("lays the page out in its four sections, neighbours by country, sources linked", async () => {
     const row = await D.writeDigest(env, "SS", day);
     const html = D.digestHtml(JSON.parse(row.content!));
-    for (const t of ["South Sudan Daily Digest", "Saturday, 5 December 2026", "Security &amp; Conflict", "Politics &amp; Governance", "Humanitarian", "Neighbouring Countries", "<h4>Sudan</h4>", "https://radiotamazuj.org/a"])
+    for (const t of ["South Sudan Daily Digest", "Saturday, 5 December 2026", "Security &amp; Conflict", "Politics &amp; Governance", "Humanitarian", "Neighbouring Countries", "<h4>Sudan</h4>", "https://radiotamazuj.org/a", "Risk map of the day", "<svg", "High risk"])
       expect(html).toContain(t);
-    expect(html).toContain("No major humanitarian developments reported on this day.");
+    expect(html).not.toMatch(/No major/);
+  });
+
+  it("never recycles a report an earlier digest used", async () => {
+    await D.writeDigest(env, "SS", "2026-12-04");
+    await env.DB.prepare("INSERT INTO digest_sources (country_code, day, url, title_key) VALUES ('SS', '2026-12-04', 'https://radiotamazuj.org/a', 'x')").run();
+    llm.calls.length = 0;
+    await D.writeDigest(env, "SS", day);
+    expect(llm.calls[0].user).not.toContain("Fighting in Nasir displaces thousands");
+    expect(llm.calls[0].user).toContain("Kiir reshuffles cabinet");
+  });
+
+  it("writes a day again once it is over if it was written while under way", async () => {
+    await D.writeDigest(env, "SS", day);
+    await env.DB.prepare("UPDATE daily_digests SET written_at = ?").bind(at("15:00")).run();
+    llm.calls.length = 0;
+    await D.runDigestsIfDue(env, Date.parse("2026-12-06T03:00:00Z"));
+    expect(llm.calls.length).toBeGreaterThan(0);
+    expect(((await env.DB.prepare("SELECT status FROM daily_digests").first()) as { status: string }).status).toBe("delivered");
   });
 });
