@@ -1,0 +1,156 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { api, type DigestSummary } from "../api";
+
+/**
+ * Daily country digests (backend lib/dailyDigest.ts): yesterday's major security, political and humanitarian
+ * developments and the neighbours' main ones, written each morning and sent to the bell at 06:00 Nairobi time.
+ * Opened from the bell; earlier days can be picked, printed or saved, and each reader follows or leaves a country.
+ */
+
+const regionName = (() => {
+  try {
+    const d = new Intl.DisplayNames(["en"], { type: "region" });
+    return (code: string) => d.of(code) ?? code;
+  } catch {
+    return (code: string) => code;
+  }
+})();
+const dayLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+const btn = (on = false): React.CSSProperties => ({
+  background: on ? "rgba(212,175,55,0.16)" : "rgba(255,255,255,0.06)",
+  border: `1px solid ${on ? "rgba(212,175,55,0.6)" : "rgba(255,255,255,0.18)"}`,
+  color: on ? "#f3d77a" : "#e6e9ef",
+  borderRadius: 6,
+  padding: "6px 11px",
+  fontSize: 12.5,
+  cursor: "pointer",
+  fontFamily: "inherit",
+});
+
+export default function DigestViewer({ initialId, isAdmin, onClose }: { initialId?: string | null; isAdmin: boolean; onClose: () => void }) {
+  const [list, setList] = useState<DigestSummary[]>([]);
+  const [countries, setCountries] = useState<string[]>([]);
+  const [id, setId] = useState<string | null>(initialId ?? null);
+  const [html, setHtml] = useState<string | null>(null);
+  const [current, setCurrent] = useState<DigestSummary | null>(null);
+  const [following, setFollowing] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+
+  const loadList = useCallback(async () => {
+    const r = await api.digests();
+    setList(r.digests);
+    setCountries(r.countries);
+    return r;
+  }, []);
+
+  useEffect(() => {
+    loadList()
+      .then((r) => {
+        if (!initialId) setId(r.digests.find((d) => d.status === "ready" || d.status === "delivered")?.id ?? null);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [initialId, loadList]);
+
+  useEffect(() => {
+    if (!id) return;
+    setHtml(null);
+    setError(null);
+    api
+      .digest(id)
+      .then((r) => {
+        setCurrent(r.digest);
+        setHtml(r.html);
+        setFollowing(r.following);
+        if (!r.html) setError(r.digest.error ? `This digest could not be written: ${r.digest.error}` : "This digest is still being written.");
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [id]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [onClose]);
+
+  const country = current?.country_code ?? countries[0] ?? "SS";
+  const days = useMemo(() => list.filter((d) => d.country_code === country && (d.status === "ready" || d.status === "delivered")), [list, country]);
+  const fileName = current ? `${regionName(current.country_code).replace(/\s+/g, "_")}_Daily_Digest_${current.day}` : "Daily_Digest";
+
+  const download = () => {
+    if (!html) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    a.download = `${fileName}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  const print = () => frame.current?.contentWindow?.print();
+  const toggleFollow = async () => {
+    setBusy("follow");
+    await api.digestFollow(country, !following).then(() => setFollowing(!following)).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    setBusy(null);
+  };
+  const writeNow = async () => {
+    setBusy("write");
+    setError(null);
+    try {
+      const r = await api.digestRun(country);
+      await loadList();
+      setId(r.digest.id);
+      if (r.digest.status === "ready" || r.digest.status === "delivered") {
+        const fresh = await api.digest(r.digest.id);
+        setHtml(fresh.html);
+        setCurrent(fresh.digest);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(null);
+  };
+
+  return createPortal(
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(5,9,18,0.72)", zIndex: 3000, display: "flex", padding: 20 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ flex: 1, display: "flex", flexDirection: "column", maxWidth: 1000, margin: "0 auto", background: "#141b2b", borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)", overflow: "hidden" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap", color: "#e6e9ef" }}>
+          <b style={{ fontSize: 14, marginRight: 6 }}>📰 Daily Digests</b>
+          <select
+            value={id ?? ""}
+            onChange={(e) => setId(e.target.value || null)}
+            style={{ ...btn(), padding: "6px 8px", background: "#1d2638" }}
+            aria-label="Digest"
+          >
+            {!days.length && <option value="">No digests yet</option>}
+            {days.map((d) => (
+              <option key={d.id} value={d.id}>
+                {regionName(d.country_code)} — {dayLabel(d.day)}
+              </option>
+            ))}
+          </select>
+          <button style={btn(following)} disabled={busy === "follow"} onClick={() => void toggleFollow()} title="Get this country's digest in the bell every day at 06:00 (Nairobi time)">
+            {following ? "✓ Following — in my bell at 06:00" : `Get the ${regionName(country)} digest daily`}
+          </button>
+          {isAdmin && (
+            <button style={btn()} disabled={!!busy} onClick={() => void writeNow()} title="Write yesterday's digest now from the latest reporting">
+              {busy === "write" ? "Writing… (a minute or two)" : "Write yesterday's now"}
+            </button>
+          )}
+          <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
+            <button style={btn()} disabled={!html} onClick={print}>Print / PDF</button>
+            <button style={btn()} disabled={!html} onClick={download}>Download</button>
+            <button style={btn()} onClick={onClose} aria-label="Close">✕</button>
+          </span>
+        </div>
+        <div style={{ flex: 1, background: "#eef0f3", overflow: "hidden" }}>
+          {error && <div style={{ padding: 20, color: "#b91c1c", background: "#fff" }}>{error}</div>}
+          {!error && !html && <div style={{ padding: 20, color: "#5b6573" }}>{id || busy ? "Loading…" : "No digest has been written yet. The first arrives at 06:00."}</div>}
+          {html && <iframe ref={frame} title={fileName} srcDoc={html} sandbox="allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox" style={{ width: "100%", height: "100%", border: 0 }} />}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
