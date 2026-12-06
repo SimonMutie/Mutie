@@ -102,10 +102,8 @@ GDELT_ENABLED = "true"
 enabled = true
 invocation_logs = true
 
-# Duty of Care (Vigilens, repo folder vigilens/). Once the "vigilens" Worker is deployed, uncomment this binding
-# (and set the VIGILENS_LINK_KEY secret, the same value as the vigilens Worker's LENS_LINK_KEY). Leave it commented
-# until then: a binding to a Worker that does not exist yet would stop this Worker from deploying.
-# Instead of the binding you may set VIGILENS_URL under [vars] when Vigilens is on its own custom domain.
-# [[services]]
-# binding = "VIGILENS"
-# service = "vigilens"
+# Duty of Care (Vigilens, repo folder vigilens/): the vigilens Worker, reached directly inside Cloudflare.
+# The Lens also needs the VIGILENS_LINK_KEY secret (the same value as the vigilens Worker's LENS_LINK_KEY).
+[[services]]
+binding = "VIGILENS"
+service = "vigilens"
