@@ -102,7 +102,7 @@ export default function TopBar({ connected, user, view, onNavigate, spotlightSco
         </nav>
 
         <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-          <NotificationBell />
+          <NotificationBell isAdmin={user.role === "admin"} />
           <AccountMenu user={user} view={view} onNavigate={onNavigate} onLogout={onLogout} />
         </div>
       </div>
