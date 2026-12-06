@@ -176,4 +176,11 @@ export interface Env {
   /** How many due-diligence screenings may run per UTC day across the
    *  platform. Default 40. Each makes up to two AI calls. */
   DUE_DILIGENCE_RUNS_PER_DAY?: string;
+  /** Duty of Care (lib/dutyOfCare.ts): the Vigilens Worker, reached through a service binding named VIGILENS
+   *  (preferred; add it in wrangler.toml once the vigilens Worker exists) or at VIGILENS_URL, with the shared
+   *  VIGILENS_LINK_KEY secret (the same value as the vigilens Worker's LENS_LINK_KEY). All optional: unset, the
+   *  Duty of Care view says it isn't connected and nothing else changes. */
+  VIGILENS?: Fetcher;
+  VIGILENS_URL?: string;
+  VIGILENS_LINK_KEY?: string;
 }
