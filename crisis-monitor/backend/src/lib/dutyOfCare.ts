@@ -36,7 +36,7 @@ export function encodeLensUser(u: LensUserHeader): string {
 
 export async function vigilensFetch(env: Env, path: string, init: RequestInit & { lensUser?: LensUserHeader } = {}): Promise<Response> {
   const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${env.VIGILENS_LINK_KEY}`);
+  headers.set("Authorization", `Bearer ${(env.VIGILENS_LINK_KEY || "").trim()}`);
   if (init.lensUser) headers.set("X-Lens-User", encodeLensUser(init.lensUser));
   const req = { ...init, headers };
   delete (req as { lensUser?: unknown }).lensUser;

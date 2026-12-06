@@ -28,7 +28,10 @@ function route(method: string, path: string, h: Handler) {
 interface LensUser { id: string; name: string; role: 'admin' | 'client'; clientId: string | null; clientName: string | null; clientAdmin: boolean; readOnly: boolean }
 
 function requireLens(req: Request, env: Env) {
-  if (!env.LENS_LINK_KEY || !safeEqual(bearer(req), env.LENS_LINK_KEY)) throw new HttpError(403, 'Only The Lens may call this');
+  // Trimmed: a key pasted into the dashboard often carries a stray space or line break.
+  const key = (env.LENS_LINK_KEY || '').trim();
+  if (!key) throw new HttpError(403, 'Only The Lens may call this (LENS_LINK_KEY is not set on the vigilens Worker)');
+  if (!safeEqual(bearer(req), key)) throw new HttpError(403, 'Only The Lens may call this (the link keys on the two Workers do not match)');
 }
 
 async function houseOrg(env: Env): Promise<number> {
