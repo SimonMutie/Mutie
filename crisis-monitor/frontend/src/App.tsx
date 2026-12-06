@@ -357,7 +357,12 @@ export default function App() {
       <AlertPopups
         liveMessage={liveMessage}
         onOpenQuery={(queryId) => setView({ queryId })}
-        onShowOnMap={() => { setOpenMonitorTool(false); setView("live-osint"); }}
+        onShowOnMap={(focus) => {
+          setOpenMonitorTool(false);
+          setView("live-osint");
+          // The map may still be mounting: ask it to fly there once it is (LiveIntelView listens).
+          if (focus) for (const ms of [50, 600, 1500]) setTimeout(() => window.dispatchEvent(new CustomEvent("lens:focus", { detail: focus })), ms);
+        }}
         isAdmin={user.role === "admin"}
         onOpenComposer={(d) => { setBroadcastDraft(d); setView("broadcast"); }}
       />
