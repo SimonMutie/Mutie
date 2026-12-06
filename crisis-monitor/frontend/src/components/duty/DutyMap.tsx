@@ -1,0 +1,78 @@
+import { useEffect, useRef } from "react";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+import { maptilerKey, maptilerRaster, tileOptions, MAPTILER_ATTRIBUTION } from "../../mapProvider";
+import { basemapStyleId } from "../../liveBasemaps";
+import { STATUS_COLOR, STATUS_LABEL, ago, type DutyStaff, type Exposure } from "./dutyApi";
+
+const KENYA: L.LatLngBoundsExpression = [[-4.8, 33.8], [5.1, 42.0]];
+const LEVEL_COLOR: Record<string, string> = { critical: "#d1352b", elevated: "#b3690b", watch: "#2f66f0" };
+
+/** Staff positions (and, when given, the escalations near them with their radius) on a flat map. */
+export default function DutyMap({ staff, selected, onSelect, exposures, radiusKm }: {
+  staff: DutyStaff[]; selected: number | null; onSelect: (id: number) => void; exposures?: Exposure[]; radiusKm?: number;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const map = useRef<L.Map | null>(null);
+  const layer = useRef<L.LayerGroup | null>(null);
+  const fitted = useRef(false);
+
+  useEffect(() => {
+    if (!box.current || map.current) return;
+    const m = L.map(box.current, { zoomControl: true }).fitBounds(KENYA);
+    if (maptilerKey()) {
+      const url = maptilerRaster(basemapStyleId("streets"));
+      L.tileLayer(url, { ...tileOptions(url), maxZoom: 18, attribution: MAPTILER_ATTRIBUTION, crossOrigin: true }).addTo(m);
+    } else {
+      L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+        maxZoom: 18, subdomains: "abcd", attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+      }).addTo(m);
+    }
+    layer.current = L.layerGroup().addTo(m);
+    map.current = m;
+    const ro = new ResizeObserver(() => m.invalidateSize());
+    ro.observe(box.current);
+    return () => { ro.disconnect(); m.remove(); map.current = null; };
+  }, []);
+
+  useEffect(() => {
+    const g = layer.current, m = map.current;
+    if (!g || !m) return;
+    g.clearLayers();
+    const pts: L.LatLng[] = [];
+    for (const x of exposures || []) {
+      const c = LEVEL_COLOR[x.escalation.level] || "#2f66f0";
+      L.circle([x.escalation.lat, x.escalation.lon], { radius: (radiusKm || 30) * 1000, color: c, weight: 1.5, dashArray: "6 5", fillColor: c, fillOpacity: 0.06, interactive: false }).addTo(g);
+      const mk = L.circleMarker([x.escalation.lat, x.escalation.lon], { radius: 7, color: "#fff", weight: 2, fillColor: c, fillOpacity: 1 }).addTo(g);
+      mk.bindTooltip(text(`${x.escalation.level.toUpperCase()} · ${x.escalation.headline || x.escalation.place || ""}`), { direction: "top" });
+    }
+    const order = ["ok", "awaiting", "overdue", "missed", "help", "sos"];
+    for (const s of staff.filter((x) => x.lat != null && x.lon != null && x.active).sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))) {
+      const ll = L.latLng(s.lat!, s.lon!);
+      pts.push(ll);
+      if (s.status === "sos" || s.status === "help") L.circleMarker(ll, { radius: 22, color: STATUS_COLOR[s.status], weight: 2, fill: false, className: "duty-pulse", interactive: false }).addTo(g);
+      const mk = L.circleMarker(ll, {
+        radius: s.id === selected ? 11 : 8, color: s.id === selected ? "#131722" : "#ffffff", weight: s.id === selected ? 3 : 2, fillColor: STATUS_COLOR[s.status], fillOpacity: 1,
+      }).addTo(g);
+      mk.bindTooltip(text(`${s.name} — ${STATUS_LABEL[s.status]} · ${ago(s.lastSentAt)}${s.channel ? " · " + s.channel : ""}`), { direction: "top", offset: [0, -8] });
+      mk.on("click", () => onSelect(s.id));
+    }
+    if (!fitted.current && pts.length) {
+      m.fitBounds(L.latLngBounds(pts).pad(0.3), { maxZoom: 8 });
+      fitted.current = true;
+    }
+  }, [staff, selected, onSelect, exposures, radiusKm]);
+
+  useEffect(() => {
+    const s = staff.find((x) => x.id === selected);
+    if (s?.lat != null && map.current) map.current.panTo([s.lat, s.lon!]);
+  }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return <div ref={box} style={{ position: "absolute", inset: 0 }} role="application" aria-label="Map of staff positions" />;
+}
+
+function text(s: string): HTMLElement {
+  const d = document.createElement("div");
+  d.textContent = s;
+  return d;
+}

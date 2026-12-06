@@ -38,6 +38,7 @@ const LiveIntelView = lazyView(() => import("./components/LiveIntelView"));
 const RegionalSpotlight = lazyView(() => import("./components/RegionalSpotlight"));
 const PublicSpotlightView = lazyView(() => import("./components/PublicSpotlightView"));
 const SharedReport = lazyView(() => import("./components/SharedReport"));
+const DutyOfCareView = lazyView(() => import("./components/duty/DutyOfCareView"));
 
 /** Each view above used to be a plain, eager import — meaning every
  *  page's code (including the mapping page, IncidentsDashboard) shared
@@ -57,7 +58,7 @@ type BootState = "checking" | "bootstrap" | "login" | "authed";
  *  its queries are listed and toggled in the Monitor tool on the map, and a
  *  query's dashboard / editor are the three object-or-"new-query" views
  *  here, reached from that tool and returning to it. */
-type View = { queryId: string } | "admin" | "sources" | "broadcast" | "settings" | "new-query" | { editQueryId: string } | "incidents" | "live-osint" | "due-diligence" | { spotlight: SpotlightScope };
+type View = { queryId: string } | "admin" | "sources" | "broadcast" | "settings" | "new-query" | { editQueryId: string } | "incidents" | "live-osint" | "due-diligence" | "duty-of-care" | { spotlight: SpotlightScope };
 
 /** Minimal, single-purpose routing: this app is otherwise entirely
  *  state-driven (no URLs for any authenticated view), but a "share for live
@@ -202,6 +203,13 @@ export default function App() {
     return () => window.removeEventListener("lens-paused", onPaused);
   }, []);
 
+  // A Duty of Care notification in the bell opens the Duty of Care view.
+  useEffect(() => {
+    const open = () => setView("duty-of-care");
+    window.addEventListener("lens-open-duty-of-care", open);
+    return () => window.removeEventListener("lens-open-duty-of-care", open);
+  }, []);
+
   // A client without Live OSINT (or Trends & Patterns) never lands on it: open the first part of the Lens it may use.
   useEffect(() => {
     if (!user) return;
@@ -334,7 +342,7 @@ export default function App() {
       <TopBar
         connected={connected}
         user={user}
-        view={view === "admin" || view === "sources" || view === "broadcast" || view === "settings" || view === "incidents" || view === "live-osint" || view === "due-diligence" ? view : spotlightScope ? "spotlight" : "monitoring"}
+        view={view === "admin" || view === "sources" || view === "broadcast" || view === "settings" || view === "incidents" || view === "live-osint" || view === "due-diligence" || view === "duty-of-care" ? view : spotlightScope ? "spotlight" : "monitoring"}
         spotlightScope={spotlightScope}
         ddKind={ddKind}
         onOpenDueDiligence={(k) => {
@@ -399,10 +407,13 @@ export default function App() {
 
         {view === "due-diligence" && <DueDiligenceView kind={ddKind} />}
 
+        {view === "duty-of-care" && (user.role === "admin" || user.client_id) && <DutyOfCareView user={user} />}
+
         {view === "live-osint" && (
           <LiveIntelView
             canAfrIntel={user.can_afrintel !== false}
             isAdmin={user.role === "admin"}
+            canDutyOfCare={user.role === "admin" || !!user.client_id}
             queries={queries}
             onQueriesChanged={loadQueries}
             onOpenQuery={(queryId) => setView({ queryId })}

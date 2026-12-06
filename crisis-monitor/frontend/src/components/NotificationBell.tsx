@@ -56,6 +56,10 @@ export default function NotificationBell({ isAdmin = false }: { isAdmin?: boolea
       setViewing(n.link_id);
       setOpen(false);
     }
+    if (n.link_kind === "duty-of-care") {
+      window.dispatchEvent(new CustomEvent("lens-open-duty-of-care"));
+      setOpen(false);
+    }
     if (n.link_kind === "daily_digest" && n.link_id) {
       setDigest(n.link_id);
       setOpen(false);
@@ -96,7 +100,7 @@ export default function NotificationBell({ isAdmin = false }: { isAdmin?: boolea
           {items.map((n) => (
             <div key={n.id} style={{ display: "flex", gap: 8, padding: "10px 12px", borderBottom: "1px solid var(--border-soft, var(--border))", background: n.read_at ? "transparent" : "var(--signal-dim, rgba(212,175,55,0.08))" }}>
               <button onClick={() => void openItem(n)} style={{ flex: 1, textAlign: "left", background: "none", border: "none", padding: 0, cursor: n.link_id ? "pointer" : "default", color: "var(--text-primary)", fontFamily: "inherit" }}>
-                <div style={{ fontSize: 12.5, fontWeight: n.read_at ? 500 : 700 }}>{n.link_kind === "afrintel_task" ? "🗺 " : n.link_kind === "daily_digest" ? "📰 " : ""}{n.title}</div>
+                <div style={{ fontSize: 12.5, fontWeight: n.read_at ? 500 : 700 }}>{n.link_kind === "afrintel_task" ? "🗺 " : n.link_kind === "daily_digest" ? "📰 " : n.link_kind === "duty-of-care" ? "🛡 " : ""}{n.title}</div>
                 <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>{n.body}</div>
                 <div style={{ fontSize: 11, color: "var(--text-faint)", marginTop: 3 }}>{ago(n.created_at)}</div>
               </button>
