@@ -1,6 +1,7 @@
 import { EscalationMap } from "./EscalationMap";
 import { useEffect, useRef, useState } from "react";
-import type { AlertItem, BroadcastMessage } from "../api";
+import { api, type AlertItem, type BroadcastMessage, type EscalationIncident } from "../api";
+import IncidentMiniMap, { focusZoom } from "./IncidentMiniMap";
 import AlertBroadcast, { alertDraft } from "./AlertBroadcast";
 import AlertGlobe from "./AlertGlobe";
 import { alertsPaused, setAlertsPaused, useAlertsPaused } from "../alertPrefs";
@@ -68,7 +69,7 @@ export default function AlertPopups({
 }: {
   liveMessage: { type: string; payload: unknown } | null;
   onOpenQuery: (queryId: string) => void;
-  onShowOnMap: () => void;
+  onShowOnMap: (focus?: { lat: number; lng: number; zoom: number; incidentId?: string }) => void;
   isAdmin?: boolean;
   onOpenComposer?: (draft: BroadcastMessage) => void;
 }) {
@@ -79,7 +80,29 @@ export default function AlertPopups({
   const paused = useAlertsPaused();
   const [pulse, setPulse] = useState(0);
   // Cards being edited for a broadcast, with their draft text. An edited card stays open until closed.
-  const [drafts, setDrafts] = useState<Record<string, BroadcastMessage>>({}); // bumped on every note of the alarm, so each globe sends out a burst with it
+  const [drafts, setDrafts] = useState<Record<string, BroadcastMessage>>({});
+  // The incident behind each card (for its map, analysis and advice) and the other live incidents, for the map.
+  const [incidents, setIncidents] = useState<Record<string, EscalationIncident>>({});
+  const [live, setLive] = useState<EscalationIncident[]>([]);
+  const incidentIds = cards.map((c) => c.metric_snapshot?.incidentId).filter((x): x is string => !!x).join(",");
+  useEffect(() => {
+    if (!incidentIds) return;
+    let gone = false;
+    for (const id of incidentIds.split(",")) {
+      api.getIncident(id).then((i) => !gone && setIncidents((p) => ({ ...p, [id]: i }))).catch(() => undefined);
+    }
+    api
+      .getConflictEscalation()
+      .then((fc) => !gone && setLive(fc.features.map((f) => (f.properties as { incident?: EscalationIncident }).incident).filter((x): x is EscalationIncident => !!x)))
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [incidentIds]);
+  const goTo = (al: AlertItem, i: EscalationIncident) => {
+    onShowOnMap({ lat: i.lat, lng: i.lon, zoom: focusZoom(i.geoPrecision), incidentId: i.id });
+    dismiss(al.id);
+  }; // bumped on every note of the alarm, so each globe sends out a burst with it
 
   useEffect(() => {
     if (!liveMessage || liveMessage.type !== "alert") return;
@@ -123,7 +146,7 @@ export default function AlertPopups({
   };
 
   return (
-    <div style={{ position: "fixed", top: 64, right: 16, zIndex: 3000, width: 430, maxWidth: "calc(100vw - 32px)", display: "flex", flexDirection: "column", gap: 10 }}>
+    <div style={{ position: "fixed", top: 64, right: 16, zIndex: 3000, width: 490, maxWidth: "calc(100vw - 32px)", maxHeight: "calc(100vh - 80px)", overflowY: "auto", display: "flex", flexDirection: "column", gap: 10 }}>
       {cards.map((al) => {
         const st = LEVEL_STYLE[al.level] ?? LEVEL_STYLE.info;
         const snap = al.metric_snapshot;
@@ -140,7 +163,12 @@ export default function AlertPopups({
             </div>
             <div style={{ fontWeight: 700, marginBottom: 3 }}>{al.title}</div>
             {al.geo_label && <div style={{ color: "#f0d060", fontSize: 12, marginBottom: 3 }}>📍 {al.geo_label}</div>}
-            {snap?.incidentId && (al.level === "elevated" || al.level === "critical") && <EscalationMap incidentId={snap.incidentId} />}
+            {snap?.incidentId && (al.level === "elevated" || al.level === "critical") &&
+              (incidents[snap.incidentId] && Number.isFinite(incidents[snap.incidentId].lat) && Number.isFinite(incidents[snap.incidentId].lon) ? (
+                <IncidentMiniMap incident={incidents[snap.incidentId]} others={live} onGo={(i) => goTo(al, i)} />
+              ) : (
+                <EscalationMap incidentId={snap.incidentId} />
+              ))}
             {drafts[al.id] && (
               <AlertBroadcast
                 draft={drafts[al.id]}
@@ -155,6 +183,7 @@ export default function AlertPopups({
                 {snap.criteriaMet.slice(0, 3).map((c, i) => <li key={i}>{c}</li>)}
               </ul>
             )}
+            {!drafts[al.id] && snap?.incidentId && incidents[snap.incidentId] && <AnalysisAndAdvice incident={incidents[snap.incidentId]} color={st.color} />}
             {headlines.length > 0 && (
               <div style={{ fontSize: 12, margin: "4px 0" }}>
                 {headlines.map((h, i) => (
@@ -169,7 +198,19 @@ export default function AlertPopups({
               {al.query_id ? (
                 <button onClick={() => { onOpenQuery(al.query_id!); dismiss(al.id); }} style={btn}>Open query</button>
               ) : (
-                <button onClick={() => { onShowOnMap(); dismiss(al.id); }} style={btn}>View on map</button>
+                <button
+                  onClick={() => {
+                    const inc = snap?.incidentId ? incidents[snap.incidentId] : undefined;
+                    if (inc) goTo(al, inc);
+                    else {
+                      onShowOnMap(al.geo_lat != null && al.geo_lng != null ? { lat: al.geo_lat, lng: al.geo_lng, zoom: 8 } : undefined);
+                      dismiss(al.id);
+                    }
+                  }}
+                  style={btn}
+                >
+                  View on map
+                </button>
               )}
               <button onClick={() => dismiss(al.id)} style={btn}>Dismiss</button>
               {isAdmin && !drafts[al.id] && (
@@ -198,3 +239,35 @@ export default function AlertPopups({
 }
 
 const btn: React.CSSProperties = { padding: "4px 10px", fontSize: 12, cursor: "pointer", border: "1px solid rgba(212,175,55,0.4)", background: "rgba(212,175,55,0.1)", color: "#e8e6e0", borderRadius: 5 };
+
+const stripCites = (t: string) => t.replace(/\s*\[\d+\](\[\d+\])*/g, "").trim();
+
+/** What the alert means and what to do: the analyst's assessment and outlook, and practical advice. */
+function AnalysisAndAdvice({ incident, color }: { incident: EscalationIncident; color: string }) {
+  const analysis = [incident.assessment, incident.outlook].map((t) => stripCites(t ?? "")).filter(Boolean);
+  const advice = incident.advice ?? [];
+  if (!analysis.length && !advice.length) return null;
+  const head: React.CSSProperties = { fontSize: 10.5, letterSpacing: "0.12em", fontWeight: 800, color, margin: "8px 0 3px" };
+  return (
+    <div style={{ borderTop: "1px solid rgba(255,255,255,0.1)", marginTop: 6, paddingTop: 2 }}>
+      {analysis.length > 0 && (
+        <>
+          <div style={head}>ANALYSIS{incident.preliminary ? " · PRELIMINARY" : ""}</div>
+          {analysis.map((p, i) => (
+            <div key={i} style={{ fontSize: 12.5, opacity: 0.92, marginBottom: 4 }}>{p}</div>
+          ))}
+        </>
+      )}
+      {advice.length > 0 && (
+        <>
+          <div style={head}>ADVICE</div>
+          <ul style={{ margin: "2px 0 4px", paddingLeft: 18, fontSize: 12.5 }}>
+            {advice.map((a, i) => (
+              <li key={i} style={{ marginBottom: 3 }}>{a}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
