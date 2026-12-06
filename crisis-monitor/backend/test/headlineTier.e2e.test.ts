@@ -13,6 +13,10 @@ import type { Env } from "../src/bindings";
 import type { RawCoding } from "../src/lib/escalationCoder";
 import { fakeD1 } from "./fakeD1";
 
+// Alerts go out for yesterday's events only until 09:00 Nairobi time (lib/freshness.ts): the clock is set to
+// 07:00 Nairobi time today whenever the tests run.
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date(`${new Date().toISOString().slice(0, 10)}T04:00:00Z`));
 const NOW = new Date();
 const iso = (hoursAgo: number) => new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString();
 const today = NOW.toISOString().slice(0, 10);
@@ -136,7 +140,7 @@ describe("headline first pass, with no AI available", () => {
   it("flags what the criteria support and nothing else — without calling a model or opening an article", async () => {
     await runEscalationPipeline(env);
     const incidents = await getFlaggedIncidents(env);
-    expect(incidents.map((i) => `${i.level}:${i.countryCode}:${i.locationLabel}`).sort()).toEqual(["critical:CD:Ituri", "elevated:ET:Mekelle, Tigray", "elevated:NG:Barkin Ladi, Plateau", "elevated:NG:Zamfara", "elevated:SD:El Fasher, North Darfur"]);
+    expect(incidents.map((i) => `${i.level}:${i.countryCode}:${i.locationLabel}`).sort()).toEqual(["critical:CD:Ituri", "critical:NG:Zamfara", "elevated:ET:Mekelle, Tigray", "elevated:ML:Kidal", "elevated:NG:Barkin Ladi, Plateau", "elevated:SD:Dilling, South Kordofan", "elevated:SD:El Fasher, North Darfur"]);
     expect(aiCalls).toBe(0);
     expect(fetched.filter((u) => ITEMS.some((it) => it.url === u))).toEqual([]);
     expect(fetched.some((u) => u.includes("anthropic") || u.includes("nominatim"))).toBe(false);
@@ -162,27 +166,29 @@ describe("headline first pass, with no AI available", () => {
     // Two sites carry it, but word for word: that is one source, and the level rests on the death toll.
     expect(plateau.criteriaMet.join(" ")).toMatch(/12 deaths reported/);
     expect(plateau.criteriaMet.join(" ")).not.toMatch(/2 (independent )?sources/);
-    // One unread headline cannot make an incident Critical, whatever toll it states...
+    // A death toll of 25 or more is Critical from the first headline that states it.
     const zamfara = incidents.find((i) => i.locationLabel === "Zamfara")!;
-    expect(zamfara.level).toBe("elevated");
-    expect(zamfara.criteriaMet.join(" ")).toMatch(/40 deaths reported by one source at low confidence/);
-    // ...two independent outlets can. The figure is the one stated, not "dozens".
-    const ituri = incidents.find((i) => i.level === "critical")!;
+    expect(zamfara.level).toBe("critical");
+    expect(zamfara.criteriaMet.join(" ")).toMatch(/40 deaths reported in a single event/);
+    expect(zamfara.criteriaMet.join(" ")).toMatch(/one source so far/);
+    // The figure is the one stated, not "dozens".
+    const ituri = incidents.find((i) => i.countryCode === "CD")!;
     expect(ituri.sources).toHaveLength(2);
     expect(ituri.fatalitiesMax).toBe(31);
     expect(ituri.criteriaMet.join(" ")).toMatch(/31 deaths reported in a single event/);
   });
 
-  it("keeps a single uncorroborated report without a death toll on record, unflagged", async () => {
+  it("alerts a single report at once, without waiting for a second source", async () => {
     const audit = await getAuditLog(env, { q: "Kidal" });
     expect(audit).toHaveLength(1);
     expect(audit[0].status).toBe("coded");
     expect(audit[0].reports[0].confidence).toBe("low");
-    expect((await getFlaggedIncidents(env)).some((i) => i.countryCode === "ML")).toBe(false);
+    expect((await getFlaggedIncidents(env)).some((i) => i.countryCode === "ML")).toBe(true);
     // An aggregator's copy of a story is not a second outlet, even with a prefix on its headline.
     const dilling = await getAuditLog(env, { q: "Dilling" });
     expect(dilling.map((a) => a.status)).toEqual(["coded", "coded"]);
-    expect((await getFlaggedIncidents(env)).some((i) => i.locationLabel?.includes("South Kordofan"))).toBe(false);
+    const dillingIncident = (await getFlaggedIncidents(env)).find((i) => i.locationLabel?.includes("South Kordofan"))!;
+    expect(dillingIncident.criteriaMet.join(" ")).toMatch(/one source so far/);
     // Old events are not put on record from their headlines, however serious.
     expect(await getAuditLog(env, { q: "Kaduna" })).toHaveLength(0);
     expect(await getAuditLog(env, { q: "Katsina" })).toHaveLength(0);
@@ -193,8 +199,8 @@ describe("headline first pass, with no AI available", () => {
   it("raises one alert per marker, and a second tick changes nothing", async () => {
     const snapshot = () => JSON.stringify([db.prepare("SELECT id, level, title, resolved_at FROM alerts ORDER BY id").all(), db.prepare("SELECT id, level, updated_at FROM escalation_incidents ORDER BY id").all(), db.prepare("SELECT COUNT(*) AS n FROM escalation_reports").get()]);
     const alerts = db.prepare("SELECT level, title FROM alerts WHERE resolved_at IS NULL").all() as { level: string; title: string }[];
-    expect(alerts).toHaveLength(5);
-    expect(alerts.filter((a) => a.level === "critical")).toHaveLength(1);
+    expect(alerts).toHaveLength(7);
+    expect(alerts.filter((a) => a.level === "critical")).toHaveLength(2);
     const before = snapshot();
     await runEscalationPipeline(env);
     expect(snapshot()).toBe(before);
@@ -213,13 +219,13 @@ describe("headline first pass, once a model can read the articles", () => {
     const reading = { ...env, ANTHROPIC_API_KEY: "test-key", ESCALATION_ARTICLES_PER_TICK: "30" } as unknown as Env;
     await runEscalationPipeline(reading);
     const incidents = await getFlaggedIncidents(reading);
-    expect(incidents.map((i) => `${i.level}:${i.countryCode}:${i.locationLabel}`).sort()).toEqual(["critical:CD:Ituri", "elevated:ET:Mekelle, Tigray", "elevated:NG:Zamfara", "elevated:SD:El Fasher, North Darfur"]);
+    expect(incidents.map((i) => `${i.level}:${i.countryCode}:${i.locationLabel}`).sort()).toEqual(["critical:CD:Ituri", "critical:NG:Zamfara", "elevated:ET:Mekelle, Tigray", "elevated:ML:Kidal", "elevated:SD:Dilling, South Kordofan", "elevated:SD:El Fasher, North Darfur"]);
 
     // Plateau: the article was a memorial. The marker is gone and its alert closed.
     const plateau = await getAuditLog(reading, { q: "Barkin Ladi" });
     expect(plateau.map((a) => a.status)).toEqual(["rejected", "rejected"]);
     expect(plateau.every((a) => a.reports.length === 0)).toBe(true);
-    expect((db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE resolved_at IS NULL").get() as { n: number }).n).toBe(4);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE resolved_at IS NULL").get() as { n: number }).n).toBe(6);
 
     // Mekelle: one article read in full (nine deaths), the other could not be opened and keeps its headline reading.
     const mekelle = incidents.find((i) => i.countryCode === "ET")!;
