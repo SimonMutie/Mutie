@@ -153,3 +153,4 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
 .f-check{display:flex!important;grid-template-columns:none;align-items:flex-start;gap:10px;font-size:13px!important;color:#9aa3ab!important}
 .f-check input{width:22px;height:22px;flex:none;margin-top:1px}
 .f-tabs button{white-space:nowrap;font-size:14px;padding:0 6px}
+.f-gps{font-size:13px!important;opacity:.85;margin-top:2px!important}

@@ -129,8 +129,8 @@ function Live({ ov, selected, setSelected, refresh, readOnly }: { ov: DutyOvervi
         <Stat n={counts.awaiting || 0} l="Awaiting first" c="awaiting" />
       </section>
       <section className="duty-mapwrap">
-        <div className="duty-maphead"><h3>Staff positions</h3><BasemapPicker value={basemap} onChange={setBasemap} /></div>
-        <div className="duty-mapcard"><DutyMap staff={ov.staff} selected={selected} onSelect={onSelect} basemap={basemap} /></div>
+        <div className="duty-maphead"><h3>Staff positions <span className="duty-small">· updates every 10 seconds · ◆ field reports, last 48 h</span></h3><BasemapPicker value={basemap} onChange={setBasemap} /></div>
+        <div className="duty-mapcard"><DutyMap staff={ov.staff} selected={selected} onSelect={onSelect} basemap={basemap} trails={ov.trails} reports={ov.reports} /></div>
       </section>
       <aside className="duty-side">
         {sel && <Detail s={sel} orgId={ov.org.id} onClose={() => setSelected(null)} onChange={refresh} readOnly={readOnly} />}

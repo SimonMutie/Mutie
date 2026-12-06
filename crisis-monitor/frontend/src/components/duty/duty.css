@@ -89,3 +89,4 @@
 /* Leaflet's controls stay inside the map and under the Lens's menus and pop-ups. */
 .duty .leaflet-container{z-index:0}
 .duty .leaflet-top,.duty .leaflet-bottom{z-index:400}
+.duty-report-icon span{display:block;width:12px;height:12px;margin:2px;transform:rotate(45deg);border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.5)}

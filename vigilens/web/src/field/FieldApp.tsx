@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { encodeStatus, encodeIncident, encodeNote, decodeNote, noteBytes, NOTE_RE, NOTE_MAX_BYTES, TYPE_LABEL, type MsgType } from '../../../shared/codec';
 import { MeshRadio, meshSupported } from './mesh';
+import { getFix, lastFix, onFix, primeLocation, startTracking, stopTracking, type Fix } from './location';
 import { IncidentForm, tacticLabel, type Report, type IncidentDraft } from './IncidentForm';
 import { api, ApiError, store, hhmm, ago } from '../api';
 
@@ -15,21 +16,9 @@ interface BoardNote { key: string; deviceId: number; author: string; text: strin
 interface Sheet { text: string; noun: string; onAttempt: (how: string) => void }
 interface Me { status: string; lastSentAt: number | null; sosAckedAt: number | null; interval: number; at?: number }
 
-function getFix(): Promise<{ lat: number; lon: number } | null> {
-  return new Promise((res) => {
-    if (!('geolocation' in navigator)) return res(null);
-    const t = setTimeout(() => res(null), 8000);
-    navigator.geolocation.getCurrentPosition(
-      (p) => { clearTimeout(t); res({ lat: p.coords.latitude, lon: p.coords.longitude }); },
-      () => { clearTimeout(t); res(null); },
-      { enableHighAccuracy: true, timeout: 7500, maximumAge: 5 * 60000 },
-    );
-  });
-}
-
 export default function FieldApp() {
   const [device, setDevice] = useState<Device | null>(() => store.get<Device | null>('device', null));
-  if (!device) return <Enroll onDone={(d) => { store.set('device', d); store.set('seq', 0); store.set('outbox', []); store.set('inbox', []); store.set('lastAlert', 0); setDevice(d); }} />;
+  if (!device) return <Enroll onDone={(d) => { store.set('device', d); store.set('seq', 0); store.set('outbox', []); store.set('inbox', []); store.set('lastAlert', 0); primeLocation(); setDevice(d); }} />;
   return <Home device={device} onReset={() => { ['device', 'seq', 'outbox', 'inbox', 'lastAlert', 'me', 'lastLocal', 'board', 'boardAfter', 'orgKey', 'orgId', 'tab', 'reports'].forEach(store.del); setDevice(null); }} />;
 }
 
@@ -185,7 +174,8 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
 
   async function send(type: MsgType) {
     setBusy(type);
-    const fix = await getFix();
+    // SOS goes out within seconds with the best fix there is; position updates follow while it is active.
+    const fix = await getFix(type === 'sos' ? 5000 : type === 'help' ? 8000 : 15000);
     const seq = (store.get('seq', 0) + 1) & 0xffff || 1;
     store.set('seq', seq);
     const createdAt = Date.now();
@@ -227,7 +217,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
   async function sendReport(d: IncidentDraft) {
     setReporting(true);
     try {
-      const fix = d.useLocation ? await getFix() : null;
+      const fix = d.useLocation ? await getFix(15000) : null;
       const seq = (store.get('seq', 0) + 1) & 0xffff || 1;
       store.set('seq', seq);
       const occurredAt = Date.now() - d.minutesAgo * 60000;
@@ -308,6 +298,37 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
 
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(''), 5000); return () => clearTimeout(t); } }, [toast]);
 
+  // Live GPS while the app is open (GPS needs no network), paused when the phone hides the app.
+  const [fixNow, setFixNow] = useState<Fix | null>(lastFix());
+  useEffect(() => {
+    const off = onFix(setFixNow);
+    const vis = () => (document.hidden ? stopTracking() : startTracking());
+    startTracking();
+    document.addEventListener('visibilitychange', vis);
+    return () => { off(); stopTracking(); document.removeEventListener('visibilitychange', vis); };
+  }, []);
+
+  // While an SOS or help request is active, send a fresh position every 2 minutes so HQ can follow on the map.
+  // Only the newest position waits in the outbox: an older one is replaced, never piled up.
+  useEffect(() => {
+    if (!sosActive) return;
+    const tick = async () => {
+      const fix = await getFix(20000);
+      if (!fix) return;
+      const seq = (store.get('seq', 0) + 1) & 0xffff || 1;
+      store.set('seq', seq);
+      const text = await encodeStatus({ type: 'ping', deviceId: device.deviceId, seq, lat: fix.lat, lon: fix.lon, sentAt: Date.now() }, device.secret);
+      const item: OutItem = { seq, type: 'ping', text, createdAt: Date.now(), delivered: false, via: '', attempts: [] };
+      saveOut([item, ...outRef.current.filter((m) => !(m.type === 'ping' && !m.delivered))].slice(0, 50));
+      const ok = await flush();
+      if (!ok && radioRef.current?.connected) {
+        try { await radioRef.current.send(text); attempted(item, 'mesh'); } catch { /* next tick */ }
+      }
+    };
+    const t = window.setInterval(tick, 120_000);
+    return () => window.clearInterval(t);
+  }, [sosActive]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div className="f-wrap">
       <header className="f-head">
@@ -348,6 +369,9 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
         ) : (
           <><h2>Send your first check-in</h2><p>HQ will expect one every {Math.round(interval / 3600000 * 10) / 10} hours.</p></>
         )}
+        <p className="f-gps">{fixNow
+          ? <>Location: ±{fixNow.acc} m · {ago(fixNow.at)}{sosActive ? ' · sent to HQ every 2 minutes while this is on' : ''}</>
+          : <>No GPS position yet. Turn on Location and allow it for Vigilens; outdoors works best. GPS works without internet.</>}</p>
       </section>
 
       <div className="f-actions">

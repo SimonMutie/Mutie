@@ -3,7 +3,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { tileOptions } from "../../mapProvider";
 import { liveBasemap, liveBasemaps, type BasemapId } from "../../liveBasemaps";
-import { STATUS_COLOR, STATUS_LABEL, ago, type DutyStaff, type Exposure } from "./dutyApi";
+import { STATUS_COLOR, STATUS_LABEL, ago, hhmm, type DutyStaff, type Exposure, type MapReport, type TrailPoint } from "./dutyApi";
 
 const KENYA: L.LatLngBoundsExpression = [[-4.8, 33.8], [5.1, 42.0]];
 const LEVEL_COLOR: Record<string, string> = { critical: "#d1352b", elevated: "#b3690b", watch: "#2f66f0" };
@@ -29,8 +29,9 @@ export function BasemapPicker({ value, onChange }: { value: BasemapId; onChange:
 }
 
 /** Staff positions (and, when given, the escalations near them with their radius) on a flat map. */
-export default function DutyMap({ staff, selected, onSelect, exposures, radiusKm, basemap = "dark" }: {
+export default function DutyMap({ staff, selected, onSelect, exposures, radiusKm, basemap = "dark", trails, reports }: {
   staff: DutyStaff[]; selected: number | null; onSelect: (id: number) => void; exposures?: Exposure[]; radiusKm?: number; basemap?: BasemapId;
+  trails?: Record<string, TrailPoint[]>; reports?: MapReport[];
 }) {
   const tiles = useRef<L.TileLayer | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -69,6 +70,22 @@ export default function DutyMap({ staff, selected, onSelect, exposures, radiusKm
       const mk = L.circleMarker([x.escalation.lat, x.escalation.lon], { radius: 7, color: "#fff", weight: 2, fillColor: c, fillOpacity: 1 }).addTo(g);
       mk.bindTooltip(text(`${x.escalation.level.toUpperCase()} · ${x.escalation.headline || x.escalation.place || ""}`), { direction: "top" });
     }
+    // Field incident reports: a diamond at the place reported, red when people were killed, injured or kidnapped.
+    for (const r of reports || []) {
+      const hurt = !!(r.killed || r.injured || r.kidnapped);
+      const icon = L.divIcon({ className: "duty-report-icon", html: `<span style="background:${hurt ? "#d1352b" : "#b3690b"}"></span>`, iconSize: [16, 16], iconAnchor: [8, 8] });
+      const toll = [r.killed ? `${r.killed} killed` : "", r.injured ? `${r.injured} injured` : "", r.kidnapped ? `${r.kidnapped} kidnapped` : ""].filter(Boolean).join(", ");
+      L.marker([r.lat, r.lon], { icon }).addTo(g).bindTooltip(text(`Field report ${hhmm(r.occurred_at)} — ${r.coded ? `${r.coded.operation}: ${r.coded.tactic}` : r.tactic_code}${toll ? ` (${toll})` : ""} · ${r.reporter}${r.details ? ` · ${r.details}` : ""}`), { direction: "top" });
+    }
+    // Where people in SOS or asking for help have moved since: a line through every position they sent.
+    for (const [id, pts] of Object.entries(trails || {})) {
+      const s = staff.find((x) => String(x.id) === id);
+      if (!s || pts.length < 2) continue;
+      L.polyline(pts.map((p) => [p.lat, p.lon] as [number, number]), { color: STATUS_COLOR[s.status], weight: 3, opacity: 0.85, dashArray: "6 6" }).addTo(g);
+      for (const p of pts.slice(0, -1)) {
+        L.circleMarker([p.lat, p.lon], { radius: 3, color: STATUS_COLOR[s.status], weight: 1, fillOpacity: 0.9 }).addTo(g).bindTooltip(text(`${s.name} · ${hhmm(p.at)}`), { direction: "top" });
+      }
+    }
     const order = ["ok", "awaiting", "overdue", "missed", "help", "sos"];
     for (const s of staff.filter((x) => x.lat != null && x.lon != null && x.active).sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))) {
       const ll = L.latLng(s.lat!, s.lon!);
@@ -84,7 +101,7 @@ export default function DutyMap({ staff, selected, onSelect, exposures, radiusKm
       m.fitBounds(L.latLngBounds(pts).pad(0.3), { maxZoom: 8 });
       fitted.current = true;
     }
-  }, [staff, selected, onSelect, exposures, radiusKm]);
+  }, [staff, selected, onSelect, exposures, radiusKm, trails, reports]);
 
   useEffect(() => {
     const s = staff.find((x) => x.id === selected);

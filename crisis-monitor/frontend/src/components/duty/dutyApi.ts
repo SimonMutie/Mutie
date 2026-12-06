@@ -10,8 +10,17 @@ export interface DutyStaff {
 }
 export interface DutyOrg { id: number; name: string; duty_phones: string; board_sms?: number; lens_client_id?: string | null }
 export interface DutyEvent { id: number; kind: string; detail: string; created_at: number; staff_id: number | null }
+export interface TrailPoint { lat: number; lon: number; at: number; type: string }
+export interface MapReport {
+  id: number; occurred_at: number; lat: number; lon: number; tactic_code: string; killed: number | null; injured: number | null; kidnapped: number | null;
+  details: string; reporter: string; coded: { tactic: string; operation: string; sector: string; sectorCode: string } | null;
+}
 export interface DutyOverview {
   serverTime: number; org: DutyOrg; staff: DutyStaff[]; events: DutyEvent[];
+  /** Positions sent in the last 12 hours by people in SOS or asking for help, oldest first. */
+  trails?: Record<string, TrailPoint[]>;
+  /** Field incident reports of the last 48 hours with a position. */
+  reports?: MapReport[];
   rollcall: { id: number; startedAt: number; replied: number[]; total: number } | null;
   config: { smsNumber: string; ingestEmail: string; smsLive: boolean; satLive: boolean };
 }

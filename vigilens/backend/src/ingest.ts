@@ -66,7 +66,7 @@ async function applyStatus(
 
   const late = t - st.sentAt > 5 * 60000 ? ` (sent ${hhmm(st.sentAt)}, delayed ${Math.round((t - st.sentAt) / 60000)} min)` : '';
   const where = st.lat != null ? ` at ${st.lat.toFixed(4)}, ${st.lon!.toFixed(4)}` : ' (no GPS fix)';
-  await logEvent(env, staff.org_id, staff.id, newer && (st.type === 'sos' || st.type === 'help') ? st.type : 'status',
+  await logEvent(env, staff.org_id, staff.id, newer && (st.type === 'sos' || st.type === 'help') ? st.type : st.type === 'ping' ? 'ping' : 'status',
     `${staff.name}: ${TYPE_LABEL[st.type]} via ${CHANNEL_LABEL[channel]}${where}${late}${newer ? '' : ' — older than current status, logged only'}`);
 
   // Alert the duty officers by SMS for anything urgent — they may be on the road or the ops room may be offline.

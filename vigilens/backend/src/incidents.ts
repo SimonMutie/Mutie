@@ -44,6 +44,9 @@ export async function ingestIncident(env: Env, packet: string, channel: Channel,
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
   ).bind(staff.org_id, staff.id, inc.seq, inc.occurredAt, t, inc.lat, inc.lon, inc.tactic, inc.actor, inc.killed, inc.injured, inc.kidnapped, inc.details, channel, packet)
     .first<{ id: number }>();
+  // A report is also a sign of life, and its GPS fix is the reporter's latest known position.
+  await env.DB.prepare('UPDATE staff SET last_contact_at=?, last_lat=COALESCE(?, last_lat), last_lon=COALESCE(?, last_lon) WHERE id=?')
+    .bind(t, inc.lat, inc.lon, staff.id).run();
   const d = describeTactic(inc.tactic);
   const what = d ? `${d.sector} — ${d.operation} — ${d.tactic}` : inc.tactic || 'Uncoded incident';
   const toll = [inc.killed ? `${inc.killed} killed` : '', inc.injured ? `${inc.injured} injured` : '', inc.kidnapped ? `${inc.kidnapped} kidnapped` : ''].filter(Boolean).join(', ');

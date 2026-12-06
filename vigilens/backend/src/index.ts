@@ -122,7 +122,7 @@ route('GET', '/api/ops/overview', async (req, env, _p, url) => {
   const t = now();
   const staff = (await env.DB.prepare('SELECT * FROM staff WHERE org_id=? ORDER BY name').bind(orgId).all<StaffRow>()).results;
   const events = (await env.DB.prepare(
-    'SELECT e.id, e.kind, e.detail, e.created_at, e.staff_id FROM events e WHERE e.org_id=? ORDER BY e.id DESC LIMIT 80',
+    "SELECT e.id, e.kind, e.detail, e.created_at, e.staff_id FROM events e WHERE e.org_id=? AND e.kind != 'ping' ORDER BY e.id DESC LIMIT 80",
   ).bind(orgId).all()).results;
   const rc = await env.DB.prepare("SELECT id, body, created_at FROM alerts WHERE org_id=? AND kind='rollcall' ORDER BY id DESC LIMIT 1")
     .bind(orgId).first<{ id: number; body: string; created_at: number }>();
@@ -133,9 +133,23 @@ route('GET', '/api/ops/overview', async (req, env, _p, url) => {
     const active = staff.filter((s) => s.active);
     rollcall = { id: rc.id, startedAt: rc.created_at, replied, total: active.length };
   }
-  const org = await env.DB.prepare('SELECT id, name, duty_phones, board_sms FROM orgs WHERE id=?').bind(orgId).first();
+  const org = await env.DB.prepare('SELECT id, name, duty_phones, board_sms, lens_client_id FROM orgs WHERE id=?').bind(orgId).first();
+  // Where people in SOS or asking for help have been: every position they sent in the last 12 hours, oldest first.
+  const alarmIds = staff.filter((s) => s.last_status === 'sos' || s.last_status === 'help').map((s) => s.id);
+  const trails: Record<number, { lat: number; lon: number; at: number; type: string }[]> = {};
+  if (alarmIds.length) {
+    const pts = (await env.DB.prepare(
+      `SELECT staff_id, lat, lon, sent_at, type FROM messages WHERE org_id=? AND lat IS NOT NULL AND sent_at>? AND staff_id IN (${alarmIds.map(() => '?').join(',')}) ORDER BY sent_at`,
+    ).bind(orgId, t - 12 * 3600e3, ...alarmIds).all<{ staff_id: number; lat: number; lon: number; sent_at: number; type: string }>()).results;
+    for (const p of pts) (trails[p.staff_id] ||= []).push({ lat: p.lat, lon: p.lon, at: p.sent_at, type: p.type });
+  }
+  // Field incident reports of the last 48 hours that carry a position, for the map.
+  const reports = (await env.DB.prepare(
+    `SELECT f.id, f.occurred_at, f.lat, f.lon, f.tactic_code, f.killed, f.injured, f.kidnapped, f.details, s.name AS reporter
+       FROM field_incidents f JOIN staff s ON s.id=f.staff_id WHERE f.org_id=? AND f.lat IS NOT NULL AND f.occurred_at>? ORDER BY f.occurred_at DESC LIMIT 200`,
+  ).bind(orgId, t - 48 * 3600e3).all<{ tactic_code: string }>()).results.map((r) => ({ ...r, coded: describeTactic(r.tactic_code) }));
   return json(env, {
-    serverTime: t, org, rollcall, events,
+    serverTime: t, org, rollcall, events, trails, reports,
     staff: staff.map((s) => publicStaff(s, t)),
     config: { smsNumber: env.SMS_NUMBER || '', ingestEmail: env.INGEST_EMAIL || '', smsLive: !!env.AT_API_KEY, satLive: !!env.ROCKBLOCK_PASS },
   });

@@ -38,7 +38,7 @@ export function useDutyStaff(on: boolean): { staff: StaffPoint[]; connected: boo
       }
     };
     void load();
-    const t = window.setInterval(load, 30_000);
+    const t = window.setInterval(load, 15_000);
     return () => { live = false; window.clearInterval(t); };
   }, [on]);
   return { staff: on ? staff : [], connected };
