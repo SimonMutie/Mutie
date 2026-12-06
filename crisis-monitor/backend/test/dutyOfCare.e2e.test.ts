@@ -122,7 +122,10 @@ describe("Duty of Care link to Vigilens", () => {
     expect(staged[0]).toMatchObject({ dedupe_key: "vigilens|7", status: "pending", source_domain: "Vigilens field report" });
     const row = JSON.parse(staged[0].row_json);
     expect(row).toMatchObject({ date: "2026-12-06", time: "09:30", sector: "AOG / Terrorism", operation: "Direct Fire", tactic: "Mortar", tactic_code: "AOG-01-07", total_killed: 2, total_injured: 5, latitude: 3.9366 });
-    expect(row.details).toContain("Field report by Abdi Hassan, Client One, sent by mesh radio + satellite, SMS");
+    expect(row.details).toContain("Field report, sent by mesh radio + satellite, SMS");
+    expect(row.details).not.toContain("Abdi Hassan"); // never in text other clients may see
+    expect(row.details).not.toContain("Client One");
+    expect(d1.db.prepare("SELECT source_title FROM incident_staging").get()).toEqual({ source_title: "Field report — Abdi Hassan (Client One)" }); // admin's review row only
     expect(d1.db.prepare("SELECT name FROM sqlite_master WHERE name = 'notifications'").all()).toHaveLength(0); // nobody notified
 
     await syncDutyOfCare(env); // second run: no new reports, one SOS

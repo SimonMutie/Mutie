@@ -418,6 +418,8 @@ function StaffTab({ ov, refresh, canManage }: { ov: DutyOverview; refresh: () =>
   const [err, setErr] = useState("");
   const [edit, setEdit] = useState<number | null>(null);
   const [draft, setDraft] = useState<Partial<DutyStaff>>({});
+  const [confirmDel, setConfirmDel] = useState<number | null>(null);
+  const [msg, setMsg] = useState("");
   const org = ov.org.id;
   return (
     <div className="duty-pad duty-staff">
@@ -470,6 +472,19 @@ function StaffTab({ ov, refresh, canManage }: { ov: DutyOverview; refresh: () =>
                     <td className="nowrap">
                       <button className="duty-btn sm" onClick={() => { setEdit(s.id); setDraft({}); }}>Edit</button>
                       <button className="duty-btn sm" title="Revokes the current phone and issues a new code" onClick={async () => { const r = await duty<{ enrollCode: string }>(`/ops/staff/${s.id}/reenroll`, { org }); setCode({ name: s.name, code: r.enrollCode }); refresh(); }}>New code</button>
+                      {confirmDel === s.id ? (
+                        <span className="duty-confirm">
+                          Delete {s.name}?
+                          <button className="duty-btn danger sm" onClick={async () => {
+                            try { await duty(`/ops/staff/${s.id}?org=${org}`, undefined, "DELETE"); setMsg(`${s.name} was deleted. Their phone no longer works.`); }
+                            catch (e) { setMsg((e as Error).message); }
+                            setConfirmDel(null); refresh();
+                          }}>Yes, delete</button>
+                          <button className="duty-btn sm" onClick={() => setConfirmDel(null)}>Keep</button>
+                        </span>
+                      ) : (
+                        <button className="duty-btn sm duty-del" onClick={() => setConfirmDel(s.id)}>Delete</button>
+                      )}
                     </td>
                   )}
                 </tr>
@@ -477,7 +492,8 @@ function StaffTab({ ov, refresh, canManage }: { ov: DutyOverview; refresh: () =>
             </tbody>
           </table>
         </div>
-        {canManage && <p className="duty-small">“New code” revokes the person’s current phone at once — use it when a phone is lost or seized.</p>}
+        {msg && <p className="duty-ok" role="status">{msg}</p>}
+        {canManage && <p className="duty-small">“New code” revokes the person’s current phone at once — use it when a phone is lost or seized. “Delete” removes the person, their phone’s access, their positions and messages; field incident reports they sent stay, marked as from a removed staff member.</p>}
       </section>
     </div>
   );

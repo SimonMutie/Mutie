@@ -172,7 +172,7 @@ if (fails) process.exit(1);
   const s2 = await call('GET', '/api/device/sync?after=0', { token: e.data.token });
   check(s2.data.alerts.some((x: { body: string }) => x.body.startsWith('Escalation 5 km')), 'named person receives the targeted alert');
   const outbox = await call('GET', '/api/ingest/gateway/outbox?after=0', { token: GW });
-  check(!outbox.data.alerts.some((x: { body: string }) => x.body.startsWith('Escalation 5 km')), 'targeted alert is not broadcast on the mesh');
+  check(!outbox.data.alerts.some((x: { id: number }) => x.id === tgt.data.id), 'targeted alert is not broadcast on the mesh');
 }
 console.log(fails ? `\n${fails} FAILED` : '\nLENS LINK PASSED');
 if (fails) process.exit(1);
@@ -202,4 +202,50 @@ if (fails) process.exit(1);
   check(back.status === 200 && !board.data.notes.some((n: { body: string }) => n.body.startsWith('Road to Dadaab')), 'alert codes carried back to HQ are not posted on the board');
 }
 console.log(fails ? `\n${fails} FAILED` : '\nRELAY PASSED');
+if (fails) process.exit(1);
+
+// ── client separation and deleting staff ──
+{
+  const { encodeStatus, encodeIncident } = await import('../../shared/codec.ts');
+  const stamp = Date.now();
+  const A = lensUser({ id: 'ua', name: 'A Admin', role: 'client', clientId: 'cA' + stamp, clientName: 'Client A', clientAdmin: true, readOnly: false });
+  const B = lensUser({ id: 'ub', name: 'B Admin', role: 'client', clientId: 'cB' + stamp, clientName: 'Client B', clientAdmin: true, readOnly: false });
+  const Bofficer = lensUser({ id: 'ub2', name: 'B Officer', role: 'client', clientId: 'cB' + stamp, clientName: 'Client B', clientAdmin: false, readOnly: false });
+  const orgA = (await call('GET', '/api/ops/orgs', { token: A })).data.orgs[0].id;
+  const orgB = (await call('GET', '/api/ops/orgs', { token: B })).data.orgs[0].id;
+  const sa = await call('POST', '/api/ops/staff', { token: A, json: { name: 'A Person', phone: '+254700100200' } });
+  const ea = (await call('POST', '/api/enroll', { json: { code: sa.data.enrollCode } })).data;
+  await call('POST', '/api/device/messages', { token: ea.token, json: { packets: [await encodeStatus({ type: 'sos', deviceId: ea.deviceId, seq: 1, lat: 1, lon: 38, sentAt: Date.now() }, ea.secret)] } });
+  const repA = await encodeIncident({ deviceId: ea.deviceId, seq: 2, occurredAt: Date.now(), lat: 1, lon: 38, tactic: 'AOG-01-01', actor: '', killed: 1, injured: null, kidnapped: null, details: 'A-only report' }, ea.secret);
+  await call('POST', '/api/device/messages', { token: ea.token, json: { packets: [repA] } });
+
+  const ovB = (await call('GET', `/api/ops/overview?org=${orgA}`, { token: B })).data;
+  check(ovB.org.id === orgB && !ovB.staff.some((s: { name: string }) => s.name === 'A Person'), 'client B asking for client A’s overview gets only its own');
+  const blocked = await Promise.all([
+    call('GET', `/api/ops/staff/${sa.data.id}/trail?org=${orgA}`, { token: B }),
+    call('POST', `/api/ops/staff/${sa.data.id}/ack`, { token: B, json: { org: orgA } }),
+    call('POST', `/api/ops/staff/${sa.data.id}/resolve`, { token: B, json: { org: orgA } }),
+    call('PATCH', `/api/ops/staff/${sa.data.id}`, { token: B, json: { org: orgA, name: 'x' } }),
+    call('POST', `/api/ops/staff/${sa.data.id}/reenroll`, { token: B, json: { org: orgA } }),
+    call('DELETE', `/api/ops/staff/${sa.data.id}?org=${orgA}`, { token: B }),
+    call('POST', '/api/ops/manual', { token: B, json: { org: orgA, text: repA } }),
+  ]);
+  check(blocked.every((r) => r.status === 404), `client B cannot touch client A’s person by any route (${blocked.map((r) => r.status).join(',')})`);
+  check(!(await call('GET', `/api/ops/incidents?org=${orgA}`, { token: B })).data.incidents.some((i: { details: string }) => i.details === 'A-only report'), 'client B never sees client A’s field reports');
+  check((await call('GET', '/api/ops/orgs', { token: B })).data.orgs.length === 1, 'client B lists only its own organisation');
+  check((await call('PATCH', `/api/ops/orgs/${orgA}`, { token: B, json: { name: 'hijack' } })).status === 403, 'client B cannot rename client A');
+  check((await call('POST', '/api/ops/staff', { token: Bofficer, json: { name: 'Nope' } })).status === 403, 'a client officer (not admin) cannot add staff');
+
+  const out = (await call('GET', '/api/ingest/gateway/outbox?after=0&board=0', { token: GW })).data;
+  check(out.alerts.every((x: Record<string, unknown>) => typeof x.packet === 'string' && !('body' in x) && !('org' in x)), 'alerts go on the shared mesh encrypted, with no organisation name');
+
+  const del = await call('DELETE', `/api/ops/staff/${sa.data.id}?org=${orgA}`, { token: A });
+  check(del.status === 200, 'client A’s admin deletes their own person');
+  check((await call('GET', '/api/device/sync', { token: ea.token })).status === 401, 'the deleted person’s phone stops working at once');
+  const ovA = (await call('GET', `/api/ops/overview?org=${orgA}`, { token: A })).data;
+  check(!ovA.staff.some((s: { name: string }) => s.name === 'A Person'), 'deleted person is gone from the console');
+  const incA = (await call('GET', `/api/ops/incidents?org=${orgA}`, { token: A })).data.incidents;
+  check(incA.some((i: { reporter: string; details: string }) => i.details === 'A-only report' && i.reporter === 'Removed staff member'), 'their field report stays, marked as from a removed staff member');
+}
+console.log(fails ? `\n${fails} FAILED` : '\nSEPARATION PASSED');
 if (fails) process.exit(1);

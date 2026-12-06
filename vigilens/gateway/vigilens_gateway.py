@@ -191,8 +191,10 @@ class Gateway:
                 self.last_board = max(self.last_board, b["id"])
             self.last_board_file.write_text(str(self.last_board))
             for a in data.get("alerts", []):
-                label = "ROLL CALL" if a["kind"] == "rollcall" else "ALERT"
-                self.broadcast(f"VIGILENS {label} ({a['org']}): {a['body']}")
+                # Each organisation's alert goes on the air as its own encrypted code: the mesh is shared, and
+                # only that organisation's Vigilens apps can read (and ring for) it.
+                if a.get("packet"):
+                    self.broadcast(a["packet"])
                 self.last_alert = max(self.last_alert, a["id"])
             self.last_alert_file.write_text(str(self.last_alert))
         except requests.RequestException as e:

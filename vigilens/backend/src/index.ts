@@ -146,8 +146,8 @@ route('GET', '/api/ops/overview', async (req, env, _p, url) => {
   }
   // Field incident reports of the last 48 hours that carry a position, for the map.
   const reports = (await env.DB.prepare(
-    `SELECT f.id, f.occurred_at, f.lat, f.lon, f.tactic_code, f.killed, f.injured, f.kidnapped, f.details, s.name AS reporter
-       FROM field_incidents f JOIN staff s ON s.id=f.staff_id WHERE f.org_id=? AND f.lat IS NOT NULL AND f.occurred_at>? ORDER BY f.occurred_at DESC LIMIT 200`,
+    `SELECT f.id, f.occurred_at, f.lat, f.lon, f.tactic_code, f.killed, f.injured, f.kidnapped, f.details, COALESCE(s.name, 'Removed staff member') AS reporter
+       FROM field_incidents f LEFT JOIN staff s ON s.id=f.staff_id WHERE f.org_id=? AND f.lat IS NOT NULL AND f.occurred_at>? ORDER BY f.occurred_at DESC LIMIT 200`,
   ).bind(orgId, t - 48 * 3600e3).all<{ tactic_code: string }>()).results.map((r) => ({ ...r, coded: describeTactic(r.tactic_code) }));
   return json(env, {
     serverTime: t, org, rollcall, events, trails, reports,
@@ -165,8 +165,14 @@ route('GET', '/api/ops/staff/:id/trail', async (req, env, p, url) => {
   return json(env, { messages: r.results });
 });
 
+/** Adding, editing, re-enrolling and deleting people: Lens admins and a client organisation's own admins only. */
+function requireManager(u: User) {
+  if (u.role !== 'admin') throw new HttpError(403, 'Only an administrator of this organisation can change its staff');
+}
+
 route('POST', '/api/ops/staff', async (req, env) => {
   const u = await requireUser(req, env);
+  requireManager(u);
   const b = await body(req);
   const orgId = orgFor(u, b.org);
   const name = str(b.name, 120);
@@ -183,6 +189,7 @@ route('POST', '/api/ops/staff', async (req, env) => {
 
 route('PATCH', '/api/ops/staff/:id', async (req, env, p) => {
   const u = await requireUser(req, env);
+  requireManager(u);
   const b = await body(req);
   const orgId = orgFor(u, b.org);
   const s = await staffInOrg(env, Number(p.id), orgId);
@@ -198,6 +205,7 @@ route('PATCH', '/api/ops/staff/:id', async (req, env, p) => {
 
 route('POST', '/api/ops/staff/:id/reenroll', async (req, env, p) => {
   const u = await requireUser(req, env);
+  requireManager(u);
   const b = await body(req);
   const s = await staffInOrg(env, Number(p.id), orgFor(u, b.org));
   const code = enrollCode();
@@ -205,6 +213,24 @@ route('POST', '/api/ops/staff/:id/reenroll', async (req, env, p) => {
   await env.DB.prepare('UPDATE staff SET enroll_code=?, device_token=NULL, device_secret=NULL, device_id=NULL WHERE id=?').bind(code, s.id).run();
   await logEvent(env, s.org_id, s.id, 'system', `${s.name}'s device revoked and a new enrollment code issued by ${u.name}`);
   return json(env, { enrollCode: code });
+});
+
+// Delete a person: their phone stops working at once, and their messages, positions and alerts are removed.
+// Field incident reports they sent stay (they are the organisation's record of what happened), marked as from a
+// removed staff member; the activity log keeps its history.
+route('DELETE', '/api/ops/staff/:id', async (req, env, p, url) => {
+  const u = await requireUser(req, env);
+  requireManager(u);
+  const s = await staffInOrg(env, Number(p.id), orgFor(u, url.searchParams.get('org')));
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM messages WHERE staff_id=?').bind(s.id),
+    env.DB.prepare('DELETE FROM deliveries WHERE staff_id=?').bind(s.id),
+    env.DB.prepare('DELETE FROM alerts WHERE staff_id=?').bind(s.id),
+    env.DB.prepare('DELETE FROM push_subs WHERE staff_id=?').bind(s.id),
+    env.DB.prepare('DELETE FROM staff WHERE id=?').bind(s.id),
+  ]);
+  await logEvent(env, s.org_id, null, 'system', `${s.name} was deleted by ${u.name}; their phone no longer works`);
+  return json(env, { ok: true });
 });
 
 route('POST', '/api/ops/staff/:id/ack', async (req, env, p) => {
@@ -272,9 +298,8 @@ route('POST', '/api/ops/alerts', async (req, env) => {
     }
   }
   if (wantSat && !targets) {
-    for (const imei of (env.GATEWAY_IMEIS || '').split(',').map((x) => x.trim()).filter(Boolean)) {
-      await sendSat(env, imei, `${prefix} (${(await env.DB.prepare('SELECT name FROM orgs WHERE id=?').bind(orgId).first<{ name: string }>())?.name}): ${text}`);
-    }
+    const code = await alertAsNote(env, { id: a!.id, org_id: orgId, kind, body: text, created_at: t });
+    for (const imei of (env.GATEWAY_IMEIS || '').split(',').map((x) => x.trim()).filter(Boolean)) await sendSat(env, imei, code);
   }
   if (wantSat) {
     for (const s of staff.filter((x) => x.sat_imei)) {
@@ -355,8 +380,8 @@ route('GET', '/api/ops/incidents', async (req, env, _p, url) => {
   const u = await requireUser(req, env);
   const orgId = orgFor(u, url.searchParams.get('org'));
   const rows = (await env.DB.prepare(
-    `SELECT f.id, f.occurred_at, f.received_at, f.lat, f.lon, f.tactic_code, f.actor, f.killed, f.injured, f.kidnapped, f.details, f.channels, s.name AS reporter, s.base
-       FROM field_incidents f JOIN staff s ON s.id=f.staff_id WHERE f.org_id=? ORDER BY f.occurred_at DESC LIMIT 200`,
+    `SELECT f.id, f.occurred_at, f.received_at, f.lat, f.lon, f.tactic_code, f.actor, f.killed, f.injured, f.kidnapped, f.details, f.channels, COALESCE(s.name, 'Removed staff member') AS reporter, COALESCE(s.base, '') AS base
+       FROM field_incidents f LEFT JOIN staff s ON s.id=f.staff_id WHERE f.org_id=? ORDER BY f.occurred_at DESC LIMIT 200`,
   ).bind(orgId).all<{ tactic_code: string }>()).results;
   return json(env, { incidents: rows.map((r) => ({ ...r, coded: describeTactic(r.tactic_code) })) });
 });
@@ -368,8 +393,8 @@ route('GET', '/api/lens/incidents', async (req, env, _p, url) => {
   const after = Number(url.searchParams.get('after')) || 0;
   const rows = (await env.DB.prepare(
     `SELECT f.id, f.occurred_at, f.received_at, f.lat, f.lon, f.tactic_code, f.actor, f.killed, f.injured, f.kidnapped, f.details, f.channels,
-            s.name AS reporter, s.base, o.name AS org, o.lens_client_id
-       FROM field_incidents f JOIN staff s ON s.id=f.staff_id JOIN orgs o ON o.id=f.org_id WHERE f.id>? ORDER BY f.id LIMIT 100`,
+            COALESCE(s.name, 'Removed staff member') AS reporter, COALESCE(s.base, '') AS base, o.name AS org, o.lens_client_id
+       FROM field_incidents f LEFT JOIN staff s ON s.id=f.staff_id JOIN orgs o ON o.id=f.org_id WHERE f.id>? ORDER BY f.id LIMIT 100`,
   ).bind(after).all<{ tactic_code: string }>()).results;
   return json(env, { incidents: rows.map((r) => ({ ...r, coded: describeTactic(r.tactic_code) })) });
 });
@@ -510,9 +535,12 @@ route('GET', '/api/ingest/gateway/outbox', async (req, env, _p, url) => {
   if (!safeEqual(bearer(req), env.GATEWAY_TOKEN)) throw new HttpError(403, 'Bad gateway token');
   const after = Number(url.searchParams.get('after')) || 0;
   const afterBoard = Number(url.searchParams.get('board')) || 0;
-  const r = await env.DB.prepare(
-    "SELECT a.id, a.kind, a.body, a.created_at, o.name AS org FROM alerts a JOIN orgs o ON o.id=a.org_id WHERE a.id>? AND a.kind IN ('alert','rollcall') AND a.staff_id IS NULL ORDER BY a.id LIMIT 20",
-  ).bind(after).all();
+  // Alerts go on the air as each organisation's own encrypted code, never as plain text: a gateway's mesh is shared,
+  // and one client's staff must not be able to read another client's alerts.
+  const rows = (await env.DB.prepare(
+    "SELECT a.id, a.org_id, a.kind, a.body, a.created_at FROM alerts a WHERE a.id>? AND a.kind IN ('alert','rollcall') AND a.staff_id IS NULL ORDER BY a.id LIMIT 20",
+  ).bind(after).all<{ id: number; org_id: number; kind: string; body: string; created_at: number }>()).results;
+  const r = { results: await Promise.all(rows.map(async (a) => ({ id: a.id, kind: a.kind, packet: await alertAsNote(env, a) }))) };
   // Board notes go out still encrypted; only Vigilens apps holding the organisation key can read them.
   const b = await env.DB.prepare('SELECT id, packet FROM board_notes WHERE id>? ORDER BY id LIMIT 30').bind(afterBoard).all();
   return json(env, { alerts: r.results, board: b.results });

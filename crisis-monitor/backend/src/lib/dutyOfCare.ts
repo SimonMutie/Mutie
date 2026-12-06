@@ -77,7 +77,9 @@ export function fieldIncidentRow(f: FieldIncident): Record<string, unknown> {
     sector: f.coded?.sector ?? null, actor: f.actor || null, operation: f.coded?.operation ?? null, tactic: f.coded?.tactic ?? null,
     tactic_code: f.coded ? f.tactic_code : null,
     severity: null, target: null, interest_group: null, actual_main_victim: null, intended_primary_target: null,
-    details: `${f.details}${f.details ? " " : ""}(Field report by ${f.reporter}, ${f.org}, sent by ${via}.${f.lat == null ? " No GPS position: the place is in the report." : ""})`,
+    // The incident text can end up in the shared incident database, seen by every client: it never names the
+    // reporter or their organisation. Those are on the review row's source title, which only Lens admins see.
+    details: `${f.details}${f.details ? " " : ""}(Field report, sent by ${via}.${f.lat == null ? " No GPS position: the place is in the report." : ""})`,
     total_killed: f.killed, total_injured: f.injured, kidnappings_civilian: f.kidnapped,
     civilian_death_child: null, civilian_death_female: null, civilian_death_male: null, civilian_death_unknown: null,
     civilian_injury_female: null, civilian_injury_male: null, civilian_injury_unknown: null, kidnappings_ngo: null,

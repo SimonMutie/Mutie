@@ -90,3 +90,5 @@
 .duty .leaflet-container{z-index:0}
 .duty .leaflet-top,.duty .leaflet-bottom{z-index:400}
 .duty-report-icon span{display:block;width:12px;height:12px;margin:2px;transform:rotate(45deg);border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.5)}
+.duty-del{color:var(--critical);border-color:color-mix(in srgb,var(--critical) 45%,var(--border))}
+.duty-confirm{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--critical)}
