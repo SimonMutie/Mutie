@@ -432,6 +432,7 @@ export interface AiCommandResult {
 
 /** The fuller columns the daily review's collector fills on top of the incident row. */
 /** The bell beside the account name. */
+export interface DigestSummary { id: string; country_code: string; day: string; status: "pending" | "ready" | "delivered" | "failed"; error: string | null; written_at: string | null; delivered_at?: string | null }
 export interface AppNotification { id: string; kind: string; title: string; body: string; link_kind: string | null; link_id: string | null; created_at: string; read_at: string | null }
 
 export type TaskSeverity = "Critical" | "High" | "Medium" | "Low";
@@ -2977,6 +2978,10 @@ export const api = {
   notifications: () => req<{ notifications: AppNotification[]; unread: number }>("/api/notifications"),
   notificationsRead: (ids?: string[]) => req<{ ok: boolean }>("/api/notifications/read", { method: "POST", body: JSON.stringify(ids ? { ids } : {}) }),
   notificationDelete: (id: string) => req<void>(`/api/notifications/${id}`, { method: "DELETE" }),
+  digests: () => req<{ digests: DigestSummary[]; countries: string[]; following: Record<string, boolean> }>("/api/digests"),
+  digest: (id: string) => req<{ digest: DigestSummary; html: string | null; following: boolean }>(`/api/digests/${id}`),
+  digestFollow: (country: string, following: boolean) => req<{ ok: boolean }>("/api/digests/follow", { method: "POST", body: JSON.stringify({ country, following }) }),
+  digestRun: (country: string, day?: string) => req<{ digest: { id: string; status: string; error: string | null } }>("/api/digests/run", { method: "POST", body: JSON.stringify({ country, day }) }),
   afrIntelTasks: () => req<{ tasks: AfrTask[] }>("/api/afrintel/tasks"),
   afrIntelTask: (id: string) => req<AfrTask>(`/api/afrintel/tasks/${id}`),
   afrIntelRunTask: (id: string) => req<AfrTask>(`/api/afrintel/tasks/${id}/run`, { method: "POST" }),
