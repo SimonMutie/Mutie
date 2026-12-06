@@ -8,6 +8,8 @@ import { notify } from "./notifications";
 import { readArticle } from "./articleReader";
 import { searchFeeds } from "./feedSearch";
 import { bingNews, reviewCountryName, searchPlaces } from "./reviewCollector";
+import { resolvePlace, type GeocodeBudget } from "./geocoder";
+import { digestMapSvg, type MapRisk } from "./digestMap";
 
 /**
  * Daily country digests: every morning, for each country followed, the previous day's major developments in four
@@ -22,7 +24,13 @@ import { bingNews, reviewCountryName, searchPlaces } from "./reviewCollector";
  *   3. READ the leading articles of each development in full.
  *   4. WRITE: a title and a summary of at most 150 words for each, and a short overview.
  *
- * It is written from 05:00 Nairobi time and goes to the bell of everyone who follows the country at 06:00.
+ * Every section carries developments: what the first searches miss is searched for again by section, and when a
+ * section has no major development the most significant ones of that kind are taken. Nothing is recycled: a report
+ * used in an earlier digest of the country is never used again, and a development already told is left out unless
+ * there is something new in it. Each development is located and rated for risk, for the day's risk map.
+ *
+ * It is written from 05:00 Nairobi time and goes to the bell of everyone who follows the country at 06:00. An
+ * admin can also write one at any time for any country, for yesterday or for today so far.
  */
 
 export const DIGEST_WRITE_FROM_UTC_HOUR = 2; // 05:00 EAT
@@ -30,8 +38,8 @@ export const DIGEST_DELIVER_UTC_HOUR = 3; // 06:00 EAT
 const EAT_MS = 3 * 3_600_000;
 const MAX_WORDS = 150;
 const MAX_ATTEMPTS = 3;
-const MAX_FOCUS_ITEMS = 130;
-const MAX_NEIGHBOUR_ITEMS = 70;
+const MAX_FOCUS_ITEMS = 160;
+const MAX_NEIGHBOUR_ITEMS = 90;
 const MAX_READS = 36;
 
 export type DigestSection = "security" | "politics" | "humanitarian" | "neighbours";
@@ -73,6 +81,12 @@ const TOPIC_TERMS: Record<Exclude<DigestSection, "neighbours">, string> = {
   security: "fighting OR attack OR killed OR clashes OR ambush OR militia OR army OR soldiers OR gunmen OR raid OR police",
   politics: "president OR government OR minister OR parliament OR election OR opposition OR decree OR court OR talks OR agreement",
   humanitarian: "humanitarian OR displaced OR refugees OR floods OR cholera OR hunger OR famine OR aid OR UN OR WFP OR OCHA",
+};
+/** Further searches by section, for a section the first searches left empty (and to widen every digest). */
+const SECTION_BOOST: Record<Exclude<DigestSection, "neighbours">, string> = {
+  security: "police OR arrested OR crime OR security OR gunmen OR shooting OR robbery OR cattle OR raid OR checkpoint OR soldiers",
+  politics: "government OR ministry OR governor OR statement OR meeting OR visit OR delegation OR party OR budget OR appointed OR sacked OR envoy",
+  humanitarian: "UNHCR OR WFP OR UNICEF OR OCHA OR IOM OR \"Red Cross\" OR MSF OR health OR food OR returnees OR malnutrition OR measles OR flooding OR relief",
 };
 const NEIGHBOUR_TERMS = "fighting OR attack OR killed OR clashes OR drone OR coup OR protest OR election OR president OR minister OR agreement";
 
@@ -116,6 +130,9 @@ export async function ensureDigestTables(env: Env): Promise<void> {
   await env.DB.prepare(
     `CREATE TABLE IF NOT EXISTS digest_followers (user_id TEXT NOT NULL, country_code TEXT NOT NULL, following INTEGER NOT NULL, PRIMARY KEY (user_id, country_code))`
   ).run();
+  // Every report a digest used, so no later digest of the country uses it again.
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS digest_sources (country_code TEXT NOT NULL, day TEXT NOT NULL, url TEXT NOT NULL, title_key TEXT NOT NULL)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_digest_sources ON digest_sources (country_code, url)`).run();
   // South Sudan is the first country followed.
   await env.DB.prepare("INSERT OR IGNORE INTO digest_countries (country_code, added_at) VALUES ('SS', ?)").bind(nowIso()).run();
   ready.add(env.DB);
@@ -137,6 +154,9 @@ export interface DigestEntry {
   place: string | null;
   summary: string;
   sources: DigestSource[];
+  risk?: MapRisk;
+  lat?: number | null;
+  lon?: number | null;
 }
 export interface DigestContent {
   country: string;
@@ -170,13 +190,15 @@ const outletOf = (url: string) => {
 };
 const titleKey = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, "").replace(/\s+/g, " ").trim();
 
-async function gather(env: Env, code: string, day: string): Promise<Item[]> {
+async function gather(env: Env, code: string, day: string, used: { urls: Set<string>; titles: Set<string> }): Promise<Item[]> {
   const name = reviewCountryName(code);
   const neighbours = NEIGHBOURS[code] ?? [];
   const places = searchPlaces(code, 10);
   const items: Item[] = [];
   const add = (focus: boolean, title: string, snippet: string, url: string, published: string | null) => {
     if (!/^https?:\/\//i.test(url) || !title || !onDay(published, day)) return;
+    // Never recycled: a report an earlier digest of the country used is not used again.
+    if (used.urls.has(url) || used.titles.has(titleKey(title))) return;
     items.push({ title: title.trim(), snippet: (snippet ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300), url, outlet: outletOf(url), published: published!, focus });
   };
 
@@ -201,7 +223,10 @@ async function gather(env: Env, code: string, day: string): Promise<Item[]> {
     { q: `"${name}"`, focus: true },
     ...Object.values(TOPIC_TERMS).map((t) => ({ q: `"${name}" (${t})`, focus: true })),
     { q: places.slice(0, 6).map((p) => `"${p}"`).join(" OR "), focus: true },
+    ...Object.values(SECTION_BOOST).map((t) => ({ q: `"${name}" (${t})`, focus: true })),
+    { q: `"${places[0] ?? name}" (${SECTION_BOOST.politics})`, focus: true },
     ...neighbours.map((n) => ({ q: `"${reviewCountryName(n)}" (${NEIGHBOUR_TERMS})`, focus: false })),
+    ...neighbours.map((n) => ({ q: `"${reviewCountryName(n)}"`, focus: false })),
   ];
   const results = await Promise.all(searches.map((s) => bingNews(s.q).then((r) => ({ s, r })).catch(() => ({ s, r: [] }))));
   for (const { s, r } of results) for (const a of r) add(s.focus, a.title, a.summary, a.url, a.published);
@@ -226,7 +251,7 @@ interface Selected {
 }
 interface Written {
   overview: string;
-  entries: { n: number; title: string; place: string; summary: string }[];
+  entries: { n: number; title: string; place: string; state?: string; risk: MapRisk; summary: string }[];
 }
 
 const SELECT_SCHEMA = {
@@ -260,10 +285,12 @@ const WRITE_SCHEMA = {
         properties: {
           n: { type: "integer" },
           title: { type: "string", description: "a clear news title, at most 12 words" },
-          place: { type: "string", description: "where, e.g. 'Nasir, Upper Nile' or 'Juba'; empty if national" },
+          place: { type: "string", description: "where, e.g. 'Nasir' or 'Juba'; the capital for a national development" },
+          state: { type: "string", description: "the state, province or region it is in, if known" },
+          risk: { type: "string", enum: ["Extreme", "High", "Moderate", "Low"], description: "the risk it signals for people and operations in the area" },
           summary: { type: "string", description: `at most ${MAX_WORDS} words` },
         },
-        required: ["n", "title", "place", "summary"],
+        required: ["n", "title", "place", "risk", "summary"],
       },
     },
   },
@@ -272,37 +299,69 @@ const WRITE_SCHEMA = {
 
 const fmtTime = (iso: string) => new Date(Date.parse(iso) + EAT_MS).toISOString().slice(11, 16);
 
-async function compose(env: Env, code: string, day: string, items: Item[]): Promise<DigestContent> {
-  const name = reviewCountryName(code);
-  const neighbourNames = (NEIGHBOURS[code] ?? []).map((n) => `${reviewCountryName(n)} (${n})`).join(", ");
-  const list = items.map((it, i) => `[${i + 1}] ${fmtTime(it.published)} EAT | ${it.outlet} | ${it.title}${it.snippet ? ` | ${it.snippet}` : ""}`).join("\n");
+type Dev = Selected["developments"][number];
 
-  const sel = await callStructured<Selected>(env, {
+async function select(env: Env, system: string, user: string): Promise<Dev[] | null> {
+  const r = await callStructured<Selected>(env, {
     role: "analyst",
     feature: "digests",
     toolName: "select_developments",
     toolDescription: "Group the day's headlines into distinct developments and sort them into digest sections",
     maxTokens: 3000,
-    system:
-      `You edit the ${name} Daily Digest for a security and conflict analysis firm. The digest covers ONLY what happened or was reported on ${longDay(day)}. ` +
-      `Group the numbered headlines into distinct developments (several headlines often report one development). Sections: ` +
-      `"security" (fighting, attacks, killings, armed groups, security forces, crime of note, inside ${name}); ` +
-      `"politics" (government, leaders, parties, appointments, elections, peace process, diplomacy, courts, inside ${name}); ` +
-      `"humanitarian" (displacement, refugees, food, disease, floods, aid access, inside ${name}); ` +
-      `"neighbours" (ONLY major security, conflict or political developments in ${neighbourNames}). ` +
-      `Leave out: anything that happened before that day and is only recalled; opinion, analysis and features without news; sport, business and entertainment; minor items. ` +
-      `At most 6 developments for each of the first three sections and at most 8 for neighbours. Use only the headlines given.`,
-    user: `Headlines published on ${day} (Nairobi time):\n${list}`,
+    system,
+    user,
     schema: SELECT_SCHEMA,
   });
-  const picked = (sel?.data.developments ?? [])
-    .filter((d) => SECTION_ORDER.includes(d.section) && d.items?.some((n) => items[n - 1]))
-    .sort((a, b) => SECTION_ORDER.indexOf(a.section) - SECTION_ORDER.indexOf(b.section) || b.importance - a.importance);
-  if (!sel) throw new Error("the analyst model did not answer");
+  return r ? r.data.developments ?? [] : null;
+}
+
+async function compose(env: Env, code: string, day: string, items: Item[], earlier: string[]): Promise<DigestContent> {
+  const name = reviewCountryName(code);
+  const neighbourNames = (NEIGHBOURS[code] ?? []).map((n) => `${reviewCountryName(n)} (${n})`).join(", ");
+  const list = items.map((it, i) => `[${i + 1}] ${fmtTime(it.published)} EAT | ${it.outlet} | ${it.title}${it.snippet ? ` | ${it.snippet}` : ""}`).join("\n");
+  const sections =
+    `"security" (fighting, attacks, killings, armed groups, security forces, crime of note, inside ${name}); ` +
+    `"politics" (government, leaders, parties, appointments, elections, peace process, diplomacy, courts, inside ${name}); ` +
+    `"humanitarian" (displacement, refugees, food, health, disease, floods, aid and access, inside ${name}); ` +
+    `"neighbours" (the main security, conflict or political developments in ${neighbourNames})`;
+  const told = earlier.length
+    ? `\n\nAlready reported in earlier digests (do NOT repeat these; use a headline about the same story only if it reports a new event or new facts):\n${earlier.map((t) => `- ${t}`).join("\n")}`
+    : "";
+  const user = `Headlines published on ${day} (Nairobi time):\n${list}${told}`;
+
+  const first = await select(
+    env,
+    `You edit the ${name} Daily Digest for a security and conflict analysis firm. The digest covers ONLY what happened or was reported on ${longDay(day)}. ` +
+      `Group the numbered headlines into distinct developments (several headlines often report one development). Sections: ${sections}. ` +
+      `EVERY section must carry developments: aim for 3 to 6 in each of the first three and 4 to 8 for neighbours; when a section has no major development, take the most significant developments of that kind that the headlines report. ` +
+      `Leave out: anything that happened before that day and is only recalled; opinion and features without news; sport, business and entertainment; developments already reported in earlier digests. Use only the headlines given.`,
+    user
+  );
+  if (!first) throw new Error("the analyst model did not answer");
+  let picked = first.filter((d) => SECTION_ORDER.includes(d.section) && d.items?.some((n) => items[n - 1]));
+
+  // A section still empty: ask for it alone, taking whatever of that kind the day's headlines report.
+  for (const sec of SECTION_ORDER) {
+    if (picked.some((d) => d.section === sec)) continue;
+    const more = await select(
+      env,
+      `You edit the ${name} Daily Digest for ${longDay(day)}. Find developments for ONE section only: "${sec}" — ${sections.split("; ").find((x) => x.startsWith(`"${sec}"`))}. ` +
+        `Take the 2 to 4 most significant developments of that kind the headlines report, even if they are smaller or procedural (a statement, a meeting, an agency update, an arrest). ` +
+        `Set section to "${sec}" for each. Use only the headlines given; leave out developments already reported in earlier digests.`,
+      user
+    );
+    picked = picked.concat((more ?? []).filter((d) => d.items?.some((n) => items[n - 1])).map((d) => ({ ...d, section: sec })));
+  }
+  // One headline belongs to one development.
+  const taken = new Set<number>();
+  picked = picked
+    .sort((a, b) => SECTION_ORDER.indexOf(a.section) - SECTION_ORDER.indexOf(b.section) || b.importance - a.importance)
+    .map((d) => ({ ...d, items: d.items.filter((n) => items[n - 1] && !taken.has(n) && (taken.add(n), true)) }))
+    .filter((d) => d.items.length > 0);
 
   // Read the leading articles of each development.
   const reads = new Map<number, string>();
-  const toRead = [...new Set(picked.flatMap((d) => d.items.filter((n) => items[n - 1]).slice(0, 2)))].slice(0, MAX_READS);
+  const toRead = [...new Set(picked.flatMap((d) => d.items.slice(0, 2)))].slice(0, MAX_READS);
   for (let i = 0; i < toRead.length; i += 6) {
     await Promise.all(
       toRead.slice(i, i + 6).map(async (n) => {
@@ -313,8 +372,8 @@ async function compose(env: Env, code: string, day: string, items: Item[]): Prom
   }
 
   const blocks = picked.map((d, i) => {
-    const srcs = d.items.filter((n) => items[n - 1]).slice(0, 4);
-    const body = srcs
+    const body = d.items
+      .slice(0, 4)
       .map((n) => {
         const it = items[n - 1];
         return `- ${it.outlet}, ${fmtTime(it.published)} EAT: ${it.title}${it.snippet ? `. ${it.snippet}` : ""}${reads.has(n) ? `\n  Article: ${reads.get(n)}` : ""}`;
@@ -328,11 +387,13 @@ async function compose(env: Env, code: string, day: string, items: Item[]): Prom
         role: "analyst",
         feature: "digests",
         toolName: "write_digest",
-        toolDescription: "Write the digest's titles, summaries and overview",
-        maxTokens: 7000,
+        toolDescription: "Write the digest's titles, summaries, places, risk ratings and overview",
+        maxTokens: 8000,
         system:
           `You write the ${name} Daily Digest for ${longDay(day)}. For each numbered development write a clear news title (at most 12 words, no colon-led labels) and a factual summary of at most ${MAX_WORDS} words: ` +
           `what happened, where, who was involved, figures as reported (attributed: "according to ..."), and why it matters in one sentence. ` +
+          `Give the place (town or area; the capital for a national development) and its state or region, and rate the risk it signals for people and operations there: ` +
+          `Extreme (mass-casualty violence, major offensive, coup), High (deadly attacks, armed clashes, serious unrest), Moderate (tension, isolated violence, significant disruption), Low (political or humanitarian developments without violence). ` +
           `Use only the material given; never add facts, dates or numbers that are not in it; say "reportedly" where sources are unconfirmed. Plain, neutral British English. ` +
           `Then a two- or three-sentence overview of the day's most important developments.`,
         user: blocks.join("\n\n"),
@@ -340,26 +401,39 @@ async function compose(env: Env, code: string, day: string, items: Item[]): Prom
       })
     : null;
 
+  // Locate each development for the map: the gazetteer first, then the geocoder for a few.
+  const budget: GeocodeBudget = { remaining: 8 };
   const entries: DigestEntry[] = [];
-  picked.forEach((d, i) => {
+  for (const [i, d] of picked.entries()) {
     const w = written?.data.entries.find((e) => e.n === i + 1);
-    if (!w?.title || !w.summary) return;
-    const srcs = [...new Set(d.items)].filter((n) => items[n - 1]).slice(0, 5).map((n) => items[n - 1]);
+    if (!w?.title || !w.summary) continue;
+    const where = d.section === "neighbours" ? d.country : code;
+    let lat: number | null = null;
+    let lon: number | null = null;
+    try {
+      const loc = await resolvePlace(env, { countryCode: where, place: w.place?.trim() || null, admin1: w.state?.trim() || null, modelLat: null, modelLon: null }, budget);
+      if (loc.precision !== "country") [lat, lon] = [loc.lat, loc.lon];
+    } catch {
+      /* unlocated: listed, not pinned */
+    }
     entries.push({
       section: d.section,
       country: d.section === "neighbours" ? d.country : null,
       title: w.title.trim().replace(/\.$/, ""),
-      place: w.place?.trim() || null,
+      place: [w.place?.trim(), w.state?.trim()].filter((x, j, a) => x && a.indexOf(x) === j).join(", ") || null,
       summary: capWords(w.summary),
-      sources: srcs.map((s) => ({ title: s.title, outlet: s.outlet, url: s.url, published: s.published })),
+      sources: d.items.slice(0, 5).map((n) => items[n - 1]).map((s) => ({ title: s.title, outlet: s.outlet, url: s.url, published: s.published })),
+      risk: ["Extreme", "High", "Moderate", "Low"].includes(w.risk) ? w.risk : "Moderate",
+      lat,
+      lon,
     });
-  });
+  }
 
   return {
     country: code,
     countryName: name,
     day,
-    overview: written?.data.overview?.trim() || (entries.length ? "" : `No major developments were reported for ${name} on ${longDay(day)} in the sources the platform reads.`),
+    overview: written?.data.overview?.trim() ?? "",
     entries,
     itemsScanned: items.length,
     generatedAt: nowIso(),
@@ -387,11 +461,19 @@ export async function writeDigest(env: Env, code: string, day: string): Promise<
   await run(env.DB, "INSERT OR IGNORE INTO daily_digests (id, country_code, day, status, created_at) VALUES (?,?,?,'pending',?)", [newId(), code, day, nowIso()]);
   await run(env.DB, "UPDATE daily_digests SET attempts = attempts + 1 WHERE country_code = ? AND day = ?", [code, day]);
   try {
-    const items = await gather(env, code, day);
-    const content = await compose(env, code, day, items);
+    // What earlier digests of the country (other days) used and told: never recycled.
+    const usedRows = await all<{ url: string; title_key: string }>(env.DB, "SELECT url, title_key FROM digest_sources WHERE country_code = ? AND day != ?", [code, day]);
+    const used = { urls: new Set(usedRows.map((r) => r.url)), titles: new Set(usedRows.map((r) => r.title_key)) };
+    const earlierRows = await all<{ content: string }>(env.DB, "SELECT content FROM daily_digests WHERE country_code = ? AND day < ? AND content IS NOT NULL ORDER BY day DESC LIMIT 4", [code, day]);
+    const earlier = earlierRows.flatMap((r) => (JSON.parse(r.content) as DigestContent).entries.map((e) => e.title)).slice(0, 80);
+    const items = await gather(env, code, day, used);
+    const content = await compose(env, code, day, items, earlier);
     await run(env.DB, "UPDATE daily_digests SET status = CASE WHEN status = 'delivered' THEN 'delivered' ELSE 'ready' END, content = ?, error = NULL, written_at = ? WHERE country_code = ? AND day = ?", [
       JSON.stringify(content), nowIso(), code, day,
     ]);
+    await run(env.DB, "DELETE FROM digest_sources WHERE country_code = ? AND day = ?", [code, day]);
+    for (const e of content.entries)
+      for (const src of e.sources) await run(env.DB, "INSERT INTO digest_sources (country_code, day, url, title_key) VALUES (?,?,?,?)", [code, day, src.url, titleKey(src.title)]);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`[digest] ${code} ${day} failed`, err);
@@ -411,16 +493,18 @@ export async function digestRecipients(env: Env, code: string): Promise<string[]
   return rows.map((r) => r.id);
 }
 
-export async function deliverDigest(env: Env, row: DigestRow): Promise<number> {
+/** Sends a digest to the bell: to everyone who follows the country (marking it delivered), or to one person. */
+export async function deliverDigest(env: Env, row: DigestRow, onlyTo?: string): Promise<number> {
   const content = row.content ? (JSON.parse(row.content) as DigestContent) : null;
   if (!content) return 0;
   const counts = SECTION_ORDER.map((s) => [s, content.entries.filter((e) => e.section === s).length] as const).filter(([, n]) => n > 0);
   const body = content.entries.length
     ? `${content.entries.length} developments on ${longDay(row.day)}: ${counts.map(([s, n]) => `${SECTION_TITLES[s].toLowerCase()} ${n}`).join(", ")}.`
-    : `No major developments reported on ${longDay(row.day)}.`;
-  const users = await digestRecipients(env, row.country_code);
-  for (const u of users) await notify(env, u, { kind: "daily_digest", title: `${content.countryName} Daily Digest`, body, linkKind: "daily_digest", linkId: row.id });
-  await run(env.DB, "UPDATE daily_digests SET status = 'delivered', delivered_at = ? WHERE id = ?", [nowIso(), row.id]);
+    : `The digest for ${longDay(row.day)} is ready.`;
+  const users = onlyTo ? [onlyTo] : await digestRecipients(env, row.country_code);
+  const partial = row.day === eatDay(Date.now());
+  for (const u of users) await notify(env, u, { kind: "daily_digest", title: `${content.countryName} Daily Digest${partial ? " (today so far)" : ""}`, body, linkKind: "daily_digest", linkId: row.id });
+  if (!onlyTo) await run(env.DB, "UPDATE daily_digests SET status = 'delivered', delivered_at = ? WHERE id = ?", [nowIso(), row.id]);
   return users.length;
 }
 
@@ -433,7 +517,10 @@ export async function runDigestsIfDue(env: Env, now = Date.now()): Promise<void>
   const countries = (await all<{ country_code: string }>(env.DB, "SELECT country_code FROM digest_countries ORDER BY added_at")).map((r) => r.country_code);
   for (const code of countries) {
     let row = await first<DigestRow>(env.DB, "SELECT * FROM daily_digests WHERE country_code = ? AND day = ?", [code, day]);
-    if (!row || (row.status === "pending" && row.attempts < MAX_ATTEMPTS)) {
+    // Written during the day itself (an admin's "today so far"): written again now the day is over.
+    const partial = !!row && row.status === "ready" && !!row.written_at && eatDay(Date.parse(row.written_at)) <= row.day;
+    if (partial) await run(env.DB, "UPDATE daily_digests SET status = 'pending', attempts = 0 WHERE id = ?", [row!.id]);
+    if (!row || partial || (row.status === "pending" && row.attempts < MAX_ATTEMPTS)) {
       row = await writeDigest(env, code, day);
       // One digest written per tick keeps each tick short.
       if (row.status !== "ready" || hour < DIGEST_DELIVER_UTC_HOUR) return;
@@ -474,6 +561,7 @@ export async function isFollowing(env: Env, userId: string, code: string): Promi
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const SECTION_COLOR: Record<DigestSection, string> = { security: "#b3261e", politics: "#1f4e8c", humanitarian: "#0f7b6c", neighbours: "#7a5a12" };
+const SHORT: Record<DigestSection, string> = { security: "Security", politics: "Politics", humanitarian: "Humanitarian", neighbours: "Neighbours" };
 const SECTION_ICON: Record<DigestSection, string> = {
   security: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/>',
   politics: '<path d="M3 21h18M5 21V10m4 11V10m6 11V10m4 11V10M2 10l10-6 10 6"/>',
@@ -484,20 +572,33 @@ const SECTION_ICON: Record<DigestSection, string> = {
 /** The digest as one self-contained page: read in the app, printed or saved as PDF. */
 export function digestHtml(c: DigestContent): string {
   const counts = SECTION_ORDER.map((s) => ({ s, n: c.entries.filter((e) => e.section === s).length }));
-  let n = 0;
+  // Numbered in reading order, the same numbers as on the map.
+  const ordered = SECTION_ORDER.flatMap((s) => {
+    const list = c.entries.filter((e) => e.section === s);
+    if (s !== "neighbours") return list;
+    const byC = new Map<string, DigestEntry[]>();
+    for (const e of list) byC.set(e.country ?? "", [...(byC.get(e.country ?? "") ?? []), e]);
+    return [...byC.values()].flat();
+  });
+  const numOf = new Map(ordered.map((e, i) => [e, i + 1]));
+  const pins = ordered
+    .filter((e) => e.lat != null && e.lon != null)
+    .map((e) => ({ n: numOf.get(e)!, title: e.title, place: e.place?.split(",")[0] ?? null, lat: e.lat!, lon: e.lon!, risk: e.risk ?? "Moderate", color: SECTION_COLOR[e.section], section: e.section, countryName: e.country ? reviewCountryName(e.country) : null }));
+  const map = digestMapSvg({ country: c.country, countryName: c.countryName, dayLabel: longDay(c.day).replace(/^\w+, /, ""), pins, legend: SECTION_ORDER.map((s) => ({ label: SHORT[s], color: SECTION_COLOR[s] })) });
   const entry = (e: DigestEntry) => {
-    n++;
+    const n = numOf.get(e)!;
+    const risk = e.risk ? `<span class="risk r${e.risk}">${e.risk} risk</span>` : "";
     const where = [e.place, e.country ? reviewCountryName(e.country) : null].filter(Boolean).join(" · ");
     const srcs = e.sources
       .map((s, i) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${i + 1}. ${esc(s.outlet)}${s.published ? ` <span>${fmtTime(s.published)}</span>` : ""}</a>`)
       .join("");
-    return `<article><div class="num">${n}</div><div class="body"><h3>${esc(e.title)}</h3>${where ? `<div class="where">${esc(where)}</div>` : ""}<p>${esc(e.summary)}</p><div class="src"><b>Sources</b>${srcs}</div></div></article>`;
+    return `<article><div class="num">${n}</div><div class="body"><h3>${esc(e.title)}</h3><div class="where">${esc(where)}${risk}</div><p>${esc(e.summary)}</p><div class="src"><b>Sources</b>${srcs}</div></div></article>`;
   };
   const section = (s: DigestSection) => {
     const list = c.entries.filter((e) => e.section === s);
     let inner: string;
-    if (!list.length) inner = `<p class="none">No major ${s === "neighbours" ? "developments in neighbouring countries" : `${SECTION_TITLES[s].toLowerCase()} developments`} reported on this day.</p>`;
-    else if (s === "neighbours") {
+    if (!list.length) return "";
+    if (s === "neighbours") {
       const byCountry = new Map<string, DigestEntry[]>();
       for (const e of list) byCountry.set(e.country ?? "", [...(byCountry.get(e.country ?? "") ?? []), e]);
       inner = [...byCountry].map(([code, es]) => `<h4>${esc(reviewCountryName(code))}</h4>${es.map(entry).join("")}`).join("");
@@ -528,18 +629,22 @@ article{display:flex;gap:14px;margin:0 0 16px;page-break-inside:avoid}
 .num{flex:0 0 28px;height:28px;border-radius:50%;background:var(--c);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;margin-top:2px}
 .body{flex:1;border-left:2px solid #eceef1;padding-left:14px}
 h3{margin:0;font-size:16.5px;line-height:1.3}
-.where{font-size:12px;color:#5b6573;margin-top:2px;font-weight:600}
+.where{font-size:12px;color:#5b6573;margin-top:2px;font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.risk{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border-radius:9px;padding:1px 8px;border:1px solid}
+.rExtreme{color:#b3261e;background:#fdecea;border-color:#f3b4ae}.rHigh{color:#b45309;background:#fff4e5;border-color:#f6c98f}.rModerate{color:#8a6d00;background:#fff9db;border-color:#f0dc8a}.rLow{color:#1e7a46;background:#eaf7ef;border-color:#a9dcbc}
+.map{padding:18px 36px 22px;border-bottom:1px solid #e3e6ea}.map h2{margin:0 0 10px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#5b6573}.map .frame{border-radius:8px;overflow:hidden;box-shadow:0 4px 18px rgba(11,22,38,.25)}
 .body p{margin:6px 0 8px;font-size:14.5px}
 .src{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.src b{color:#5b6573;font-weight:600}
 .src a{color:#1f4e8c;text-decoration:none}.src a span{color:#8a93a0}
 .none{color:#6b7480;font-style:italic;font-size:14px;margin:0 0 14px}
 footer{padding:16px 36px 22px;font-size:11.5px;color:#6b7480}
-@media print{body{background:#fff}.page{box-shadow:none;max-width:none}header,.tile,.num,section h2 span{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+@media print{.map{page-break-inside:avoid}body{background:#fff}.page{box-shadow:none;max-width:none}header,.tile,.num,section h2 span{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 @media(max-width:600px){header,.glance,section,footer{padding-left:18px;padding-right:18px}.tiles{grid-template-columns:repeat(2,1fr)}}
 </style></head><body><div class="page">
 <header><div class="kicker">Afrilens · The Lens</div><h1>${esc(c.countryName)} Daily Digest</h1>
 <div class="meta"><span>Developments of ${esc(longDay(c.day))}</span><span>Issued ${esc(longDay(issued).replace(/^\w+, /, ""))}, 06:00 EAT</span></div></header>
-<div class="glance"><h2>At a glance</h2>${c.overview ? `<p>${esc(c.overview)}</p>` : ""}<div class="tiles">${counts.map(({ s, n }) => `<div class="tile" style="--c:${SECTION_COLOR[s]}"><b>${n}</b><span>${esc(SECTION_TITLES[s])}</span></div>`).join("")}</div></div>
+<div class="glance"><h2>At a glance</h2>${c.overview ? `<p>${esc(c.overview)}</p>` : ""}<div class="tiles">${counts.filter(({ n }) => n > 0).map(({ s, n }) => `<div class="tile" style="--c:${SECTION_COLOR[s]}"><b>${n}</b><span>${esc(SECTION_TITLES[s])}</span></div>`).join("")}</div></div>
+${map ? `<div class="map"><h2>Risk map of the day</h2><div class="frame">${map}</div></div>` : ""}
 ${SECTION_ORDER.map(section).join("")}
 <footer>Covers only news published on ${esc(longDay(c.day))} (00:00–24:00 Nairobi time), from ${c.itemsScanned} reports in the outlets, wires and news searches the platform reads. Summaries are machine-written from those reports; check the sources before acting on them.</footer>
 </div></body></html>`;
