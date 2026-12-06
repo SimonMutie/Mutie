@@ -1015,6 +1015,21 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
 
   // Where the map should fly to, from a Locate button in Live Alerts; seq makes a repeat request count.
   const [focus, setFocus] = useState<{ lat: number; lng: number; zoom: number; seq: number } | null>(null);
+  // "View on map" / a click on an alert pop-up's map: fly to that incident, with the escalation layer on.
+  const lastFocusAsk = useRef("");
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ lat: number; lng: number; zoom: number; incidentId?: string }>).detail;
+      if (!d || !Number.isFinite(d.lat) || !Number.isFinite(d.lng)) return;
+      const key = `${d.lat},${d.lng},${d.zoom},${Math.floor(Date.now() / 3000)}`;
+      if (lastFocusAsk.current === key) return;
+      lastFocusAsk.current = key;
+      setEnabled((p) => (p["conflict-escalation"] ? p : { ...p, "conflict-escalation": true }));
+      setFocus((f) => ({ lat: d.lat, lng: d.lng, zoom: d.zoom, seq: (f?.seq ?? 0) + 1 }));
+    };
+    window.addEventListener("lens:focus", on);
+    return () => window.removeEventListener("lens:focus", on);
+  }, []);
   // AfrIntel: items AfrIntel Assist marked (cyan), and the forecast run on screen, whose actors and relations are drawn.
   const [afrIntelMarks, setAfrIntelMarks] = useState<{ lat: number; lng: number; title: string; url: string | null }[]>([]);
   const [afrIntelRun, setAfrIntelRun] = useState<AfrIntelRun | null>(null);
