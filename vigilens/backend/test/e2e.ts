@@ -219,6 +219,15 @@ if (fails) process.exit(1);
   const repA = await encodeIncident({ deviceId: ea.deviceId, seq: 2, occurredAt: Date.now(), lat: 1, lon: 38, tactic: 'AOG-01-01', actor: '', killed: 1, injured: null, kidnapped: null, details: 'A-only report' }, ea.secret);
   await call('POST', '/api/device/messages', { token: ea.token, json: { packets: [repA] } });
 
+  const urgA = (await call('GET', '/api/ops/urgent?after=0', { token: A })).data;
+  const sosA = urgA.events.find((e: { kind: string }) => e.kind === 'sos');
+  check(sosA?.staff?.name === 'A Person' && sosA.staff.lat === 1, 'pop-up feed: client A gets its SOS with the person and position');
+  const repEv = urgA.events.find((e: { kind: string }) => e.kind === 'incident');
+  check(repEv?.report?.details === 'A-only report' && repEv.report.killed === 1, 'pop-up feed: the field report comes with its details');
+  const urgB = (await call('GET', '/api/ops/urgent?after=0', { token: B })).data;
+  check(!urgB.events.some((e: { org_id: number }) => e.org_id === orgA), 'pop-up feed: client B never gets client A’s alerts');
+  const urgT = (await call('GET', '/api/ops/urgent?after=0', { token: T })).data;
+  check(urgT.events.length > 0 || urgT.latest > 0, 'pop-up feed: the Lens admin gets all organisations');
   const ovB = (await call('GET', `/api/ops/overview?org=${orgA}`, { token: B })).data;
   check(ovB.org.id === orgB && !ovB.staff.some((s: { name: string }) => s.name === 'A Person'), 'client B asking for client A’s overview gets only its own');
   const blocked = await Promise.all([

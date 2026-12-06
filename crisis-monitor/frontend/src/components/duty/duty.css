@@ -92,3 +92,23 @@
 .duty-report-icon span{display:block;width:12px;height:12px;margin:2px;transform:rotate(45deg);border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.5)}
 .duty-del{color:var(--critical);border-color:color-mix(in srgb,var(--critical) 45%,var(--border))}
 .duty-confirm{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--critical)}
+
+/* Duty of Care pop-ups (DutyAlertPopups.tsx): top left, so they never sit on the escalation pop-ups (top right). */
+.duty-pops{position:fixed;top:64px;left:16px;z-index:3001;width:440px;max-width:calc(100vw - 32px);max-height:calc(100vh - 80px);overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.duty-pop{background:rgba(10,12,22,.97);color:#e8e6e0;border:1px solid var(--k);border-left:6px solid var(--k);border-radius:8px;padding:12px;font:13px/1.45 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:7px}
+.duty-pop header{display:flex;align-items:center;gap:8px}
+.duty-pop-badge{background:var(--k);color:#fff;font-weight:800;font-size:10.5px;letter-spacing:.08em;padding:2px 7px;border-radius:4px}
+.duty-pop-org{opacity:.65;font-size:11.5px}
+.duty-pop-time{opacity:.6;font-size:11.5px;font-family:var(--font-mono)}
+.duty-pop-x{background:none;border:none;color:#9b978e;cursor:pointer;font-size:18px;line-height:1;padding:0 2px}
+.duty-pop h3{margin:0;font-size:17px;color:#fff}.duty-pop h3 small{font-weight:400;opacity:.7;font-size:13px}
+.duty-pop-report{background:rgba(255,255,255,.05);border-radius:6px;padding:8px}
+.duty-pop-report p{margin:4px 0 0}
+.duty-pop-detail{margin:0}
+.duty-pop-meta{font-size:12px;opacity:.85;margin:0}
+.duty-pop-meta a{color:#8ec5ff}
+.duty-pop-live{color:#5fe0ad;font-weight:600}
+.duty-pop-map{height:230px;border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,.15)}
+.duty-pop .duty-btn{background:rgba(255,255,255,.06);color:#e8e6e0;border-color:rgba(255,255,255,.22)}
+.duty-pop .duty-btn.danger{background:var(--critical);border-color:var(--critical);color:#fff}
+.duty-pop .duty-pill{color:#fff}

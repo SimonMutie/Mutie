@@ -39,6 +39,7 @@ const RegionalSpotlight = lazyView(() => import("./components/RegionalSpotlight"
 const PublicSpotlightView = lazyView(() => import("./components/PublicSpotlightView"));
 const SharedReport = lazyView(() => import("./components/SharedReport"));
 const DutyOfCareView = lazyView(() => import("./components/duty/DutyOfCareView"));
+const DutyAlertPopups = lazyView(() => import("./components/duty/DutyAlertPopups"));
 
 /** Each view above used to be a plain, eager import — meaning every
  *  page's code (including the mapping page, IncidentsDashboard) shared
@@ -362,6 +363,8 @@ export default function App() {
       />
 
       <PushPrompt />
+      {/* Duty of Care: SOS, help, missed check-ins and field reports pop up on every page, with a live map. */}
+      {(user.role === "admin" || user.client_id) && <DutyAlertPopups onOpen={() => setView("duty-of-care")} />}
       <AlertPopups
         liveMessage={liveMessage}
         onOpenQuery={(queryId) => setView({ queryId })}

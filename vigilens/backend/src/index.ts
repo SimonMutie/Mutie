@@ -375,6 +375,36 @@ route('PATCH', '/api/ops/orgs/:id/board', async (req, env, p) => {
   return json(env, { ok: true });
 });
 
+// Urgent events for The Lens's pop-ups (SOS, help requests, missed check-ins, field reports) since a cursor, each with
+// what the pop-up shows: the person, their latest position and the report. A Lens admin gets every organisation's;
+// a client login only its own.
+route('GET', '/api/ops/urgent', async (req, env, _p, url) => {
+  const u = await requireUser(req, env);
+  const after = Number(url.searchParams.get('after')) || 0;
+  const scope = u.org_id == null ? '' : ' AND e.org_id = ?';
+  const binds: (number)[] = u.org_id == null ? [after] : [after, u.org_id];
+  const rows = (await env.DB.prepare(
+    `SELECT e.id, e.kind, e.detail, e.created_at, e.org_id, e.staff_id, o.name AS org
+       FROM events e JOIN orgs o ON o.id=e.org_id
+      WHERE e.id>?${scope} AND e.kind IN ('sos','help','missed','incident','sos-reminder') ORDER BY e.id LIMIT 20`,
+  ).bind(...binds).all<{ id: number; kind: string; detail: string; created_at: number; org_id: number; staff_id: number | null; org: string }>()).results;
+  const latest = (await env.DB.prepare(`SELECT MAX(e.id) AS m FROM events e WHERE 1=1${scope}`).bind(...(u.org_id == null ? [] : [u.org_id])).first<{ m: number | null }>())?.m || 0;
+  const t = now();
+  const events = await Promise.all(rows.map(async (e) => {
+    const s = e.staff_id ? await env.DB.prepare('SELECT * FROM staff WHERE id=?').bind(e.staff_id).first<StaffRow>() : null;
+    const report = e.kind === 'incident' && e.staff_id
+      ? await env.DB.prepare('SELECT id, occurred_at, lat, lon, tactic_code, actor, killed, injured, kidnapped, details, channels FROM field_incidents WHERE staff_id=? AND received_at<=? ORDER BY received_at DESC LIMIT 1')
+        .bind(e.staff_id, e.created_at + 5000).first<{ tactic_code: string }>()
+      : null;
+    return {
+      ...e,
+      staff: s ? publicStaff(s, t) : null,
+      report: report ? { ...report, coded: describeTactic(report.tactic_code) } : null,
+    };
+  }));
+  return json(env, { events, latest });
+});
+
 // Field incident reports for the console (the Lens also stages them for analyst review)
 route('GET', '/api/ops/incidents', async (req, env, _p, url) => {
   const u = await requireUser(req, env);
