@@ -46,18 +46,8 @@ const MAX_SECTIONS = 5;
 const MAX_AI_PER_RUN = 5;
 const QUERY_LOOKBACK_HOURS = 24;
 const MODEL_ITEMS = 24;
-/** An alert is about what is happening now: an incident whose latest event is older than this is not announced
- *  (new, raised or updated), however late the reporting on it reached the platform. It stays on the map. */
-export const ALERT_FRESH_HOURS = 30;
-
-/** Whether an event date (a day, "2026-11-29", or a full timestamp) is recent enough to alert on. A day counts
- *  from its end, so yesterday's events still go out today. No date: treated as current. */
-export function isFreshEvent(date: string | null | undefined, now = Date.now(), hours = ALERT_FRESH_HOURS): boolean {
-  if (!date) return true;
-  const t = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T23:59:59Z`) : Date.parse(date);
-  if (!Number.isFinite(t)) return true;
-  return now - t <= hours * 3600_000;
-}
+import { ALERT_FRESH_HOURS, isFreshEvent } from "./freshness";
+export { ALERT_FRESH_HOURS, isFreshEvent };
 
 /** "29 Nov" from an event date, for the alert text. */
 function eventDay(date: string | null | undefined): string | null {
