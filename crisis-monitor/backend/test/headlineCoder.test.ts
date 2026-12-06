@@ -230,24 +230,13 @@ describe("what a headline-tier report can and cannot flag by itself", () => {
     const r = code(title, feedText).report;
     return { sourceKey: domain, indicators: r.indicators.map((i) => i.id), fatalities: r.fatalities, trajectory: r.trajectory, confidence: r.confidence };
   };
-  it("one outlet reporting a strike with no death toll does not raise a marker; a second outlet does", () => {
-    const a = report("Drone strike hits Mekelle market", "", "a.example");
-    const b = report("Air strike reported in Mekelle, Tigray", "", "b.example");
-    expect(decideLevel([a]).level).toBe("watch");
-    expect(decideLevel([a, b]).level).toBe("elevated");
+  it("one outlet reporting a strike is alerted at once, without waiting for a second", () => {
+    expect(decideLevel([report("Drone strike hits Mekelle market", "", "a.example")]).level).toBe("elevated");
   });
-  it("a stated death toll of five or more raises one; twenty-five or more is critical only with a second outlet", () => {
+  it("a death toll of five or more raises one; twenty-five or more is critical from the first outlet", () => {
     expect(decideLevel([report("Bandits kill 7 in Zamfara village raid", "", "a.example")]).level).toBe("elevated");
     expect(decideLevel([report("Bandits kill 3 in Zamfara village raid", "", "a.example")]).level).toBe("watch");
-    const one = decideLevel([report("Gunmen kill 40 villagers in attack in Benue", "", "a.example")]);
-    expect(one.level).toBe("elevated");
-    expect(one.criteriaMet.join(" ")).toMatch(/Elevated until a second source reports it or the article is read in full/);
-    expect(decideLevel([report("Gunmen kill 40 villagers in attack in Benue", "", "a.example"), report("Benue: 40 villagers killed in gunmen attack", "", "b.example")]).level).toBe("critical");
-  });
-  it("a strike or clash from one outlet is raised by a death toll, or by a second outlet reporting violence there", () => {
-    expect(decideLevel([report("Drone strike kills seven near El Fasher", "", "a.example")]).level).toBe("elevated");
-    expect(decideLevel([report("Drone strike hits El Fasher market", "", "a.example")]).level).toBe("watch");
-    expect(decideLevel([report("Drone strike hits El Fasher market", "", "a.example"), report("Gunmen kill two traders in El Fasher", "", "b.example")]).level).toBe("elevated");
+    expect(decideLevel([report("Gunmen kill 40 villagers in attack in Benue", "", "a.example")]).level).toBe("critical");
   });
 });
 
