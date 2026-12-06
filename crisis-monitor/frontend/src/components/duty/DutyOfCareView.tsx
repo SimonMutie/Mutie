@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthUser } from "../../api";
-import DutyMap from "./DutyMap";
+import DutyMap, { BasemapPicker, useDutyBasemap } from "./DutyMap";
 import {
   duty, STATUS_COLOR, STATUS_LABEL, RANK, CHANNEL_NAME, hhmm, ago, dayTime,
   type DutyOverview, type DutyOrg, type DutyStaff, type DutyStatus, type DutyIncident, type Exposure,
@@ -117,6 +117,7 @@ function Live({ ov, selected, setSelected, refresh, readOnly }: { ov: DutyOvervi
   const sorted = useMemo(() => [...ov.staff].filter((s) => s.active).sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status) || a.name.localeCompare(b.name)), [ov]);
   const sel = ov.staff.find((s) => s.id === selected) || null;
   const onSelect = useCallback((id: number) => setSelected(id), [setSelected]);
+  const [basemap, setBasemap] = useDutyBasemap();
   return (
     <div className="duty-live-grid">
       <section className="duty-stats" aria-label="Summary">
@@ -127,7 +128,10 @@ function Live({ ov, selected, setSelected, refresh, readOnly }: { ov: DutyOvervi
         <Stat n={counts.overdue || 0} l="Overdue" c="overdue" />
         <Stat n={counts.awaiting || 0} l="Awaiting first" c="awaiting" />
       </section>
-      <section className="duty-mapcard"><DutyMap staff={ov.staff} selected={selected} onSelect={onSelect} /></section>
+      <section className="duty-mapwrap">
+        <div className="duty-maphead"><h3>Staff positions</h3><BasemapPicker value={basemap} onChange={setBasemap} /></div>
+        <div className="duty-mapcard"><DutyMap staff={ov.staff} selected={selected} onSelect={onSelect} basemap={basemap} /></div>
+      </section>
       <aside className="duty-side">
         {sel && <Detail s={sel} orgId={ov.org.id} onClose={() => setSelected(null)} onChange={refresh} readOnly={readOnly} />}
         <div className="duty-card">
@@ -266,6 +270,7 @@ function ExposureTab({ ov, readOnly }: { ov: DutyOverview; readOnly: boolean }) 
   const load = useCallback(() => duty<{ exposures: Exposure[]; staffLocated: number }>(`/exposure?org=${ov.org.id}&radiusKm=${radius}`).then((r) => { setData(r); setErr(""); }).catch((e) => setErr((e as Error).message)), [ov.org.id, radius]);
   useEffect(() => { void load(); const i = window.setInterval(load, 60_000); return () => window.clearInterval(i); }, [load]);
   const exposedIds = new Set((data?.exposures || []).flatMap((x) => x.staff.map((s) => s.id)));
+  const [basemap, setBasemap] = useDutyBasemap();
   return (
     <div className="duty-pad duty-exposure">
       <section className="duty-card">
@@ -283,7 +288,10 @@ function ExposureTab({ ov, readOnly }: { ov: DutyOverview; readOnly: boolean }) 
         {sent && <p className="duty-ok" role="status">{sent}</p>}
       </section>
       <div className="duty-exp-grid">
-        <section className="duty-mapcard short"><DutyMap staff={ov.staff.filter((s) => exposedIds.has(s.id))} selected={null} onSelect={() => undefined} exposures={data?.exposures} radiusKm={radius} /></section>
+        <section className="duty-mapwrap">
+          <div className="duty-maphead"><h3>Escalations and the people near them</h3><BasemapPicker value={basemap} onChange={setBasemap} /></div>
+          <div className="duty-mapcard short"><DutyMap staff={ov.staff.filter((s) => exposedIds.has(s.id))} selected={null} onSelect={() => undefined} exposures={data?.exposures} radiusKm={radius} basemap={basemap} /></div>
+        </section>
         <div className="duty-exp-list">
           {(data?.exposures || []).map((x) => (
             <article key={x.escalation.id} className="duty-card duty-exp" style={{ borderLeftColor: LEVEL_COLOR[x.escalation.level] }}>

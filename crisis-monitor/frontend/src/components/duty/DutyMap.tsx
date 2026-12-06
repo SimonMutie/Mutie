@@ -1,17 +1,38 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { maptilerKey, maptilerRaster, tileOptions, MAPTILER_ATTRIBUTION } from "../../mapProvider";
-import { basemapStyleId } from "../../liveBasemaps";
+import { tileOptions } from "../../mapProvider";
+import { liveBasemap, liveBasemaps, type BasemapId } from "../../liveBasemaps";
 import { STATUS_COLOR, STATUS_LABEL, ago, type DutyStaff, type Exposure } from "./dutyApi";
 
 const KENYA: L.LatLngBoundsExpression = [[-4.8, 33.8], [5.1, 42.0]];
 const LEVEL_COLOR: Record<string, string> = { critical: "#d1352b", elevated: "#b3690b", watch: "#2f66f0" };
 
+/** The basemap picked for Duty of Care maps, remembered in this browser. Dark by default, like the rest of the Lens. */
+const BASEMAP_KEY = "lens.dutyBasemap";
+export function useDutyBasemap(): [BasemapId, (id: BasemapId) => void] {
+  const [id, setId] = useState<BasemapId>(() => {
+    try { return (localStorage.getItem(BASEMAP_KEY) as BasemapId) || "dark"; } catch { return "dark"; }
+  });
+  return [id, (v) => { setId(v); try { localStorage.setItem(BASEMAP_KEY, v); } catch { /* storage unavailable */ } }];
+}
+
+/** The basemap choice, shown above the map (never on top of it). */
+export function BasemapPicker({ value, onChange }: { value: BasemapId; onChange: (id: BasemapId) => void }) {
+  return (
+    <label className="duty-basemap">Map
+      <select value={value} onChange={(e) => onChange(e.target.value as BasemapId)} aria-label="Basemap">
+        {liveBasemaps().map((b) => <option key={b.id} value={b.id} title={b.hint}>{b.label}</option>)}
+      </select>
+    </label>
+  );
+}
+
 /** Staff positions (and, when given, the escalations near them with their radius) on a flat map. */
-export default function DutyMap({ staff, selected, onSelect, exposures, radiusKm }: {
-  staff: DutyStaff[]; selected: number | null; onSelect: (id: number) => void; exposures?: Exposure[]; radiusKm?: number;
+export default function DutyMap({ staff, selected, onSelect, exposures, radiusKm, basemap = "dark" }: {
+  staff: DutyStaff[]; selected: number | null; onSelect: (id: number) => void; exposures?: Exposure[]; radiusKm?: number; basemap?: BasemapId;
 }) {
+  const tiles = useRef<L.TileLayer | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
@@ -20,20 +41,22 @@ export default function DutyMap({ staff, selected, onSelect, exposures, radiusKm
   useEffect(() => {
     if (!box.current || map.current) return;
     const m = L.map(box.current, { zoomControl: true }).fitBounds(KENYA);
-    if (maptilerKey()) {
-      const url = maptilerRaster(basemapStyleId("streets"));
-      L.tileLayer(url, { ...tileOptions(url), maxZoom: 18, attribution: MAPTILER_ATTRIBUTION, crossOrigin: true }).addTo(m);
-    } else {
-      L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-        maxZoom: 18, subdomains: "abcd", attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-      }).addTo(m);
-    }
     layer.current = L.layerGroup().addTo(m);
     map.current = m;
     const ro = new ResizeObserver(() => m.invalidateSize());
     ro.observe(box.current);
     return () => { ro.disconnect(); m.remove(); map.current = null; };
   }, []);
+
+  // MapTiler basemaps (the same set as Live OSINT); the free equivalents only when no MapTiler key is set.
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    const b = liveBasemap(basemap);
+    tiles.current?.remove();
+    tiles.current = L.tileLayer(b.leafletUrl, { ...tileOptions(b.leafletUrl), maxZoom: 19, attribution: b.attribution, crossOrigin: true }).addTo(m);
+    tiles.current.bringToBack();
+  }, [basemap]);
 
   useEffect(() => {
     const g = layer.current, m = map.current;
