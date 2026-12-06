@@ -154,6 +154,14 @@ export async function syncDutyOfCare(env: Env): Promise<void> {
   } catch (err) {
     console.error("[duty-of-care] urgent event collection failed", err);
   }
+  // Share the Lens's MapTiler key, so the alert maps on staff phones use the same basemaps.
+  try {
+    const row = await env.DB.prepare("SELECT api_key FROM map_provider_keys WHERE provider = 'maptiler'").first<{ api_key: string | null }>().catch(() => null);
+    const key = env.MAPTILER_KEY || row?.api_key;
+    if (key) await vigilensFetch(env, "/api/lens/map-key", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ maptiler: key }) });
+  } catch (err) {
+    console.error("[duty-of-care] sharing the map key failed", err);
+  }
 }
 
 /** Great-circle distance in km. */

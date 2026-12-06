@@ -7,6 +7,7 @@ import { enablePushAlerts, pushState, startAlarm, unlockAudio } from './alerts';
 import { getFix, lastFix, onFix, primeLocation, startTracking, stopTracking, type Fix } from './location';
 import { IncidentForm, tacticLabel, type Report, type IncidentDraft } from './IncidentForm';
 import { api, ApiError, store, hhmm, ago } from '../api';
+import { HqAlert, splitPlace, type HqMessage } from './HqAlert';
 
 interface Device {
   orgId?: number; orgKey?: string;
@@ -14,7 +15,7 @@ interface Device {
   staff: { name: string; role: string; base: string; kit: string; interval: number };
 }
 interface OutItem { seq: number; type: MsgType; text: string; createdAt: number; delivered: boolean; via: string; attempts: string[] }
-interface Alert { id: number; kind: 'alert' | 'rollcall' | 'ack' | 'info'; body: string; created_at: number }
+type Alert = HqMessage;
 interface BoardNote { key: string; deviceId: number; author: string; text: string; sentAt: number; packet: string; mine: boolean; state: 'phone' | 'mesh' | 'hq'; attempts: string[] }
 interface Sheet { text: string; noun: string; onAttempt: (how: string) => void }
 interface Me { status: string; lastSentAt: number | null; sosAckedAt: number | null; interval: number; at?: number }
@@ -110,7 +111,8 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
         const n = await decodeNote(p, keyRef.current);
         // An HQ alert or roll call carried phone to phone: it rings like any HQ alert, it isn't a board note.
         if (n.deviceId === 0 && /^HQ (ALERT|ROLL CALL)/.test(n.author)) {
-          addToInbox({ id: n.seq, kind: n.author === 'HQ ROLL CALL' ? 'rollcall' : 'alert', body: n.text, created_at: n.sentAt });
+          const { body, place } = splitPlace(n.text);
+          addToInbox({ id: n.seq, kind: n.author === 'HQ ROLL CALL' ? 'rollcall' : 'alert', body, place, created_at: n.sentAt, via: state === 'hq' ? 'Internet' : state === 'mesh' ? 'Radio mesh' : 'Phone mesh' });
           continue;
         }
         const key = `${n.deviceId}-${n.seq}-${n.sentAt}`;
@@ -152,7 +154,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
     try {
       const after = store.get('lastAlert', 0);
       const boardAfter = store.get('boardAfter', 0);
-      const r = await api<{ alerts: Alert[]; received: { seq: number; channels: string }[]; me: Me; board: { id: number; packet: string }[]; incidents?: { seq: number; occurred_at: number; channels: string }[]; alertCodes?: string[]; orgKey: string; orgId: number }>(`/api/device/sync?after=${after}&board=${boardAfter}`, { token: device.token, timeoutMs: 9000 });
+      const r = await api<{ alerts: Alert[]; received: { seq: number; channels: string }[]; me: Me; board: { id: number; packet: string }[]; incidents?: { seq: number; occurred_at: number; channels: string }[]; alertCodes?: string[]; orgKey: string; orgId: number; mapKey?: string | null }>(`/api/device/sync?after=${after}&board=${boardAfter}`, { token: device.token, timeoutMs: 9000 });
       if (r.incidents?.length) {
         const got = new Map(r.incidents.map((x) => [`${x.seq}-${x.occurred_at}`, x.channels]));
         const names: Record<string, string> = { internet: 'Internet', sms: 'SMS', sat: 'Satellite', mesh: 'Mesh', email: 'Satellite messenger', voice: 'Radio relay' };
@@ -163,6 +165,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
       }
       if (r.orgKey && r.orgKey !== keyRef.current) { keyRef.current = r.orgKey; setOrgKey(r.orgKey); store.set('orgKey', r.orgKey); }
       if (r.orgId) { setOrgId(r.orgId); store.set('orgId', r.orgId); }
+      if (r.mapKey) store.set('mapKey', r.mapKey);
       // Carry what HQ has (board notes, alerts) to phones that have no internet, over the phone mesh.
       if (r.board?.length) hold(r.board.map((b) => b.packet), true);
       if (r.alertCodes?.length) { hold(r.alertCodes, true); await mergePackets(r.alertCodes, 'hq'); }
@@ -173,7 +176,10 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
         if (added && boardAfter) navigator.vibrate?.(80);
       }
       if (r.alerts.length) {
-        const merged = [...r.alerts, ...store.get<Alert[]>('inbox', [])].slice(0, 40);
+        // The internet copy replaces one that came phone to phone first (same number), keeping the area and its route.
+        const fresh = r.alerts.map((a) => ({ ...a, via: 'Internet' }));
+        const same = (x: Alert) => fresh.some((f) => f.id === x.id || (x.via !== 'Internet' && x.id === (f.id & 0xffff) && f.kind === x.kind));
+        const merged = [...fresh, ...store.get<Alert[]>('inbox', []).filter((x) => !same(x))].slice(0, 40);
         store.set('inbox', merged); setInbox(merged);
         store.set('lastAlert', Math.max(after, ...r.alerts.map((a) => a.id)));
         if (r.alerts.some((a) => a.kind !== 'info')) navigator.vibrate?.([200, 100, 200]);
@@ -387,7 +393,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
   }, [addToInbox, sync]);
 
   // An HQ alert, roll call or acknowledgement not yet confirmed: full-screen, alarm sound and vibration until tapped.
-  const pendingAlert = inbox.filter((a) => (a.kind === 'alert' || a.kind === 'rollcall' || a.kind === 'ack') && !readAlerts.includes(a.id)).sort((a, b) => a.created_at - b.created_at)[0];
+  const pendingAlert = inbox.filter((a) => (a.kind === 'alert' || a.kind === 'rollcall' || a.kind === 'ack') && !readAlerts.includes(a.id) && !readAlerts.includes(a.id & 0xffff)).sort((a, b) => a.created_at - b.created_at)[0];
   const unreadCount = inbox.filter((a) => a.kind !== 'info' && !readAlerts.includes(a.id)).length;
   useEffect(() => {
     if (!pendingAlert) return;
@@ -535,24 +541,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
 
       </>)}
 
-      {pendingAlert && (
-        <div className={'f-alarm k-' + pendingAlert.kind} role="alertdialog" aria-modal="true" aria-labelledby="alarm-title">
-          <div className="f-alarm-box">
-            <p className="f-alarm-kind">{pendingAlert.kind === 'rollcall' ? 'Roll call' : pendingAlert.kind === 'ack' ? 'Message from HQ' : 'Alert from HQ'} · {hhmm(pendingAlert.created_at)}{unreadCount > 1 ? ` · ${unreadCount - 1} more` : ''}</p>
-            <h2 id="alarm-title">{pendingAlert.kind === 'rollcall' ? 'Confirm your status now' : pendingAlert.kind === 'ack' ? 'HQ has your message' : 'Warning'}</h2>
-            <p className="f-alarm-body">{pendingAlert.body}</p>
-            {pendingAlert.kind === 'rollcall' ? (
-              <div className="f-actions">
-                <button className="f-btn f-ok" onClick={() => { markRead(pendingAlert.id); void send('ok'); }}>I’m safe — reply</button>
-                <button className="f-btn f-help" onClick={() => { markRead(pendingAlert.id); void send('help'); }}>I need help</button>
-                <button className="f-btn f-ghost" onClick={() => markRead(pendingAlert.id)}>Close without replying</button>
-              </div>
-            ) : (
-              <button className="f-btn f-primary f-alarm-ok" onClick={() => markRead(pendingAlert.id)}>I’ve read this</button>
-            )}
-          </div>
-        </div>
-      )}
+      {pendingAlert && <HqAlert a={pendingAlert} more={unreadCount - 1} onRead={() => markRead(pendingAlert.id)} onReply={(t) => void send(t)} />}
 
       {sheet && <Fallback sheet={sheet} device={device} onClose={() => setSheet(null)} />}
       {toast && <div className="f-toast" role="status">{toast}</div>}

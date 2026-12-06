@@ -112,3 +112,6 @@
 .duty-pop .duty-btn{background:rgba(255,255,255,.06);color:#e8e6e0;border-color:rgba(255,255,255,.22)}
 .duty-pop .duty-btn.danger{background:var(--critical);border-color:var(--critical);color:#fff}
 .duty-pop .duty-pill{color:#fff}
+.duty-place{display:flex;flex-direction:column;gap:6px}
+.duty-place-map{height:clamp(200px,32vh,320px);border-radius:8px;overflow:hidden;border:1px solid var(--border,#ccc);cursor:crosshair}
+.duty-place input{flex:1;min-width:120px}

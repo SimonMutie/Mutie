@@ -269,6 +269,14 @@ route('POST', '/api/ops/alerts', async (req, env) => {
   const text = str(b.body, 400) || (kind === 'rollcall' ? 'Roll call: confirm your status now. Reply SAFE, HELP or SOS.' : '');
   if (!text) throw new HttpError(400, 'Message required');
   const t = now();
+  // Optional area the alert is about: a point and a radius, e.g. a protest route or an escalation.
+  const pr = (b.place && typeof b.place === 'object' ? b.place : null) as Record<string, unknown> | null;
+  const place = pr && Number.isFinite(Number(pr.lat)) && Number.isFinite(Number(pr.lon)) && Math.abs(Number(pr.lat)) <= 90 && Math.abs(Number(pr.lon)) <= 180
+    ? { lat: Number(pr.lat), lon: Number(pr.lon), radius: Math.min(200, Math.max(0.1, Number(pr.radiusKm) || 1)), label: str(pr.label, 60) }
+    : null;
+  const savePlace = (id: number) => place
+    ? env.DB.prepare('INSERT OR REPLACE INTO alert_places (alert_id, lat, lon, radius_km, label) VALUES (?,?,?,?,?)').bind(id, place.lat, place.lon, place.radius, place.label).run()
+    : null;
   let staff = (await env.DB.prepare('SELECT * FROM staff WHERE org_id=? AND active=1').bind(orgId).all<StaffRow>()).results;
   // A targeted alert (e.g. the people near an escalation) goes only to the staff named, each as their own message,
   // and is never rebroadcast on the mesh.
@@ -279,18 +287,21 @@ route('POST', '/api/ops/alerts', async (req, env) => {
     if (!staff.length) throw new HttpError(400, 'None of those people are active in this organisation');
     for (const s of staff) {
       const r = await env.DB.prepare('INSERT INTO alerts (org_id, kind, staff_id, body, created_by, created_at) VALUES (?,?,?,?,?,?) RETURNING id').bind(orgId, kind, s.id, text, u.id, t).first<{ id: number }>();
+      await savePlace(r!.id);
       a = a || r;
     }
   } else {
     a = await env.DB.prepare('INSERT INTO alerts (org_id, kind, staff_id, body, created_by, created_at) VALUES (?,?,NULL,?,?,?) RETURNING id')
       .bind(orgId, kind, text, u.id, t).first<{ id: number }>();
+    await savePlace(a!.id);
   }
   const wantSms = b.sms !== false, wantSat = b.sat !== false;
   const prefix = kind === 'rollcall' ? 'VIGILENS ROLL CALL' : 'VIGILENS ALERT';
   let sms = 0, sat = 0;
   const phones = wantSms ? staff.filter((s) => s.phone).map((s) => s.phone) : [];
   if (phones.length) {
-    const r = await sendSms(env, phones, `${prefix} ${hhmm(t)}: ${text}`);
+    const area = place ? ` Area: ${place.label ? place.label + ', ' : ''}${+place.radius.toFixed(1)} km around ${place.lat.toFixed(4)},${place.lon.toFixed(4)}` : '';
+    const r = await sendSms(env, phones, `${prefix} ${hhmm(t)}: ${text}${area}`);
     sms = r.ok ? phones.length : 0;
     for (const s of staff.filter((x) => x.phone)) {
       await env.DB.prepare('INSERT INTO deliveries (alert_id, staff_id, channel, status, detail, updated_at) VALUES (?,?,?,?,?,?)')
@@ -321,6 +332,7 @@ route('GET', '/api/ops/alerts', async (req, env, _p, url) => {
   const orgId = orgFor(u, url.searchParams.get('org'));
   const r = await env.DB.prepare(
     `SELECT a.id, a.kind, a.body, a.created_at, a.staff_id, (SELECT name FROM staff WHERE id=a.staff_id) AS to_name,
+       (SELECT label FROM alert_places p WHERE p.alert_id=a.id) AS place,
        (SELECT COUNT(*) FROM deliveries d WHERE d.alert_id=a.id AND d.channel='app' AND d.status='seen') AS seen,
        (SELECT COUNT(*) FROM deliveries d WHERE d.alert_id=a.id AND d.channel='sms' AND d.status='sent') AS sms,
        (SELECT COUNT(*) FROM deliveries d WHERE d.alert_id=a.id AND d.channel='sat' AND d.status='sent') AS sat
@@ -418,6 +430,15 @@ route('GET', '/api/ops/incidents', async (req, env, _p, url) => {
 
 // ───────────────────────────── The Lens's own collection (server to server) ─────────────────────────────
 // New field incident reports since a cursor, for The Lens's incident review queue.
+// The Lens shares its MapTiler key, so the phones' alert maps use the same basemaps.
+route('PUT', '/api/lens/map-key', async (req, env) => {
+  requireLens(req, env);
+  const b = await body(req);
+  const k = str(b.maptiler, 100);
+  if (k && /^[A-Za-z0-9_-]{10,100}$/.test(k)) await env.DB.prepare("INSERT OR REPLACE INTO settings (k, v) VALUES ('maptiler', ?)").bind(k).run();
+  return json(env, { ok: true });
+});
+
 route('GET', '/api/lens/incidents', async (req, env, _p, url) => {
   requireLens(req, env);
   const after = Number(url.searchParams.get('after')) || 0;
@@ -502,8 +523,10 @@ route('GET', '/api/device/sync', async (req, env, _p, url) => {
   const s = await requireDevice(req, env);
   const after = Number(url.searchParams.get('after')) || 0;
   const alerts = (await env.DB.prepare(
-    'SELECT id, kind, body, created_at FROM alerts WHERE org_id=? AND (staff_id IS NULL OR staff_id=?) AND id>? ORDER BY id DESC LIMIT 30',
-  ).bind(s.org_id, s.id, after).all<{ id: number }>()).results;
+    `SELECT a.id, a.kind, a.body, a.created_at, p.lat, p.lon, p.radius_km, p.label FROM alerts a LEFT JOIN alert_places p ON p.alert_id=a.id
+      WHERE a.org_id=? AND (a.staff_id IS NULL OR a.staff_id=?) AND a.id>? ORDER BY a.id DESC LIMIT 30`,
+  ).bind(s.org_id, s.id, after).all<{ id: number; kind: string; body: string; created_at: number; lat: number | null; lon: number | null; radius_km: number | null; label: string | null }>()).results
+    .map(({ lat, lon, radius_km, label, ...a }) => ({ ...a, place: lat != null && lon != null ? { lat, lon, radiusKm: radius_km, label: label || '' } : null }));
   const t = now();
   for (const a of alerts) {
     await env.DB.prepare(
@@ -520,7 +543,7 @@ route('GET', '/api/device/sync', async (req, env, _p, url) => {
     .bind(s.org_id, t - 48 * 3600e3).all<{ id: number; org_id: number; kind: string; body: string; created_at: number }>()).results;
   const alertCodes = await Promise.all(recent.map((a) => alertAsNote(env, a)));
   return json(env, {
-    alerts, received, incidents, board, alertCodes, orgId: s.org_id, orgKey: await orgBoardKey(env, s.org_id), serverTime: t,
+    alerts, received, incidents, board, alertCodes, orgId: s.org_id, mapKey: (await env.DB.prepare("SELECT v FROM settings WHERE k='maptiler'").first<{ v: string }>())?.v || null, orgKey: await orgBoardKey(env, s.org_id), serverTime: t,
     me: { name: s.name, interval: s.checkin_interval_min, status: computeStatus(s, t), lastSentAt: s.last_sent_at, sosAckedAt: s.sos_acked_at },
   });
 });

@@ -33,6 +33,10 @@ const STATEMENTS = [
     id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, kind TEXT NOT NULL, staff_id INTEGER, body TEXT NOT NULL,
     created_by TEXT, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS alerts_org ON alerts(org_id, id)`,
+  // The area an HQ alert is about (optional): shown on the phone's alert map, carried in the alert's mesh code too.
+  `CREATE TABLE IF NOT EXISTS alert_places (
+    alert_id INTEGER PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL, radius_km REAL NOT NULL, label TEXT NOT NULL DEFAULT '')`,
+  `CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT, alert_id INTEGER NOT NULL, staff_id INTEGER NOT NULL, channel TEXT NOT NULL,
     status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)`,

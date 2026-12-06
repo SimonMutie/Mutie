@@ -168,3 +168,30 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
 @media (prefers-reduced-motion:reduce){.f-alarm{animation:none}}
 .f-choices{display:grid;gap:6px}
 .f-getapp{display:grid;gap:6px;margin:4px 0}
+
+/* HQ message pop-up (field/HqAlert.tsx): full screen, stays until answered. */
+.f-hq{--k:#c4170f;position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;background:#0d0f12;color:#fff;padding-top:env(safe-area-inset-top)}
+.f-hq.k-rollcall{--k:#c66a00}.f-hq.k-ack{--k:#13855f}
+.f-hq-band{height:10px;background:var(--k);flex:none;animation:f-hq-pulse 1.2s ease-in-out infinite}
+.f-hq.k-ack .f-hq-band{animation:none}
+@keyframes f-hq-pulse{50%{opacity:.35}}
+.f-hq-scroll{flex:1;overflow-y:auto;padding:16px 16px max(18px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;max-width:560px;width:100%;margin:0 auto}
+.f-hq-head{display:flex;align-items:center;gap:12px}
+.f-hq-icon{flex:none;width:48px;height:48px;border-radius:50%;background:var(--k);display:grid;place-items:center;font-size:26px;font-weight:800}
+.f-hq-tag{margin:0;font-weight:700;text-transform:uppercase;letter-spacing:.05em;font-size:14px;color:color-mix(in srgb,var(--k) 55%,#fff)}
+.f-hq-meta{margin:2px 0 0;font-size:14px;opacity:.75}
+.f-hq h2{margin:0;font-size:clamp(28px,8vw,36px);line-height:1.1}
+.f-hq-body{margin:0;font-size:20px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;background:#ffffff12;border-left:5px solid var(--k);border-radius:12px;padding:14px 16px}
+.f-hq-area{display:flex;flex-direction:column;gap:8px;background:#ffffff0a;border:1px solid #ffffff22;border-radius:12px;padding:12px}
+.f-hq-where{margin:0;font-size:17px;line-height:1.4}
+.f-hq-where.danger{background:#c4170f;border-radius:8px;padding:10px 12px;font-weight:700;animation:f-hq-pulse 1.2s ease-in-out infinite}
+.f-hq-map{width:100%;height:clamp(200px,34vh,320px);border-radius:10px;overflow:hidden;background:#1a1e23;color:#e8ebee;display:block}
+.f-hq-svgtext{font:600 12px Inter,system-ui,sans-serif;fill:currentColor;paint-order:stroke;stroke:#1a1e23;stroke-width:3px}
+.f-hq-svgtext.dim{font-weight:400;opacity:.6}
+.f-hq-foot{margin:0;font-size:13px;opacity:.65;font-variant-numeric:tabular-nums}
+.f-hq-actions{display:flex;flex-direction:column;gap:10px;margin-top:auto}
+.f-hq-ok{min-height:64px;font-size:20px}
+.f-hq .f-ghost{border-color:#fff8;color:#fff}
+.f-hq .leaflet-container{font:inherit}
+@media (prefers-reduced-motion:reduce){.f-hq-band,.f-hq-where.danger{animation:none}}
+.f-hq-map.drawn{height:auto;aspect-ratio:320/220}

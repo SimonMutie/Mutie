@@ -6,6 +6,7 @@ import {
   type DutyOverview, type DutyOrg, type DutyStaff, type DutyStatus, type DutyIncident, type Exposure,
 } from "./dutyApi";
 import "./duty.css";
+import PlacePicker, { type AlertPlace } from "./PlacePicker";
 
 /**
  * Duty of Care: the duty officers' console for Vigilens, the field app that keeps check-ins, SOS, a team board and
@@ -218,11 +219,13 @@ function Broadcast({ orgId, rollcall, staff, onDone }: { orgId: number; rollcall
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState("");
   const [confirm, setConfirm] = useState<"alert" | "rollcall" | null>(null);
+  const [place, setPlace] = useState<AlertPlace | null>(null);
+  const [pinning, setPinning] = useState(false);
   async function go(kind: "alert" | "rollcall") {
     setBusy(true); setRes("");
     try {
-      const r = await duty<{ staff: number; sms: number; sat: number }>("/ops/alerts", { org: orgId, kind, body: text, sms, sat });
-      setRes(`Sent to ${r.staff} people: in the app, ${r.sms} by SMS, ${r.sat} by satellite, and on the mesh at each base.`); setText(""); onDone();
+      const r = await duty<{ staff: number; sms: number; sat: number }>("/ops/alerts", { org: orgId, kind, body: text, sms, sat, place: kind === "alert" ? place : null });
+      setRes(`Sent to ${r.staff} people: in the app, ${r.sms} by SMS, ${r.sat} by satellite, and on the mesh at each base.`); setText(""); setPlace(null); setPinning(false); onDone();
     } catch (e) { setRes((e as Error).message); } finally { setBusy(false); setConfirm(null); }
   }
   const missing = rollcall ? staff.filter((s) => s.active && s.enrolled && !rollcall.replied.includes(s.id)) : [];
@@ -240,8 +243,10 @@ function Broadcast({ orgId, rollcall, staff, onDone }: { orgId: number; rollcall
       <div className="duty-row">
         <label className="duty-check"><input type="checkbox" checked={sms} onChange={(e) => setSms(e.target.checked)} />SMS too</label>
         <label className="duty-check"><input type="checkbox" checked={sat} onChange={(e) => setSat(e.target.checked)} />Satellite too</label>
+        <label className="duty-check"><input type="checkbox" checked={pinning || !!place} onChange={(e) => { setPinning(e.target.checked); if (!e.target.checked) setPlace(null); }} />Mark the area on a map</label>
         <span className="duty-small">{text.length}/400</span>
       </div>
+      {(pinning || place) && <PlacePicker value={place} onChange={setPlace} staff={staff} />}
       {confirm ? (
         <div className="duty-row">
           <span className="duty-small">{confirm === "rollcall" ? "Ask everyone to confirm their status now?" : "Send this alert to everyone?"}</span>
@@ -306,7 +311,7 @@ function ExposureTab({ ov, readOnly }: { ov: DutyOverview; readOnly: boolean }) 
                   <div className="duty-row">
                     <button className="duty-btn primary" onClick={async () => {
                       try {
-                        const r = await duty<{ staff: number; sms: number; sat: number }>("/ops/alerts", { org: ov.org.id, kind: "alert", body: draft.text, staffIds: x.staff.map((s) => s.id) });
+                        const r = await duty<{ staff: number; sms: number; sat: number }>("/ops/alerts", { org: ov.org.id, kind: "alert", body: draft.text, staffIds: x.staff.map((s) => s.id), place: { lat: x.escalation.lat, lon: x.escalation.lon, radiusKm: 2, label: (x.escalation.place || "").slice(0, 24) } });
                         setSent(`Alert sent to ${r.staff} ${r.staff === 1 ? "person" : "people"} near ${x.escalation.place || "the escalation"}: in the app, ${r.sms} by SMS, ${r.sat} by satellite.`);
                         setDraft(null);
                       } catch (e) { setErr((e as Error).message); }
@@ -500,7 +505,7 @@ function StaffTab({ ov, refresh, canManage }: { ov: DutyOverview; refresh: () =>
 }
 
 function AlertsTab({ orgId }: { orgId: number }) {
-  const [list, setList] = useState<{ id: number; kind: string; body: string; created_at: number; to_name: string | null; seen: number; sms: number; sat: number }[]>([]);
+  const [list, setList] = useState<{ id: number; kind: string; body: string; created_at: number; to_name: string | null; place: string | null; seen: number; sms: number; sat: number }[]>([]);
   useEffect(() => { duty<{ alerts: typeof list }>(`/ops/alerts?org=${orgId}`).then((r) => setList(r.alerts)).catch(() => undefined); }, [orgId]);
   return (
     <div className="duty-pad">
@@ -510,7 +515,7 @@ function AlertsTab({ orgId }: { orgId: number }) {
           <table className="duty-table">
             <thead><tr><th>Sent</th><th>Type</th><th>To</th><th>Message</th><th>Seen in app</th><th>SMS</th><th>Satellite</th></tr></thead>
             <tbody>
-              {list.map((a) => <tr key={a.id}><td className="n">{dayTime(a.created_at)}</td><td>{a.kind === "rollcall" ? "Roll call" : "Alert"}</td><td>{a.to_name || "Everyone"}</td><td>{a.body}</td><td className="n">{a.seen}</td><td className="n">{a.sms}</td><td className="n">{a.sat}</td></tr>)}
+              {list.map((a) => <tr key={a.id}><td className="n">{dayTime(a.created_at)}</td><td>{a.kind === "rollcall" ? "Roll call" : "Alert"}</td><td>{a.to_name || "Everyone"}</td><td>{a.body}{a.place != null && <span className="duty-small"> · 📍 {a.place || "area marked"}</span>}</td><td className="n">{a.seen}</td><td className="n">{a.sms}</td><td className="n">{a.sat}</td></tr>)}
               {!list.length && <tr><td colSpan={7}>Nothing sent yet.</td></tr>}
             </tbody>
           </table>

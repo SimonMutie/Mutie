@@ -87,7 +87,11 @@ export async function postFromHq(env: Env, orgId: number, author: string, text: 
 export async function alertAsNote(env: Env, a: { id: number; org_id: number; kind: string; body: string; created_at: number }): Promise<string> {
   const key = await orgBoardKey(env, a.org_id);
   const author = a.kind === 'rollcall' ? 'HQ ROLL CALL' : 'HQ ALERT';
+  // The alert's area rides at the end of the text ("\n@lat,lon,km,label"), so phones on the mesh can draw it too.
+  const pl = await env.DB.prepare('SELECT lat, lon, radius_km, label FROM alert_places WHERE alert_id=?').bind(a.id).first<{ lat: number; lon: number; radius_km: number; label: string }>();
+  const tag = pl ? `\n@${pl.lat.toFixed(4)},${pl.lon.toFixed(4)},${+pl.radius_km.toFixed(1)}${pl.label ? ',' + pl.label.slice(0, 24) : ''}` : '';
   let text = a.body;
-  while (noteBytes(author, text) > NOTE_MAX_BYTES) text = text.slice(0, -2) + '…';
+  while (noteBytes(author, text + tag) > NOTE_MAX_BYTES) text = text.slice(0, -2) + '…';
+  text += tag;
   return encodeNote({ orgId: a.org_id, deviceId: 0, seq: a.id & 0xffff, sentAt: a.created_at, author, text }, key);
 }

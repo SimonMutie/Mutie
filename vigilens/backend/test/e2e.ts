@@ -228,6 +228,16 @@ if (fails) process.exit(1);
   check(!urgB.events.some((e: { org_id: number }) => e.org_id === orgA), 'pop-up feed: client B never gets client A’s alerts');
   const urgT = (await call('GET', '/api/ops/urgent?after=0', { token: T })).data;
   check(urgT.events.length > 0 || urgT.latest > 0, 'pop-up feed: the Lens admin gets all organisations');
+  const pa = await call('POST', '/api/ops/alerts', { token: A, json: { kind: 'alert', body: 'Avoid Eastleigh', sms: false, sat: false, place: { lat: -1.27, lon: 36.85, radiusKm: 2, label: 'Eastleigh' } } });
+  check(pa.status === 200, 'HQ sends an alert with a marked area');
+  const synA = (await call('GET', '/api/device/sync?after=0', { token: ea.token })).data;
+  const got = synA.alerts.find((x: { body: string }) => x.body === 'Avoid Eastleigh');
+  check(got?.place?.lat === -1.27 && got.place.radiusKm === 2 && got.place.label === 'Eastleigh', 'the phone gets the alert with its area');
+  const { decodeNote } = await import('../../shared/codec.ts');
+  const notes = await Promise.all(synA.alertCodes.map((c: string) => decodeNote(c, synA.orgKey)));
+  check(notes.some((n: { text: string }) => n.text.startsWith('Avoid Eastleigh') && n.text.endsWith('\n@-1.2700,36.8500,2,Eastleigh')), 'the area travels inside the mesh code too');
+  check((await call('PUT', '/api/lens/map-key', { token: 'lens:' + btoa('{}'), json: { maptiler: 'abcdefghijKLMNOP' } })).status === 200, 'The Lens shares its map key');
+  check((await call('GET', '/api/device/sync?after=0', { token: ea.token })).data.mapKey === 'abcdefghijKLMNOP', 'phones receive the map key');
   const ovB = (await call('GET', `/api/ops/overview?org=${orgA}`, { token: B })).data;
   check(ovB.org.id === orgB && !ovB.staff.some((s: { name: string }) => s.name === 'A Person'), 'client B asking for client A’s overview gets only its own');
   const blocked = await Promise.all([
