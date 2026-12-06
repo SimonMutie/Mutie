@@ -8,7 +8,11 @@ const at = (hhmmEat: string, d = day) => new Date(Date.parse(`${d}T${hhmmEat}:00
 vi.mock("../src/lib/reviewCollector", async (orig) => ({
   ...(await orig<typeof import("../src/lib/reviewCollector")>()),
   bingNews: vi.fn(async (q: string) =>
-    q.includes("UNHCR") && q.startsWith('"South Sudan"')
+    q.startsWith("(") && q.includes('"South Sudan"') && q.includes("attack")
+      ? [{ title: "Fighting in Nasir displaces thousands", url: "https://radiotamazuj.org/a", published: at("10:00"), summary: "SSPDF and White Army clash" }]
+      : q.includes("Red Sea")
+      ? [{ title: "Houthi drone hits ship in Red Sea", url: "https://reuters.com/r", published: at("12:00"), summary: "" }]
+      : q.includes("UNHCR") && q.startsWith('"South Sudan"')
       ? [{ title: "WFP resumes food drops in Pibor", url: "https://reliefweb.int/h", published: at("11:00"), summary: "" }]
       : q === '"South Sudan"'
       ? [
@@ -41,10 +45,17 @@ vi.mock("../src/lib/llm", () => ({
         { section: "politics", country: "SS", items: [nums("Kiir")], importance: 4 },
         { section: "neighbours", country: "SD", items: [nums("El Obeid")], importance: 4 },
       ] } };
+    if (call.toolName === "assess_digest")
+      return { provider: "test", model: "t", data: {
+        executive: [{ n: 1, significance: "Fighting near the Ethiopian border risks wider displacement." }],
+        outlook: "Violence in Upper Nile could spread.",
+        early_warnings: [{ indicator: "Armed group expanding", evidence: "Clashes in Nasir (#1)", geography: "Upper Nile", implications: "Could displace more people", confidence: "Medium", watch: "Movements towards Ulang" }],
+        watch: ["Talks in Juba"],
+      } };
     const blocks = call.user.split("\n\n");
     const n = (t: string) => blocks.findIndex((b) => b.includes(t)) + 1;
     return { provider: "test", model: "t", data: { overview: "Fighting in Nasir and a reshuffle in Juba.", entries: [
-      { n: n("Nasir"), title: "Clashes in Nasir displace thousands", place: "Nasir", state: "Upper Nile", risk: "High", summary: "word ".repeat(200) },
+      { n: n("Nasir"), title: "Clashes in Nasir displace thousands", place: "Nasir", state: "Upper Nile", risk: "High", summary: "word ".repeat(200), priority: "High", confidence: "High", kind: "security", event_type: "Armed clash", is_update: false, significance: "It risks spilling over.", conflicting: "Casualty figures differ." },
       { n: n("Kiir"), title: "Kiir reshuffles cabinet", place: "Juba", risk: "Low", summary: "The president replaced two ministers." },
       { n: n("WFP"), title: "WFP resumes food drops in Pibor", place: "Pibor", risk: "Low", summary: "Food drops resumed." },
       { n: n("El Obeid"), title: "RSF drone strikes El Obeid", place: "El Obeid", risk: "High", summary: "A drone struck the city." },
@@ -94,21 +105,65 @@ describe("writing and delivering the South Sudan digest", () => {
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications").first<{ n: number }>().catch(() => null))?.n ?? 0).toBe(0);
 
     await D.runDigestsIfDue(env, Date.parse("2026-12-06T03:00:00Z"));
-    const sent = (await env.DB.prepare("SELECT user_id, title, link_kind FROM notifications ORDER BY user_id").all()).results as { user_id: string; title: string; link_kind: string }[];
+    const all = (await env.DB.prepare("SELECT user_id, title, link_kind FROM notifications ORDER BY user_id").all()).results as { user_id: string; title: string; link_kind: string }[];
+    const sent = all.filter((n) => n.title === "South Sudan Daily Digest");
+    // The Africa digest goes to the admins too.
+    expect(all.filter((n) => n.title === "Africa Daily Intelligence Digest").map((n) => n.user_id)).toEqual(["a"]);
     expect(sent.map((n) => n.user_id)).toEqual(["a", "c2"]);
     expect(sent[0].title).toBe("South Sudan Daily Digest");
     expect(sent[0].link_kind).toBe("daily_digest");
     // Not sent twice.
     await D.runDigestsIfDue(env, Date.parse("2026-12-06T03:05:00Z"));
-    expect(((await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications").first()) as { n: number }).n).toBe(2);
+    expect(((await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications").first()) as { n: number }).n).toBe(3);
   });
 
-  it("lays the page out in its four sections, neighbours by country, sources linked", async () => {
+  it("lays the page out in the digest structure, with no count tiles", async () => {
     const row = await D.writeDigest(env, "SS", day);
-    const html = D.digestHtml(JSON.parse(row.content!));
-    for (const t of ["South Sudan Daily Digest", "Saturday, 5 December 2026", "Security &amp; Conflict", "Politics &amp; Governance", "Humanitarian", "Neighbouring Countries", "<h4>Sudan</h4>", "https://radiotamazuj.org/a", "Risk map of the day", "<svg", "High risk"])
+    const content = JSON.parse(row.content!);
+    // The single-outlet development cannot be High confidence.
+    expect(content.entries[0]).toMatchObject({ priority: "High", confidence: "Medium", outlets: 1, eventType: "Armed clash", kind: "security" });
+    const html = D.digestHtml(content);
+    for (const t of ["South Sudan Daily Digest", "Saturday, 5 December 2026", "Executive Intelligence Summary", "Assessment · outlook", "Security &amp; Conflict",
+      "Politics, Governance &amp; Diplomacy", "Humanitarian", "Regional &amp; Neighbouring Countries", "<h4>Sudan</h4>", "https://radiotamazuj.org/a",
+      "CONFLICT &amp; SECURITY MAP", "Hover a marker", "Why it matters.", "Conflicting accounts.", "Early Warning &amp; Emerging Risks", "not confirmed events",
+      "Developments to Watch", "Collection &amp; Coverage Gaps", "never confirmation that nothing happened", "Sources &amp; References", "High risk", "Medium confidence"])
       expect(html).toContain(t);
-    expect(html).not.toMatch(/No major/);
+    expect(html).not.toMatch(/class="tiles?"/);
+    // The map's numbered pin links to the source and carries a hover card.
+    expect(html).toMatch(/<a href="https:\/\/radiotamazuj.org\/a"[^>]*><g id="dgp1"/);
+    expect(html).toContain('id="dgp1c"');
+  });
+
+  it("puts the day's incidents from the Lens on the dashboard and the map", async () => {
+    env.DB.prepare; // the incident database, with incidents in Upper Nile over the month and a first one in Pibor
+    const d1 = (env as unknown as { DB: D1Database }).DB;
+    await d1.prepare(`CREATE TABLE incidents (id TEXT, occurred_date TEXT, occurred_time TEXT, occurred_at TEXT, country TEXT, province TEXT, county TEXT, city TEXT, precise_location TEXT,
+      latitude REAL, longitude REAL, sector TEXT, actor TEXT, interest_group TEXT, tactic TEXT, details TEXT, civilian_death_child INT, civilian_death_female INT, civilian_death_male INT,
+      civilian_death_unknown INT, kidnappings_ngo INT)`).run();
+    const ins = (d: string, prov: string, actor: string, dead: number) =>
+      d1.prepare("INSERT INTO incidents (id, occurred_at, country, province, latitude, longitude, actor, tactic, details, civilian_death_unknown) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(Math.random().toString(36), `${d}T08:00:00.000Z`, "South Sudan", prov, 8.6, 33.07, actor, "Armed clash", "Clash reported", dead).run();
+    for (const d of ["2026-11-28", "2026-12-01", "2026-12-03"]) await ins(d, "Upper Nile", "SSPDF", 1);
+    for (let i = 0; i < 4; i++) await ins(day, "Upper Nile", "White Army", 3);
+    await ins(day, "Pibor", "Cattle raiders", 2);
+    const row = await D.writeDigest(env, "SS", day);
+    const c = JSON.parse(row.content!);
+    expect(c.picture.today).toMatchObject({ incidents: 5, deaths: 14 });
+    expect(c.picture.spotlights.map((x: { kind: string }) => x.kind)).toEqual(expect.arrayContaining(["surge", "new-area"]));
+    const html = D.digestHtml(c);
+    expect(html).toContain("Conflict picture of the day");
+    expect(html).toContain("Violence in a new area: Pibor");
+    expect(html).toContain('id="dgi0"');
+  });
+
+  it("writes the Africa-wide digest, grouped by region", async () => {
+    const row = await D.writeDigest(env, "AFR", day);
+    expect(row.status).toBe("ready");
+    const c = JSON.parse(row.content!);
+    expect(c.country).toBe("AFR");
+    const html = D.digestHtml(c);
+    expect(html).toContain("Africa Daily Security, Political &amp; Humanitarian Intelligence Digest");
+    expect(html).toContain("<h4>East Africa and the Horn</h4>");
   });
 
   it("never recycles a report an earlier digest used", async () => {

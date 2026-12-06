@@ -9,7 +9,9 @@ import { readArticle } from "./articleReader";
 import { searchFeeds } from "./feedSearch";
 import { bingNews, reviewCountryName, searchPlaces } from "./reviewCollector";
 import { resolvePlace, type GeocodeBudget } from "./geocoder";
-import { digestMapSvg, type MapRisk } from "./digestMap";
+import { digestMap, RISK_FILL, type MapRisk } from "./digestMap";
+import { conflictPicture, ACTOR_COLOR, type ConflictPicture } from "./conflictPicture";
+import { dashboardSvg } from "./digestDashboard";
 
 /**
  * Daily country digests: every morning, for each country followed, the previous day's major developments in four
@@ -135,6 +137,10 @@ export async function ensureDigestTables(env: Env): Promise<void> {
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_digest_sources ON digest_sources (country_code, url)`).run();
   // South Sudan is the first country followed.
   await env.DB.prepare("INSERT OR IGNORE INTO digest_countries (country_code, added_at) VALUES ('SS', ?)").bind(nowIso()).run();
+  // The Africa digest is written every day from its introduction, once (an admin can turn it off and it stays off).
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS lens_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`).run();
+  const seeded = await env.DB.prepare("INSERT OR IGNORE INTO lens_state (key, value) VALUES ('digest_africa_seeded', '1')").run();
+  if (seeded.meta?.changes) await env.DB.prepare("INSERT OR IGNORE INTO digest_countries (country_code, added_at) VALUES (?, ?)").bind(CONTINENT, nowIso()).run();
   ready.add(env.DB);
 }
 
@@ -146,9 +152,13 @@ export interface DigestSource {
   url: string;
   published: string | null;
 }
+export type Priority = "Critical" | "High" | "Medium" | "Low";
+export type Confidence = "High" | "Medium" | "Low" | "Unverified";
+export const PRIORITIES: Priority[] = ["Critical", "High", "Medium", "Low"];
+export const CONFIDENCES: Confidence[] = ["High", "Medium", "Low", "Unverified"];
 export interface DigestEntry {
   section: DigestSection;
-  /** For the neighbours section: which country. */
+  /** The country the development is in (always set in the Africa digest; neighbours' country in a country digest). */
   country: string | null;
   title: string;
   place: string | null;
@@ -157,8 +167,46 @@ export interface DigestEntry {
   risk?: MapRisk;
   lat?: number | null;
   lon?: number | null;
+  /** Editorial priority: severity, scale, spillover and novelty, not how much it was covered. */
+  priority?: Priority;
+  /** Confidence in the claims: from the number of independent sources and how far they agree. */
+  confidence?: Confidence;
+  /** Independent outlets reporting it. */
+  outlets?: number;
+  eventType?: string;
+  /** "security", "political" or "humanitarian": what kind of development (for the map: security only). */
+  kind?: "security" | "political" | "humanitarian";
+  /** A development of something already reported, rather than a new event. */
+  isUpdate?: boolean;
+  /** Why it matters, one sentence. */
+  significance?: string;
+  /** Where accounts disagree. */
+  conflicting?: string | null;
+}
+export interface EarlyWarning {
+  indicator: string;
+  evidence: string;
+  geography: string;
+  implications: string;
+  confidence: Confidence;
+  watch: string;
+}
+export interface Coverage {
+  searches: number;
+  searchesFailed: number;
+  feeds: boolean;
+  itemsScanned: number;
+  outlets: number;
+  languages: string[];
+  thinSections: string[];
+  unlocated: number;
+  conflicting: number;
+  notes: string[];
 }
 export interface DigestContent {
+  /** 2: the structure with priorities, confidence, early warning and the conflict dashboard. */
+  version?: number;
+  /** A country code, or "AFR" for the Africa digest. */
   country: string;
   countryName: string;
   day: string;
@@ -166,7 +214,41 @@ export interface DigestContent {
   entries: DigestEntry[];
   itemsScanned: number;
   generatedAt: string;
+  executive?: { n: number; significance: string }[];
+  outlook?: string;
+  earlyWarnings?: EarlyWarning[];
+  watch?: string[];
+  coverage?: Coverage;
+  picture?: ConflictPicture;
 }
+
+/** The Africa-wide digest's code. */
+export const CONTINENT = "AFR";
+export const scopeName = (code: string) => (code === CONTINENT ? "Africa" : nameOfCountry(code));
+const regionNames = (() => {
+  try {
+    const d = new Intl.DisplayNames(["en"], { type: "region" });
+    return (c: string) => d.of(c) ?? c;
+  } catch {
+    return (c: string) => c;
+  }
+})();
+export const nameOfCountry = (code: string | null | undefined) => {
+  if (!code) return "";
+  const n = reviewCountryName(code);
+  return n && n !== code ? n : regionNames(code);
+};
+/** The operational regions of the Africa digest (configurable here). */
+export const REGIONS: { name: string; codes: string[] }[] = [
+  { name: "North Africa", codes: ["DZ", "EG", "LY", "MR", "MA", "SD", "TN", "EH"] },
+  { name: "West Africa", codes: ["BJ", "BF", "CV", "CI", "GM", "GH", "GN", "GW", "LR", "ML", "NE", "NG", "SN", "SL", "TG"] },
+  { name: "Central Africa", codes: ["AO", "CM", "CF", "TD", "CG", "CD", "GQ", "GA", "ST"] },
+  { name: "East Africa and the Horn", codes: ["BI", "KM", "DJ", "ER", "ET", "KE", "MG", "MU", "RW", "SC", "SO", "SS", "TZ", "UG"] },
+  { name: "Southern Africa", codes: ["BW", "SZ", "LS", "MW", "MZ", "NA", "ZA", "ZM", "ZW"] },
+];
+export const regionOf = (code: string | null | undefined) => REGIONS.find((r) => r.codes.includes(code ?? ""))?.name ?? "Beyond Africa";
+const sectionTitle = (s: DigestSection, scope: string) =>
+  scope === CONTINENT && s === "neighbours" ? "International Developments Affecting Africa" : s === "politics" ? "Politics, Governance & Diplomacy" : s === "neighbours" ? "Regional & Neighbouring Countries" : SECTION_TITLES[s];
 
 interface Item {
   title: string;
@@ -190,11 +272,37 @@ const outletOf = (url: string) => {
 };
 const titleKey = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, "").replace(/\s+/g, " ").trim();
 
-async function gather(env: Env, code: string, day: string, used: { urls: Set<string>; titles: Set<string> }): Promise<Item[]> {
-  const name = reviewCountryName(code);
-  const neighbours = NEIGHBOURS[code] ?? [];
-  const places = searchPlaces(code, 10);
+export interface GatherStats {
+  searches: number;
+  searchesFailed: number;
+  feeds: boolean;
+}
+
+/** Searches for the Africa digest: each region by pillar, the continent's institutions, and the world beyond. */
+const AFRICA_REGION_TERMS = {
+  security: "attack OR killed OR clashes OR jihadists OR militants OR army OR drone OR rebels OR bandits OR kidnapped",
+  politics: "president OR election OR coup OR government OR minister OR parliament OR protest OR sanctions OR talks",
+  humanitarian: "displaced OR refugees OR famine OR cholera OR floods OR humanitarian OR aid OR malnutrition",
+};
+const AFRICA_EXTRA: string[] = [
+  `"African Union" OR "Peace and Security Council"`,
+  `ECOWAS OR IGAD OR SADC OR "East African Community" OR ECCAS`,
+  `Sahel (attack OR junta OR jihadists OR Wagner OR "Africa Corps")`,
+  `"Red Sea" (Houthi OR shipping OR navy OR attack)`,
+  `"Gulf of Aden" OR "Bab el-Mandeb" OR "Indian Ocean" piracy`,
+  `Africa (Russia OR China OR Turkey OR UAE OR "United States") (military OR base OR deal OR arms)`,
+  `Mediterranean migrants Libya OR Tunisia`,
+  `"UN Security Council" Africa`,
+  `Africa (ReliefWeb OR OCHA OR WFP OR UNHCR) emergency`,
+];
+
+async function gather(env: Env, code: string, day: string, used: { urls: Set<string>; titles: Set<string> }): Promise<{ items: Item[]; stats: GatherStats }> {
+  const continent = code === CONTINENT;
+  const name = continent ? "Africa" : reviewCountryName(code);
+  const neighbours = continent ? [] : NEIGHBOURS[code] ?? [];
+  const places = continent ? [] : searchPlaces(code, 10);
   const items: Item[] = [];
+  const stats: GatherStats = { searches: 0, searchesFailed: 0, feeds: false };
   const add = (focus: boolean, title: string, snippet: string, url: string, published: string | null) => {
     if (!/^https?:\/\//i.test(url) || !title || !onDay(published, day)) return;
     // Never recycled: a report an earlier digest of the country used is not used again.
@@ -204,31 +312,61 @@ async function gather(env: Env, code: string, day: string, used: { urls: Set<str
 
   // The platform's own outlet and wire feeds (36 hours covers the whole of yesterday from this morning).
   try {
-    const focusText = [name, ...places].map((p) => `"${p}"`).join(" OR ");
-    const queries = [
-      { id: "focus", text: focusText, parsed: parseBooleanQuery(focusText) },
-      ...neighbours.map((n) => {
-        const text = `"${reviewCountryName(n)}" AND (${NEIGHBOUR_TERMS})`;
-        return { id: n, text, parsed: parseBooleanQuery(text) };
-      }),
-    ];
-    const res = await searchFeeds(env, queries, 36, 150);
-    for (const [id, list] of res) for (const a of list) add(id === "focus", a.title, a.text, a.link, a.published);
+    const queries = continent
+      ? REGIONS.flatMap((r) => {
+          const names = r.codes.map((c) => `"${reviewCountryName(c)}"`).join(" OR ");
+          return Object.entries(AFRICA_REGION_TERMS).map(([k, t]) => {
+            const text = `(${names}) AND (${t})`;
+            return { id: `${r.name}|${k}`, text, parsed: parseBooleanQuery(text) };
+          });
+        })
+      : [
+          (() => {
+            const text = [name, ...places].map((p) => `"${p}"`).join(" OR ");
+            return { id: "focus", text, parsed: parseBooleanQuery(text) };
+          })(),
+          ...neighbours.map((n) => {
+            const text = `"${reviewCountryName(n)}" AND (${NEIGHBOUR_TERMS})`;
+            return { id: n, text, parsed: parseBooleanQuery(text) };
+          }),
+        ];
+    const res = await searchFeeds(env, queries, 36, continent ? 60 : 150);
+    stats.feeds = true;
+    for (const [id, list] of res) for (const a of list) add(continent || id === "focus", a.title, a.text, a.link, a.published);
   } catch (err) {
     console.error("[digest] feed search failed", err);
   }
 
-  // News search: the country, the country by subject, its main towns, and each neighbour.
-  const searches: { q: string; focus: boolean }[] = [
-    { q: `"${name}"`, focus: true },
-    ...Object.values(TOPIC_TERMS).map((t) => ({ q: `"${name}" (${t})`, focus: true })),
-    { q: places.slice(0, 6).map((p) => `"${p}"`).join(" OR "), focus: true },
-    ...Object.values(SECTION_BOOST).map((t) => ({ q: `"${name}" (${t})`, focus: true })),
-    { q: `"${places[0] ?? name}" (${SECTION_BOOST.politics})`, focus: true },
-    ...neighbours.map((n) => ({ q: `"${reviewCountryName(n)}" (${NEIGHBOUR_TERMS})`, focus: false })),
-    ...neighbours.map((n) => ({ q: `"${reviewCountryName(n)}"`, focus: false })),
-  ];
-  const results = await Promise.all(searches.map((s) => bingNews(s.q).then((r) => ({ s, r })).catch(() => ({ s, r: [] }))));
+  // News search: by subject and place (the country digest also searches each neighbour).
+  const searches: { q: string; focus: boolean }[] = continent
+    ? [
+        // Every country, in groups of up to 8 per search.
+        ...REGIONS.flatMap((r) =>
+          Array.from({ length: Math.ceil(r.codes.length / 8) }, (_, i) => r.codes.slice(i * 8, i * 8 + 8)).flatMap((group) =>
+            Object.values(AFRICA_REGION_TERMS).map((t) => ({ q: `(${group.map((c) => `"${reviewCountryName(c)}"`).join(" OR ")}) (${t})`, focus: true }))
+          )
+        ),
+        ...AFRICA_EXTRA.map((q) => ({ q, focus: !/Red Sea|Gulf of Aden|Mediterranean|Russia/.test(q) })),
+      ]
+    : [
+        { q: `"${name}"`, focus: true },
+        ...Object.values(TOPIC_TERMS).map((t) => ({ q: `"${name}" (${t})`, focus: true })),
+        { q: places.slice(0, 6).map((p) => `"${p}"`).join(" OR "), focus: true },
+        ...Object.values(SECTION_BOOST).map((t) => ({ q: `"${name}" (${t})`, focus: true })),
+        { q: `"${places[0] ?? name}" (${SECTION_BOOST.politics})`, focus: true },
+        ...neighbours.map((n) => ({ q: `"${reviewCountryName(n)}" (${NEIGHBOUR_TERMS})`, focus: false })),
+        ...neighbours.map((n) => ({ q: `"${reviewCountryName(n)}"`, focus: false })),
+      ];
+  const results = await Promise.all(
+    searches.map((s) =>
+      bingNews(s.q)
+        .then((r) => ({ s, r, ok: true }))
+        .catch(() => ({ s, r: [] as Awaited<ReturnType<typeof bingNews>>, ok: false }))
+    )
+  );
+  stats.searches = results.length;
+  // A search that fails returns nothing, so the two are counted together.
+  stats.searchesFailed = results.filter((r) => !r.ok || !r.r.length).length;
   for (const { s, r } of results) for (const a of r) add(s.focus, a.title, a.summary, a.url, a.published);
 
   // One per link and per headline; the focus country first, newest first within each.
@@ -243,7 +381,8 @@ async function gather(env: Env, code: string, day: string, used: { urls: Set<str
     seenTitle.add(k);
     unique.push(it);
   }
-  return [...unique.filter((i) => i.focus).slice(0, MAX_FOCUS_ITEMS), ...unique.filter((i) => !i.focus).slice(0, MAX_NEIGHBOUR_ITEMS)];
+  const focusMax = continent ? 240 : MAX_FOCUS_ITEMS;
+  return { items: [...unique.filter((i) => i.focus).slice(0, focusMax), ...unique.filter((i) => !i.focus).slice(0, MAX_NEIGHBOUR_ITEMS)], stats };
 }
 
 interface Selected {
@@ -251,7 +390,10 @@ interface Selected {
 }
 interface Written {
   overview: string;
-  entries: { n: number; title: string; place: string; state?: string; risk: MapRisk; summary: string }[];
+  entries: {
+    n: number; title: string; place: string; state?: string; country?: string; risk: MapRisk; summary: string;
+    priority: Priority; confidence: Confidence; kind: "security" | "political" | "humanitarian"; event_type?: string; is_update?: boolean; significance?: string; conflicting?: string;
+  }[];
 }
 
 const SELECT_SCHEMA = {
@@ -287,15 +429,73 @@ const WRITE_SCHEMA = {
           title: { type: "string", description: "a clear news title, at most 12 words" },
           place: { type: "string", description: "where, e.g. 'Nasir' or 'Juba'; the capital for a national development" },
           state: { type: "string", description: "the state, province or region it is in, if known" },
+          country: { type: "string", description: "ISO code of the country it happened in" },
           risk: { type: "string", enum: ["Extreme", "High", "Moderate", "Low"], description: "the risk it signals for people and operations in the area" },
-          summary: { type: "string", description: `at most ${MAX_WORDS} words` },
+          priority: { type: "string", enum: PRIORITIES, description: "editorial priority from severity, scale, people affected, spillover and novelty; not from how much it was reported" },
+          confidence: { type: "string", enum: CONFIDENCES, description: "High: several independent credible sources agree; Medium: one credible source or limited confirmation; Low: single unclear source or conflicting accounts; Unverified: claims not yet established" },
+          kind: { type: "string", enum: ["security", "political", "humanitarian"] },
+          event_type: { type: "string", description: "a short event type, e.g. 'Armed clash', 'Drone strike', 'Cabinet reshuffle', 'Cholera outbreak'" },
+          is_update: { type: "boolean", description: "true if it develops an event reported before the day rather than a new event" },
+          summary: { type: "string", description: `what happened, where, who, figures as reported and attributed; at most ${MAX_WORDS} words; no 'why it matters' here` },
+          significance: { type: "string", description: "one sentence: why it matters, for the country and the region" },
+          conflicting: { type: "string", description: "where the sources disagree (figures, responsibility, facts), attributed; empty if they agree" },
         },
-        required: ["n", "title", "place", "risk", "summary"],
+        required: ["n", "title", "place", "risk", "priority", "confidence", "kind", "event_type", "is_update", "summary", "significance"],
       },
     },
   },
   required: ["overview", "entries"],
 };
+
+interface Assessed {
+  executive: { n: number; significance: string }[];
+  outlook: string;
+  early_warnings: { indicator: string; evidence: string; geography: string; implications: string; confidence: Confidence; watch: string }[];
+  watch: string[];
+}
+const ASSESS_SCHEMA = {
+  type: "object",
+  properties: {
+    executive: {
+      type: "array",
+      description: "the most significant developments, most significant first",
+      items: { type: "object", properties: { n: { type: "integer" }, significance: { type: "string", description: "its strategic significance, one sentence" } }, required: ["n", "significance"] },
+    },
+    outlook: { type: "string", description: "two or three sentences: the overall security and political outlook, written as an assessment" },
+    early_warnings: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          indicator: { type: "string", description: "the warning sign, e.g. 'Armed group expanding into a new area'" },
+          evidence: { type: "string", description: "the evidence from the material given, with development numbers like (#3) or the measured pattern" },
+          geography: { type: "string" },
+          implications: { type: "string", description: "what it could lead to, as a possibility, never as a fact" },
+          confidence: { type: "string", enum: CONFIDENCES },
+          watch: { type: "string", description: "what to monitor next" },
+        },
+        required: ["indicator", "evidence", "geography", "implications", "confidence", "watch"],
+      },
+    },
+    watch: { type: "array", items: { type: "string" }, description: "3 to 6 developments to watch over the next 24 to 72 hours" },
+  },
+  required: ["executive", "outlook", "early_warnings", "watch"],
+};
+
+/** The languages the day's reports came in, from their script and common words. */
+export function languagesOf(texts: string[]): string[] {
+  const found = new Set<string>(["English"]);
+  for (const t of texts) {
+    if (/[\u0600-\u06FF]/.test(t)) found.add("Arabic");
+    else if (/[\u1200-\u137F]/.test(t)) found.add("Amharic / Tigrinya");
+    else if (/\b(les|des|une|dans|selon|après|contre)\b/i.test(t)) found.add("French");
+    else if (/\b(dos|das|uma|não|segundo|após|contra o)\b/i.test(t)) found.add("Portuguese");
+    else if (/\b(wa|kwa|katika|na serikali|watu|polisi wa)\b/i.test(t)) found.add("Swahili");
+    else if (/\b(iyo|ee|waxaa|dowladda|ciidamada)\b/i.test(t)) found.add("Somali");
+    else if (/\b(da|na|ta|wanda|gwamnati)\b/.test(t) && /\b(gwamnati|'yan|sojoji)\b/i.test(t)) found.add("Hausa");
+  }
+  return [...found];
+}
 
 const fmtTime = (iso: string) => new Date(Date.parse(iso) + EAT_MS).toISOString().slice(11, 16);
 
@@ -315,25 +515,56 @@ async function select(env: Env, system: string, user: string): Promise<Dev[] | n
   return r ? r.data.developments ?? [] : null;
 }
 
-async function compose(env: Env, code: string, day: string, items: Item[], earlier: string[]): Promise<DigestContent> {
-  const name = reviewCountryName(code);
+/** Reading order: section by section; within a section by region and country (Africa digest) or the neighbours by country. */
+export function displayOrder(entries: DigestEntry[], scope: string): DigestEntry[] {
+  const pri = (e: DigestEntry) => PRIORITIES.indexOf(e.priority ?? "Medium");
+  return SECTION_ORDER.flatMap((sec) => {
+    const list = entries.filter((e) => e.section === sec);
+    if (scope === CONTINENT && sec !== "neighbours") {
+      const regionIdx = (e: DigestEntry) => {
+        const i = REGIONS.findIndex((r) => r.codes.includes(e.country ?? ""));
+        return i < 0 ? REGIONS.length : i;
+      };
+      return [...list].sort((x, y) => regionIdx(x) - regionIdx(y) || nameOfCountry(x.country).localeCompare(nameOfCountry(y.country)) || pri(x) - pri(y));
+    }
+    if (sec === "neighbours") {
+      const firstAt = new Map<string, number>();
+      list.forEach((e, i) => firstAt.has(e.country ?? "") || firstAt.set(e.country ?? "", i));
+      return [...list].sort((x, y) => firstAt.get(x.country ?? "")! - firstAt.get(y.country ?? "")! || pri(x) - pri(y));
+    }
+    return [...list].sort((x, y) => pri(x) - pri(y));
+  });
+}
+
+async function compose(env: Env, code: string, day: string, items: Item[], earlier: string[], stats: GatherStats): Promise<DigestContent> {
+  const continent = code === CONTINENT;
+  const name = scopeName(code);
   const neighbourNames = (NEIGHBOURS[code] ?? []).map((n) => `${reviewCountryName(n)} (${n})`).join(", ");
   const list = items.map((it, i) => `[${i + 1}] ${fmtTime(it.published)} EAT | ${it.outlet} | ${it.title}${it.snippet ? ` | ${it.snippet}` : ""}`).join("\n");
-  const sections =
-    `"security" (fighting, attacks, killings, armed groups, security forces, crime of note, inside ${name}); ` +
-    `"politics" (government, leaders, parties, appointments, elections, peace process, diplomacy, courts, inside ${name}); ` +
-    `"humanitarian" (displacement, refugees, food, health, disease, floods, aid and access, inside ${name}); ` +
-    `"neighbours" (the main security, conflict or political developments in ${neighbourNames})`;
+  const sections = continent
+    ? `"security" (armed conflict, terrorism, armed groups, unrest, organised crime, maritime and strategic security, anywhere in Africa); ` +
+      `"politics" (government, elections, coups, governance, courts, diplomacy, the AU and regional bodies, peace processes, sanctions, in Africa); ` +
+      `"humanitarian" (displacement, food security, nutrition, health and outbreaks, access, protection, disasters, funding, in Africa); ` +
+      `"neighbours" (developments OUTSIDE Africa with demonstrable implications for African security, politics, humanitarian conditions, migration, trade, food or energy: the Middle East, the Red Sea and Gulf, Europe, the Indian Ocean and the Mediterranean, the major powers)`
+    : `"security" (fighting, attacks, killings, armed groups, security forces, crime of note, inside ${name}); ` +
+      `"politics" (government, leaders, parties, appointments, elections, peace process, diplomacy, courts, inside ${name}); ` +
+      `"humanitarian" (displacement, refugees, food, health, disease, floods, aid and access, inside ${name}); ` +
+      `"neighbours" (the main security, conflict or political developments in ${neighbourNames})`;
   const told = earlier.length
     ? `\n\nAlready reported in earlier digests (do NOT repeat these; use a headline about the same story only if it reports a new event or new facts):\n${earlier.map((t) => `- ${t}`).join("\n")}`
     : "";
   const user = `Headlines published on ${day} (Nairobi time):\n${list}${told}`;
+  const aim = continent
+    ? "aim for 6 to 12 in each of the first three and 3 to 6 for the international section, covering as many countries and regions as the headlines allow"
+    : "aim for 3 to 6 in each of the first three and 4 to 8 for neighbours";
+  const title = continent ? "Africa Daily Security, Political and Humanitarian Intelligence Digest" : `${name} Daily Digest`;
 
   const first = await select(
     env,
-    `You edit the ${name} Daily Digest for a security and conflict analysis firm. The digest covers ONLY what happened or was reported on ${longDay(day)}. ` +
-      `Group the numbered headlines into distinct developments (several headlines often report one development). Sections: ${sections}. ` +
-      `EVERY section must carry developments: aim for 3 to 6 in each of the first three and 4 to 8 for neighbours; when a section has no major development, take the most significant developments of that kind that the headlines report. ` +
+    `You edit the ${title} for a security and conflict analysis firm. The digest covers ONLY what happened or was reported on ${longDay(day)}. ` +
+      `Group the numbered headlines into distinct developments (several headlines often report one development; keep every headline that reports it, as each may add facts). Sections: ${sections}. ` +
+      `EVERY section must carry developments: ${aim}; when a section has no major development, take the most significant developments of that kind that the headlines report. ` +
+      `Do not rate importance by how many outlets covered it: a significant development reported once can matter more than a widely covered minor one. ` +
       `Leave out: anything that happened before that day and is only recalled; opinion and features without news; sport, business and entertainment; developments already reported in earlier digests. Use only the headlines given.`,
     user
   );
@@ -345,7 +576,7 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
     if (picked.some((d) => d.section === sec)) continue;
     const more = await select(
       env,
-      `You edit the ${name} Daily Digest for ${longDay(day)}. Find developments for ONE section only: "${sec}" — ${sections.split("; ").find((x) => x.startsWith(`"${sec}"`))}. ` +
+      `You edit the ${title} for ${longDay(day)}. Find developments for ONE section only: "${sec}" — ${sections.split("; ").find((x) => x.startsWith(`"${sec}"`))}. ` +
         `Take the 2 to 4 most significant developments of that kind the headlines report, even if they are smaller or procedural (a statement, a meeting, an agency update, an arrest). ` +
         `Set section to "${sec}" for each. Use only the headlines given; leave out developments already reported in earlier digests.`,
       user
@@ -379,7 +610,8 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
         return `- ${it.outlet}, ${fmtTime(it.published)} EAT: ${it.title}${it.snippet ? `. ${it.snippet}` : ""}${reads.has(n) ? `\n  Article: ${reads.get(n)}` : ""}`;
       })
       .join("\n");
-    return `#${i + 1} [${d.section}${d.section === "neighbours" ? `, ${reviewCountryName(d.country)}` : ""}]\n${body}`;
+    const outlets = new Set(d.items.map((n) => items[n - 1].outlet)).size;
+    return `#${i + 1} [${d.section}, ${nameOfCountry(d.country) || name}; ${outlets} independent outlet${outlets === 1 ? "" : "s"}]\n${body}`;
   });
 
   const written = picked.length
@@ -387,14 +619,17 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
         role: "analyst",
         feature: "digests",
         toolName: "write_digest",
-        toolDescription: "Write the digest's titles, summaries, places, risk ratings and overview",
-        maxTokens: 8000,
+        toolDescription: "Write the digest's titles, summaries, places, ratings and overview",
+        maxTokens: continent ? 14000 : 9000,
         system:
-          `You write the ${name} Daily Digest for ${longDay(day)}. For each numbered development write a clear news title (at most 12 words, no colon-led labels) and a factual summary of at most ${MAX_WORDS} words: ` +
-          `what happened, where, who was involved, figures as reported (attributed: "according to ..."), and why it matters in one sentence. ` +
-          `Give the place (town or area; the capital for a national development) and its state or region, and rate the risk it signals for people and operations there: ` +
-          `Extreme (mass-casualty violence, major offensive, coup), High (deadly attacks, armed clashes, serious unrest), Moderate (tension, isolated violence, significant disruption), Low (political or humanitarian developments without violence). ` +
-          `Use only the material given; never add facts, dates or numbers that are not in it; say "reportedly" where sources are unconfirmed. Plain, neutral British English. ` +
+          `You write the ${title} for ${longDay(day)}. For each numbered development write a clear news title (at most 12 words, no colon-led labels) and a factual summary of at most ${MAX_WORDS} words: ` +
+          `what happened, where, who was involved and who was affected, figures as reported (attributed: "according to ..."), and whether it is ongoing. Put why it matters in "significance", not in the summary. ` +
+          `Give the place (town or area; the capital for a national development), its state or region and the country's ISO code. ` +
+          `Rate the risk it signals for people and operations there: Extreme (mass-casualty violence, major offensive, coup), High (deadly attacks, armed clashes, serious unrest), Moderate (tension, isolated violence, significant disruption), Low (political or humanitarian developments without violence). ` +
+          `Rate the editorial priority: Critical (major escalation, coup or attempt, major terrorist attack, collapse of a peace deal, large cross-border displacement, major humanitarian emergency), High (significant national or regional implications), Medium (important, to monitor), Low (routine, background). ` +
+          `Rate confidence in the claims, not in the outlet: an official statement is a primary source for what was said, not proof that its claims are true; a single source cannot be High; conflicting accounts lower confidence; never invent corroboration. ` +
+          `Note where sources disagree in "conflicting". Mark is_update when it develops an event reported before the day. ` +
+          `Use only the material given; never add facts, dates or numbers that are not in it; say "reportedly" where sources are unconfirmed; keep allegations attributed. Plain, neutral British English. ` +
           `Then a two- or three-sentence overview of the day's most important developments.`,
         user: blocks.join("\n\n"),
         schema: WRITE_SCHEMA,
@@ -402,34 +637,117 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
     : null;
 
   // Locate each development for the map: the gazetteer first, then the geocoder for a few.
-  const budget: GeocodeBudget = { remaining: 8 };
-  const entries: DigestEntry[] = [];
+  const budget: GeocodeBudget = { remaining: continent ? 16 : 8 };
+  let entries: DigestEntry[] = [];
   for (const [i, d] of picked.entries()) {
     const w = written?.data.entries.find((e) => e.n === i + 1);
     if (!w?.title || !w.summary) continue;
-    const where = d.section === "neighbours" ? d.country : code;
+    const country = (continent ? (w.country || d.country) : d.section === "neighbours" ? d.country : code)?.toUpperCase() || null;
     let lat: number | null = null;
     let lon: number | null = null;
     try {
-      const loc = await resolvePlace(env, { countryCode: where, place: w.place?.trim() || null, admin1: w.state?.trim() || null, modelLat: null, modelLon: null }, budget);
-      if (loc.precision !== "country") [lat, lon] = [loc.lat, loc.lon];
+      if (country) {
+        const loc = await resolvePlace(env, { countryCode: country, place: w.place?.trim() || null, admin1: w.state?.trim() || null, modelLat: null, modelLon: null }, budget);
+        if (loc.precision !== "country") [lat, lon] = [loc.lat, loc.lon];
+      }
     } catch {
       /* unlocated: listed, not pinned */
     }
+    const outlets = new Set(d.items.map((n) => items[n - 1].outlet)).size;
+    let confidence: Confidence = CONFIDENCES.includes(w.confidence) ? w.confidence : "Medium";
+    // A single outlet never makes High confidence.
+    if (outlets <= 1 && confidence === "High") confidence = "Medium";
     entries.push({
       section: d.section,
-      country: d.section === "neighbours" ? d.country : null,
+      country: continent || d.section === "neighbours" ? country : null,
       title: w.title.trim().replace(/\.$/, ""),
       place: [w.place?.trim(), w.state?.trim()].filter((x, j, a) => x && a.indexOf(x) === j).join(", ") || null,
       summary: capWords(w.summary),
-      sources: d.items.slice(0, 5).map((n) => items[n - 1]).map((s) => ({ title: s.title, outlet: s.outlet, url: s.url, published: s.published })),
+      sources: d.items.slice(0, 6).map((n) => items[n - 1]).map((s) => ({ title: s.title, outlet: s.outlet, url: s.url, published: s.published })),
       risk: ["Extreme", "High", "Moderate", "Low"].includes(w.risk) ? w.risk : "Moderate",
       lat,
       lon,
+      priority: PRIORITIES.includes(w.priority) ? w.priority : "Medium",
+      confidence,
+      outlets,
+      eventType: w.event_type?.trim() || undefined,
+      kind: w.kind === "political" || w.kind === "humanitarian" ? w.kind : d.section === "security" ? "security" : w.kind === "security" ? "security" : d.section === "politics" ? "political" : d.section === "humanitarian" ? "humanitarian" : "security",
+      isUpdate: !!w.is_update,
+      significance: w.significance?.trim() || undefined,
+      conflicting: w.conflicting?.trim() || null,
     });
   }
+  entries = displayOrder(entries, code);
+
+  // The conflict picture of the day from the Lens's own monitoring.
+  let picture: ConflictPicture | undefined;
+  try {
+    picture = await conflictPicture(env, code, day);
+  } catch (err) {
+    console.error("[digest] conflict picture failed", err);
+  }
+
+  // Assessment: executive summary, outlook, early warnings and what to watch, from the developments and the
+  // measured patterns only.
+  let assessed: Assessed | null = null;
+  if (entries.length) {
+    const numbered = entries
+      .map((e, i) => `#${i + 1} [${e.section}; ${nameOfCountry(e.country ?? code) || name}; ${e.priority} priority; ${e.confidence} confidence${e.isUpdate ? "; update" : ""}] ${e.title} — ${e.place ?? ""}. ${e.summary}${e.significance ? ` Significance: ${e.significance}` : ""}`)
+      .join("\n\n");
+    const measured = picture
+      ? `\n\nMeasured by the Lens's conflict monitoring (incident database and escalation monitor):\n` +
+        `- On the day: ${picture.today.incidents} incidents, ${picture.today.deaths} civilian deaths, in ${picture.today.places} areas; 7-day daily average ${picture.avg7.incidents} incidents and ${picture.avg7.deaths} deaths.\n` +
+        picture.spotlights.map((sp) => `- ${sp.title}: ${sp.detail}`).join("\n") +
+        (picture.escalations.length ? `\n- Escalations flagged: ${picture.escalations.slice(0, 8).map((e) => `${e.level} — ${e.headline} (${e.place}, ${e.country})`).join("; ")}` : "")
+      : "";
+    const r = await callStructured<Assessed>(env, {
+      role: "analyst",
+      feature: "digests",
+      toolName: "assess_digest",
+      toolDescription: "Write the executive summary, outlook, early warnings and watch list",
+      maxTokens: 5000,
+      system:
+        `You are the senior analyst of the ${title} for ${longDay(day)}. From the numbered developments and the measured patterns only: ` +
+        `pick the ${continent ? "6 to 10" : "3 to 6"} most significant developments for the executive summary, each with one sentence of strategic significance; ` +
+        `write a two- or three-sentence outlook as an assessment; list early warnings — escalation indicators, possible spread, emerging humanitarian emergencies, political instability, border or diplomatic deterioration — ` +
+        `each with its evidence from the material (cite development numbers like (#3) or the measured pattern), the geography, the possible implications, a confidence and what to monitor next; ` +
+        `and 3 to 6 developments to watch over the next 24 to 72 hours. ` +
+        `Never present a forecast or possibility as an established fact; use "could", "may", "risks". Do not invent events, figures or sources. If the evidence for a warning is thin, give it Low confidence or leave it out. ` +
+        `A lack of reporting is not evidence that nothing happened. Plain, neutral British English.`,
+      user: numbered + measured,
+      schema: ASSESS_SCHEMA,
+    }).catch((err) => {
+      console.error("[digest] assessment failed", err);
+      return null;
+    });
+    assessed = r?.data ?? null;
+  }
+
+  const coverage: Coverage = {
+    searches: stats.searches,
+    searchesFailed: stats.searchesFailed,
+    feeds: stats.feeds,
+    itemsScanned: items.length,
+    outlets: new Set(items.map((i) => i.outlet)).size,
+    languages: languagesOf(items.map((i) => `${i.title} ${i.snippet}`)),
+    thinSections: SECTION_ORDER.filter((sec) => entries.filter((e) => e.section === sec).length < 2).map((sec) => sectionTitle(sec, code)),
+    unlocated: entries.filter((e) => e.kind === "security" && e.lat == null).length,
+    conflicting: entries.filter((e) => e.conflicting).length,
+    notes: [
+      ...(stats.feeds ? [] : ["The platform's own outlet and wire feeds could not be searched; the digest relies on news searches."]),
+      ...(picture && !picture.today.incidents ? ["The Lens incident database has no incident for the day yet: the dashboard may be incomplete until the day's incidents are reviewed and entered."] : []),
+      ...(continent
+        ? (() => {
+            const seen = new Set(entries.map((e) => e.country));
+            const silent = REGIONS.flatMap((r) => r.codes).filter((c) => !seen.has(c));
+            return silent.length ? [`No development reported in the digest for ${silent.length} of ${REGIONS.flatMap((r) => r.codes).length} countries; this does not mean nothing happened there.`] : [];
+          })()
+        : []),
+    ],
+  };
 
   return {
+    version: 2,
     country: code,
     countryName: name,
     day,
@@ -437,6 +755,12 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
     entries,
     itemsScanned: items.length,
     generatedAt: nowIso(),
+    executive: (assessed?.executive ?? []).filter((x) => entries[x.n - 1]).slice(0, continent ? 10 : 6),
+    outlook: assessed?.outlook?.trim() || undefined,
+    earlyWarnings: (assessed?.early_warnings ?? []).filter((w) => w.indicator && w.evidence).map((w) => ({ ...w, confidence: CONFIDENCES.includes(w.confidence) ? w.confidence : "Low" })),
+    watch: (assessed?.watch ?? []).filter(Boolean).slice(0, 8),
+    coverage,
+    picture,
   };
 }
 
@@ -466,8 +790,8 @@ export async function writeDigest(env: Env, code: string, day: string): Promise<
     const used = { urls: new Set(usedRows.map((r) => r.url)), titles: new Set(usedRows.map((r) => r.title_key)) };
     const earlierRows = await all<{ content: string }>(env.DB, "SELECT content FROM daily_digests WHERE country_code = ? AND day < ? AND content IS NOT NULL ORDER BY day DESC LIMIT 4", [code, day]);
     const earlier = earlierRows.flatMap((r) => (JSON.parse(r.content) as DigestContent).entries.map((e) => e.title)).slice(0, 80);
-    const items = await gather(env, code, day, used);
-    const content = await compose(env, code, day, items, earlier);
+    const { items, stats } = await gather(env, code, day, used);
+    const content = await compose(env, code, day, items, earlier, stats);
     await run(env.DB, "UPDATE daily_digests SET status = CASE WHEN status = 'delivered' THEN 'delivered' ELSE 'ready' END, content = ?, error = NULL, written_at = ? WHERE country_code = ? AND day = ?", [
       JSON.stringify(content), nowIso(), code, day,
     ]);
@@ -497,13 +821,12 @@ export async function digestRecipients(env: Env, code: string): Promise<string[]
 export async function deliverDigest(env: Env, row: DigestRow, onlyTo?: string): Promise<number> {
   const content = row.content ? (JSON.parse(row.content) as DigestContent) : null;
   if (!content) return 0;
-  const counts = SECTION_ORDER.map((s) => [s, content.entries.filter((e) => e.section === s).length] as const).filter(([, n]) => n > 0);
-  const body = content.entries.length
-    ? `${content.entries.length} developments on ${longDay(row.day)}: ${counts.map(([s, n]) => `${SECTION_TITLES[s].toLowerCase()} ${n}`).join(", ")}.`
-    : `The digest for ${longDay(row.day)} is ready.`;
+  // The opening of the overview, not counts: the digest itself says what matters.
+  const lead = content.overview.split(/(?<=\.)\s+/)[0] ?? "";
+  const body = lead ? lead.slice(0, 220) : `The digest for ${longDay(row.day)} is ready.`;
   const users = onlyTo ? [onlyTo] : await digestRecipients(env, row.country_code);
   const partial = row.day === eatDay(Date.now());
-  for (const u of users) await notify(env, u, { kind: "daily_digest", title: `${content.countryName} Daily Digest${partial ? " (today so far)" : ""}`, body, linkKind: "daily_digest", linkId: row.id });
+  for (const u of users) await notify(env, u, { kind: "daily_digest", title: `${content.country === CONTINENT ? "Africa Daily Intelligence Digest" : `${content.countryName} Daily Digest`}${partial ? " (today so far)" : ""}`, body, linkKind: "daily_digest", linkId: row.id });
   if (!onlyTo) await run(env.DB, "UPDATE daily_digests SET status = 'delivered', delivered_at = ? WHERE id = ?", [nowIso(), row.id]);
   return users.length;
 }
@@ -569,83 +892,207 @@ const SECTION_ICON: Record<DigestSection, string> = {
   neighbours: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
 };
 
+const PRI_COLOR: Record<Priority, string> = { Critical: "#b3261e", High: "#c2410c", Medium: "#a16207", Low: "#3f6212" };
+const SEV_COLOR = { high: "#b3261e", medium: "#c2410c", info: "#475569" } as const;
+const SPOT_ICON: Record<string, string> = { surge: "▲", lethality: "✚", "new-area": "◎", spread: "⇲", persistent: "≡", "actor-shift": "⇄", tactic: "✦", escalation: "!", quiet: "…" };
+
+/** Everything the page and the interactive PDF draw: the order, the numbers, the map and the dashboard. */
+export function digestLayout(c: DigestContent) {
+  const ordered = c.version ? c.entries : displayOrder(c.entries, c.country);
+  const numOf = new Map(ordered.map((e, i) => [e, i + 1]));
+  const security = ordered.filter((e) => (e.kind ? e.kind === "security" : e.section === "security") && e.lat != null && e.lon != null);
+  const dayLabel = longDay(c.day).replace(/^\w+, /, "");
+  const map = digestMap({
+    scope: c.country,
+    scopeName: c.countryName,
+    dayLabel,
+    pins: security.map((e) => ({
+      n: numOf.get(e)!, title: e.title, place: e.place?.split(",")[0] ?? null, lat: e.lat!, lon: e.lon!, risk: e.risk ?? "Moderate",
+      priority: e.priority, confidence: e.confidence, summary: e.summary, url: e.sources[0]?.url ?? null, countryName: e.country ? nameOfCountry(e.country) : null,
+    })),
+    incidents: (c.picture?.incidents ?? []).map((i) => ({ ...i, color: ACTOR_COLOR[i.actor] })),
+    escalations: c.picture?.escalations ?? [],
+  });
+  const dashboard = c.picture ? dashboardSvg(c.picture) : null;
+  return { ordered, numOf, map, dashboard };
+}
+
 /** The digest as one self-contained page: read in the app, printed or saved as PDF. */
 export function digestHtml(c: DigestContent): string {
-  const counts = SECTION_ORDER.map((s) => ({ s, n: c.entries.filter((e) => e.section === s).length }));
-  // Numbered in reading order, the same numbers as on the map.
-  const ordered = SECTION_ORDER.flatMap((s) => {
-    const list = c.entries.filter((e) => e.section === s);
-    if (s !== "neighbours") return list;
-    const byC = new Map<string, DigestEntry[]>();
-    for (const e of list) byC.set(e.country ?? "", [...(byC.get(e.country ?? "") ?? []), e]);
-    return [...byC.values()].flat();
-  });
-  const numOf = new Map(ordered.map((e, i) => [e, i + 1]));
-  const pins = ordered
-    .filter((e) => e.lat != null && e.lon != null)
-    .map((e) => ({ n: numOf.get(e)!, title: e.title, place: e.place?.split(",")[0] ?? null, lat: e.lat!, lon: e.lon!, risk: e.risk ?? "Moderate", color: SECTION_COLOR[e.section], section: e.section, countryName: e.country ? reviewCountryName(e.country) : null }));
-  const map = digestMapSvg({ country: c.country, countryName: c.countryName, dayLabel: longDay(c.day).replace(/^\w+, /, ""), pins, legend: SECTION_ORDER.map((s) => ({ label: SHORT[s], color: SECTION_COLOR[s] })) });
+  const { ordered, numOf, map, dashboard } = digestLayout(c);
+  const continent = c.country === CONTINENT;
+  const title = continent ? "Africa Daily Security, Political &amp; Humanitarian Intelligence Digest" : `${esc(c.countryName)} Daily Digest`;
+  const where = (e: DigestEntry) => [e.place, e.country ? nameOfCountry(e.country) : null].filter((x, i, a) => x && a.indexOf(x) === i).join(" · ");
+  const badge = (cls: string, text: string, style = "") => `<span class="${cls}"${style ? ` style="${style}"` : ""}>${esc(text)}</span>`;
+
   const entry = (e: DigestEntry) => {
     const n = numOf.get(e)!;
+    const tags = [
+      e.priority ? badge("pri", e.priority, `--p:${PRI_COLOR[e.priority]}`) : "",
+      e.confidence ? badge("conf", `${e.confidence} confidence`) : "",
+      e.isUpdate ? badge("upd", "Update") : e.priority ? badge("new", "New") : "",
+      e.eventType ? badge("etype", e.eventType) : "",
+    ].join("");
     const risk = e.risk ? `<span class="risk r${e.risk}">${e.risk} risk</span>` : "";
-    const where = [e.place, e.country ? reviewCountryName(e.country) : null].filter(Boolean).join(" · ");
     const srcs = e.sources
       .map((s, i) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${i + 1}. ${esc(s.outlet)}${s.published ? ` <span>${fmtTime(s.published)}</span>` : ""}</a>`)
       .join("");
-    return `<article><div class="num">${n}</div><div class="body"><h3>${esc(e.title)}</h3><div class="where">${esc(where)}${risk}</div><p>${esc(e.summary)}</p><div class="src"><b>Sources</b>${srcs}</div></div></article>`;
+    return `<article id="d${n}"><div class="num">${n}</div><div class="body">${tags ? `<div class="tags">${tags}</div>` : ""}<h3>${esc(e.title)}</h3><div class="where">${esc(where(e))}${risk}</div><p>${esc(e.summary)}</p>${
+      e.significance ? `<p class="sig"><b>Why it matters.</b> ${esc(e.significance)}</p>` : ""
+    }${e.conflicting ? `<p class="clash"><b>Conflicting accounts.</b> ${esc(e.conflicting)}</p>` : ""}<div class="src"><b>Sources${e.outlets ? ` · ${e.outlets} independent outlet${e.outlets === 1 ? "" : "s"}` : ""}</b>${srcs}</div></div></article>`;
   };
+  let secNo = 1;
   const section = (s: DigestSection) => {
-    const list = c.entries.filter((e) => e.section === s);
-    let inner: string;
+    const list = ordered.filter((e) => e.section === s);
     if (!list.length) return "";
-    if (s === "neighbours") {
-      const byCountry = new Map<string, DigestEntry[]>();
-      for (const e of list) byCountry.set(e.country ?? "", [...(byCountry.get(e.country ?? "") ?? []), e]);
-      inner = [...byCountry].map(([code, es]) => `<h4>${esc(reviewCountryName(code))}</h4>${es.map(entry).join("")}`).join("");
+    let inner = "";
+    if (continent && s !== "neighbours") {
+      let region = "";
+      let country = "";
+      for (const e of list) {
+        const r = regionOf(e.country);
+        if (r !== region) {
+          inner += `<h4>${esc(r)}</h4>`;
+          region = r;
+          country = "";
+        }
+        if (e.country !== country) {
+          inner += `<h5>${esc(nameOfCountry(e.country))}</h5>`;
+          country = e.country ?? "";
+        }
+        inner += entry(e);
+      }
+    } else if (s === "neighbours") {
+      let country = "";
+      for (const e of list) {
+        if ((e.country ?? "") !== country) {
+          inner += `<h4>${esc(nameOfCountry(e.country) || "Other")}</h4>`;
+          country = e.country ?? "";
+        }
+        inner += entry(e);
+      }
     } else inner = list.map(entry).join("");
-    return `<section style="--c:${SECTION_COLOR[s]}"><h2><svg viewBox="0 0 24 24">${SECTION_ICON[s]}</svg>${esc(SECTION_TITLES[s])}<span>${list.length}</span></h2>${inner}</section>`;
+    secNo++;
+    return `<section style="--c:${SECTION_COLOR[s]}"><h2><i>${secNo}</i><svg viewBox="0 0 24 24">${SECTION_ICON[s]}</svg>${esc(sectionTitle(s, c.country))}</h2>${inner}</section>`;
   };
+
+  // 1. Executive summary.
+  const exec = c.executive?.length
+    ? `<ol class="exec">${c.executive
+        .map((x) => {
+          const e = ordered[x.n - 1];
+          if (!e) return "";
+          return `<li><a href="#d${x.n}"><span class="pri" style="--p:${PRI_COLOR[e.priority ?? "Medium"]}">${esc(e.priority ?? "Medium")}</span><b>${esc(e.title)}</b><em>${esc([nameOfCountry(e.country ?? c.country), longDay(c.day).replace(/^\w+, /, "")].join(" · "))}</em></a><p>${esc(x.significance)}</p></li>`;
+        })
+        .join("")}</ol>`
+    : "";
+  const outlook = c.outlook ? `<div class="outlook"><span>Assessment · outlook</span><p>${esc(c.outlook)}</p></div>` : "";
+
+  // Conflict picture from the Lens's monitoring.
+  const pic = c.picture;
+  const spot = pic?.spotlights.length
+    ? `<div class="spots">${pic.spotlights
+        .slice(0, 6)
+        .map((sp) => `<div class="spot" style="--s:${SEV_COLOR[sp.severity]}"><div class="si">${SPOT_ICON[sp.kind] ?? "•"}</div><div><b>${esc(sp.title)}</b><p>${esc(sp.detail)}</p></div></div>`)
+        .join("")}</div><p class="basis">Key patterns, measured — not forecasts. Basis: ${esc([...new Set(pic.spotlights.map((x) => x.basis))].join("; "))}.</p>`
+    : "";
+  const escList = pic?.escalations.length
+    ? `<h4>Escalations flagged by the Lens</h4><ul class="escs">${pic.escalations
+        .slice(0, 10)
+        .map((e) => `<li><span class="lvl l${esc(e.level)}">${esc(e.level)}</span><b>${esc(e.headline)}</b> <em>${esc([e.place, e.country].filter(Boolean).join(", "))}</em>${e.summary ? `<p>${esc(e.summary)}</p>` : ""}</li>`)
+        .join("")}</ul>`
+    : "";
+  const picture = pic
+    ? `<section class="pic" style="--c:#0f1b2d"><h2><i>◆</i>Conflict picture of the day <small>from the Lens conflict monitoring</small></h2>${spot || `<p class="none">No marked change against the previous days in the Lens's incident data.</p>`}${dashboard ? `<div class="dash">${dashboard}</div>` : ""}${escList}</section>`
+    : "";
+
+  // The four pillars, then early warning, watch list, coverage, sources, numbered in turn.
+  const body = SECTION_ORDER.map(section).join("");
+  const ew = c.earlyWarnings?.length
+    ? `<section style="--c:#7c2d12"><h2><i>${++secNo}</i>Early Warning &amp; Emerging Risks</h2><p class="caveat">Assessments and possible developments, not confirmed events.</p>${c.earlyWarnings
+        .map(
+          (w) => `<div class="ew"><div class="ewh"><b>${esc(w.indicator)}</b><span class="conf">${esc(w.confidence)} confidence</span></div><dl><dt>Evidence</dt><dd>${esc(w.evidence)}</dd><dt>Where</dt><dd>${esc(w.geography)}</dd><dt>Could mean</dt><dd>${esc(w.implications)}</dd><dt>Watch next</dt><dd>${esc(w.watch)}</dd></dl></div>`
+        )
+        .join("")}</section>`
+    : "";
+  const watch = c.watch?.length ? `<section style="--c:#334155"><h2><i>${++secNo}</i>Developments to Watch <small>next 24–72 hours</small></h2><ul class="watch">${c.watch.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></section>` : "";
+  const cov = c.coverage;
+  const coverage = cov
+    ? `<section style="--c:#475569"><h2><i>${++secNo}</i>Collection &amp; Coverage Gaps</h2><ul class="cov">
+<li>${cov.itemsScanned} reports of the day read from ${cov.outlets} outlets, through the platform's feeds${cov.feeds ? "" : " (unavailable today)"} and ${cov.searches} news searches${cov.searchesFailed ? `, of which ${cov.searchesFailed} returned nothing` : ""}.</li>
+<li>Languages found in the day's reports: ${esc(cov.languages.join(", "))}.</li>
+${cov.thinSections.length ? `<li>Thin coverage: ${esc(cov.thinSections.join(", "))} (fewer than two developments).</li>` : ""}
+${cov.unlocated ? `<li>${cov.unlocated} security development${cov.unlocated === 1 ? "" : "s"} could not be placed precisely on the map.</li>` : ""}
+${cov.conflicting ? `<li>${cov.conflicting} development${cov.conflicting === 1 ? " has" : "s have"} conflicting accounts, marked in the text.</li>` : ""}
+${cov.notes.map((n) => `<li>${esc(n)}</li>`).join("")}
+<li><b>A lack of reporting is never confirmation that nothing happened.</b></li></ul></section>`
+    : "";
+  const refs = `<section style="--c:#1f4e8c"><h2><i>${++secNo}</i>Sources &amp; References</h2><ol class="refs">${ordered
+    .map((e, i) => `<li><a href="#d${i + 1}">${esc(e.title)}</a>${e.sources.map((s) => `<a class="ext" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.outlet)} — ${esc(clipText(s.title, 90))}</a>`).join("")}</li>`)
+    .join("")}</ol></section>`;
+
   const issued = new Date(Date.parse(`${c.day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(c.countryName)} Daily Digest — ${esc(longDay(c.day))}</title>
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${continent ? "Africa Daily Intelligence Digest" : `${esc(c.countryName)} Daily Digest`} — ${esc(longDay(c.day))}</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#eef0f3;font-family:"Segoe UI",system-ui,-apple-system,Arial,sans-serif;color:#1b1f24;line-height:1.5}
-.page{max-width:860px;margin:0 auto;background:#fff;box-shadow:0 2px 18px rgba(0,0,0,.08)}
-header{background:#0f1b2d;color:#fff;padding:26px 36px 22px;border-bottom:4px solid #d4af37}
-.kicker{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:#d4af37;font-weight:700}
-h1{margin:6px 0 4px;font-size:30px;letter-spacing:-.01em}
-.meta{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:#c6cfdb}
-.glance{padding:22px 36px;border-bottom:1px solid #e3e6ea;background:#fafbfc}
-.glance h2{margin:0 0 8px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#5b6573}
-.glance p{margin:0 0 14px;font-size:15.5px}
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
-.tile{border:1px solid #e3e6ea;border-top:3px solid var(--c);border-radius:6px;padding:8px 10px;background:#fff}
-.tile b{display:block;font-size:22px;color:var(--c)}.tile span{font-size:12px;color:#5b6573}
-section{padding:22px 36px 8px;border-bottom:1px solid #eceef1}
-section h2{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:18px;color:var(--c);text-transform:uppercase;letter-spacing:.04em}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#e9ecf0;font-family:"Segoe UI",system-ui,-apple-system,Arial,sans-serif;color:#1b1f24;line-height:1.5}
+.page{max-width:1000px;margin:0 auto;background:#fff;box-shadow:0 2px 18px rgba(0,0,0,.08)}
+header{background:linear-gradient(135deg,#0b1626,#13243d);color:#fff;padding:30px 40px 24px;border-bottom:5px solid #d4af37;position:relative;overflow:hidden}
+header:after{content:"";position:absolute;right:-60px;top:-60px;width:240px;height:240px;border:1px solid rgba(212,175,55,.25);border-radius:50%}
+.kicker{font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:#d4af37;font-weight:700}
+h1{margin:8px 0 8px;font-size:${continent ? 27 : 32}px;letter-spacing:-.01em;line-height:1.15;max-width:760px}
+.meta{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:12.5px;color:#c6cfdb}.meta b{color:#fff;font-weight:600}
+section{padding:24px 40px 10px;border-bottom:1px solid #eceef1}
+section h2{display:flex;align-items:center;gap:10px;margin:0 0 16px;font-size:17px;color:var(--c);text-transform:uppercase;letter-spacing:.05em}
+section h2 i{font-style:normal;display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;border-radius:6px;background:var(--c);color:#fff;font-size:13px}
+section h2 small{font-size:11px;text-transform:none;letter-spacing:0;color:#6b7480;font-weight:500}
 section h2 svg{width:22px;height:22px;fill:none;stroke:var(--c);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-section h2 span{margin-left:auto;font-size:12px;background:var(--c);color:#fff;border-radius:10px;padding:1px 9px}
-h4{margin:16px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.1em;color:#5b6573;border-bottom:1px dashed #d5d9de;padding-bottom:4px}
-article{display:flex;gap:14px;margin:0 0 16px;page-break-inside:avoid}
-.num{flex:0 0 28px;height:28px;border-radius:50%;background:var(--c);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;margin-top:2px}
+h4{margin:18px 0 8px;font-size:12.5px;text-transform:uppercase;letter-spacing:.12em;color:#3b4552;border-bottom:2px solid #e3e6ea;padding-bottom:4px}
+h5{margin:12px 0 8px;font-size:13px;color:var(--c);letter-spacing:.02em}
+article{display:flex;gap:14px;margin:0 0 18px;page-break-inside:avoid;scroll-margin-top:12px}
+.num{flex:0 0 30px;height:30px;border-radius:50%;background:var(--c);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;margin-top:2px}
 .body{flex:1;border-left:2px solid #eceef1;padding-left:14px}
+.tags{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:4px}
+.tags span,.exec .pri{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border-radius:4px;padding:1px 7px}
+.pri{background:var(--p);color:#fff}.conf{background:#eef2f7;color:#334155;border:1px solid #d5dce5}.upd{background:#fff7e0;color:#8a6d00;border:1px solid #f0dc8a}.new{background:#e8f4ec;color:#1e7a46}.etype{background:#f2f0fa;color:#4c3d8f}
 h3{margin:0;font-size:16.5px;line-height:1.3}
 .where{font-size:12px;color:#5b6573;margin-top:2px;font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .risk{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border-radius:9px;padding:1px 8px;border:1px solid}
 .rExtreme{color:#b3261e;background:#fdecea;border-color:#f3b4ae}.rHigh{color:#b45309;background:#fff4e5;border-color:#f6c98f}.rModerate{color:#8a6d00;background:#fff9db;border-color:#f0dc8a}.rLow{color:#1e7a46;background:#eaf7ef;border-color:#a9dcbc}
-.map{padding:18px 36px 22px;border-bottom:1px solid #e3e6ea}.map h2{margin:0 0 10px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#5b6573}.map .frame{border-radius:8px;overflow:hidden;box-shadow:0 4px 18px rgba(11,22,38,.25)}
-.body p{margin:6px 0 8px;font-size:14.5px}
+.body p{margin:6px 0 6px;font-size:14.5px}.body p.sig{font-size:13.5px;color:#26313d;background:#f6f8fa;border-radius:6px;padding:6px 10px}.body p.clash{font-size:13px;color:#7c2d12;background:#fff4ed;border-radius:6px;padding:6px 10px}
 .src{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.src b{color:#5b6573;font-weight:600}
 .src a{color:#1f4e8c;text-decoration:none}.src a span{color:#8a93a0}
+.lead{font-size:15.5px;margin:0 0 14px}
+.exec{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px}.exec li{border:1px solid #e3e6ea;border-radius:8px;padding:9px 12px;background:#fafbfc}
+.exec a{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;text-decoration:none;color:#1b1f24}.exec b{font-size:15px}.exec em{font-style:normal;font-size:12px;color:#5b6573}.exec p{margin:4px 0 0;font-size:13.5px;color:#334155}
+.outlook{border-left:4px solid #d4af37;background:#fbf7e9;padding:10px 14px;border-radius:0 8px 8px 0;margin:6px 0 8px}.outlook span{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;font-weight:800;color:#8a6d00}.outlook p{margin:4px 0 0;font-size:14.5px}
+.mapsec{padding:22px 40px 22px}.mapsec .frame{border-radius:10px;overflow:hidden;box-shadow:0 6px 22px rgba(11,22,38,.3)}
+.mapnote{font-size:11.5px;color:#6b7480;margin:8px 0 0}
+.spots{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;margin-bottom:14px}
+.spot{display:flex;gap:10px;border:1px solid #e3e6ea;border-left:4px solid var(--s);border-radius:8px;padding:10px 12px;background:#fff;page-break-inside:avoid}
+.spot .si{flex:0 0 28px;height:28px;border-radius:50%;background:var(--s);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800}
+.spot b{font-size:14px}.spot p{margin:3px 0 0;font-size:13px;color:#334155}.basis{font-size:11.5px;color:#6b7480;margin:-4px 0 14px}
+.dash{border-radius:10px;overflow:hidden;margin:4px 0 10px}
+.escs{list-style:none;padding:0;margin:0 0 10px}.escs li{padding:7px 0;border-bottom:1px dashed #e3e6ea;font-size:13.5px}.escs em{font-style:normal;color:#5b6573;font-size:12px}.escs p{margin:3px 0 0;font-size:13px;color:#334155}
+.lvl{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;padding:1px 7px;margin-right:6px;color:#fff;background:#a16207}.lcritical{background:#b3261e}.lelevated{background:#c2410c}
+.caveat{font-size:12.5px;color:#7c2d12;font-weight:600;margin:-6px 0 12px}
+.ew{border:1px solid #f1d5c4;border-radius:8px;padding:10px 14px;margin-bottom:10px;background:#fffaf6;page-break-inside:avoid}.ewh{display:flex;justify-content:space-between;gap:10px;align-items:baseline}.ewh b{font-size:15px}.ewh .conf{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border-radius:4px;padding:1px 7px;white-space:nowrap}
+.ew dl{display:grid;grid-template-columns:110px 1fr;gap:3px 10px;margin:8px 0 0;font-size:13.5px}.ew dt{color:#7c2d12;font-weight:700;font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;padding-top:2px}.ew dd{margin:0}
+.watch,.cov{margin:0 0 12px;padding-left:20px;font-size:14px}.watch li,.cov li{margin-bottom:5px}
+.refs{font-size:12.5px;padding-left:22px;margin:0 0 14px}.refs li{margin-bottom:8px}.refs a{color:#1b1f24;font-weight:600;text-decoration:none}.refs a.ext{display:block;font-weight:400;color:#1f4e8c;margin-left:8px}
 .none{color:#6b7480;font-style:italic;font-size:14px;margin:0 0 14px}
-footer{padding:16px 36px 22px;font-size:11.5px;color:#6b7480}
-@media print{.map{page-break-inside:avoid}body{background:#fff}.page{box-shadow:none;max-width:none}header,.tile,.num,section h2 span{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-@media(max-width:600px){header,.glance,section,footer{padding-left:18px;padding-right:18px}.tiles{grid-template-columns:repeat(2,1fr)}}
+footer{padding:16px 40px 24px;font-size:11.5px;color:#6b7480}
+@media print{body{background:#fff}.page{box-shadow:none;max-width:none}.mapsec,.dash{page-break-inside:avoid}header,.num,.pri,section h2 i,.spot .si,.lvl{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+@media(max-width:640px){header,section,.mapsec,footer{padding-left:18px;padding-right:18px}.ew dl{grid-template-columns:1fr}}
 </style></head><body><div class="page">
-<header><div class="kicker">Afrilens · The Lens</div><h1>${esc(c.countryName)} Daily Digest</h1>
-<div class="meta"><span>Developments of ${esc(longDay(c.day))}</span><span>Issued ${esc(longDay(issued).replace(/^\w+, /, ""))}, 06:00 EAT</span></div></header>
-<div class="glance"><h2>At a glance</h2>${c.overview ? `<p>${esc(c.overview)}</p>` : ""}<div class="tiles">${counts.filter(({ n }) => n > 0).map(({ s, n }) => `<div class="tile" style="--c:${SECTION_COLOR[s]}"><b>${n}</b><span>${esc(SECTION_TITLES[s])}</span></div>`).join("")}</div></div>
-${map ? `<div class="map"><h2>Risk map of the day</h2><div class="frame">${map}</div></div>` : ""}
-${SECTION_ORDER.map(section).join("")}
-<footer>Covers only news published on ${esc(longDay(c.day))} (00:00–24:00 Nairobi time), from ${c.itemsScanned} reports in the outlets, wires and news searches the platform reads. Summaries are machine-written from those reports; check the sources before acting on them.</footer>
+<header><div class="kicker">Afrilens · The Lens</div><h1>${title}</h1>
+<div class="meta"><span><b>Developments of</b> ${esc(longDay(c.day))}</span><span><b>Reporting period</b> 00:00–23:59 Nairobi time (21:00–20:59 UTC)</span><span><b>Issued</b> ${esc(longDay(issued).replace(/^\w+, /, ""))}, 06:00 EAT</span>${
+    c.coverage ? `<span><b>Languages monitored</b> ${esc(c.coverage.languages.join(", "))}</span>` : ""
+  }</div></header>
+<section style="--c:#0f1b2d"><h2><i>1</i>Executive Intelligence Summary</h2>${c.overview ? `<p class="lead">${esc(c.overview)}</p>` : ""}${exec}${outlook}</section>
+${map ? `<div class="mapsec"><div class="frame">${map.svg}</div><p class="mapnote">Conflict and security only. Hover a marker for its details; click a numbered pin to open its source. Shading: incidents recorded by the Lens in each area on the day; hatching: escalations flagged by the Lens.</p></div>` : ""}
+${picture}
+${body}${ew}${watch}${coverage}${refs}
+<footer>Covers news published on ${esc(longDay(c.day))} (00:00–24:00 Nairobi time), from ${c.itemsScanned} reports in the outlets, wires and news searches the platform reads, and the Lens's own conflict monitoring. Summaries and assessments are machine-written from those reports and should be checked against the sources before acting on them; confidence ratings describe the claims, not the outlets.</footer>
 </div></body></html>`;
 }
+const clipText = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);

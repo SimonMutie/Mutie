@@ -1,0 +1,306 @@
+import type { Env } from "../bindings";
+import { INCIDENT_DAY_SQL } from "./incidentDaySql";
+import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
+
+/**
+ * The day's conflict picture for a digest, from the Lens's own conflict monitoring, not from the news: the incident
+ * database (verified incidents, plus the day's online incidents still awaiting review, shown as such) and the
+ * escalations the Lens flagged. It compares the day with the 7 and 30 days before it, finds the places where
+ * violence clusters or appears for the first time, and turns what it measures into short spotlights.
+ *
+ * Every spotlight is a measurement with its basis, never a forecast. A quiet day in the data is said to be a quiet
+ * day in the data, not a quiet day on the ground: reporting may lag or be missing.
+ */
+
+export type ActorGroup = "AOG / Terrorism" | "Security Forces" | "Criminal" | "Tribal" | "Militia" | "Other";
+export const ACTOR_COLOR: Record<ActorGroup, string> = {
+  "AOG / Terrorism": "#dc2626",
+  "Security Forces": "#166534",
+  Criminal: "#2563eb",
+  Tribal: "#eab308",
+  Militia: "#7c3aed",
+  Other: "#64748b",
+};
+const SECTOR_GROUP: Record<string, ActorGroup> = { AOG: "AOG / Terrorism", SF: "Security Forces", CRM: "Criminal", COM: "Tribal" };
+const ACTOR_RULES: [RegExp, ActorGroup][] = [
+  [/\b(aog|armed opposition|non-?state|rebels?|insurgen\w*|separatists?|m23|rsf|rapid support|adf|spla-?\s?io|splm-?\s?io|white army|al-?shabaa?b|boko haram|iswap|jnim|isis|isil|daesh|islamic state|aqim|al-?qaeda|ansar\w*|jihadis\w*|terroris\w*|extremis\w*|islamists?|fano|ola\b|tplf|houthis?)\b/i, "AOG / Terrorism"],
+  [/\b(tribal|tribe|clans?|intercommunal|inter-?communal|communal|inter-?ethnic|ethnic\w*|farmer-?herder|pastoralist|cattle|herders?)\b/i, "Tribal"],
+  [/\b(criminal\w*|crime|gang\w*|bandit\w*|robber\w*|thie(?:f|ves)|carjack\w*|kidnap\w*|smuggl\w*|traffick\w*|unknown gunmen|gunmen)\b/i, "Criminal"],
+  [/\b(security forces?|police|military|army|soldiers?|state forces?|sspdf|spla\b|nss|kdf|fardc|saf\b|upd?f|troops|gendarm\w*|navy|air force)\b/i, "Security Forces"],
+  [/\b(militia|self-?defen[cs]e|vigilante|civil defen[cs]e|home guards?)\b/i, "Militia"],
+];
+export function actorGroup(r: { sector_code?: string | null; actor?: string | null; sector?: string | null; interest_group?: string | null }): ActorGroup {
+  const s = r.sector_code ? SECTOR_GROUP[r.sector_code] : undefined;
+  if (s) return s;
+  for (const v of [r.actor, r.sector, r.interest_group]) {
+    if (!v) continue;
+    for (const [re, g] of ACTOR_RULES) if (re.test(v)) return g;
+  }
+  return "Other";
+}
+
+export interface PictureIncident {
+  lat: number;
+  lon: number;
+  place: string;
+  country: string;
+  actor: ActorGroup;
+  tactic: string;
+  details: string;
+  deaths: number;
+  reviewed: boolean;
+}
+export interface PictureEscalation {
+  id: string;
+  level: string;
+  headline: string;
+  summary: string;
+  place: string;
+  country: string;
+  lat: number;
+  lon: number;
+}
+export interface Spotlight {
+  kind: "surge" | "lethality" | "new-area" | "spread" | "persistent" | "actor-shift" | "tactic" | "escalation" | "quiet";
+  severity: "high" | "medium" | "info";
+  title: string;
+  detail: string;
+  basis: string;
+}
+export interface ConflictPicture {
+  day: string;
+  scope: string;
+  /** Incidents per day, the 30 days to the day included (oldest first). */
+  series: { day: string; n: number; deaths: number }[];
+  today: { incidents: number; deaths: number; kidnapped: number; places: number; awaitingReview: number };
+  avg7: { incidents: number; deaths: number; places: number };
+  avg30: { incidents: number; deaths: number };
+  actors: { group: ActorGroup; today: number; share30: number; color: string }[];
+  tactics: { tactic: string; today: number; prior7: number }[];
+  hotspots: { place: string; country: string; today: number; prior30: number; days3: number }[];
+  escalations: PictureEscalation[];
+  incidents: PictureIncident[];
+  spotlights: Spotlight[];
+}
+
+interface Row {
+  d: string;
+  country: string | null;
+  province: string | null;
+  county: string | null;
+  city: string | null;
+  precise_location: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  sector: string | null;
+  sector_code?: string | null;
+  actor: string | null;
+  interest_group: string | null;
+  tactic: string | null;
+  details: string | null;
+  deaths: number | null;
+  kidnapped: number | null;
+  reviewed: number;
+}
+
+const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+const round1 = (n: number) => Math.round(n * 10) / 10;
+const tacticName = (t: string | null) => {
+  const s = clean(t).replace(/^[A-Z]{2,4}-\d{2}-\d{2}\s*[-–:]?\s*/, "");
+  return s ? s[0].toUpperCase() + s.slice(1) : "Unspecified";
+};
+
+/** Country codes and names a scope covers: one country, or every African country for the continent. */
+function scopeOf(scope: string): { codes: string[]; names: string[] } {
+  const codes = scope === "AFR" ? Object.keys(AFRICA_GEO_COUNTRIES) : [scope];
+  const names = codes.flatMap((c) => [AFRICA_GEO_COUNTRIES[c]?.name ?? c, ...(AFRICA_GEO_COUNTRIES[c]?.aliases ?? [])]).map((n) => n.toLowerCase());
+  return { codes, names };
+}
+
+export async function conflictPicture(env: Env, scope: string, day: string): Promise<ConflictPicture> {
+  const { codes, names } = scopeOf(scope);
+  const from = shift(day, -29);
+  const rows: Row[] = [];
+  // Written into the query rather than bound: the continent's list is longer than D1's 100 bound values.
+  const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
+  const countryCond = `(UPPER(TRIM(country)) IN (${codes.map(lit).join(",")}) OR LOWER(TRIM(country)) IN (${names.map(lit).join(",")}))`;
+  const deaths = "COALESCE(civilian_death_child,0)+COALESCE(civilian_death_female,0)+COALESCE(civilian_death_male,0)+COALESCE(civilian_death_unknown,0)";
+
+  // Verified incidents (the incident database).
+  try {
+    const hasCode = await env.DB.prepare("SELECT 1 FROM pragma_table_info('incidents') WHERE name = 'sector_code'").first().catch(() => null);
+    const r = await env.DB.prepare(
+      `SELECT ${INCIDENT_DAY_SQL} AS d, country, province, county, city, precise_location, latitude, longitude, sector, ${hasCode ? "sector_code" : "NULL AS sector_code"},
+              actor, interest_group, tactic, details, ${deaths} AS deaths, COALESCE(kidnappings_ngo,0) AS kidnapped, 1 AS reviewed
+         FROM incidents WHERE ${INCIDENT_DAY_SQL} BETWEEN ? AND ? AND ${countryCond} LIMIT 20000`
+    ).bind(from, day).all<Row>();
+    rows.push(...(r.results ?? []));
+  } catch (err) {
+    console.warn("[digest] incident database not read", err);
+  }
+
+  // The day's online incidents still awaiting review (not yet pushed into the database).
+  let awaiting = 0;
+  try {
+    const r = await env.DB.prepare(
+      `SELECT row_json FROM incident_staging WHERE status != 'rejected' AND pushed_at IS NULL AND batch_date BETWEEN ? AND ? LIMIT 3000`
+    ).bind(shift(day, -1), shift(day, 1)).all<{ row_json: string }>();
+    for (const { row_json } of r.results ?? []) {
+      let s: Record<string, unknown>;
+      try { s = JSON.parse(row_json); } catch { continue; }
+      const d = String(s.date ?? "").slice(0, 10);
+      const c = String(s.country ?? "").trim();
+      if (d !== day || !(codes.includes(c.toUpperCase()) || names.includes(c.toLowerCase()))) continue;
+      const num = (k: string) => Number(s[k]) || 0;
+      rows.push({
+        d, country: c, province: (s.province as string) ?? null, county: (s.county as string) ?? null, city: (s.city as string) ?? null,
+        precise_location: (s.precise_location as string) ?? null, latitude: (s.latitude as number) ?? null, longitude: (s.longitude as number) ?? null,
+        sector: (s.sector as string) ?? null, sector_code: (s.sector_code as string) ?? null, actor: (s.actor as string) ?? null, interest_group: (s.interest_group as string) ?? null,
+        tactic: (s.tactic as string) ?? null, details: (s.details as string) ?? null,
+        deaths: num("civilian_death_child") + num("civilian_death_female") + num("civilian_death_male") + num("civilian_death_unknown"),
+        kidnapped: num("kidnappings_ngo"), reviewed: 0,
+      });
+      awaiting++;
+    }
+  } catch {
+    /* no staging table yet */
+  }
+
+  // Escalations the Lens flagged, with events on the day.
+  let escalations: PictureEscalation[] = [];
+  try {
+    const r = await env.DB.prepare(
+      `SELECT id, level, headline, summary, location_label, admin1, country_name, lat, lon FROM escalation_incidents
+        WHERE country_code IN (${codes.map(lit).join(",")}) AND status != 'dismissed'
+          AND (last_event_date = ? OR (first_event_date <= ? AND last_event_date >= ?) OR substr(updated_at,1,10) = ?)
+        ORDER BY CASE level WHEN 'critical' THEN 0 WHEN 'elevated' THEN 1 ELSE 2 END LIMIT 40`
+    ).bind(day, day, day, day).all<{ id: string; level: string; headline: string | null; summary: string | null; location_label: string | null; admin1: string | null; country_name: string; lat: number; lon: number }>();
+    escalations = (r.results ?? []).map((e) => ({
+      id: e.id, level: e.level, headline: clean(e.headline) || "Escalation", summary: clean(e.summary).slice(0, 420),
+      place: [e.location_label, e.admin1].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "), country: e.country_name, lat: e.lat, lon: e.lon,
+    }));
+  } catch {
+    /* no escalation tables yet */
+  }
+
+  return summarise(scope, day, rows, escalations, awaiting);
+}
+
+/** Pure: turns the rows into the picture and its spotlights (tested on its own). */
+export function summarise(scope: string, day: string, rows: Row[], escalations: PictureEscalation[], awaiting: number): ConflictPicture {
+  const days = Array.from({ length: 30 }, (_, i) => shift(day, i - 29));
+  const placeOf = (r: Row) => clean(r.province) || clean(r.county) || clean(r.city) || "Unspecified area";
+  const byDay = new Map(days.map((d) => [d, { n: 0, deaths: 0, places: new Set<string>() }]));
+  for (const r of rows) {
+    const b = byDay.get(r.d);
+    if (!b) continue;
+    b.n++;
+    b.deaths += r.deaths ?? 0;
+    b.places.add(placeOf(r));
+  }
+  const series = days.map((d) => ({ day: d, n: byDay.get(d)!.n, deaths: byDay.get(d)!.deaths }));
+  const todayRows = rows.filter((r) => r.d === day);
+  const prior7 = days.slice(22, 29);
+  const prior30 = days.slice(0, 29);
+  const mean = (list: string[], f: (b: { n: number; deaths: number; places: Set<string> }) => number) => list.reduce((s, d) => s + f(byDay.get(d)!), 0) / list.length;
+  const today = {
+    incidents: todayRows.length,
+    deaths: todayRows.reduce((s, r) => s + (r.deaths ?? 0), 0),
+    kidnapped: todayRows.reduce((s, r) => s + (r.kidnapped ?? 0), 0),
+    places: new Set(todayRows.map(placeOf)).size,
+    awaitingReview: awaiting,
+  };
+  const avg7 = { incidents: round1(mean(prior7, (b) => b.n)), deaths: round1(mean(prior7, (b) => b.deaths)), places: round1(mean(prior7, (b) => b.places.size)) };
+  const avg30 = { incidents: round1(mean(prior30, (b) => b.n)), deaths: round1(mean(prior30, (b) => b.deaths)) };
+
+  // Who: the day's incidents by actor, against the 30-day share.
+  const groups = Object.keys(ACTOR_COLOR) as ActorGroup[];
+  const priorRows = rows.filter((r) => r.d !== day);
+  const actors = groups
+    .map((g) => ({
+      group: g,
+      today: todayRows.filter((r) => actorGroup(r) === g).length,
+      share30: priorRows.length ? round1((priorRows.filter((r) => actorGroup(r) === g).length / priorRows.length) * 100) : 0,
+      color: ACTOR_COLOR[g],
+    }))
+    .filter((a) => a.today > 0 || a.share30 > 0);
+
+  // How: tactics of the day, against the 7 days before.
+  const tCount = (list: Row[]) => {
+    const m = new Map<string, number>();
+    for (const r of list) m.set(tacticName(r.tactic), (m.get(tacticName(r.tactic)) ?? 0) + 1);
+    return m;
+  };
+  const tToday = tCount(todayRows);
+  const tPrior = tCount(rows.filter((r) => prior7.includes(r.d)));
+  const tEver = tCount(priorRows);
+  const tactics = [...tToday].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([tactic, n]) => ({ tactic, today: n, prior7: tPrior.get(tactic) ?? 0 }));
+
+  // Where: places of the day, against the 30 days before, and how many of the last 3 days they saw violence.
+  const pKey = (r: Row) => `${placeOf(r)}|${clean(r.country)}`;
+  const pToday = new Map<string, number>();
+  for (const r of todayRows) pToday.set(pKey(r), (pToday.get(pKey(r)) ?? 0) + 1);
+  const hotspots = [...pToday]
+    .map(([k, n]) => {
+      const [place, country] = k.split("|");
+      const prior = priorRows.filter((r) => pKey(r) === k);
+      const days3 = new Set([day, ...rows.filter((r) => pKey(r) === k && (r.d === shift(day, -1) || r.d === shift(day, -2))).map((r) => r.d)]).size;
+      return { place, country, today: n, prior30: prior.length, days3 };
+    })
+    .sort((a, b) => b.today - a.today || a.prior30 - b.prior30)
+    .slice(0, 8);
+
+  const incidents: PictureIncident[] = todayRows
+    .filter((r) => Number.isFinite(r.latitude) && Number.isFinite(r.longitude) && r.latitude !== null && r.longitude !== null && !(r.latitude === 0 && r.longitude === 0))
+    .slice(0, 400)
+    .map((r) => ({
+      lat: r.latitude!, lon: r.longitude!,
+      place: [clean(r.precise_location) || clean(r.city), placeOf(r)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "),
+      country: clean(r.country), actor: actorGroup(r), tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 260), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
+    }));
+
+  // Spotlights: what the numbers show, each with its basis.
+  const spotlights: Spotlight[] = [];
+  const basis = `${rows.length} incidents in the Lens incident database over 30 days${awaiting ? `, including ${awaiting} of the day awaiting review` : ""}`;
+  if (today.incidents >= 3 && avg7.incidents > 0 && today.incidents >= avg7.incidents * 1.5)
+    spotlights.push({ kind: "surge", severity: today.incidents >= avg7.incidents * 2.5 ? "high" : "medium", title: `Incidents ${today.incidents >= avg7.incidents * 2 ? "more than doubled" : "rose sharply"}`,
+      detail: `${today.incidents} incidents recorded, against a daily average of ${avg7.incidents} over the previous 7 days and ${avg30.incidents} over 30 days.`, basis });
+  if (today.deaths >= 5 && today.deaths >= Math.max(1, avg7.deaths) * 2)
+    spotlights.push({ kind: "lethality", severity: today.deaths >= 20 ? "high" : "medium", title: "Deadlier than usual",
+      detail: `${today.deaths} civilian deaths recorded, against a daily average of ${avg7.deaths} over the previous 7 days.`, basis });
+  const fresh = hotspots.filter((h) => h.prior30 === 0 && h.place !== "Unspecified area");
+  if (fresh.length)
+    spotlights.push({ kind: "new-area", severity: fresh.length >= 2 ? "high" : "medium", title: fresh.length === 1 ? `Violence in a new area: ${fresh[0].place}` : `Violence in ${fresh.length} new areas`,
+      detail: `${fresh.map((h) => `${h.place}${h.country ? ` (${h.country})` : ""}`).join(", ")} recorded incidents on the day and none in the previous 30 days: a possible geographic expansion to watch.`, basis });
+  if (today.places >= 3 && avg7.places > 0 && today.places >= avg7.places * 1.5)
+    spotlights.push({ kind: "spread", severity: "medium", title: "Violence more widely spread",
+      detail: `Incidents in ${today.places} areas, against ${avg7.places} areas a day on average over the previous 7 days.`, basis });
+  const steady = hotspots.filter((h) => h.days3 === 3);
+  if (steady.length)
+    spotlights.push({ kind: "persistent", severity: "medium", title: steady.length === 1 ? `Sustained violence in ${steady[0].place}` : "Sustained violence in several areas",
+      detail: `${steady.map((h) => h.place).join(", ")}: incidents on each of the last three days.`, basis });
+  const aog = actors.find((a) => a.group === "AOG / Terrorism");
+  if (aog && today.incidents >= 4) {
+    const share = Math.round((aog.today / today.incidents) * 100);
+    if (share >= aog.share30 + 20)
+      spotlights.push({ kind: "actor-shift", severity: "medium", title: "Armed groups more active",
+        detail: `Armed opposition and terrorist groups were behind ${share}% of the day's incidents, against ${aog.share30}% over the previous 30 days.`, basis });
+  }
+  const newTactics = tactics.filter((t) => !tEver.has(t.tactic) && t.tactic !== "Unspecified");
+  if (newTactics.length)
+    spotlights.push({ kind: "tactic", severity: "medium", title: `New tactic recorded: ${newTactics[0].tactic}`,
+      detail: `${newTactics.map((t) => t.tactic).join(", ")} appeared on the day and not in the previous 30 days.`, basis });
+  const flagged = escalations.filter((e) => e.level === "critical" || e.level === "elevated");
+  if (flagged.length)
+    spotlights.push({ kind: "escalation", severity: flagged.some((e) => e.level === "critical") ? "high" : "medium",
+      title: `${flagged.length} escalation${flagged.length === 1 ? "" : "s"} flagged by the Lens`,
+      detail: flagged.slice(0, 3).map((e) => `${e.headline}${e.place ? ` (${e.place})` : ""}`).join("; ") + ".", basis: "The Lens conflict escalation monitor" });
+  if (!today.incidents && avg7.incidents >= 1)
+    spotlights.push({ kind: "quiet", severity: "info", title: "No incidents recorded yet for the day",
+      detail: `The incident database has none for the day, against ${avg7.incidents} a day over the previous week. This may mean incidents are not yet entered, not that none happened.`, basis });
+
+  const rank = { high: 0, medium: 1, info: 2 };
+  spotlights.sort((a, b) => rank[a.severity] - rank[b.severity]);
+  return { day, scope, series, today, avg7, avg30, actors, tactics, hotspots, escalations, incidents, spotlights };
+}

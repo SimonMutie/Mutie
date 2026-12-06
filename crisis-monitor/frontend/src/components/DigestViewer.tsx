@@ -38,6 +38,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
   const [period, setPeriod] = useState<"yesterday" | "today">("yesterday");
   const [id, setId] = useState<string | null>(initialId ?? null);
   const [html, setHtml] = useState<string | null>(null);
+  const [pdfData, setPdfData] = useState<import("./digestPdf").DigestPdfData | null>(null);
   const [current, setCurrent] = useState<DigestSummary | null>(null);
   const [following, setFollowing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -69,6 +70,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
       .then((r) => {
         setCurrent(r.digest);
         setHtml(r.html);
+        setPdfData(r.pdf ?? null);
         setFollowing(r.following);
         if (!r.html) setError(r.digest.error ? `This digest could not be written: ${r.digest.error}` : "This digest is still being written.");
       })
@@ -85,7 +87,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
   useEffect(() => setPick(country), [country]);
   const days = useMemo(() => list.filter((d) => d.status === "ready" || d.status === "delivered"), [list]);
   const nameOf = (code: string) => available.find((a) => a.code === code)?.name ?? regionName(code);
-  const fileName = current ? `${regionName(current.country_code).replace(/\s+/g, "_")}_Daily_Digest_${current.day}` : "Daily_Digest";
+  const fileName = current ? `${(current.country_code === "AFR" ? "Africa" : regionName(current.country_code)).replace(/\s+/g, "_")}_Daily_Digest_${current.day}` : "Daily_Digest";
 
   const download = () => {
     if (!html) return;
@@ -96,6 +98,24 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   const print = () => frame.current?.contentWindow?.print();
+  // The interactive PDF: hover cards and links on the map, every source a link (components/digestPdf.ts).
+  const downloadPdf = async () => {
+    if (!pdfData) return;
+    setBusy("pdf");
+    setError(null);
+    try {
+      const { buildDigestPdf } = await import("./digestPdf");
+      const bytes = await buildDigestPdf(pdfData);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+      a.download = `${fileName}.pdf`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e) {
+      setError(`The PDF could not be made: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    setBusy(null);
+  };
   const toggleFollow = async () => {
     setBusy("follow");
     await api.digestFollow(country, !following).then(() => setFollowing(!following)).catch((e) => setError(e instanceof Error ? e.message : String(e)));
@@ -117,6 +137,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
       if (r.digest.status === "ready" || r.digest.status === "delivered") {
         const fresh = await api.digest(r.digest.id);
         setHtml(fresh.html);
+        setPdfData(fresh.pdf ?? null);
         setCurrent(fresh.digest);
       }
     } catch (e) {
@@ -139,16 +160,19 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
             {!days.length && <option value="">No digests yet</option>}
             {days.map((d) => (
               <option key={d.id} value={d.id}>
-                {nameOf(d.country_code)} — {dayLabel(d.day)}
+                {d.country_code === "AFR" ? "Africa" : nameOf(d.country_code)} — {dayLabel(d.day)}
               </option>
             ))}
           </select>
           <button style={btn(following)} disabled={busy === "follow"} onClick={() => void toggleFollow()} title="Get this country's digest in the bell every day at 06:00 (Nairobi time)">
-            {following ? "✓ Following — in my bell at 06:00" : `Get the ${regionName(country)} digest daily`}
+            {following ? "✓ Following — in my bell at 06:00" : `Get the ${country === "AFR" ? "Africa" : regionName(country)} digest daily`}
           </button>
 
           <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
-            <button style={btn()} disabled={!html} onClick={print}>Print / PDF</button>
+            <button style={btn(true)} disabled={!pdfData || busy === "pdf"} onClick={() => void downloadPdf()} title="A PDF whose map shows each development's details on hover (Adobe Acrobat / Reader) and opens its source on click; every source is a link">
+              {busy === "pdf" ? "Making the PDF…" : "Interactive PDF"}
+            </button>
+            <button style={btn()} disabled={!html} onClick={print}>Print</button>
             <button style={btn()} disabled={!html} onClick={download}>Download</button>
             <button style={btn()} onClick={onClose} aria-label="Close">✕</button>
           </span>
