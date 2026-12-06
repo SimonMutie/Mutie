@@ -41,6 +41,10 @@ class FakeStmt {
   }
 }
 
+// The fixtures' events are yesterday's. Alerts go out for yesterday's events only until 09:00 Nairobi time
+// (lib/freshness.ts), so the clock is set to 07:00 Nairobi time today whenever the tests run.
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date(`${new Date().toISOString().slice(0, 10)}T04:00:00Z`));
 const NOW = new Date();
 const day = (offset: number) => new Date(NOW.getTime() - offset * 86_400_000).toISOString().slice(0, 10);
 const iso = (hoursAgo: number) => new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString();
