@@ -1,0 +1,11 @@
+{
+  // The Vigilens field app, served as static files by a Worker (Workers & Pages → From Git repository).
+  // Build: npm run build · Deploy: npx wrangler deploy · Root directory: vigilens/web
+  "name": "vigilens-app",
+  "compatibility_date": "2025-11-01",
+  "assets": {
+    "directory": "./dist",
+    // Any path that isn't a file opens the app itself (it is a single-page app that works offline).
+    "not_found_handling": "single-page-application"
+  }
+}
