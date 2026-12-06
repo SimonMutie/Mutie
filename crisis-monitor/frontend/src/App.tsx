@@ -2,7 +2,7 @@ import { setSessionUser } from "./session";
 import { loadMapProvider, setMapClientLogo } from "./mapProvider";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import AlertPopups from "./components/AlertPopups";
-import { api, ApiError, connectLiveFeed, getToken, setShareViewToken, setToken, type AuthUser, type MonitoringQueryItem } from "./api";
+import { api, ApiError, connectLiveFeed, getToken, setShareViewToken, setToken, type AuthUser, type BroadcastMessage, type MonitoringQueryItem } from "./api";
 import TopBar from "./components/TopBar";
 import AuthScreen from "./components/AuthScreen";
 import PushPrompt from "./components/PushPrompt";
@@ -131,6 +131,8 @@ export default function App() {
     void Promise.race([loadMapProvider(), new Promise((r) => setTimeout(r, 2500))]).finally(() => setUserState(u));
   };
   const [view, setView] = useState<View>("live-osint");
+  // Text handed from an alert pop-up to the broadcast page ("Full composer").
+  const [broadcastDraft, setBroadcastDraft] = useState<BroadcastMessage | null>(null);
   // Set when coming back from a monitoring page, so the map reopens with
   // the Monitor tool showing instead of dropping the user on a bare map.
   const [openMonitorTool, setOpenMonitorTool] = useState(false);
@@ -352,7 +354,13 @@ export default function App() {
       />
 
       <PushPrompt />
-      <AlertPopups liveMessage={liveMessage} onOpenQuery={(queryId) => setView({ queryId })} onShowOnMap={() => { setOpenMonitorTool(false); setView("live-osint"); }} />
+      <AlertPopups
+        liveMessage={liveMessage}
+        onOpenQuery={(queryId) => setView({ queryId })}
+        onShowOnMap={() => { setOpenMonitorTool(false); setView("live-osint"); }}
+        isAdmin={user.role === "admin"}
+        onOpenComposer={(d) => { setBroadcastDraft(d); setView("broadcast"); }}
+      />
 
       <div className="lens-view-shell">
       {/* One view failing shows its own message here, with a way back, instead of taking the whole app down.
@@ -378,7 +386,7 @@ export default function App() {
 
         {view === "sources" && user.role === "admin" && <SourcesRegister onBack={() => setView("live-osint")} />}
 
-        {view === "broadcast" && user.role === "admin" && <BroadcastAlerts onBack={() => setView("live-osint")} />}
+        {view === "broadcast" && user.role === "admin" && <BroadcastAlerts key={broadcastDraft ? broadcastDraft.subject : "blank"} draft={broadcastDraft} onBack={() => { setBroadcastDraft(null); setView("live-osint"); }} />}
 
         {view === "settings" && <SettingsPanel user={user} onBack={() => setView("live-osint")} />}
 
