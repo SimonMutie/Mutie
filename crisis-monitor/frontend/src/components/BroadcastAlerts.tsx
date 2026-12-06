@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type BroadcastPreview, type BroadcastRow, type ClientOrg, type ContactGroup } from "../api";
+import { api, type BroadcastMessage, type BroadcastPreview, type BroadcastRow, type ClientOrg, type ContactGroup } from "../api";
 import ContactGroups from "./ContactGroups";
 
 const btn: React.CSSProperties = { fontSize: 12.5, padding: "6px 10px", background: "transparent", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text-muted)", cursor: "pointer" };
@@ -14,7 +14,7 @@ const SEVERITY_NOTE = { info: "Routine information", advisory: "Advisory: flagge
 type Channel = "email" | "sms" | "signal" | "push";
 
 /** Super-admin page: write one alert and send it to many people at once. */
-export default function BroadcastAlerts({ onBack }: { onBack: () => void }) {
+export default function BroadcastAlerts({ onBack, draft }: { onBack: () => void; draft?: BroadcastMessage | null }) {
   const [clients, setClients] = useState<ClientOrg[]>([]);
   const [available, setAvailable] = useState<Record<string, boolean>>({});
   const [history, setHistory] = useState<BroadcastRow[]>([]);
@@ -25,11 +25,12 @@ export default function BroadcastAlerts({ onBack }: { onBack: () => void }) {
   const [groups, setGroups] = useState<ContactGroup[]>([]);
   const [pickedGroups, setPickedGroups] = useState<string[]>([]);
   const [tab, setTab] = useState<"send" | "contacts">("send");
-  const [severity, setSeverity] = useState<"info" | "advisory" | "urgent">("advisory");
-  const [country, setCountry] = useState("");
-  const [subject, setSubject] = useState("");
-  const [message, setMessage] = useState("");
-  const [link, setLink] = useState("");
+  // A draft handed over from an alert pop-up ("Full composer") starts the form.
+  const [severity, setSeverity] = useState<"info" | "advisory" | "urgent">(draft?.severity ?? "advisory");
+  const [country, setCountry] = useState(draft?.country ?? "");
+  const [subject, setSubject] = useState(draft?.subject ?? "");
+  const [message, setMessage] = useState(draft?.message ?? "");
+  const [link, setLink] = useState(draft?.link ?? "");
   const [preview, setPreview] = useState<BroadcastPreview | null>(null);
   const [testTo, setTestTo] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
