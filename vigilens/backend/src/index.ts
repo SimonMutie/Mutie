@@ -1,6 +1,7 @@
 import { randomSecret, peekHeader, peekIncident } from '../../shared/codec';
 import { ensureSchema } from './schema';
 import { describeTactic } from './incidents';
+import { cleanSubscription, getVapid, pushToStaff } from './push';
 import {
   Env, HttpError, json, body, str, bearer, token, enrollCode, safeEqual, normPhone, cors,
   StaffRow, computeStatus, logEvent, now, hhmm, GRACE_MIN,
@@ -216,6 +217,7 @@ route('POST', '/api/ops/staff/:id/ack', async (req, env, p) => {
   const a = await env.DB.prepare("INSERT INTO alerts (org_id, kind, staff_id, body, created_by, created_at) VALUES (?, 'ack', ?, ?, ?, ?) RETURNING id")
     .bind(s.org_id, s.id, msg, u.id, t).first<{ id: number }>();
   const paths = await downlink(env, s, `Vigilens HQ ${hhmm(t)}: ${msg}`);
+  if (await pushToStaff(env, [s.id], { title: 'HQ has your ' + (s.last_status === 'sos' ? 'SOS' : 'request'), body: msg, kind: 'ack', id: a!.id, at: t })) paths.push('Phone notification sent');
   for (const d of paths) {
     await env.DB.prepare('INSERT INTO deliveries (alert_id, staff_id, channel, status, detail, updated_at) VALUES (?,?,?,?,?,?)')
       .bind(a!.id, s.id, d.startsWith('SMS') ? 'sms' : 'sat', d.includes('error') || d.includes('no ') ? 'failed' : 'sent', d, t).run();
@@ -282,7 +284,10 @@ route('POST', '/api/ops/alerts', async (req, env) => {
         .bind(a!.id, s.id, 'sat', r.ok ? 'sent' : 'failed', r.detail, t).run();
     }
   }
-  await logEvent(env, orgId, null, kind, `${u.name} sent ${kind === 'rollcall' ? 'a roll call' : 'an alert'} to ${targets ? staff.map((s) => s.name).join(', ') : staff.length + ' staff'}: "${text}" — app, ${sms} by SMS, ${sat} by satellite, and on mesh at each gateway`);
+  const pushed = await pushToStaff(env, staff.map((x) => x.id), {
+    title: kind === 'rollcall' ? 'ROLL CALL — confirm your status now' : 'ALERT from HQ', body: text, kind, id: a!.id, at: t,
+  });
+  await logEvent(env, orgId, null, kind, `${u.name} sent ${kind === 'rollcall' ? 'a roll call' : 'an alert'} (${pushed} phone notification${pushed === 1 ? '' : 's'}) to ${targets ? staff.map((s) => s.name).join(', ') : staff.length + ' staff'}: "${text}" — app, ${sms} by SMS, ${sat} by satellite, and on mesh at each gateway`);
   return json(env, { id: a!.id, staff: staff.length, sms, sat });
 });
 
@@ -411,6 +416,21 @@ route('POST', '/api/device/messages', async (req, env) => {
   const packets = (b.packets || []).slice(0, 50).map((x) => str(x, 300));
   const results = await ingestText(env, packets.join(' '), 'internet', { authDeviceId: s.device_id! });
   return json(env, { results, server: s.id });
+});
+
+// Turn on alerts that reach the phone even when Vigilens is closed (Web Push).
+route('GET', '/api/device/push-key', async (req, env) => {
+  await requireDevice(req, env);
+  return json(env, { publicKey: (await getVapid(env)).publicKey });
+});
+route('POST', '/api/device/push', async (req, env) => {
+  const s = await requireDevice(req, env);
+  const b = await body<{ subscription?: unknown }>(req);
+  const sub = cleanSubscription(b.subscription);
+  if (!sub) throw new HttpError(400, 'Not a usable push subscription');
+  await env.DB.prepare('INSERT INTO push_subs (staff_id, sub, updated_at) VALUES (?,?,?) ON CONFLICT(staff_id) DO UPDATE SET sub=excluded.sub, updated_at=excluded.updated_at')
+    .bind(s.id, sub, now()).run();
+  return json(env, { ok: true });
 });
 
 route('GET', '/api/device/sync', async (req, env, _p, url) => {

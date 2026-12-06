@@ -154,3 +154,15 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
 .f-check input{width:22px;height:22px;flex:none;margin-top:1px}
 .f-tabs button{white-space:nowrap;font-size:14px;padding:0 6px}
 .f-gps{font-size:13px!important;opacity:.85;margin-top:2px!important}
+/* HQ alert: full screen until confirmed */
+.f-alarm{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));background:#7a1009;animation:f-flash 1.5s steps(1) infinite}
+.f-alarm.k-ack{background:#0f4d38;animation:none}
+.f-alarm.k-rollcall{background:#6a3c00}
+.f-alarm-box{max-width:480px;width:100%;display:flex;flex-direction:column;gap:14px;color:#fff}
+.f-alarm-kind{margin:0;font-size:14px;opacity:.9;text-transform:uppercase;letter-spacing:.04em}
+.f-alarm h2{font-size:34px;margin:0}
+.f-alarm-body{margin:0;font-size:21px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;background:#0006;border-radius:14px;padding:16px}
+.f-alarm-ok{min-height:64px;font-size:20px}
+.f-alarm .f-ghost{border-color:#fff8;color:#fff}
+@keyframes f-flash{50%{background:#a8160c}}
+@media (prefers-reduced-motion:reduce){.f-alarm{animation:none}}

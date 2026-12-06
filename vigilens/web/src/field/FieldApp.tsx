@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { encodeStatus, encodeIncident, encodeNote, decodeNote, noteBytes, NOTE_RE, NOTE_MAX_BYTES, TYPE_LABEL, type MsgType } from '../../../shared/codec';
 import { MeshRadio, meshSupported } from './mesh';
+import { enablePushAlerts, pushState, startAlarm, unlockAudio } from './alerts';
 import { getFix, lastFix, onFix, primeLocation, startTracking, stopTracking, type Fix } from './location';
 import { IncidentForm, tacticLabel, type Report, type IncidentDraft } from './IncidentForm';
 import { api, ApiError, store, hhmm, ago } from '../api';
@@ -79,6 +80,16 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
   const [toast, setToast] = useState('');
   const [tick, setTick] = useState(Date.now());
   const [confirmReset, setConfirmReset] = useState(false);
+  // First run of this version: alerts already in the inbox count as read, so only new ones ring.
+  const [readAlerts, setReadAlerts] = useState<number[]>(() => store.get<number[] | null>('readAlerts', null) ?? (() => { const ids = store.get<Alert[]>('inbox', []).map((a) => a.id); store.set('readAlerts', ids); return ids; })());
+  const [alertsOn, setAlertsOn] = useState(pushState());
+  const markRead = (id: number) => { const r = [id, ...readAlerts].slice(0, 300); setReadAlerts(r); store.set('readAlerts', r); };
+  const addToInbox = useCallback((a: Alert) => {
+    const cur = store.get<Alert[]>('inbox', []);
+    if (cur.some((x) => x.id === a.id)) return;
+    const merged = [a, ...cur].slice(0, 40);
+    store.set('inbox', merged); setInbox(merged);
+  }, []);
   const outRef = useRef(outbox);
 
   const saveOut = useCallback((o: OutItem[]) => { outRef.current = o; setOutbox(o); store.set('outbox', o); }, []);
@@ -158,6 +169,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
       saveOut(outRef.current.map((m) => (!m.delivered && rec.has(m.seq) ? { ...m, delivered: true, via: rec.get(m.seq)!.split(',').map((c) => names[c] || c).join(' + ') } : m)));
       const m2 = { ...r.me, at: Date.now() }; setMe(m2); store.set('me', m2);
       setLastSync(Date.now()); setOnline(true);
+      if (pushState() === 'on' && !store.get('pushOk', false)) enablePushAlerts(device.token).then((r) => { if (r === 'on') store.set('pushOk', true); });
     } catch { setOnline(false); }
   }, [device.token, flush, saveOut, mergePackets, saveReports]);
 
@@ -247,7 +259,16 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
   async function connectRadio() {
     try {
       const r = new MeshRadio(
-        (text) => { const notes = text.match(NOTE_RE); if (notes) mergePackets(notes, 'mesh').then((n) => { if (n) { navigator.vibrate?.(80); setToast('New note over the mesh'); } }); },
+        (text) => {
+          const notes = text.match(NOTE_RE);
+          if (notes) mergePackets(notes, 'mesh').then((n) => { if (n) { navigator.vibrate?.(80); setToast('New note over the mesh'); } });
+          // HQ alerts and roll calls rebroadcast by a base gateway arrive as plain text over the mesh.
+          const m = text.match(/^VIGILENS (ALERT|ROLL CALL)\b[^:]*:\s*([\s\S]+)/);
+          if (m) {
+            let h = 0; for (const ch of text) h = (h * 31 + ch.charCodeAt(0)) | 0;
+            addToInbox({ id: -Math.abs(h || 1), kind: m[1] === 'ROLL CALL' ? 'rollcall' : 'alert', body: m[2].trim(), created_at: Date.now() });
+          }
+        },
         (connected, name) => setRadio({ connected, name }),
       );
       radioRef.current = r;
@@ -297,6 +318,28 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
   }, [due]);
 
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(''), 5000); return () => clearTimeout(t); } }, [toast]);
+
+  // A push from HQ while the app is open: fetch it now (and keep its text in case the fetch fails).
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      const d = e.data?.data;
+      if (e.data?.type !== 'vg-push' || !d) return;
+      if (d.id && d.body) addToInbox({ id: d.id, kind: d.kind || 'alert', body: d.body, created_at: d.at || Date.now() });
+      void sync();
+    };
+    navigator.serviceWorker?.addEventListener('message', onMsg);
+    const unlock = () => unlockAudio();
+    window.addEventListener('pointerdown', unlock);
+    return () => { navigator.serviceWorker?.removeEventListener('message', onMsg); window.removeEventListener('pointerdown', unlock); };
+  }, [addToInbox, sync]);
+
+  // An HQ alert, roll call or acknowledgement not yet confirmed: full-screen, alarm sound and vibration until tapped.
+  const pendingAlert = inbox.filter((a) => (a.kind === 'alert' || a.kind === 'rollcall' || a.kind === 'ack') && !readAlerts.includes(a.id)).sort((a, b) => a.created_at - b.created_at)[0];
+  const unreadCount = inbox.filter((a) => a.kind !== 'info' && !readAlerts.includes(a.id)).length;
+  useEffect(() => {
+    if (!pendingAlert) return;
+    return startAlarm();
+  }, [pendingAlert?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live GPS while the app is open (GPS needs no network), paused when the phone hides the app.
   const [fixNow, setFixNow] = useState<Fix | null>(lastFix());
@@ -420,15 +463,42 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
           <li><b>Mesh radio</b> — {radio.connected ? `linked to ${radio.name}; used automatically when there is no internet` : meshSupported() ? 'link your radio on the Team board tab, or share the code into the Meshtastic app' : 'share the code into the Meshtastic app'}; a base gateway relays it by satellite</li>
           <li><b>Voice or radio</b> — read the code out to the duty officer</li>
         </ul>
-        {'Notification' in window && Notification.permission === 'default' && (
-          <button className="f-btn f-ghost f-small-btn" onClick={() => Notification.requestPermission().then(() => setTick(Date.now()))}>Remind me before check-ins are due</button>
-        )}
+        <div className="f-row">
+          <span><b>HQ alerts on this phone</b> — {alertsOn === 'on' ? <span className="f-on">on, even when Vigilens is closed</span> : alertsOn === 'denied' ? <span className="f-err">blocked in this browser’s settings: allow notifications for this site</span> : alertsOn === 'unsupported' ? 'install Vigilens to your home screen first' : 'off'}</span>
+          {alertsOn !== 'on' && alertsOn !== 'unsupported' && (
+            <button className="f-btn f-primary f-small-btn" onClick={async () => {
+              const r = await enablePushAlerts(device.token);
+              setAlertsOn(r === 'on' ? 'on' : pushState());
+              setToast(r === 'on' ? 'HQ alerts are on.' : r === 'denied' ? 'Notifications are blocked: allow them for this site in your browser settings.' : r === 'failed' ? 'Could not turn alerts on — connect to the internet and try again.' : 'Install Vigilens to your home screen, then turn alerts on.');
+              if (r === 'on') store.set('pushOk', true);
+            }}>Turn on alerts</button>
+          )}
+        </div>
         <p className="f-mute">Device #{device.deviceId}. {confirmReset ? (
           <>Remove enrollment from this phone? <button className="f-link" onClick={onReset}>Yes, remove</button> <button className="f-link" onClick={() => setConfirmReset(false)}>Keep</button></>
         ) : <button className="f-link" onClick={() => setConfirmReset(true)}>Remove this phone</button>}</p>
       </section>
 
       </>)}
+
+      {pendingAlert && (
+        <div className={'f-alarm k-' + pendingAlert.kind} role="alertdialog" aria-modal="true" aria-labelledby="alarm-title">
+          <div className="f-alarm-box">
+            <p className="f-alarm-kind">{pendingAlert.kind === 'rollcall' ? 'Roll call' : pendingAlert.kind === 'ack' ? 'Message from HQ' : 'Alert from HQ'} · {hhmm(pendingAlert.created_at)}{unreadCount > 1 ? ` · ${unreadCount - 1} more` : ''}</p>
+            <h2 id="alarm-title">{pendingAlert.kind === 'rollcall' ? 'Confirm your status now' : pendingAlert.kind === 'ack' ? 'HQ has your message' : 'Warning'}</h2>
+            <p className="f-alarm-body">{pendingAlert.body}</p>
+            {pendingAlert.kind === 'rollcall' ? (
+              <div className="f-actions">
+                <button className="f-btn f-ok" onClick={() => { markRead(pendingAlert.id); void send('ok'); }}>I’m safe — reply</button>
+                <button className="f-btn f-help" onClick={() => { markRead(pendingAlert.id); void send('help'); }}>I need help</button>
+                <button className="f-btn f-ghost" onClick={() => markRead(pendingAlert.id)}>Close without replying</button>
+              </div>
+            ) : (
+              <button className="f-btn f-primary f-alarm-ok" onClick={() => markRead(pendingAlert.id)}>I’ve read this</button>
+            )}
+          </div>
+        </div>
+      )}
 
       {sheet && <Fallback sheet={sheet} device={device} onClose={() => setSheet(null)} />}
       {toast && <div className="f-toast" role="status">{toast}</div>}

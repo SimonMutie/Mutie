@@ -1,6 +1,6 @@
 // Vigilens service worker: keeps the app opening with no network at all.
 // App shell and hashed assets are cached; API calls always go to the network (the app queues them itself).
-const CACHE = 'vigilens-v1';
+const CACHE = 'vigilens-v2';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -41,8 +41,26 @@ self.addEventListener('fetch', (e) => {
   );
 });
 
-// Check-in reminders scheduled by the page.
+// HQ alerts, roll calls and acknowledgements (Web Push): shown even when Vigilens is closed and the phone is locked,
+// with a long vibration, and kept on screen until tapped. An open app is told at once so it can sound its alarm.
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'Vigilens', body: e.data ? e.data.text() : '' }; }
+  const title = d.title || 'Vigilens alert';
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(title, {
+      body: d.body || '', tag: `vg-${d.kind || 'alert'}-${d.id || Date.now()}`, renotify: true, requireInteraction: true,
+      vibrate: [600, 200, 600, 200, 600, 200, 1200], icon: '/icon-192.png', badge: '/icon-192.png', data: d,
+    }),
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => cs.forEach((c) => c.postMessage({ type: 'vg-push', data: d }))),
+  ]));
+});
+
+// Tapping a notification opens Vigilens (or brings it forward), where the alert waits on screen until confirmed.
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((cs) => (cs[0] ? cs[0].focus() : self.clients.openWindow('/'))));
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+    if (cs[0]) { cs[0].postMessage({ type: 'vg-push', data: e.notification.data || {} }); return cs[0].focus(); }
+    return self.clients.openWindow('/');
+  }));
 });

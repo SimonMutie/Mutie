@@ -51,6 +51,8 @@ const STATEMENTS = [
     tactic_code TEXT NOT NULL DEFAULT '', actor TEXT NOT NULL DEFAULT '', killed INTEGER, injured INTEGER, kidnapped INTEGER,
     details TEXT NOT NULL DEFAULT '', channels TEXT NOT NULL, packet TEXT NOT NULL, UNIQUE (staff_id, seq, occurred_at))`,
   `CREATE INDEX IF NOT EXISTS field_incidents_org ON field_incidents(org_id, id)`,
+  `CREATE TABLE IF NOT EXISTS push_vapid (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_key TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS push_subs (staff_id INTEGER PRIMARY KEY, sub TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
 ];
 
 let ready: Promise<void> | null = null;
