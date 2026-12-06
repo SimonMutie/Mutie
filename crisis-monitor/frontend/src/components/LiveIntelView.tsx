@@ -3,6 +3,7 @@ import { setViewerIsAdmin, viewerIsAdmin } from "../viewer";
 import MapBrand, { brandMapImage } from "./MapBrand";
 import { roadRouteWithFallback } from "../maptilerServices";
 import { FlatVehicles, GlobeVehicles, isStale, useVehicles, vehicleSummary } from "./vehicles";
+import { FlatDutyStaff, GlobeDutyStaff, useDutyStaff, useDutyStaffToggle, type StaffPoint } from "./duty/dutyStaffLayer";
 import VehicleAlertPopups from "./VehicleAlertPopups";
 import { FlatWatchZones, GlobeWatchZones, useWatchZoneAreas, ZoneEditBar, type ZoneAction, type ZoneView } from "./WatchZoneAreas";
 import { BoundaryLibraryPanel, FlatBoundaryLayers, GlobeBoundaryLayers, useBoundaryLibrary, useZoneComposer, type BoundaryLib } from "./BoundaryLibrary";
@@ -117,6 +118,7 @@ import {
   Skull,
   Grid3x3,
   Search as SearchIcon,
+  Users as UsersIcon,
 } from "lucide-react";
 import Map3D, { CoverageCheck, ExpiredIncidents, INCIDENT_DROPPED, INCIDENT_MOVED, INCIDENT_RELOCATED, PICK_INCIDENT_SPOT, Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
 import { liveuamapLink, openLiveuamap } from "../liveuamap";
@@ -488,6 +490,8 @@ export interface LiveIntelViewProps {
   canAfrIntel?: boolean;
   /** The platform admin may trigger a collection run from the Analyses panel. */
   isAdmin?: boolean;
+  /** Admin and client logins may show their Duty of Care staff on the maps (duty/dutyStaffLayer.tsx). */
+  canDutyOfCare?: boolean;
 }
 
 /** One state per monitoring query switched on as a map layer. */
@@ -572,7 +576,7 @@ function downloadDrawingAsGeoJson(points: LatLng[], mode: DrawMode) {
   URL.revokeObjectURL(url);
 }
 
-export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, onNewQuery, onEditQuery, initialTool = null, canAfrIntel = true, isAdmin = false }: LiveIntelViewProps) {
+export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, onNewQuery, onEditQuery, initialTool = null, canAfrIntel = true, isAdmin = false, canDutyOfCare = false }: LiveIntelViewProps) {
   setViewerIsAdmin(isAdmin);
   // The map opens on the 3D globe with conflict escalation, the watch zones and the escalation waves (always on) shown;
   // every other layer starts off. The hotspot pulses and waves are on too (see FlatMap).
@@ -750,6 +754,9 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const [showVehicles, setShowVehicles] = useState(true);
   const [trailHours, setTrailHours] = useState(6);
   const { vehicles, tracks: vehicleTracks } = useVehicles(showVehicles, trailHours);
+  // Duty of Care staff (duty/dutyStaffLayer.tsx): off unless switched on in this browser.
+  const [showStaff, setShowStaff] = useDutyStaffToggle(canDutyOfCare);
+  const { staff: dutyStaff } = useDutyStaff(showStaff);
   // MapTiler Weather on the globe (GlobeWeather.tsx), and the globe's label language. The language is remembered.
   const [globeWeather, setGlobeWeather] = useState<GlobeWeatherKind | null>(null);
   const [labelLang, setLabelLangState] = useState<string>(() => {
@@ -2332,6 +2339,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
             datasets={datasetsShown}
             vehicles={vehicles}
             vehicleTracks={vehicleTracks}
+            dutyStaff={dutyStaff}
             watchZones={watchZones}
             boundaryLib={boundaryLib}
             zoneEdit={zoneEdit}
@@ -2505,6 +2513,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
           />
         )}
         <GlobeVehicles map={globeMap} vehicles={vehicles} tracks={vehicleTracks} />
+        <GlobeDutyStaff map={globeMap} staff={dutyStaff} />
         {/* Vehicle alerts pop up whether or not the vehicles are shown: a broken rule should never go unseen. */}
         <VehicleAlertPopups
           on
@@ -2673,6 +2682,9 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
                 vehicles={vehicles}
                 showVehicles={showVehicles}
                 onShowVehicles={setShowVehicles}
+                showStaff={canDutyOfCare ? showStaff : undefined}
+                onShowStaff={canDutyOfCare ? setShowStaff : undefined}
+                staffCount={dutyStaff.length}
                 trailHours={trailHours}
                 onTrailHours={setTrailHours}
                 threatsExtra={
@@ -3010,6 +3022,7 @@ function FlatMap({
   datasets,
   vehicles,
   vehicleTracks,
+  dutyStaff,
   watchZones,
   boundaryLib,
   zoneEdit,
@@ -3062,6 +3075,8 @@ function FlatMap({
   /** Tracked vehicles and their trails. */
   vehicles: Vehicle[];
   vehicleTracks: Record<string, VehiclePoint[]>;
+  /** Duty of Care staff positions (empty when the layer is off). */
+  dutyStaff: StaffPoint[];
   /** Territorial control areas, images to trace over, and drawing (controlMaps.tsx). */
   control: FlatControlProps;
   /** Watch zones as areas (WatchZoneAreas.tsx), and editing one. */
@@ -3192,6 +3207,7 @@ function FlatMap({
       <FlatBoundaryLayers lib={boundaryLib} view={watchZones} canEdit={canEditZones} />
       <FlatControlLayers {...control} />
       <FlatVehicles vehicles={vehicles} tracks={vehicleTracks} />
+      <FlatDutyStaff staff={dutyStaff} />
       <RegionFly region={regionView} seq={regionSeq} />
       <ViewPermalink date={imagery.key !== "none" ? imageryDay : fireDate ?? null} layer={imagery.key} />
       <MapSearchPanel>
@@ -3502,6 +3518,9 @@ function LayerPanel({
   vehicles,
   showVehicles,
   onShowVehicles,
+  showStaff,
+  onShowStaff,
+  staffCount,
   trailHours,
   onTrailHours,
   onLocateVehicle,
@@ -3567,6 +3586,9 @@ function LayerPanel({
   vehicles?: Vehicle[];
   showVehicles?: boolean;
   onShowVehicles?: (on: boolean) => void;
+  showStaff?: boolean;
+  onShowStaff?: (on: boolean) => void;
+  staffCount?: number;
   trailHours?: number;
   onTrailHours?: (h: number) => void;
   onLocateVehicle?: (v: Vehicle) => void;
@@ -3732,7 +3754,7 @@ function LayerPanel({
               );
             })}
 
-            {(!q || "overlays lines cables maritime territorial control boundary library car tracking vehicles".includes(q)) && (
+            {(!q || "overlays lines cables maritime territorial control boundary library car tracking vehicles staff duty of care people".includes(q)) && (
               <div style={sep}>
                 {sectionHead("overlays", "Overlays", "lines, cables, control, boundaries, cars", HUD.gold, Waypoints)}
                 {(expanded.overlays || q) && (
@@ -3741,6 +3763,7 @@ function LayerPanel({
                     <OverlayRow icon={Cable} label="Submarine cables" on={submarineCablesOn} count={submarineCablesCount} onClick={onToggleSubmarineCables} />
                     {onToggleControl && <OverlayRow icon={Shield} label="Territorial control" hint="areas, legend, drawing" on={!!controlOpen} onClick={onToggleControl} />}
                     {onToggleLibrary && <OverlayRow icon={Landmark} label="Boundary library" hint="countries, states, districts" on={!!libraryOpen} onClick={onToggleLibrary} />}
+                    {onShowStaff && <OverlayRow icon={UsersIcon} label="Our staff" hint="Duty of Care positions" on={!!showStaff} count={showStaff ? staffCount : undefined} onClick={() => onShowStaff(!showStaff)} />}
                     {onShowVehicles && (
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <VehiclesRailButton on={!!showVehicles} onToggle={() => onShowVehicles(!showVehicles)} vehicles={vehicles ?? []} onLocate={onLocateVehicle} />

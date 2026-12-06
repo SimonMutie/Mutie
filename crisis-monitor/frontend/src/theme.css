@@ -299,3 +299,7 @@ details[open] > summary::before {
 
 /* Live layer dots' hover details (LiveLayersKit): wrap like a card, not one long line. */
 .leaflet-tooltip.lens-point-tip { white-space: normal; width: 270px; padding: 8px 10px; }
+/* Duty of Care staff in SOS or asking for help, on the flat Live OSINT map (duty/dutyStaffLayer.tsx). */
+.lens-duty-alarm { animation: lens-duty-pulse 1.2s ease-in-out infinite; }
+@keyframes lens-duty-pulse { 0%, 100% { stroke-width: 2px; stroke: #ffffff; } 50% { stroke-width: 7px; stroke: rgba(209, 53, 43, 0.55); } }
+@media (prefers-reduced-motion: reduce) { .lens-duty-alarm { animation: none; } }

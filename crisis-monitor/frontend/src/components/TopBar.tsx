@@ -10,8 +10,8 @@ import type { SpotlightScope } from "../spotlightRegions";
 interface Props {
   connected: boolean;
   user: AuthUser;
-  view: "monitoring" | "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "spotlight";
-  onNavigate: (view: "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence") => void;
+  view: "monitoring" | "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "spotlight" | "duty-of-care";
+  onNavigate: (view: "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "duty-of-care") => void;
   /** The Regional Spotlight region on screen, or null when another section is open. */
   spotlightScope: SpotlightScope | null;
   /** The kind of due diligence on screen, and how to open one. */
@@ -99,6 +99,12 @@ export default function TopBar({ connected, user, view, onNavigate, spotlightSco
           <DueDiligenceMenu current={view === "due-diligence" ? ddKind : null} onSelect={onOpenDueDiligence} buttonStyle={navBtnStyle(view === "due-diligence")} />
           {/* Publications by region. Hovering shows the regions; see SpotlightMenu. */}
           {(user.role === "admin" || user.can_view_spotlight) && <SpotlightMenu current={spotlightScope} onSelect={onOpenSpotlight} buttonStyle={navBtnStyle(view === "spotlight")} />}
+          {/* Duty of Care (Vigilens): the admin and any client organisation's logins; each sees only its own staff. */}
+          {(user.role === "admin" || user.client_id) && (
+            <button onClick={() => onNavigate("duty-of-care")} style={navBtnStyle(view === "duty-of-care")}>
+              Duty of Care
+            </button>
+          )}
         </nav>
 
         <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -140,8 +146,8 @@ function AccountMenu({
   onLogout,
 }: {
   user: AuthUser;
-  view: "monitoring" | "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "spotlight";
-  onNavigate: (view: "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence") => void;
+  view: "monitoring" | "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "spotlight" | "duty-of-care";
+  onNavigate: (view: "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "duty-of-care") => void;
   onLogout: () => void;
 }) {
   const [open, setOpen] = useState(false);
