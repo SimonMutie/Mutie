@@ -32,6 +32,10 @@ const btn = (on = false): React.CSSProperties => ({
 export default function DigestViewer({ initialId, isAdmin, onClose }: { initialId?: string | null; isAdmin: boolean; onClose: () => void }) {
   const [list, setList] = useState<DigestSummary[]>([]);
   const [countries, setCountries] = useState<string[]>([]);
+  const [available, setAvailable] = useState<{ code: string; name: string }[]>([]);
+  // The admin's "write now" panel: which country, which day.
+  const [pick, setPick] = useState<string>("SS");
+  const [period, setPeriod] = useState<"yesterday" | "today">("yesterday");
   const [id, setId] = useState<string | null>(initialId ?? null);
   const [html, setHtml] = useState<string | null>(null);
   const [current, setCurrent] = useState<DigestSummary | null>(null);
@@ -44,6 +48,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
     const r = await api.digests();
     setList(r.digests);
     setCountries(r.countries);
+    setAvailable(r.available ?? []);
     return r;
   }, []);
 
@@ -77,7 +82,9 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
   }, [onClose]);
 
   const country = current?.country_code ?? countries[0] ?? "SS";
-  const days = useMemo(() => list.filter((d) => d.country_code === country && (d.status === "ready" || d.status === "delivered")), [list, country]);
+  useEffect(() => setPick(country), [country]);
+  const days = useMemo(() => list.filter((d) => d.status === "ready" || d.status === "delivered"), [list]);
+  const nameOf = (code: string) => available.find((a) => a.code === code)?.name ?? regionName(code);
   const fileName = current ? `${regionName(current.country_code).replace(/\s+/g, "_")}_Daily_Digest_${current.day}` : "Daily_Digest";
 
   const download = () => {
@@ -94,11 +101,17 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
     await api.digestFollow(country, !following).then(() => setFollowing(!following)).catch((e) => setError(e instanceof Error ? e.message : String(e)));
     setBusy(null);
   };
+  const toggleDaily = async () => {
+    setBusy("daily");
+    await api.digestCountry(pick, !countries.includes(pick)).then((r) => setCountries(r.countries)).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    setBusy(null);
+  };
   const writeNow = async () => {
     setBusy("write");
     setError(null);
+    setHtml(null);
     try {
-      const r = await api.digestRun(country);
+      const r = await api.digestRun(pick, period);
       await loadList();
       setId(r.digest.id);
       if (r.digest.status === "ready" || r.digest.status === "delivered") {
@@ -126,27 +139,48 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
             {!days.length && <option value="">No digests yet</option>}
             {days.map((d) => (
               <option key={d.id} value={d.id}>
-                {regionName(d.country_code)} — {dayLabel(d.day)}
+                {nameOf(d.country_code)} — {dayLabel(d.day)}
               </option>
             ))}
           </select>
           <button style={btn(following)} disabled={busy === "follow"} onClick={() => void toggleFollow()} title="Get this country's digest in the bell every day at 06:00 (Nairobi time)">
             {following ? "✓ Following — in my bell at 06:00" : `Get the ${regionName(country)} digest daily`}
           </button>
-          {isAdmin && (
-            <button style={btn()} disabled={!!busy} onClick={() => void writeNow()} title="Write yesterday's digest now from the latest reporting">
-              {busy === "write" ? "Writing… (a minute or two)" : "Write yesterday's now"}
-            </button>
-          )}
+
           <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
             <button style={btn()} disabled={!html} onClick={print}>Print / PDF</button>
             <button style={btn()} disabled={!html} onClick={download}>Download</button>
             <button style={btn()} onClick={onClose} aria-label="Close">✕</button>
           </span>
         </div>
+        {isAdmin && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap", color: "#c9d1dd", fontSize: 12.5, background: "#111827" }}>
+            <span style={{ fontSize: 11, letterSpacing: "0.12em", fontWeight: 700, color: "#8b93a3" }}>WRITE A DIGEST NOW</span>
+            <select value={pick} onChange={(e) => setPick(e.target.value)} style={{ ...btn(), padding: "6px 8px", background: "#1d2638" }} aria-label="Country">
+              {(available.length ? available : [{ code: "SS", name: "South Sudan" }]).map((a) => (
+                <option key={a.code} value={a.code}>{a.name}</option>
+              ))}
+            </select>
+            <span style={{ display: "inline-flex" }}>
+              {(["yesterday", "today"] as const).map((p) => (
+                <button key={p} style={{ ...btn(period === p), borderRadius: p === "yesterday" ? "6px 0 0 6px" : "0 6px 6px 0" }} onClick={() => setPeriod(p)}>
+                  {p === "yesterday" ? "Yesterday" : "Today so far"}
+                </button>
+              ))}
+            </span>
+            <button style={{ ...btn(true), fontWeight: 700 }} disabled={!!busy} onClick={() => void writeNow()}>
+              {busy === "write" ? "Writing…" : "Write now"}
+            </button>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 8, cursor: "pointer" }} title="Write this country's digest every morning and send it to its followers at 06:00">
+              <input type="checkbox" checked={countries.includes(pick)} disabled={busy === "daily"} onChange={() => void toggleDaily()} />
+              Every day at 06:00
+            </label>
+          </div>
+        )}
         <div style={{ flex: 1, background: "#eef0f3", overflow: "hidden" }}>
           {error && <div style={{ padding: 20, color: "#b91c1c", background: "#fff" }}>{error}</div>}
-          {!error && !html && <div style={{ padding: 20, color: "#5b6573" }}>{id || busy ? "Loading…" : "No digest has been written yet. The first arrives at 06:00."}</div>}
+          {!error && !html && busy !== "write" && <div style={{ padding: 20, color: "#5b6573" }}>{id || busy ? "Loading…" : "No digest has been written yet. The first arrives at 06:00."}</div>}
+          {busy === "write" && <div style={{ padding: 20, color: "#5b6573" }}>Writing the {nameOf(pick)} digest for {period === "today" ? "today so far" : "yesterday"}: searching, reading and writing takes a minute or two…</div>}
           {html && <iframe ref={frame} title={fileName} srcDoc={html} sandbox="allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox" style={{ width: "100%", height: "100%", border: 0 }} />}
         </div>
       </div>
