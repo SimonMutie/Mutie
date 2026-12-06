@@ -13,6 +13,7 @@ import { digestMap, RISK_FILL, type MapRisk } from "./digestMap";
 import { conflictPicture, ACTOR_COLOR, type ConflictPicture } from "./conflictPicture";
 import { dashboardSvg, travelSvg } from "./digestDashboard";
 import { travelRisk, type TravelRisk } from "./travelRisk";
+import { regionalMap, warningMap } from "./briefMaps";
 
 /**
  * Daily country digests: every morning, for each country followed, the previous day's major developments in four
@@ -185,6 +186,11 @@ export interface DigestEntry {
   conflicting?: string | null;
 }
 export interface EarlyWarning {
+  /** Where, for the early-warning map: the country (ISO), and a point with the reach of the risk. */
+  country?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+  scale?: "local" | "subnational" | "national" | "cross-border";
   indicator: string;
   evidence: string;
   geography: string;
@@ -453,7 +459,7 @@ const WRITE_SCHEMA = {
 interface Assessed {
   executive: { n: number; significance: string }[];
   outlook: string;
-  early_warnings: { indicator: string; evidence: string; geography: string; implications: string; confidence: Confidence; watch: string }[];
+  early_warnings: { indicator: string; evidence: string; geography: string; implications: string; confidence: Confidence; watch: string; country?: string; place?: string; state?: string; scale?: EarlyWarning["scale"] }[];
   watch: string[];
 }
 const ASSESS_SCHEMA = {
@@ -476,8 +482,12 @@ const ASSESS_SCHEMA = {
           implications: { type: "string", description: "what it could lead to, as a possibility, never as a fact" },
           confidence: { type: "string", enum: CONFIDENCES },
           watch: { type: "string", description: "what to monitor next" },
+          country: { type: "string", description: "ISO code of the country the risk is centred in" },
+          place: { type: "string", description: "the town or area it is centred on, if one; empty for a national risk" },
+          state: { type: "string", description: "the state, province or region, if known" },
+          scale: { type: "string", enum: ["local", "subnational", "national", "cross-border"], description: "how far the risk reaches" },
         },
-        required: ["indicator", "evidence", "geography", "implications", "confidence", "watch"],
+        required: ["indicator", "evidence", "geography", "implications", "confidence", "watch", "country", "scale"],
       },
     },
     watch: { type: "array", items: { type: "string" }, description: "3 to 6 developments to watch over the next 24 to 72 hours" },
@@ -737,6 +747,27 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
     assessed = r?.data ?? null;
   }
 
+  // Early warnings, placed for their map.
+  const earlyWarnings: EarlyWarning[] = [];
+  for (const w of (assessed?.early_warnings ?? []).filter((x) => x.indicator && x.evidence)) {
+    const country = (w.country || (continent ? "" : code)).toUpperCase() || null;
+    let lat: number | null = null;
+    let lon: number | null = null;
+    if (country) {
+      try {
+        const loc = await resolvePlace(env, { countryCode: country, place: w.place?.trim() || null, admin1: w.state?.trim() || null, modelLat: null, modelLon: null }, budget);
+        [lat, lon] = [loc.lat, loc.lon];
+      } catch {
+        /* listed, not mapped */
+      }
+    }
+    earlyWarnings.push({
+      indicator: w.indicator, evidence: w.evidence, geography: w.geography, implications: w.implications, watch: w.watch,
+      confidence: CONFIDENCES.includes(w.confidence) ? w.confidence : "Low",
+      country, lat, lon, scale: ["local", "subnational", "national", "cross-border"].includes(w.scale ?? "") ? w.scale : "subnational",
+    });
+  }
+
   const coverage: Coverage = {
     searches: stats.searches,
     searchesFailed: stats.searchesFailed,
@@ -771,7 +802,7 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
     generatedAt: nowIso(),
     executive: (assessed?.executive ?? []).filter((x) => entries[x.n - 1]).slice(0, continent ? 10 : 6),
     outlook: assessed?.outlook?.trim() || undefined,
-    earlyWarnings: (assessed?.early_warnings ?? []).filter((w) => w.indicator && w.evidence).map((w) => ({ ...w, confidence: CONFIDENCES.includes(w.confidence) ? w.confidence : "Low" })),
+    earlyWarnings,
     watch: (assessed?.watch ?? []).filter(Boolean).slice(0, 8),
     coverage,
     picture: picture ? { ...picture, lastWeekPoints: undefined } : undefined,
@@ -938,7 +969,26 @@ export function digestLayout(c: DigestContent) {
   });
   const dashboard = c.picture ? dashboardSvg(c.picture) : null;
   const roads = c.travel ? travelSvg(c.travel) : null;
-  return { ordered, numOf, map, dashboard, roads, threat: threatLevel(c) };
+  const regional = regionalMap({
+    scope: c.country,
+    scopeName: c.countryName,
+    dayLabel,
+    neighbours: NEIGHBOURS[c.country] ?? [],
+    pins: ordered
+      .filter((e) => e.section === "neighbours" && e.country)
+      .map((e) => ({
+        n: numOf.get(e)!, title: e.title, country: e.country!, place: e.place?.split(",")[0] ?? null, lat: e.lat ?? null, lon: e.lon ?? null,
+        risk: e.risk ?? "Moderate", kind: e.kind ?? "security", summary: e.summary, url: e.sources[0]?.url ?? null, priority: e.priority,
+      })),
+  });
+  const warnings = warningMap({
+    scope: c.country,
+    scopeName: c.countryName,
+    dayLabel,
+    zones: (c.earlyWarnings ?? []).map((w, i) => ({ ...w, n: i + 1, scale: w.scale ?? "subnational", country: w.country ?? null, lat: w.lat ?? null, lon: w.lon ?? null })),
+    context: (c.picture?.incidents ?? []).map((i) => ({ lat: i.lat, lon: i.lon })),
+  });
+  return { ordered, numOf, map, dashboard, roads, regional, warnings, threat: threatLevel(c) };
 }
 
 const CONTOURS = `url("data:image/svg+xml,${encodeURIComponent(
@@ -947,7 +997,7 @@ const CONTOURS = `url("data:image/svg+xml,${encodeURIComponent(
 
 /** The digest as one self-contained page: read in the app, printed or saved. */
 export function digestHtml(c: DigestContent): string {
-  const { ordered, numOf, map, dashboard, roads, threat } = digestLayout(c);
+  const { ordered, numOf, map, dashboard, roads, regional, warnings, threat } = digestLayout(c);
   const continent = c.country === CONTINENT;
   const where = (e: DigestEntry) => [e.place, e.country ? nameOfCountry(e.country) : null].filter((x, i, a) => x && a.indexOf(x) === i).join(", ");
   const dayShort = longDay(c.day).replace(/^\w+, /, "");
@@ -992,7 +1042,8 @@ export function digestHtml(c: DigestContent): string {
       }
       inner += entry(e);
     }
-    return `<section class="sec" style="--c:${SECTION_COLOR[s]}">${opener(SECTION_KICKER[s], esc(sectionTitle(s, c.country)), SECTION_COLOR[s])}${inner}</section>`;
+    const plate = s === "neighbours" && regional ? `<div class="plate">${regional.svg}</div>` : "";
+    return `<section class="sec" style="--c:${SECTION_COLOR[s]}">${opener(SECTION_KICKER[s], esc(sectionTitle(s, c.country)), SECTION_COLOR[s])}${plate}${inner}</section>`;
   };
 
   // Cover.
@@ -1079,11 +1130,11 @@ export function digestHtml(c: DigestContent): string {
 
   const pillars = SECTION_ORDER.map(pillar).join("");
   const ew = c.earlyWarnings?.length
-    ? `<section class="sec" style="--c:#7c2d12">${opener("Assessment, not confirmed events", "Early warning &amp; emerging risks", "#7c2d12")}${c.earlyWarnings
+    ? `<section class="sec" style="--c:#7c2d12">${opener("Assessment, not confirmed events", "Early warning &amp; emerging risks", "#7c2d12")}${warnings ? `<div class="plate">${warnings.svg}</div>` : ""}<div class="ewgrid">${c.earlyWarnings
         .map(
-          (w) => `<div class="ew"><div class="ewh"><b>${esc(w.indicator)}</b><span>${esc(w.confidence)} confidence</span></div><dl><dt>Evidence</dt><dd>${esc(w.evidence)}</dd><dt>Where</dt><dd>${esc(w.geography)}</dd><dt>Could mean</dt><dd>${esc(w.implications)}</dd><dt>Watch next</dt><dd>${esc(w.watch)}</dd></dl></div>`
+          (w, i) => `<div class="ew"><div class="ewh"><b><i>${i + 1}</i>${esc(w.indicator)}</b><span>${esc(w.confidence)} confidence</span></div><dl><dt>Evidence</dt><dd>${esc(w.evidence)}</dd><dt>Where</dt><dd>${esc(w.geography)}</dd><dt>Could mean</dt><dd>${esc(w.implications)}</dd><dt>Watch next</dt><dd>${esc(w.watch)}</dd></dl></div>`
         )
-        .join("")}</section>`
+        .join("")}</div></section>`
     : "";
   const watch = c.watch?.length
     ? `<section class="sec" style="--c:#334155">${opener("Next 24 to 72 hours", "Developments to watch", "#334155")}<ol class="watch">${c.watch.map((w) => `<li>${esc(w)}</li>`).join("")}</ol></section>`
@@ -1097,9 +1148,6 @@ export function digestHtml(c: DigestContent): string {
 <div><span>Conflicting accounts</span><b>${cv.conflicting ? `${cv.conflicting}, marked in the text` : "None found"}</b></div></div>
 <ul class="covl">${cv.thinSections.length ? `<li>Thin coverage: ${esc(cv.thinSections.join(", "))}.</li>` : ""}${cv.unlocated ? `<li>${cv.unlocated} security development${cv.unlocated === 1 ? "" : "s"} could not be placed precisely on the map.</li>` : ""}${cv.notes.map((n) => `<li>${esc(n)}</li>`).join("")}<li><b>A lack of reporting is never confirmation that nothing happened.</b></li></ul></section>`
     : "";
-  const refs = `<section class="sec" style="--c:#1d3f73">${opener("Traceability", "Sources &amp; references", "#1d3f73")}<ol class="refs">${ordered
-    .map((e, i) => `<li><a href="#d${i + 1}">${esc(e.title)}</a>${e.sources.map((s) => `<a class="ext" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.outlet)} — ${esc(clipText(s.title, 96))}</a>`).join("")}</li>`)
-    .join("")}</ol></section>`;
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${continent ? "Africa" : esc(c.countryName)} Daily Intelligence Brief — ${esc(longDay(c.day))}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
@@ -1176,9 +1224,11 @@ a{color:inherit}
 .clash{background:#fdf3e7;border-left:3px solid #d4541a;padding:10px 14px;font-size:14px!important}.clash span{color:#b8460f}
 .src{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px}.src b{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);margin-right:4px}
 .src a{text-decoration:none;border:1px solid var(--rule);background:#fff;padding:3px 10px;border-radius:30px;color:#1d3f73;font-weight:600}.src a:hover{border-color:#1d3f73}.src a span{color:var(--mute);font-weight:400;margin-left:6px}
+.plate{border-radius:3px;overflow:hidden;box-shadow:0 14px 40px rgba(11,22,38,.28);margin:0 0 28px}
+.ewgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.ewgrid .ew{margin:0}.ewh b i{font-style:normal;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:#7c2d12;color:#fff;font-family:var(--sans);font-size:12px;margin-right:10px;vertical-align:2px}
 .ew{background:#fff;border:1px solid #eed9c9;border-left:4px solid #7c2d12;padding:18px 22px;margin-bottom:14px;page-break-inside:avoid}
 .ewh{display:flex;justify-content:space-between;gap:14px;align-items:baseline}.ewh b{font-family:var(--serif);font-size:19px;font-weight:600}.ewh span{font-size:10px;letter-spacing:.14em;text-transform:uppercase;font-weight:800;color:#7c2d12;white-space:nowrap}
-.ew dl{display:grid;grid-template-columns:120px 1fr;gap:8px 16px;margin:14px 0 0;font-size:14.5px}.ew dt{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#7c2d12;font-weight:800;padding-top:4px}.ew dd{margin:0;color:var(--ink2)}
+.ew dl{display:grid;grid-template-columns:96px 1fr;gap:8px 16px;margin:14px 0 0;font-size:14.5px}.ew dt{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#7c2d12;font-weight:800;padding-top:4px}.ew dd{margin:0;color:var(--ink2)}
 .watch{margin:0;padding:0;list-style:none;counter-reset:w}.watch li{counter-increment:w;padding:12px 0 12px 46px;position:relative;border-bottom:1px solid var(--rule);font-size:15.5px}
 .watch li:before{content:counter(w);position:absolute;left:0;top:8px;width:28px;height:28px;border-radius:50%;border:2px solid var(--ink);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px}
 .cov{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border:1px solid var(--rule);background:#fff;margin-bottom:16px}.cov div{padding:16px 18px;border-right:1px solid var(--rule)}.cov div:last-child{border-right:0}
@@ -1187,14 +1237,14 @@ a{color:inherit}
 .refs{font-size:13px;padding-left:22px;columns:2;column-gap:40px}.refs li{margin-bottom:12px;break-inside:avoid}.refs a{font-weight:600;text-decoration:none}.refs a.ext{display:block;font-weight:400;color:#1d3f73;font-size:12px;margin-top:2px}
 footer{background:#0b1726;color:#9fb2c8;padding:28px 56px 34px;font-size:12px;line-height:1.6}footer b{color:var(--gold2);letter-spacing:.2em;font-size:10.5px}
 @media print{body{background:#fff}.page{box-shadow:none;max-width:none}.cover,.mapsec,footer,.pri,.kpri,.chip,.lvl,.lvlbig,.side .outlook,.gauge span{-webkit-print-color-adjust:exact;print-color-adjust:exact}.mapsec,.dash,.roads{page-break-inside:avoid}}
-@media(max-width:820px){.cover,.sec,.mapsec,footer{padding-left:22px;padding-right:22px}.cvgrid,.twocol{grid-template-columns:1fr}.cover h1{font-size:40px}.spots,.areas{grid-template-columns:1fr}.ent{grid-template-columns:1fr;gap:8px}.rail{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rail .no{font-size:28px;margin:0}.cov{grid-template-columns:repeat(2,1fr)}.refs{columns:1}.ew dl{grid-template-columns:1fr}}
+@media(max-width:820px){.cover,.sec,.mapsec,footer{padding-left:22px;padding-right:22px}.cvgrid,.twocol{grid-template-columns:1fr}.cover h1{font-size:40px}.spots,.areas,.ewgrid{grid-template-columns:1fr}.ent{grid-template-columns:1fr;gap:8px}.rail{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rail .no{font-size:28px;margin:0}.cov{grid-template-columns:repeat(2,1fr)}.refs{columns:1}.ew dl{grid-template-columns:1fr}}
 </style></head><body><div class="page">
 ${cover}
 ${s1}
 ${mapSec}
 ${fortnight}
 ${travel}
-${pillars}${ew}${watch}${coverage}${refs}
+${pillars}${ew}${watch}${coverage}
 <footer><b>METHOD</b><br>Covers news published on ${esc(longDay(c.day))} (00:00–24:00 Nairobi time), read from ${c.itemsScanned} reports in the outlets, wires and news searches the platform monitors, and the Lens's own conflict monitoring over the past 14 days. Summaries and assessments are machine-written from those reports; check the sources before acting on them. Priority reflects significance, not media attention; confidence describes the claims, not the outlets. Travel ratings measure recorded incidents and are not forecasts. Afrilens · The Lens.</footer>
 </div></body></html>`;
 }

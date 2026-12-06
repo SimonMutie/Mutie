@@ -52,6 +52,8 @@ export interface DigestPdfData {
   };
   roads?: string | null;
   threat?: string;
+  regional?: DigestPdfData["map"];
+  warnings?: DigestPdfData["map"];
   map: { svg: string; w: number; h: number; spots: { id: string; kind: string; x: number; y: number; r: number; title: string; lines: string[]; url: string | null; color: string }[] } | null;
   dashboard: string | null;
 }
@@ -308,20 +310,21 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     w.page.drawRectangle({ x: w.M, y: w.y, width: 3, height: top - w.y, color: GOLD });
   }
 
-  // The map, on its own landscape page, with hover cards and links.
-  if (data.map) {
-    const png = await doc.embedPng(await svgToPng(data.map.svg, data.map.w, data.map.h));
+  // A map on its own landscape page, with hover cards and links.
+  const mapPage = async (m: NonNullable<DigestPdfData["map"]>, caption: string) => {
+    const png = await doc.embedPng(await svgToPng(m.svg, m.w, m.h));
     const [LW, LH] = [PageSizes.A4[1], PageSizes.A4[0]];
     const page = doc.addPage([LW, LH]);
     w.pages.push(page);
     const mw = LW - 40;
-    const mh = (mw * data.map.h) / data.map.w;
+    const mh = (mw * m.h) / m.w;
     const mx = 20;
     const my = Math.max(46, (LH - mh) / 2 + 8);
     page.drawImage(png, { x: mx, y: my, width: mw, height: mh });
-    page.drawText(safe("Conflict and security only. Hover a marker for its details (Adobe Acrobat / Reader); click a numbered pin to open its source."), { x: mx, y: my - 13, size: 8, font: reg, color: MUTE });
-    addHoverSpots(doc, page, reg, bold, data.map, { mx, my, mw, mh });
-  }
+    page.drawText(safe(caption), { x: mx, y: my - 13, size: 8, font: reg, color: MUTE });
+    addHoverSpots(doc, page, reg, bold, m, { mx, my, mw, mh });
+  };
+  if (data.map) await mapPage(data.map, "Conflict and security, past 7 days. Hover a marker or road for details (Adobe Acrobat / Reader); click a numbered pin to open its source.");
 
   // The conflict picture.
   if (c.picture) {
@@ -395,6 +398,10 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
   for (const sec of ["security", "politics", "humanitarian", "neighbours"] as const) {
     const list = entries.map((e, i) => ({ e, n: i + 1 })).filter((x) => x.e.section === sec);
     if (!list.length) continue;
+    if (sec === "neighbours" && data.regional) {
+      await mapPage(data.regional, continent ? "Developments beyond Africa. Hover a marker for details; click to open its source." : "The neighbours' developments. Hover a marker for details; click to open its source. Dashed lines: distance to the border.");
+      w.newPage();
+    }
     w.heading(String(++no), titles[sec], SECTION_COLOR[sec]);
     let group = "";
     for (const { e, n } of list) {
@@ -427,11 +434,15 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
   }
 
   if (c.earlyWarnings?.length) {
+    if (data.warnings) {
+      await mapPage(data.warnings, "Early warnings: assessments, not confirmed events. Zone size shows the reach of the risk, colour the confidence. Hover a zone for details.");
+      w.newPage();
+    }
     w.heading(String(++no), "Early Warning & Emerging Risks", "#7c2d12");
     w.text("Assessments and possible developments, not confirmed events.", { size: 8.8, font: bold, color: hex("#7c2d12"), gap: 8 });
-    for (const ew of c.earlyWarnings) {
+    for (const [i, ew] of c.earlyWarnings.entries()) {
       w.ensure(70);
-      w.text(`${ew.indicator}  (${ew.confidence} confidence)`, { font: bold, size: 10.5, gap: 2 });
+      w.text(`${i + 1}. ${ew.indicator}  (${ew.confidence} confidence)`, { font: bold, size: 10.5, gap: 2 });
       for (const [k, v] of [["Evidence", ew.evidence], ["Where", ew.geography], ["Could mean", ew.implications], ["Watch next", ew.watch]] as const) {
         w.ensure(12);
         w.page.drawText(k.toUpperCase(), { x: w.M + 6, y: w.y - 8, size: 7, font: bold, color: hex("#7c2d12") });
@@ -458,18 +469,6 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     ];
     for (const x of items) w.text(`•  ${x}`, { size: 9.2, gap: 3 });
   }
-  w.heading(String(++no), "Sources & References", "#1f4e8c");
-  entries.forEach((e, i) => {
-    w.text(`${i + 1}. ${e.title}`, { font: bold, size: 9, gap: 1 });
-    for (const s of e.sources) {
-      w.ensure(11);
-      const t = safe(`${s.outlet} - ${s.title}`).slice(0, 120);
-      w.page.drawText(t, { x: w.M + 12, y: w.y - 8, size: 8.2, font: reg, color: LINK });
-      w.link(w.page, [w.M + 12, w.y - 10, w.M + 12 + reg.widthOfTextAtSize(t, 8.2), w.y + 1], s.url);
-      w.y -= 11;
-    }
-    w.y -= 3;
-  });
   w.y -= 8;
   w.text("Summaries and assessments are machine-written from the reports listed and the Lens's own conflict monitoring; check the sources before acting on them. Confidence ratings describe the claims, not the outlets.", { size: 7.8, color: MUTE });
 
