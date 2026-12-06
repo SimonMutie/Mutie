@@ -25,6 +25,7 @@ vi.mock("../src/lib/reviewCollector", async (orig) => ({
         : []
   ),
 }));
+vi.mock("../src/lib/routing", () => ({ roadRoute: vi.fn(async () => { throw new Error("no network in tests"); }) }));
 vi.mock("../src/lib/feedSearch", () => ({ searchFeeds: vi.fn(async () => new Map()) }));
 vi.mock("../src/lib/geocoder", () => ({
   resolvePlace: vi.fn(async (_e: unknown, q: { place: string | null }) =>
@@ -123,10 +124,10 @@ describe("writing and delivering the South Sudan digest", () => {
     // The single-outlet development cannot be High confidence.
     expect(content.entries[0]).toMatchObject({ priority: "High", confidence: "Medium", outlets: 1, eventType: "Armed clash", kind: "security" });
     const html = D.digestHtml(content);
-    for (const t of ["South Sudan Daily Digest", "Saturday, 5 December 2026", "Executive Intelligence Summary", "Assessment · outlook", "Security &amp; Conflict",
-      "Politics, Governance &amp; Diplomacy", "Humanitarian", "Regional &amp; Neighbouring Countries", "<h4>Sudan</h4>", "https://radiotamazuj.org/a",
-      "CONFLICT &amp; SECURITY MAP", "Hover a marker", "Why it matters.", "Conflicting accounts.", "Early Warning &amp; Emerging Risks", "not confirmed events",
-      "Developments to Watch", "Collection &amp; Coverage Gaps", "never confirmation that nothing happened", "Sources &amp; References", "High risk", "Medium confidence"])
+    for (const t of ["South Sudan<em>Daily Intelligence Brief", "Saturday, 5 December 2026", "Key judgements", "Threat outlook", "Assessment · outlook", "Security &amp; Conflict",
+      "Politics, Governance &amp; Diplomacy", "Humanitarian", "Regional &amp; Neighbouring Countries", ">Sudan</h4>", "https://radiotamazuj.org/a",
+      "CONFLICT &amp; SECURITY · PAST 7 DAYS", "Hover any marker", "Why it matters", "Conflicting accounts", "Early warning &amp; emerging risks", "Assessment, not confirmed events",
+      "Developments to watch", "What we saw, and what we could not", "never confirmation that nothing happened", "Sources &amp; references", "High risk", "Medium</b> confidence"])
       expect(html).toContain(t);
     expect(html).not.toMatch(/class="tiles?"/);
     // The map's numbered pin links to the source and carries a hover card.
@@ -151,8 +152,14 @@ describe("writing and delivering the South Sudan digest", () => {
     expect(c.picture.today).toMatchObject({ incidents: 5, deaths: 14 });
     expect(c.picture.spotlights.map((x: { kind: string }) => x.kind)).toEqual(expect.arrayContaining(["surge", "new-area"]));
     const html = D.digestHtml(c);
-    expect(html).toContain("Conflict picture of the day");
+    expect(html).toContain("The fortnight in conflict");
     expect(html).toContain("Violence in a new area: Pibor");
+    // Two weeks of trends, and roads rated from the incidents near them.
+    expect(c.picture.fortnight.week.incidents).toBe(7); // the day's 5 and 2 earlier in the week
+    expect(c.picture.fortnight.lastWeek.incidents).toBe(1);
+    expect(html).toContain("Travel risk");
+    expect(c.travel.corridors.length).toBeGreaterThan(3);
+    expect(c.travel.corridors.every((r: { approximate: boolean }) => r.approximate)).toBe(true);
     expect(html).toContain('id="dgi0"');
   });
 
@@ -162,8 +169,8 @@ describe("writing and delivering the South Sudan digest", () => {
     const c = JSON.parse(row.content!);
     expect(c.country).toBe("AFR");
     const html = D.digestHtml(c);
-    expect(html).toContain("Africa Daily Security, Political &amp; Humanitarian Intelligence Digest");
-    expect(html).toContain("<h4>East Africa and the Horn</h4>");
+    expect(html).toContain("Africa<em>Daily Intelligence Brief");
+    expect(html).toContain(">East Africa and the Horn</h4>");
   });
 
   it("never recycles a report an earlier digest used", async () => {

@@ -43,7 +43,15 @@ export interface DigestPdfData {
     watch?: string[];
     coverage?: { searches: number; searchesFailed: number; feeds: boolean; itemsScanned: number; outlets: number; languages: string[]; thinSections: string[]; unlocated: number; conflicting: number; notes: string[] };
     picture?: { spotlights: Spotlight[]; escalations: Escalation[] };
+    travel?: {
+      overall: string;
+      basis: string;
+      corridors: { name: string; level: string; trend: string; week: number; lastWeek: number; lengthKm: number; approximate: boolean; advice: string }[];
+      areas: { place: string; country: string; level: string; week: number; lastWeek: number; threat: string }[];
+    };
   };
+  roads?: string | null;
+  threat?: string;
   map: { svg: string; w: number; h: number; spots: { id: string; kind: string; x: number; y: number; r: number; title: string; lines: string[]; url: string | null; color: string }[] } | null;
   dashboard: string | null;
 }
@@ -60,6 +68,11 @@ const LINK = hex("#1f4e8c");
 const SECTION_COLOR: Record<Entry["section"], string> = { security: "#b3261e", politics: "#1f4e8c", humanitarian: "#0f7b6c", neighbours: "#7a5a12" };
 const PRI_COLOR: Record<Priority, string> = { Critical: "#b3261e", High: "#c2410c", Medium: "#a16207", Low: "#3f6212" };
 const SEV_COLOR = { high: "#b3261e", medium: "#c2410c", info: "#475569" };
+const LEVEL_COLOR: Record<string, string> = { Extreme: "#b42318", High: "#e2611b", Moderate: "#d99a0b", Low: "#3f8f5f" };
+const svgSize = (svg: string): [number, number] => {
+  const m = /viewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/.exec(svg);
+  return m ? [Number(m[1]), Number(m[2])] : [1200, 600];
+};
 
 // The standard PDF fonts cover Western European text: anything else is spelled without its accents, or dropped.
 const WIN_ANSI_EXTRA = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
@@ -171,7 +184,8 @@ class Writer {
     this.y -= o.gap ?? 4;
   }
   heading(no: string, title: string, color: string) {
-    this.ensure(60);
+    // With room for the first item under it, so a heading never sits alone at the foot of a page.
+    this.ensure(140);
     this.y -= 8;
     this.page.drawRectangle({ x: this.M, y: this.y - 18, width: 20, height: 20, color: hex(color) });
     this.page.drawText(safe(no), { x: this.M + 10 - this.bold.widthOfTextAtSize(safe(no), 10) / 2, y: this.y - 12, size: 10, font: this.bold, color: rgb(1, 1, 1) });
@@ -225,7 +239,7 @@ class Writer {
 export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
   const c = data.content;
   const continent = c.country === "AFR";
-  const docTitle = continent ? "Africa Daily Security, Political and Humanitarian Intelligence Digest" : `${c.countryName} Daily Digest`;
+  const docTitle = continent ? "Africa Daily Intelligence Brief" : `${c.countryName} Daily Intelligence Brief`;
   const doc = await PDFDocument.create();
   doc.setTitle(`${docTitle} - ${dayLong(c.day)}`);
   doc.setAuthor("Afrilens - The Lens");
@@ -242,14 +256,28 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
   w.page.drawRectangle({ x: 0, y: w.H - band - 4, width: w.W, height: 4, color: GOLD });
   w.page.drawText("AFRILENS  ·  THE LENS", { x: w.M, y: w.H - 40, size: 8.5, font: bold, color: GOLD });
   let ty = w.H - 64;
-  for (const l of w.lines(docTitle, bold, continent ? 19 : 24, w.width - 40)) {
-    w.page.drawText(l, { x: w.M, y: ty, size: continent ? 19 : 24, font: bold, color: rgb(1, 1, 1) });
-    ty -= continent ? 23 : 28;
+  for (const l of w.lines(docTitle, bold, 24, w.width - (data.threat ? 230 : 40))) {
+    w.page.drawText(l, { x: w.M, y: ty, size: 24, font: bold, color: rgb(1, 1, 1) });
+    ty -= 28;
   }
   const meta = `Developments of ${dayLong(c.day)}  ·  Reporting period 00:00-23:59 Nairobi time (21:00-20:59 UTC)${c.coverage ? `  ·  Languages monitored: ${c.coverage.languages.join(", ")}` : ""}`;
   for (const l of w.lines(meta, reg, 8.5, w.width)) {
     w.page.drawText(l, { x: w.M, y: ty - 4, size: 8.5, font: reg, color: hex("#c6cfdb") });
     ty -= 12;
+  }
+  // Threat outlook and travel risk, on the band's right.
+  if (data.threat) {
+    const gx = w.W - w.M - 200;
+    w.page.drawText("THREAT OUTLOOK", { x: gx, y: w.H - 40, size: 7, font: bold, color: GOLD });
+    ["Low", "Moderate", "High", "Extreme"].forEach((l, i) => {
+      const on = l === data.threat;
+      w.page.drawRectangle({ x: gx + i * 50, y: w.H - 54, width: 47, height: on ? 6 : 3, color: hex(LEVEL_COLOR[l]), opacity: on ? 1 : 0.35 });
+      w.page.drawText(l.toUpperCase(), { x: gx + i * 50, y: w.H - 66, size: 6, font: on ? bold : reg, color: on ? rgb(1, 1, 1) : hex("#8ea0b6") });
+    });
+    if (c.travel) {
+      w.page.drawText("TRAVEL RISK", { x: gx, y: w.H - 84, size: 7, font: bold, color: GOLD });
+      w.page.drawText(c.travel.overall.toUpperCase(), { x: gx + 60, y: w.H - 84, size: 7.5, font: bold, color: hex(LEVEL_COLOR[c.travel.overall] ?? "#ffffff") });
+    }
   }
   w.y = w.H - band - 26;
 
@@ -298,7 +326,7 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
   // The conflict picture.
   if (c.picture) {
     w.newPage();
-    w.heading("•", "Conflict picture of the day - from the Lens conflict monitoring", "#0f1b2d");
+    w.heading("•", "The fortnight in conflict - past 14 days, from the Lens conflict monitoring", "#0f1b2d");
     for (const sp of c.picture.spotlights.slice(0, 6)) {
       w.ensure(34);
       const top = w.y;
@@ -309,8 +337,9 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     }
     if (c.picture.spotlights.length) w.text(`Key patterns, measured - not forecasts. Basis: ${[...new Set(c.picture.spotlights.map((s) => s.basis))].join("; ")}.`, { size: 7.8, color: MUTE, gap: 8 });
     if (data.dashboard) {
-      const png = await doc.embedPng(await svgToPng(data.dashboard, 1200, 600, 1.8));
-      const dh = (w.width * 600) / 1200;
+      const [dw0, dh0] = svgSize(data.dashboard);
+      const png = await doc.embedPng(await svgToPng(data.dashboard, dw0, dh0, 1.8));
+      const dh = (w.width * dh0) / dw0;
       w.ensure(dh + 6);
       w.page.drawImage(png, { x: w.M, y: w.y - dh, width: w.width, height: dh });
       w.y -= dh + 10;
@@ -321,6 +350,36 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
         w.text(`${e.level.toUpperCase()} - ${e.headline} (${[e.place, e.country].filter(Boolean).join(", ")})`, { font: bold, size: 9, gap: 1 });
         if (e.summary) w.text(e.summary, { size: 8.8, color: hex("#334155"), gap: 5 });
       }
+    }
+  }
+
+  // Travel risk.
+  if (c.travel) {
+    const t = c.travel;
+    w.newPage();
+    w.heading("•", `Travel risk - ${t.overall}`, "#7a3b0c");
+    w.text(t.basis, { size: 8.5, color: MUTE, gap: 8 });
+    if (data.roads) {
+      const [rw, rh] = svgSize(data.roads);
+      const png = await doc.embedPng(await svgToPng(data.roads, rw, rh, 1.8));
+      const ih = (w.width * rh) / rw;
+      w.ensure(Math.min(ih, 600) + 6);
+      w.page.drawImage(png, { x: w.M, y: w.y - ih, width: w.width, height: ih });
+      w.y -= ih + 12;
+    }
+    for (const r of t.corridors.filter((x) => x.level !== "Low")) {
+      w.ensure(46);
+      const top = w.y;
+      w.text(`${r.name}  -  ${r.level.toUpperCase()}  (${r.trend === "up" ? "rising" : r.trend === "down" ? "easing" : "steady"}; ${r.week} incidents this week, ${r.lastWeek} the week before)`, { x: w.M + 10, font: bold, size: 9.5, gap: 1 });
+      w.text(r.advice, { x: w.M + 10, size: 9, color: hex("#26313d"), gap: 4 });
+      w.page.drawRectangle({ x: w.M, y: w.y + 2, width: 3, height: top - w.y - 2, color: hex(LEVEL_COLOR[r.level]) });
+      w.y -= 4;
+    }
+    const quiet = t.corridors.filter((x) => x.level === "Low");
+    if (quiet.length) w.text(`No incident recorded near these roads in the past two weeks: ${quiet.map((q) => q.name).join(", ")}. Normal precautions; avoid night travel.`, { size: 9, gap: 8 });
+    if (t.areas.length) {
+      w.sub("Areas, past 7 days");
+      for (const a of t.areas) w.text(`${a.level.toUpperCase()}  ${a.place}, ${a.country}: ${a.week} incidents (${a.lastWeek} the week before)${a.threat ? `, mainly ${a.threat.toLowerCase()}` : ""}`, { size: 9, gap: 2, color: hex(a.level === "Low" ? "#26313d" : LEVEL_COLOR[a.level]) });
     }
   }
 

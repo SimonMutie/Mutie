@@ -43,6 +43,17 @@ export interface MapIncident {
   details: string;
   deaths: number;
   reviewed: boolean;
+  age?: number;
+}
+export interface MapRoad {
+  name: string;
+  level: MapRisk;
+  line: [number, number][];
+  approximate: boolean;
+  trend: string;
+  week: number;
+  advice: string;
+  threats: string[];
 }
 export interface MapEscalation {
   lat: number;
@@ -55,7 +66,7 @@ export interface MapEscalation {
 /** A hover spot, in SVG units: what the PDF needs to rebuild the hover card and link. */
 export interface MapSpot {
   id: string;
-  kind: "development" | "incident" | "escalation";
+  kind: "development" | "incident" | "escalation" | "road";
   x: number;
   y: number;
   r: number;
@@ -109,6 +120,7 @@ export function digestMap(opts: {
   pins: MapPin[];
   incidents: MapIncident[];
   escalations: MapEscalation[];
+  roads?: MapRoad[];
 }): DigestMap | null {
   const continent = opts.scope === "AFR";
   const africa = new Set(Object.keys(AFRICA_GEO_COUNTRIES));
@@ -264,20 +276,42 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     css.push(`.dgmap:has(#${id}:hover) #${id}c,.dgmap:has(#${id}:focus) #${id}c`);
   };
 
-  // Incidents from the incident database: small actor-coloured pins.
+  // Roads, coloured by travel risk, with a hover card each.
+  (opts.roads ?? []).forEach((rd, idx) => {
+    const pts = rd.line.filter(([la, lo]) => lo >= view.w - 2 && lo <= view.e + 2 && la >= view.s - 2 && la <= view.n + 2);
+    if (pts.length < 2) return;
+    const d = pts.map(([la, lo], i) => { const [x, y] = px(lo, la); return `${i ? "L" : "M"}${f(x)},${f(y)}`; }).join("");
+    const id = `dgr${idx}`;
+    const c = RISK_FILL[rd.level];
+    o.push(`<g id="${id}" class="dghv dgroad" tabindex="0"><path d="${d}" fill="none" stroke="transparent" stroke-width="14"/><path d="${d}" fill="none" stroke="#050b14" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.85"/><path d="${d}" fill="none" stroke="${c}" stroke-width="${rd.level === "Low" ? 2 : 3.6}" stroke-opacity="${rd.level === "Low" ? 0.55 : 1}" stroke-linecap="round" stroke-linejoin="round"${rd.approximate ? ' stroke-dasharray="7 5"' : ""}/></g>`);
+    const mid = pts[Math.floor(pts.length / 2)];
+    const [mx, my] = px(mid[1], mid[0]);
+    const body = [
+      `${rd.level} travel risk · ${rd.trend === "up" ? "rising" : rd.trend === "down" ? "easing" : "steady"} · ${rd.week} incident${rd.week === 1 ? "" : "s"} this week`,
+      ...(rd.threats.length ? [clip(`Threats: ${rd.threats.slice(0, 3).join(", ")}`, 46)] : []),
+      ...wrap(rd.advice, 46, 4),
+      ...(rd.approximate ? ["Approximate line until the road is fetched"] : []),
+    ];
+    card(id, mx, my, c, "Road · travel risk", rd.name, body, false);
+    spots.push({ id, kind: "road", x: mx, y: my, r: 10, title: rd.name, lines: body, url: null, color: c });
+  });
+
+  // Incidents of the past week from the incident database: actor-coloured pins, older ones fainter.
   const incInFrame = opts.incidents.filter((i) => inFrame(i.lat, i.lon));
   incInFrame.forEach((i, idx) => {
     const [x, y] = px(i.lon, i.lat);
     const id = `dgi${idx}`;
     const s = continent ? 0.42 : 0.55;
-    o.push(`<g id="${id}" class="dghv" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="9" fill="transparent"/><path transform="translate(${f(x)},${f(y)}) scale(${s})" d="M0,0 c-3,-7 -11,-11 -11,-19 a11,11 0 1 1 22,0 c0,8 -8,12 -11,19z" fill="${i.color}" stroke="#fff" stroke-width="2" stroke-opacity="0.9"/></g>`);
+    const age = i.age ?? 0;
+    const op = Math.max(0.35, 1 - age * 0.1);
+    o.push(`<g id="${id}" class="dghv" tabindex="0" opacity="${f(op)}"><circle cx="${f(x)}" cy="${f(y)}" r="9" fill="transparent"/>${age === 0 ? `<circle cx="${f(x)}" cy="${f(y - 7)}" r="9" fill="none" stroke="#fff" stroke-width="1.4" stroke-opacity="0.8"/>` : ""}<path transform="translate(${f(x)},${f(y)}) scale(${s})" d="M0,0 c-3,-7 -11,-11 -11,-19 a11,11 0 1 1 22,0 c0,8 -8,12 -11,19z" fill="${i.color}" stroke="#fff" stroke-width="2" stroke-opacity="0.9"/></g>`);
     const body = [
       clip(`${i.actor} · ${i.tactic}`, 46),
       ...(i.deaths ? [`${i.deaths} civilian death${i.deaths === 1 ? "" : "s"} recorded`] : []),
       ...wrap(i.details || "No details recorded.", 46, 4),
       ...(i.reviewed ? [] : ["Awaiting review in the incident queue"]),
     ];
-    card(id, x, y - 6, i.color, "Incident · Lens database", i.place || "Incident", body, false);
+    card(id, x, y - 6, i.color, `Incident · ${age === 0 ? "on the day" : age === 1 ? "1 day earlier" : `${age} days earlier`}`, i.place || "Incident", body, false);
     spots.push({ id, kind: "incident", x, y: y - 6, r: 9, title: i.place || "Incident", lines: body, url: null, color: i.color });
   });
 
@@ -368,7 +402,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
 
   // Title strip.
   o.push(`<rect x="0" y="0" width="${W}" height="${TOP}" fill="#0f1b2d"/><rect x="0" y="${TOP - 2}" width="${W}" height="2" fill="#d4af37"/>`);
-  o.push(`<text x="24" y="28" font-size="11" letter-spacing="3" font-weight="700" fill="#d4af37">CONFLICT &amp; SECURITY MAP</text>`);
+  o.push(`<text x="24" y="28" font-size="11" letter-spacing="3" font-weight="700" fill="#d4af37">CONFLICT &amp; SECURITY · PAST 7 DAYS</text>`);
   o.push(`<text x="24" y="54" font-size="20" font-weight="700" fill="#fff">${esc(opts.scopeName)} — ${esc(opts.dayLabel)}</text>`);
   o.push(`<text x="${W - 24}" y="54" text-anchor="end" font-size="11" fill="#8fa6c4">Hover a marker for details · click a numbered pin for its source</text>`);
 
@@ -398,7 +432,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     o.push(`<text x="${P + 20}" y="${ly}" font-size="11" fill="#8fa6c4">No located security development in the news.</text>`);
     ly += 18;
   }
-  ly = Math.max(ly + 10, H - 300);
+  ly = Math.max(ly + 10, H - (opts.roads?.length ? 330 : 300));
   head("RISK OF DEVELOPMENTS");
   let lx = P + 20;
   for (const r of RISK_ORDER) {
@@ -413,12 +447,21 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     o.push(`<path transform="translate(${x + 6},${y + 4}) scale(0.45)" d="M0,0 c-3,-7 -11,-11 -11,-19 a11,11 0 1 1 22,0 c0,8 -8,12 -11,19z" fill="${color}" stroke="#fff" stroke-width="2"/><text x="${x + 16}" y="${y}" font-size="10.5" fill="#c9d6e8">${label}</text>`);
   });
   ly += 62;
-  head("INCIDENTS PER AREA ON THE DAY");
+  head("INCIDENTS PER AREA, PAST 7 DAYS");
   HEAT.forEach((c, i) => o.push(`<rect x="${P + 20 + i * 40}" y="${ly - 10}" width="40" height="10" fill="${c}" fill-opacity="${f(0.4 + i * 0.12)}"/>`));
   o.push(`<text x="${P + 20}" y="${ly + 12}" font-size="9.5" fill="#8fa6c4">fewer</text><text x="${P + 220}" y="${ly + 12}" text-anchor="end" font-size="9.5" fill="#8fa6c4">more (${maxHeat})</text>`);
   ly += 34;
   o.push(`<rect x="${P + 20}" y="${ly - 11}" width="22" height="13" fill="url(#dgHatch)" stroke="#ff3b3b" stroke-width="0.8"/><text x="${P + 50}" y="${ly}" font-size="10.5" fill="#c9d6e8">Escalation flagged by the Lens</text>`);
   o.push(`<rect x="${P + 25}" y="${ly + 9}" width="11" height="11" transform="rotate(45 ${P + 30.5} ${ly + 14.5})" fill="#ff8a2a" stroke="#fff"/><text x="${P + 50}" y="${ly + 19}" font-size="10.5" fill="#c9d6e8">Escalation point</text>`);
+  if (opts.roads?.length) {
+    ly += 40;
+    head("ROADS BY TRAVEL RISK");
+    let rx = P + 20;
+    for (const r of RISK_ORDER) {
+      o.push(`<line x1="${rx}" y1="${ly - 4}" x2="${rx + 18}" y2="${ly - 4}" stroke="${RISK_FILL[r]}" stroke-width="3.4" stroke-linecap="round"/><text x="${rx + 23}" y="${ly}" font-size="10.5" fill="#c9d6e8">${r}</text>`);
+      rx += r.length * 6.2 + 38;
+    }
+  }
 
   // Hover cards on top, hidden until their marker is hovered.
   o.push(`<g class="dgcards">${cards.join("")}</g>`);

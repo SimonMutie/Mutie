@@ -31,7 +31,7 @@ digestsRouter.get("/:id", async (c) => {
     digest: { id: row.id, country_code: row.country_code, day: row.day, status: row.status, error: row.error, written_at: row.written_at },
     html: content ? digestHtml(content) : null,
     // For the interactive PDF, built in the browser: the content, and the map with its hover spots.
-    pdf: content ? (() => { const l = digestLayout(content); return { content: { ...content, entries: l.ordered }, map: l.map, dashboard: l.dashboard }; })() : null,
+    pdf: content ? (() => { const l = digestLayout(content); return { content: { ...content, entries: l.ordered }, map: l.map, dashboard: l.dashboard, roads: l.roads, threat: l.threat }; })() : null,
     following: await isFollowing(c.env, c.get("userId"), row.country_code),
   });
 });

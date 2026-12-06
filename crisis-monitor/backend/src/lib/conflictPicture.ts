@@ -49,6 +49,9 @@ export interface PictureIncident {
   details: string;
   deaths: number;
   reviewed: boolean;
+  /** Days before the digest's day (0 = the day itself). */
+  age?: number;
+  day?: string;
 }
 export interface PictureEscalation {
   id: string;
@@ -61,7 +64,7 @@ export interface PictureEscalation {
   lon: number;
 }
 export interface Spotlight {
-  kind: "surge" | "lethality" | "new-area" | "spread" | "persistent" | "actor-shift" | "tactic" | "escalation" | "quiet";
+  kind: "surge" | "lethality" | "new-area" | "spread" | "persistent" | "actor-shift" | "tactic" | "escalation" | "quiet" | "week-up" | "week-down" | "rising-area";
   severity: "high" | "medium" | "info";
   title: string;
   detail: string;
@@ -79,8 +82,21 @@ export interface ConflictPicture {
   tactics: { tactic: string; today: number; prior7: number }[];
   hotspots: { place: string; country: string; today: number; prior30: number; days3: number }[];
   escalations: PictureEscalation[];
+  /** The past 7 days' located incidents (for the map), with their age. */
   incidents: PictureIncident[];
   spotlights: Spotlight[];
+  /** The located incidents of the week before (for travel-risk trends). */
+  lastWeekPoints?: { lat: number; lon: number; tactic: string }[];
+  /** Two weeks: the last 14 days by day and actor; this week (the 7 days to the day) against the week before. */
+  fortnight?: {
+    days: { day: string; n: number; deaths: number; byActor: Partial<Record<ActorGroup, number>> }[];
+    week: { incidents: number; deaths: number; areas: number; kidnapped: number };
+    lastWeek: { incidents: number; deaths: number; areas: number; kidnapped: number };
+    actors: { group: ActorGroup; week: number; lastWeek: number; color: string }[];
+    tactics: { tactic: string; week: number; lastWeek: number }[];
+    /** The busiest areas of the two weeks, with their incidents day by day. */
+    areas: { place: string; country: string; days: number[]; week: number; lastWeek: number; isNew: boolean }[];
+  };
 }
 
 interface Row {
@@ -167,15 +183,15 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     /* no staging table yet */
   }
 
-  // Escalations the Lens flagged, with events on the day.
+  // Escalations the Lens flagged with events in the past week.
   let escalations: PictureEscalation[] = [];
   try {
     const r = await env.DB.prepare(
       `SELECT id, level, headline, summary, location_label, admin1, country_name, lat, lon FROM escalation_incidents
         WHERE country_code IN (${codes.map(lit).join(",")}) AND status != 'dismissed'
-          AND (last_event_date = ? OR (first_event_date <= ? AND last_event_date >= ?) OR substr(updated_at,1,10) = ?)
-        ORDER BY CASE level WHEN 'critical' THEN 0 WHEN 'elevated' THEN 1 ELSE 2 END LIMIT 40`
-    ).bind(day, day, day, day).all<{ id: string; level: string; headline: string | null; summary: string | null; location_label: string | null; admin1: string | null; country_name: string; lat: number; lon: number }>();
+          AND ((last_event_date BETWEEN ? AND ?) OR (first_event_date <= ? AND last_event_date >= ?) OR substr(updated_at,1,10) BETWEEN ? AND ?)
+        ORDER BY CASE level WHEN 'critical' THEN 0 WHEN 'elevated' THEN 1 ELSE 2 END, last_event_date DESC LIMIT 40`
+    ).bind(shift(day, -6), day, day, shift(day, -6), shift(day, -6), day).all<{ id: string; level: string; headline: string | null; summary: string | null; location_label: string | null; admin1: string | null; country_name: string; lat: number; lon: number }>();
     escalations = (r.results ?? []).map((e) => ({
       id: e.id, level: e.level, headline: clean(e.headline) || "Escalation", summary: clean(e.summary).slice(0, 420),
       place: [e.location_label, e.admin1].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "), country: e.country_name, lat: e.lat, lon: e.lon,
@@ -251,14 +267,63 @@ export function summarise(scope: string, day: string, rows: Row[], escalations: 
     .sort((a, b) => b.today - a.today || a.prior30 - b.prior30)
     .slice(0, 8);
 
-  const incidents: PictureIncident[] = todayRows
-    .filter((r) => Number.isFinite(r.latitude) && Number.isFinite(r.longitude) && r.latitude !== null && r.longitude !== null && !(r.latitude === 0 && r.longitude === 0))
-    .slice(0, 400)
+  const week = days.slice(23); // the 7 days to the day
+  const lastWeek = days.slice(16, 23);
+  const ageOf = (d: string) => days.length - 1 - days.indexOf(d);
+  const incidents: PictureIncident[] = rows
+    .filter((r) => week.includes(r.d) && r.latitude !== null && r.longitude !== null && Number.isFinite(r.latitude) && Number.isFinite(r.longitude) && !(r.latitude === 0 && r.longitude === 0))
+    .sort((a, b) => ageOf(a.d) - ageOf(b.d))
+    .slice(0, 600)
     .map((r) => ({
       lat: r.latitude!, lon: r.longitude!,
       place: [clean(r.precise_location) || clean(r.city), placeOf(r)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "),
       country: clean(r.country), actor: actorGroup(r), tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 260), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
+      age: ageOf(r.d), day: r.d,
     }));
+
+  // Two weeks.
+  const in14 = days.slice(16);
+  const sumOf = (list: string[]) => {
+    const rs = rows.filter((r) => list.includes(r.d));
+    return { incidents: rs.length, deaths: rs.reduce((t, r) => t + (r.deaths ?? 0), 0), areas: new Set(rs.map(placeOf)).size, kidnapped: rs.reduce((t, r) => t + (r.kidnapped ?? 0), 0) };
+  };
+  const wk = rows.filter((r) => week.includes(r.d));
+  const lwk = rows.filter((r) => lastWeek.includes(r.d));
+  const tW = tCount(wk);
+  const tL = tCount(lwk);
+  const areaKeys = new Map<string, number>();
+  for (const r of rows.filter((x) => in14.includes(x.d))) areaKeys.set(pKey(r), (areaKeys.get(pKey(r)) ?? 0) + 1);
+  const fortnight: ConflictPicture["fortnight"] = {
+    days: in14.map((d) => {
+      const rs = rows.filter((r) => r.d === d);
+      const byActor: Partial<Record<ActorGroup, number>> = {};
+      for (const r of rs) byActor[actorGroup(r)] = (byActor[actorGroup(r)] ?? 0) + 1;
+      return { day: d, n: rs.length, deaths: rs.reduce((t, r) => t + (r.deaths ?? 0), 0), byActor };
+    }),
+    week: sumOf(week),
+    lastWeek: sumOf(lastWeek),
+    actors: groups
+      .map((g) => ({ group: g, week: wk.filter((r) => actorGroup(r) === g).length, lastWeek: lwk.filter((r) => actorGroup(r) === g).length, color: ACTOR_COLOR[g] }))
+      .filter((a) => a.week || a.lastWeek),
+    tactics: [...new Set([...tW.keys(), ...tL.keys()])]
+      .map((t) => ({ tactic: t, week: tW.get(t) ?? 0, lastWeek: tL.get(t) ?? 0 }))
+      .sort((a, b) => b.week - a.week || b.lastWeek - a.lastWeek)
+      .slice(0, 7),
+    areas: [...areaKeys]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 9)
+      .map(([k]) => {
+        const [place, country] = k.split("|");
+        const mine = rows.filter((r) => pKey(r) === k);
+        return {
+          place, country,
+          days: in14.map((d) => mine.filter((r) => r.d === d).length),
+          week: mine.filter((r) => week.includes(r.d)).length,
+          lastWeek: mine.filter((r) => lastWeek.includes(r.d)).length,
+          isNew: !mine.some((r) => days.indexOf(r.d) < 16),
+        };
+      }),
+  };
 
   // Spotlights: what the numbers show, each with its basis.
   const spotlights: Spotlight[] = [];
@@ -300,7 +365,32 @@ export function summarise(scope: string, day: string, rows: Row[], escalations: 
     spotlights.push({ kind: "quiet", severity: "info", title: "No incidents recorded yet for the day",
       detail: `The incident database has none for the day, against ${avg7.incidents} a day over the previous week. This may mean incidents are not yet entered, not that none happened.`, basis });
 
+  // The week against the week before.
+  const W = fortnight.week, L = fortnight.lastWeek;
+  const pct = (a: number, b: number) => Math.round(((a - b) / Math.max(1, b)) * 100);
+  const basis14 = `${rows.filter((r) => in14.includes(r.d)).length} incidents in the Lens incident database over the past 14 days`;
+  if (W.incidents >= 5 && W.incidents >= L.incidents * 1.3)
+    spotlights.push({ kind: "week-up", severity: W.incidents >= L.incidents * 2 ? "high" : "medium", title: `Violence up ${pct(W.incidents, L.incidents)}% on the week`,
+      detail: `${W.incidents} incidents and ${W.deaths} civilian deaths in the past 7 days, against ${L.incidents} incidents and ${L.deaths} deaths the week before.`, basis: basis14 });
+  else if (L.incidents >= 5 && W.incidents <= L.incidents * 0.7)
+    spotlights.push({ kind: "week-down", severity: "info", title: `Recorded violence down ${Math.abs(pct(W.incidents, L.incidents))}% on the week`,
+      detail: `${W.incidents} incidents in the past 7 days against ${L.incidents} the week before. Part of the fall may be incidents not yet entered.`, basis: basis14 });
+  const rising = fortnight.areas.filter((a) => a.week >= 3 && a.week >= a.lastWeek * 2).slice(0, 3);
+  if (rising.length)
+    spotlights.push({ kind: "rising-area", severity: "medium", title: rising.length === 1 ? `${rising[0].place} heating up` : "Violence concentrating in new hotspots",
+      detail: rising.map((a) => `${a.place}: ${a.week} incidents this week, ${a.lastWeek} the week before`).join("; ") + ".", basis: basis14 });
+  const weekActorShift = fortnight.actors.find((a) => a.group === "AOG / Terrorism");
+  if (weekActorShift && W.incidents >= 6) {
+    const sw = Math.round((weekActorShift.week / W.incidents) * 100), sl = Math.round((weekActorShift.lastWeek / Math.max(1, L.incidents)) * 100);
+    if (sw >= sl + 15 && !spotlights.some((x) => x.kind === "actor-shift"))
+      spotlights.push({ kind: "actor-shift", severity: "medium", title: "Armed groups behind more of the violence", detail: `${sw}% of this week's incidents, against ${sl}% the week before.`, basis: basis14 });
+  }
+
   const rank = { high: 0, medium: 1, info: 2 };
   spotlights.sort((a, b) => rank[a.severity] - rank[b.severity]);
-  return { day, scope, series, today, avg7, avg30, actors, tactics, hotspots, escalations, incidents, spotlights };
+  const lastWeekPoints = lwk
+    .filter((r) => r.latitude !== null && r.longitude !== null && Number.isFinite(r.latitude) && !(r.latitude === 0 && r.longitude === 0))
+    .slice(0, 600)
+    .map((r) => ({ lat: r.latitude!, lon: r.longitude!, tactic: tacticName(r.tactic) }));
+  return { day, scope, series, today, avg7, avg30, actors, tactics, hotspots, escalations, incidents, spotlights, fortnight, lastWeekPoints };
 }

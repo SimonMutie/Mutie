@@ -11,7 +11,8 @@ import { bingNews, reviewCountryName, searchPlaces } from "./reviewCollector";
 import { resolvePlace, type GeocodeBudget } from "./geocoder";
 import { digestMap, RISK_FILL, type MapRisk } from "./digestMap";
 import { conflictPicture, ACTOR_COLOR, type ConflictPicture } from "./conflictPicture";
-import { dashboardSvg } from "./digestDashboard";
+import { dashboardSvg, travelSvg } from "./digestDashboard";
+import { travelRisk, type TravelRisk } from "./travelRisk";
 
 /**
  * Daily country digests: every morning, for each country followed, the previous day's major developments in four
@@ -220,6 +221,8 @@ export interface DigestContent {
   watch?: string[];
   coverage?: Coverage;
   picture?: ConflictPicture;
+  /** Road and area travel risk from the past week's incidents. */
+  travel?: TravelRisk;
 }
 
 /** The Africa-wide digest's code. */
@@ -686,6 +689,14 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
   } catch (err) {
     console.error("[digest] conflict picture failed", err);
   }
+  let travel: TravelRisk | undefined;
+  if (picture) {
+    try {
+      travel = await travelRisk(env, code, picture, picture.lastWeekPoints ?? []);
+    } catch (err) {
+      console.error("[digest] travel risk failed", err);
+    }
+  }
 
   // Assessment: executive summary, outlook, early warnings and what to watch, from the developments and the
   // measured patterns only.
@@ -699,6 +710,9 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
         `- On the day: ${picture.today.incidents} incidents, ${picture.today.deaths} civilian deaths, in ${picture.today.places} areas; 7-day daily average ${picture.avg7.incidents} incidents and ${picture.avg7.deaths} deaths.\n` +
         picture.spotlights.map((sp) => `- ${sp.title}: ${sp.detail}`).join("\n") +
         (picture.escalations.length ? `\n- Escalations flagged: ${picture.escalations.slice(0, 8).map((e) => `${e.level} — ${e.headline} (${e.place}, ${e.country})`).join("; ")}` : "")
+      : "";
+    const roadsNote = travel?.corridors.filter((r) => r.level !== "Low").length
+      ? `\n\nRoads rated by the incidents recorded near them over the past 7 days:\n${travel.corridors.filter((r) => r.level !== "Low").map((r) => `- ${r.name}: ${r.level} (${r.week} incidents this week, ${r.lastWeek} the week before; ${r.threats.join(", ") || "no tactic recorded"})`).join("\n")}`
       : "";
     const r = await callStructured<Assessed>(env, {
       role: "analyst",
@@ -714,7 +728,7 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
         `and 3 to 6 developments to watch over the next 24 to 72 hours. ` +
         `Never present a forecast or possibility as an established fact; use "could", "may", "risks". Do not invent events, figures or sources. If the evidence for a warning is thin, give it Low confidence or leave it out. ` +
         `A lack of reporting is not evidence that nothing happened. Plain, neutral British English.`,
-      user: numbered + measured,
+      user: numbered + measured + roadsNote,
       schema: ASSESS_SCHEMA,
     }).catch((err) => {
       console.error("[digest] assessment failed", err);
@@ -760,7 +774,8 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
     earlyWarnings: (assessed?.early_warnings ?? []).filter((w) => w.indicator && w.evidence).map((w) => ({ ...w, confidence: CONFIDENCES.includes(w.confidence) ? w.confidence : "Low" })),
     watch: (assessed?.watch ?? []).filter(Boolean).slice(0, 8),
     coverage,
-    picture,
+    picture: picture ? { ...picture, lastWeekPoints: undefined } : undefined,
+    travel,
   };
 }
 
@@ -883,20 +898,27 @@ export async function isFollowing(env: Env, userId: string, code: string): Promi
 // ── The page ─────────────────────────────────────────────────────────────
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const SECTION_COLOR: Record<DigestSection, string> = { security: "#b3261e", politics: "#1f4e8c", humanitarian: "#0f7b6c", neighbours: "#7a5a12" };
-const SHORT: Record<DigestSection, string> = { security: "Security", politics: "Politics", humanitarian: "Humanitarian", neighbours: "Neighbours" };
-const SECTION_ICON: Record<DigestSection, string> = {
-  security: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/>',
-  politics: '<path d="M3 21h18M5 21V10m4 11V10m6 11V10m4 11V10M2 10l10-6 10 6"/>',
-  humanitarian: '<path d="M12 21s-7-4.4-9.3-9A5.3 5.3 0 0 1 12 6.6 5.3 5.3 0 0 1 21.3 12C19 16.6 12 21 12 21z"/>',
-  neighbours: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+const SECTION_COLOR: Record<DigestSection, string> = { security: "#9f1d1d", politics: "#1d3f73", humanitarian: "#0b6b5d", neighbours: "#6b4e12" };
+const SECTION_KICKER: Record<DigestSection, string> = { security: "Pillar one", politics: "Pillar two", humanitarian: "Pillar three", neighbours: "Pillar four" };
+const PRI_COLOR: Record<Priority, string> = { Critical: "#b42318", High: "#d4541a", Medium: "#b7860b", Low: "#4b7a3a" };
+const LEVEL_COLOR: Record<string, string> = { Extreme: "#b42318", High: "#e2611b", Moderate: "#d99a0b", Low: "#3f8f5f" };
+const SEV_COLOR = { high: "#b42318", medium: "#d4541a", info: "#55606d" } as const;
+const SPOT_ICON: Record<string, string> = {
+  surge: "▲", lethality: "✚", "new-area": "◎", spread: "⤢", persistent: "≡", "actor-shift": "⇄", tactic: "✦", escalation: "!", quiet: "…", "week-up": "▲", "week-down": "▼", "rising-area": "◉",
 };
+const LEVELS = ["Low", "Moderate", "High", "Extreme"] as const;
 
-const PRI_COLOR: Record<Priority, string> = { Critical: "#b3261e", High: "#c2410c", Medium: "#a16207", Low: "#3f6212" };
-const SEV_COLOR = { high: "#b3261e", medium: "#c2410c", info: "#475569" } as const;
-const SPOT_ICON: Record<string, string> = { surge: "▲", lethality: "✚", "new-area": "◎", spread: "⇲", persistent: "≡", "actor-shift": "⇄", tactic: "✦", escalation: "!", quiet: "…" };
+/** The overall threat level of the day: the highest of the developments' priority, the travel risk and the measured patterns. */
+export function threatLevel(c: DigestContent): (typeof LEVELS)[number] {
+  const fromPri: Record<Priority, number> = { Critical: 3, High: 2, Medium: 1, Low: 0 };
+  let n = 0;
+  for (const e of c.entries) if (e.section !== "neighbours" || c.country === CONTINENT) n = Math.max(n, fromPri[e.priority ?? "Low"]);
+  if (c.travel) n = Math.max(n, LEVELS.indexOf(c.travel.overall as (typeof LEVELS)[number]));
+  if (c.picture?.spotlights.some((s) => s.severity === "high")) n = Math.max(n, 2);
+  return LEVELS[n];
+}
 
-/** Everything the page and the interactive PDF draw: the order, the numbers, the map and the dashboard. */
+/** Everything the page and the interactive PDF draw: the order, the numbers, the map, the dashboard and the roads. */
 export function digestLayout(c: DigestContent) {
   const ordered = c.version ? c.entries : displayOrder(c.entries, c.country);
   const numOf = new Map(ordered.map((e, i) => [e, i + 1]));
@@ -905,194 +927,275 @@ export function digestLayout(c: DigestContent) {
   const map = digestMap({
     scope: c.country,
     scopeName: c.countryName,
-    dayLabel,
+    dayLabel: `week to ${dayLabel}`,
     pins: security.map((e) => ({
       n: numOf.get(e)!, title: e.title, place: e.place?.split(",")[0] ?? null, lat: e.lat!, lon: e.lon!, risk: e.risk ?? "Moderate",
       priority: e.priority, confidence: e.confidence, summary: e.summary, url: e.sources[0]?.url ?? null, countryName: e.country ? nameOfCountry(e.country) : null,
     })),
     incidents: (c.picture?.incidents ?? []).map((i) => ({ ...i, color: ACTOR_COLOR[i.actor] })),
     escalations: c.picture?.escalations ?? [],
+    roads: (c.travel?.corridors ?? []).map((r) => ({ name: r.name, level: r.level, line: r.line, approximate: r.approximate, trend: r.trend, week: r.week, advice: r.advice, threats: r.threats })),
   });
   const dashboard = c.picture ? dashboardSvg(c.picture) : null;
-  return { ordered, numOf, map, dashboard };
+  const roads = c.travel ? travelSvg(c.travel) : null;
+  return { ordered, numOf, map, dashboard, roads, threat: threatLevel(c) };
 }
 
-/** The digest as one self-contained page: read in the app, printed or saved as PDF. */
+const CONTOURS = `url("data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns='http://www.w3.org/2000/svg' width='600' height='600' viewBox='0 0 600 600'><g fill='none' stroke='#c9a227' stroke-opacity='0.13' stroke-width='1'>${Array.from({ length: 14 }, (_, i) => `<path d='M-20 ${60 + i * 38} C 120 ${20 + i * 40}, 220 ${110 + i * 36}, 340 ${70 + i * 39} S 540 ${30 + i * 41}, 640 ${80 + i * 37}'/>`).join("")}</g></svg>`
+)}")`;
+
+/** The digest as one self-contained page: read in the app, printed or saved. */
 export function digestHtml(c: DigestContent): string {
-  const { ordered, numOf, map, dashboard } = digestLayout(c);
+  const { ordered, numOf, map, dashboard, roads, threat } = digestLayout(c);
   const continent = c.country === CONTINENT;
-  const title = continent ? "Africa Daily Security, Political &amp; Humanitarian Intelligence Digest" : `${esc(c.countryName)} Daily Digest`;
-  const where = (e: DigestEntry) => [e.place, e.country ? nameOfCountry(e.country) : null].filter((x, i, a) => x && a.indexOf(x) === i).join(" · ");
-  const badge = (cls: string, text: string, style = "") => `<span class="${cls}"${style ? ` style="${style}"` : ""}>${esc(text)}</span>`;
+  const where = (e: DigestEntry) => [e.place, e.country ? nameOfCountry(e.country) : null].filter((x, i, a) => x && a.indexOf(x) === i).join(", ");
+  const dayShort = longDay(c.day).replace(/^\w+, /, "");
+  const issued = new Date(Date.parse(`${c.day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
   const entry = (e: DigestEntry) => {
     const n = numOf.get(e)!;
-    const tags = [
-      e.priority ? badge("pri", e.priority, `--p:${PRI_COLOR[e.priority]}`) : "",
-      e.confidence ? badge("conf", `${e.confidence} confidence`) : "",
-      e.isUpdate ? badge("upd", "Update") : e.priority ? badge("new", "New") : "",
-      e.eventType ? badge("etype", e.eventType) : "",
-    ].join("");
-    const risk = e.risk ? `<span class="risk r${e.risk}">${e.risk} risk</span>` : "";
+    const pc = PRI_COLOR[e.priority ?? "Medium"];
+    const meta = [e.eventType, where(e)].filter(Boolean).map((x) => esc(x!)).join(" <i>·</i> ");
     const srcs = e.sources
-      .map((s, i) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${i + 1}. ${esc(s.outlet)}${s.published ? ` <span>${fmtTime(s.published)}</span>` : ""}</a>`)
+      .map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.outlet)}${s.published ? `<span>${fmtTime(s.published)}</span>` : ""}</a>`)
       .join("");
-    return `<article id="d${n}"><div class="num">${n}</div><div class="body">${tags ? `<div class="tags">${tags}</div>` : ""}<h3>${esc(e.title)}</h3><div class="where">${esc(where(e))}${risk}</div><p>${esc(e.summary)}</p>${
-      e.significance ? `<p class="sig"><b>Why it matters.</b> ${esc(e.significance)}</p>` : ""
-    }${e.conflicting ? `<p class="clash"><b>Conflicting accounts.</b> ${esc(e.conflicting)}</p>` : ""}<div class="src"><b>Sources${e.outlets ? ` · ${e.outlets} independent outlet${e.outlets === 1 ? "" : "s"}` : ""}</b>${srcs}</div></div></article>`;
+    return `<article class="ent" id="d${n}"><div class="rail"><div class="no">${String(n).padStart(2, "0")}</div>${e.priority ? `<div class="pri" style="--p:${pc}">${esc(e.priority)}</div>` : ""}${
+      e.confidence ? `<div class="conf"><b>${esc(e.confidence)}</b> confidence</div>` : ""
+    }${e.isUpdate ? `<div class="upd">Update</div>` : ""}</div><div class="txt"><div class="emeta">${meta}${e.risk ? `<span class="rk" style="--r:${LEVEL_COLOR[e.risk === "Extreme" ? "Extreme" : e.risk]}">${esc(e.risk)} risk</span>` : ""}</div><h3>${esc(e.title)}</h3><p>${esc(e.summary)}</p>${
+      e.significance ? `<p class="why"><span>Why it matters</span>${esc(e.significance)}</p>` : ""
+    }${e.conflicting ? `<p class="clash"><span>Conflicting accounts</span>${esc(e.conflicting)}</p>` : ""}<div class="src"><b>Sources${e.outlets ? ` · ${e.outlets} independent` : ""}</b>${srcs}</div></div></article>`;
   };
-  let secNo = 1;
-  const section = (s: DigestSection) => {
+  let no = 1;
+  const opener = (kicker: string, title: string, color: string, note = "") => `<div class="opener" style="--c:${color}"><span class="sno">${String(++no).padStart(2, "0")}</span><div><span class="kick">${esc(kicker)}</span><h2>${title}</h2>${note ? `<p class="onote">${note}</p>` : ""}</div></div>`;
+  const pillar = (s: DigestSection) => {
     const list = ordered.filter((e) => e.section === s);
     if (!list.length) return "";
     let inner = "";
-    if (continent && s !== "neighbours") {
-      let region = "";
-      let country = "";
-      for (const e of list) {
+    let region = "";
+    let country = "";
+    for (const e of list) {
+      if (continent && s !== "neighbours") {
         const r = regionOf(e.country);
         if (r !== region) {
-          inner += `<h4>${esc(r)}</h4>`;
+          inner += `<h4 class="grp">${esc(r)}</h4>`;
           region = r;
           country = "";
         }
         if (e.country !== country) {
-          inner += `<h5>${esc(nameOfCountry(e.country))}</h5>`;
+          inner += `<h5 class="sub">${esc(nameOfCountry(e.country))}</h5>`;
           country = e.country ?? "";
         }
-        inner += entry(e);
+      } else if (s === "neighbours" && (e.country ?? "") !== country) {
+        inner += `<h4 class="grp">${esc(nameOfCountry(e.country) || "Other")}</h4>`;
+        country = e.country ?? "";
       }
-    } else if (s === "neighbours") {
-      let country = "";
-      for (const e of list) {
-        if ((e.country ?? "") !== country) {
-          inner += `<h4>${esc(nameOfCountry(e.country) || "Other")}</h4>`;
-          country = e.country ?? "";
-        }
-        inner += entry(e);
-      }
-    } else inner = list.map(entry).join("");
-    secNo++;
-    return `<section style="--c:${SECTION_COLOR[s]}"><h2><i>${secNo}</i><svg viewBox="0 0 24 24">${SECTION_ICON[s]}</svg>${esc(sectionTitle(s, c.country))}</h2>${inner}</section>`;
+      inner += entry(e);
+    }
+    return `<section class="sec" style="--c:${SECTION_COLOR[s]}">${opener(SECTION_KICKER[s], esc(sectionTitle(s, c.country)), SECTION_COLOR[s])}${inner}</section>`;
   };
 
-  // 1. Executive summary.
-  const exec = c.executive?.length
-    ? `<ol class="exec">${c.executive
+  // Cover.
+  const gauge = LEVELS.map((l) => `<span class="${l === threat ? "on" : ""}" style="--g:${LEVEL_COLOR[l]}">${l}</span>`).join("");
+  const cover = `<header class="cover"><div class="topbar"><span>AFRILENS INTELLIGENCE</span><span>THE LENS · DAILY BRIEF</span><span>${esc(dayShort.toUpperCase())}</span></div>
+<div class="cvgrid"><div><div class="ckick">${continent ? "Continental · 54 countries" : esc(regionOf(c.country))} · Security · Politics · Humanitarian</div><h1>${continent ? "Africa" : esc(c.countryName)}<em>Daily Intelligence Brief</em></h1>${
+    c.overview ? `<p class="dek">${esc(c.overview)}</p>` : ""
+  }</div>
+<aside class="panel"><div class="plabel">Threat outlook</div><div class="gauge">${gauge}</div>${
+    c.travel ? `<div class="prow"><span>Travel risk</span><b style="color:${LEVEL_COLOR[c.travel.overall]}">${esc(c.travel.overall)}</b></div>` : ""
+  }<div class="prow"><span>Reporting period</span><b>${esc(dayShort)}<br><small>00:00–23:59 Nairobi (21:00–20:59 UTC)</small></b></div><div class="prow"><span>Trends</span><b>Past 14 days</b></div>${
+    c.coverage ? `<div class="prow"><span>Languages</span><b>${esc(c.coverage.languages.join(", "))}</b></div>` : ""
+  }<div class="prow"><span>Issued</span><b>${esc(longDay(issued).replace(/^\w+, /, ""))}, 06:00 EAT</b></div></aside></div></header>`;
+
+  // 01 Key judgements.
+  const judgements = c.executive?.length
+    ? `<ol class="kj">${c.executive
         .map((x) => {
           const e = ordered[x.n - 1];
           if (!e) return "";
-          return `<li><a href="#d${x.n}"><span class="pri" style="--p:${PRI_COLOR[e.priority ?? "Medium"]}">${esc(e.priority ?? "Medium")}</span><b>${esc(e.title)}</b><em>${esc([nameOfCountry(e.country ?? c.country), longDay(c.day).replace(/^\w+, /, "")].join(" · "))}</em></a><p>${esc(x.significance)}</p></li>`;
+          return `<li><a href="#d${x.n}"><span class="kpri" style="--p:${PRI_COLOR[e.priority ?? "Medium"]}">${esc(e.priority ?? "Medium")}</span><b>${esc(e.title)}</b></a><p>${esc(x.significance)}</p><em>${esc(nameOfCountry(e.country ?? c.country))}${e.confidence ? ` · ${esc(e.confidence)} confidence` : ""}</em></li>`;
         })
         .join("")}</ol>`
-    : "";
-  const outlook = c.outlook ? `<div class="outlook"><span>Assessment · outlook</span><p>${esc(c.outlook)}</p></div>` : "";
+    : c.overview
+      ? `<p class="lead">${esc(c.overview)}</p>`
+      : "";
+  const topPatterns = (c.picture?.spotlights ?? []).filter((s) => s.severity !== "info").slice(0, 3);
+  const side = `<aside class="side">${c.outlook ? `<div class="outlook"><span>Assessment · outlook</span><p>${esc(c.outlook)}</p></div>` : ""}${
+    topPatterns.length ? `<div class="mini"><span>Key patterns, past two weeks</span>${topPatterns.map((p) => `<p><b>${esc(p.title)}.</b> ${esc(p.detail)}</p>`).join("")}</div>` : ""
+  }</aside>`;
+  const s1 = `<section class="sec intro" style="--c:#0d1b2a"><div class="opener" style="--c:#0d1b2a"><span class="sno">01</span><div><span class="kick">Executive intelligence summary</span><h2>Key judgements</h2></div></div><div class="twocol"><div>${judgements}</div>${side}</div></section>`;
 
-  // Conflict picture from the Lens's monitoring.
+  // The map.
+  const mapSec = map
+    ? `<section class="mapsec"><div class="mframe">${map.svg}</div><p class="mapnote"><b>Conflict and security, past 7 days.</b> Hover any marker or road for details; click a numbered development to open its source. Areas shaded by incidents recorded by the Lens over the week, hatched where it flagged an escalation; older incidents fainter.</p></section>`
+    : "";
+
+  // 02 The fortnight in conflict.
   const pic = c.picture;
-  const spot = pic?.spotlights.length
+  const spots = pic?.spotlights.length
     ? `<div class="spots">${pic.spotlights
-        .slice(0, 6)
+        .slice(0, 8)
         .map((sp) => `<div class="spot" style="--s:${SEV_COLOR[sp.severity]}"><div class="si">${SPOT_ICON[sp.kind] ?? "•"}</div><div><b>${esc(sp.title)}</b><p>${esc(sp.detail)}</p></div></div>`)
-        .join("")}</div><p class="basis">Key patterns, measured — not forecasts. Basis: ${esc([...new Set(pic.spotlights.map((x) => x.basis))].join("; "))}.</p>`
+        .join("")}</div><p class="basis">Measured patterns, not forecasts. Basis: ${esc([...new Set(pic.spotlights.map((x) => x.basis))].join("; "))}.</p>`
     : "";
   const escList = pic?.escalations.length
-    ? `<h4>Escalations flagged by the Lens</h4><ul class="escs">${pic.escalations
+    ? `<h4 class="grp">Escalations flagged by the Lens this week</h4><div class="escs">${pic.escalations
         .slice(0, 10)
-        .map((e) => `<li><span class="lvl l${esc(e.level)}">${esc(e.level)}</span><b>${esc(e.headline)}</b> <em>${esc([e.place, e.country].filter(Boolean).join(", "))}</em>${e.summary ? `<p>${esc(e.summary)}</p>` : ""}</li>`)
-        .join("")}</ul>`
+        .map((e) => `<div class="esc"><span class="lvl l${esc(e.level)}">${esc(e.level)}</span><div><b>${esc(e.headline)}</b><em>${esc([e.place, e.country].filter(Boolean).join(", "))}</em>${e.summary ? `<p>${esc(e.summary)}</p>` : ""}</div></div>`)
+        .join("")}</div>`
     : "";
-  const picture = pic
-    ? `<section class="pic" style="--c:#0f1b2d"><h2><i>◆</i>Conflict picture of the day <small>from the Lens conflict monitoring</small></h2>${spot || `<p class="none">No marked change against the previous days in the Lens's incident data.</p>`}${dashboard ? `<div class="dash">${dashboard}</div>` : ""}${escList}</section>`
+  const fortnight = pic
+    ? `<section class="sec" style="--c:#0d1b2a">${opener("From the Lens conflict monitoring", "The fortnight in conflict", "#0d1b2a", "Trends over the past 14 days from the Lens incident database and escalation monitor, this week against the week before.")}${spots}${
+        dashboard ? `<div class="dash">${dashboard}</div>` : ""
+      }${escList}</section>`
     : "";
 
-  // The four pillars, then early warning, watch list, coverage, sources, numbered in turn.
-  const body = SECTION_ORDER.map(section).join("");
+  // 03 Travel risk.
+  const tr = c.travel;
+  const travel = tr
+    ? `<section class="sec" style="--c:#7a3b0c">${opener("Movement and road security", `Travel risk <span class="lvlbig" style="--l:${LEVEL_COLOR[tr.overall]}">${esc(tr.overall)}</span>`, "#7a3b0c", esc(tr.basis))}${roads ? `<div class="roads">${roads}</div>` : ""}${
+        tr.corridors.some((r) => r.level !== "Low")
+          ? `<table class="tt"><thead><tr><th style="width:24%">Road</th><th style="width:14%">Risk</th><th style="width:12%">This week</th><th>Advice</th></tr></thead><tbody>${tr.corridors
+              .filter((r) => r.level !== "Low")
+              .map(
+                (r) =>
+                  `<tr><td><b>${esc(r.name)}</b><small>${r.lengthKm} km${r.approximate ? " · approximate line" : ""}</small></td><td><span class="chip" style="--l:${LEVEL_COLOR[r.level]}">${esc(r.level)}</span><small class="t${r.trend}">${r.trend === "up" ? "▲ rising" : r.trend === "down" ? "▼ easing" : "■ steady"}</small></td><td class="n">${r.week}<small>${r.lastWeek} the week before</small></td><td>${esc(r.advice)}${
+                    r.escalations.length ? `<small>Nearby: ${esc(r.escalations.slice(0, 2).join("; "))}</small>` : ""
+                  }</td></tr>`
+              )
+              .join("")}</tbody></table>`
+          : ""
+      }${(() => {
+        const quiet = tr.corridors.filter((r) => r.level === "Low");
+        return quiet.length ? `<p class="quiet"><b>No incident recorded near these roads in the past two weeks:</b> ${quiet.map((r) => esc(r.name)).join(" · ")}. Normal precautions; avoid night travel.</p>` : "";
+      })()}${
+        tr.areas.length
+          ? `<h4 class="grp">Areas, past 7 days</h4><div class="areas">${tr.areas
+              .map((a) => `<div class="area" style="--l:${LEVEL_COLOR[a.level]}"><span class="chip" style="--l:${LEVEL_COLOR[a.level]}">${esc(a.level)}</span><b>${esc(a.place)}</b><small>${esc(a.country)} · ${a.week} incident${a.week === 1 ? "" : "s"} (${a.lastWeek} the week before)${a.threat ? ` · mainly ${esc(a.threat.toLowerCase())}` : ""}</small></div>`)
+              .join("")}</div>`
+          : ""
+      }</section>`
+    : "";
+
+  const pillars = SECTION_ORDER.map(pillar).join("");
   const ew = c.earlyWarnings?.length
-    ? `<section style="--c:#7c2d12"><h2><i>${++secNo}</i>Early Warning &amp; Emerging Risks</h2><p class="caveat">Assessments and possible developments, not confirmed events.</p>${c.earlyWarnings
+    ? `<section class="sec" style="--c:#7c2d12">${opener("Assessment, not confirmed events", "Early warning &amp; emerging risks", "#7c2d12")}${c.earlyWarnings
         .map(
-          (w) => `<div class="ew"><div class="ewh"><b>${esc(w.indicator)}</b><span class="conf">${esc(w.confidence)} confidence</span></div><dl><dt>Evidence</dt><dd>${esc(w.evidence)}</dd><dt>Where</dt><dd>${esc(w.geography)}</dd><dt>Could mean</dt><dd>${esc(w.implications)}</dd><dt>Watch next</dt><dd>${esc(w.watch)}</dd></dl></div>`
+          (w) => `<div class="ew"><div class="ewh"><b>${esc(w.indicator)}</b><span>${esc(w.confidence)} confidence</span></div><dl><dt>Evidence</dt><dd>${esc(w.evidence)}</dd><dt>Where</dt><dd>${esc(w.geography)}</dd><dt>Could mean</dt><dd>${esc(w.implications)}</dd><dt>Watch next</dt><dd>${esc(w.watch)}</dd></dl></div>`
         )
         .join("")}</section>`
     : "";
-  const watch = c.watch?.length ? `<section style="--c:#334155"><h2><i>${++secNo}</i>Developments to Watch <small>next 24–72 hours</small></h2><ul class="watch">${c.watch.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></section>` : "";
-  const cov = c.coverage;
-  const coverage = cov
-    ? `<section style="--c:#475569"><h2><i>${++secNo}</i>Collection &amp; Coverage Gaps</h2><ul class="cov">
-<li>${cov.itemsScanned} reports of the day read from ${cov.outlets} outlets, through the platform's feeds${cov.feeds ? "" : " (unavailable today)"} and ${cov.searches} news searches${cov.searchesFailed ? `, of which ${cov.searchesFailed} returned nothing` : ""}.</li>
-<li>Languages found in the day's reports: ${esc(cov.languages.join(", "))}.</li>
-${cov.thinSections.length ? `<li>Thin coverage: ${esc(cov.thinSections.join(", "))} (fewer than two developments).</li>` : ""}
-${cov.unlocated ? `<li>${cov.unlocated} security development${cov.unlocated === 1 ? "" : "s"} could not be placed precisely on the map.</li>` : ""}
-${cov.conflicting ? `<li>${cov.conflicting} development${cov.conflicting === 1 ? " has" : "s have"} conflicting accounts, marked in the text.</li>` : ""}
-${cov.notes.map((n) => `<li>${esc(n)}</li>`).join("")}
-<li><b>A lack of reporting is never confirmation that nothing happened.</b></li></ul></section>`
+  const watch = c.watch?.length
+    ? `<section class="sec" style="--c:#334155">${opener("Next 24 to 72 hours", "Developments to watch", "#334155")}<ol class="watch">${c.watch.map((w) => `<li>${esc(w)}</li>`).join("")}</ol></section>`
     : "";
-  const refs = `<section style="--c:#1f4e8c"><h2><i>${++secNo}</i>Sources &amp; References</h2><ol class="refs">${ordered
-    .map((e, i) => `<li><a href="#d${i + 1}">${esc(e.title)}</a>${e.sources.map((s) => `<a class="ext" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.outlet)} — ${esc(clipText(s.title, 90))}</a>`).join("")}</li>`)
+  const cv = c.coverage;
+  const coverage = cv
+    ? `<section class="sec" style="--c:#55606d">${opener("Collection and coverage gaps", "What we saw, and what we could not", "#55606d")}<div class="cov">
+<div><span>Reports read</span><b>${cv.itemsScanned} reports, ${cv.outlets} outlets</b></div>
+<div><span>Searches</span><b>${cv.searchesFailed ? `${cv.searchesFailed} of ${cv.searches} empty` : `All ${cv.searches} answered`}</b><small>${cv.feeds ? "Platform feeds read" : "Platform feeds unavailable"}</small></div>
+<div><span>Languages found</span><b>${esc(cv.languages.join(", "))}</b></div>
+<div><span>Conflicting accounts</span><b>${cv.conflicting ? `${cv.conflicting}, marked in the text` : "None found"}</b></div></div>
+<ul class="covl">${cv.thinSections.length ? `<li>Thin coverage: ${esc(cv.thinSections.join(", "))}.</li>` : ""}${cv.unlocated ? `<li>${cv.unlocated} security development${cv.unlocated === 1 ? "" : "s"} could not be placed precisely on the map.</li>` : ""}${cv.notes.map((n) => `<li>${esc(n)}</li>`).join("")}<li><b>A lack of reporting is never confirmation that nothing happened.</b></li></ul></section>`
+    : "";
+  const refs = `<section class="sec" style="--c:#1d3f73">${opener("Traceability", "Sources &amp; references", "#1d3f73")}<ol class="refs">${ordered
+    .map((e, i) => `<li><a href="#d${i + 1}">${esc(e.title)}</a>${e.sources.map((s) => `<a class="ext" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.outlet)} — ${esc(clipText(s.title, 96))}</a>`).join("")}</li>`)
     .join("")}</ol></section>`;
 
-  const issued = new Date(Date.parse(`${c.day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${continent ? "Africa Daily Intelligence Digest" : `${esc(c.countryName)} Daily Digest`} — ${esc(longDay(c.day))}</title>
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${continent ? "Africa" : esc(c.countryName)} Daily Intelligence Brief — ${esc(longDay(c.day))}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
 <style>
-*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#e9ecf0;font-family:"Segoe UI",system-ui,-apple-system,Arial,sans-serif;color:#1b1f24;line-height:1.5}
-.page{max-width:1000px;margin:0 auto;background:#fff;box-shadow:0 2px 18px rgba(0,0,0,.08)}
-header{background:linear-gradient(135deg,#0b1626,#13243d);color:#fff;padding:30px 40px 24px;border-bottom:5px solid #d4af37;position:relative;overflow:hidden}
-header:after{content:"";position:absolute;right:-60px;top:-60px;width:240px;height:240px;border:1px solid rgba(212,175,55,.25);border-radius:50%}
-.kicker{font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:#d4af37;font-weight:700}
-h1{margin:8px 0 8px;font-size:${continent ? 27 : 32}px;letter-spacing:-.01em;line-height:1.15;max-width:760px}
-.meta{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:12.5px;color:#c6cfdb}.meta b{color:#fff;font-weight:600}
-section{padding:24px 40px 10px;border-bottom:1px solid #eceef1}
-section h2{display:flex;align-items:center;gap:10px;margin:0 0 16px;font-size:17px;color:var(--c);text-transform:uppercase;letter-spacing:.05em}
-section h2 i{font-style:normal;display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;border-radius:6px;background:var(--c);color:#fff;font-size:13px}
-section h2 small{font-size:11px;text-transform:none;letter-spacing:0;color:#6b7480;font-weight:500}
-section h2 svg{width:22px;height:22px;fill:none;stroke:var(--c);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-h4{margin:18px 0 8px;font-size:12.5px;text-transform:uppercase;letter-spacing:.12em;color:#3b4552;border-bottom:2px solid #e3e6ea;padding-bottom:4px}
-h5{margin:12px 0 8px;font-size:13px;color:var(--c);letter-spacing:.02em}
-article{display:flex;gap:14px;margin:0 0 18px;page-break-inside:avoid;scroll-margin-top:12px}
-.num{flex:0 0 30px;height:30px;border-radius:50%;background:var(--c);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;margin-top:2px}
-.body{flex:1;border-left:2px solid #eceef1;padding-left:14px}
-.tags{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:4px}
-.tags span,.exec .pri{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border-radius:4px;padding:1px 7px}
-.pri{background:var(--p);color:#fff}.conf{background:#eef2f7;color:#334155;border:1px solid #d5dce5}.upd{background:#fff7e0;color:#8a6d00;border:1px solid #f0dc8a}.new{background:#e8f4ec;color:#1e7a46}.etype{background:#f2f0fa;color:#4c3d8f}
-h3{margin:0;font-size:16.5px;line-height:1.3}
-.where{font-size:12px;color:#5b6573;margin-top:2px;font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.risk{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border-radius:9px;padding:1px 8px;border:1px solid}
-.rExtreme{color:#b3261e;background:#fdecea;border-color:#f3b4ae}.rHigh{color:#b45309;background:#fff4e5;border-color:#f6c98f}.rModerate{color:#8a6d00;background:#fff9db;border-color:#f0dc8a}.rLow{color:#1e7a46;background:#eaf7ef;border-color:#a9dcbc}
-.body p{margin:6px 0 6px;font-size:14.5px}.body p.sig{font-size:13.5px;color:#26313d;background:#f6f8fa;border-radius:6px;padding:6px 10px}.body p.clash{font-size:13px;color:#7c2d12;background:#fff4ed;border-radius:6px;padding:6px 10px}
-.src{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.src b{color:#5b6573;font-weight:600}
-.src a{color:#1f4e8c;text-decoration:none}.src a span{color:#8a93a0}
-.lead{font-size:15.5px;margin:0 0 14px}
-.exec{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px}.exec li{border:1px solid #e3e6ea;border-radius:8px;padding:9px 12px;background:#fafbfc}
-.exec a{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;text-decoration:none;color:#1b1f24}.exec b{font-size:15px}.exec em{font-style:normal;font-size:12px;color:#5b6573}.exec p{margin:4px 0 0;font-size:13.5px;color:#334155}
-.outlook{border-left:4px solid #d4af37;background:#fbf7e9;padding:10px 14px;border-radius:0 8px 8px 0;margin:6px 0 8px}.outlook span{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;font-weight:800;color:#8a6d00}.outlook p{margin:4px 0 0;font-size:14.5px}
-.mapsec{padding:22px 40px 22px}.mapsec .frame{border-radius:10px;overflow:hidden;box-shadow:0 6px 22px rgba(11,22,38,.3)}
-.mapnote{font-size:11.5px;color:#6b7480;margin:8px 0 0}
-.spots{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;margin-bottom:14px}
-.spot{display:flex;gap:10px;border:1px solid #e3e6ea;border-left:4px solid var(--s);border-radius:8px;padding:10px 12px;background:#fff;page-break-inside:avoid}
-.spot .si{flex:0 0 28px;height:28px;border-radius:50%;background:var(--s);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800}
-.spot b{font-size:14px}.spot p{margin:3px 0 0;font-size:13px;color:#334155}.basis{font-size:11.5px;color:#6b7480;margin:-4px 0 14px}
-.dash{border-radius:10px;overflow:hidden;margin:4px 0 10px}
-.escs{list-style:none;padding:0;margin:0 0 10px}.escs li{padding:7px 0;border-bottom:1px dashed #e3e6ea;font-size:13.5px}.escs em{font-style:normal;color:#5b6573;font-size:12px}.escs p{margin:3px 0 0;font-size:13px;color:#334155}
-.lvl{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;padding:1px 7px;margin-right:6px;color:#fff;background:#a16207}.lcritical{background:#b3261e}.lelevated{background:#c2410c}
-.caveat{font-size:12.5px;color:#7c2d12;font-weight:600;margin:-6px 0 12px}
-.ew{border:1px solid #f1d5c4;border-radius:8px;padding:10px 14px;margin-bottom:10px;background:#fffaf6;page-break-inside:avoid}.ewh{display:flex;justify-content:space-between;gap:10px;align-items:baseline}.ewh b{font-size:15px}.ewh .conf{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border-radius:4px;padding:1px 7px;white-space:nowrap}
-.ew dl{display:grid;grid-template-columns:110px 1fr;gap:3px 10px;margin:8px 0 0;font-size:13.5px}.ew dt{color:#7c2d12;font-weight:700;font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;padding-top:2px}.ew dd{margin:0}
-.watch,.cov{margin:0 0 12px;padding-left:20px;font-size:14px}.watch li,.cov li{margin-bottom:5px}
-.refs{font-size:12.5px;padding-left:22px;margin:0 0 14px}.refs li{margin-bottom:8px}.refs a{color:#1b1f24;font-weight:600;text-decoration:none}.refs a.ext{display:block;font-weight:400;color:#1f4e8c;margin-left:8px}
-.none{color:#6b7480;font-style:italic;font-size:14px;margin:0 0 14px}
-footer{padding:16px 40px 24px;font-size:11.5px;color:#6b7480}
-@media print{body{background:#fff}.page{box-shadow:none;max-width:none}.mapsec,.dash{page-break-inside:avoid}header,.num,.pri,section h2 i,.spot .si,.lvl{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-@media(max-width:640px){header,section,.mapsec,footer{padding-left:18px;padding-right:18px}.ew dl{grid-template-columns:1fr}}
+:root{--ink:#0d1b2a;--ink2:#26313d;--mute:#64707d;--rule:#e4dfd3;--paper:#fbfaf6;--gold:#b8902b;--gold2:#d4af37;--serif:'Source Serif 4','Source Serif Pro',Georgia,'Times New Roman',serif;--sans:Inter,'Segoe UI',system-ui,-apple-system,Arial,sans-serif}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#e8e5dd;font-family:var(--sans);color:var(--ink);line-height:1.55;-webkit-font-smoothing:antialiased}
+.page{max-width:1080px;margin:0 auto;background:var(--paper);box-shadow:0 10px 40px rgba(13,27,42,.12)}
+a{color:inherit}
+.cover{background:#0b1726 ${CONTOURS};background-size:600px;color:#fff;padding:0 56px 44px;position:relative;border-bottom:6px solid var(--gold2)}
+.topbar{display:flex;justify-content:space-between;gap:16px;padding:18px 0 16px;border-bottom:1px solid rgba(212,175,55,.35);font-size:10.5px;letter-spacing:.24em;font-weight:700;color:var(--gold2)}
+.cvgrid{display:grid;grid-template-columns:1fr 290px;gap:44px;padding-top:40px;align-items:start}
+.ckick{font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;color:#9fb2c8;font-weight:600}
+.cover h1{font-family:var(--serif);font-weight:700;font-size:58px;line-height:1.02;margin:14px 0 18px;letter-spacing:-.015em}
+.cover h1 em{display:block;font-weight:400;font-size:30px;color:#e9d9a6;margin-top:8px;letter-spacing:0}
+.dek{font-family:var(--serif);font-size:18.5px;line-height:1.55;color:#dbe3ec;margin:0;max-width:600px}
+.panel{background:rgba(255,255,255,.05);border:1px solid rgba(212,175,55,.35);border-radius:3px;padding:18px 18px 8px;backdrop-filter:blur(2px)}
+.plabel{font-size:10px;letter-spacing:.22em;font-weight:800;color:var(--gold2);text-transform:uppercase}
+.gauge{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin:10px 0 16px}
+.gauge span{font-size:9.5px;text-align:center;padding:24px 0 6px;letter-spacing:.06em;text-transform:uppercase;color:#8ea0b6;border-top:5px solid color-mix(in srgb,var(--g) 30%,transparent);font-weight:600}
+.gauge span.on{color:#fff;border-top:5px solid var(--g);background:linear-gradient(to bottom,color-mix(in srgb,var(--g) 40%,transparent),transparent);font-weight:800}
+.prow{display:flex;justify-content:space-between;gap:12px;border-top:1px solid rgba(255,255,255,.1);padding:9px 0;font-size:12px}
+.prow span{color:#8ea0b6}.prow b{text-align:right;font-weight:600}.prow small{color:#8ea0b6;font-weight:400;font-size:10.5px}
+.sec{padding:46px 56px 18px;border-bottom:1px solid var(--rule)}
+.opener{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:start;margin-bottom:26px;padding-bottom:16px;border-bottom:2px solid var(--c)}
+.sno{font-family:var(--serif);font-size:52px;line-height:.9;color:var(--gold);font-weight:400}
+.kick{font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;font-weight:800;color:var(--c)}
+.opener h2{font-family:var(--serif);font-size:32px;line-height:1.1;margin:4px 0 0;font-weight:700;color:var(--ink);display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.onote{margin:8px 0 0;font-size:13px;color:var(--mute);max-width:760px}
+.twocol{display:grid;grid-template-columns:1fr 330px;gap:40px}
+.kj{list-style:none;counter-reset:k;margin:0;padding:0}
+.kj li{counter-increment:k;position:relative;padding:0 0 20px 48px;margin-bottom:20px;border-bottom:1px solid var(--rule)}
+.kj li:before{content:counter(k);position:absolute;left:0;top:-4px;font-family:var(--serif);font-size:34px;color:var(--gold);line-height:1}
+.kj a{text-decoration:none;display:block}.kj b{font-family:var(--serif);font-size:21px;line-height:1.25;font-weight:600;display:block;margin-top:6px}
+.kj p{margin:8px 0 6px;font-size:15px;color:var(--ink2)}.kj em{font-style:normal;font-size:11.5px;color:var(--mute);letter-spacing:.04em}
+.kpri,.pri{display:inline-block;font-size:9.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#fff;background:var(--p);padding:3px 8px;border-radius:2px}
+.lead{font-family:var(--serif);font-size:19px}
+.side .outlook{background:#0d1b2a;color:#fff;padding:20px 22px;border-radius:2px;border-top:4px solid var(--gold2)}
+.side .outlook span,.side .mini span{font-size:10px;letter-spacing:.2em;text-transform:uppercase;font-weight:800;color:var(--gold2)}
+.side .outlook p{font-family:var(--serif);font-size:17px;line-height:1.5;margin:10px 0 0}
+.side .mini{margin-top:18px;border-left:3px solid var(--gold);padding:4px 0 4px 16px}.side .mini span{color:var(--gold)}.side .mini p{font-size:13.5px;margin:10px 0 0;color:var(--ink2)}
+.mapsec{background:#0b1726;padding:34px 56px 30px}.mframe{border-radius:3px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.45)}
+.mapnote{color:#9fb2c8;font-size:12.5px;margin:14px 0 0}.mapnote b{color:#fff}
+.spots{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-bottom:10px}
+.spot{display:flex;gap:14px;background:#fff;border:1px solid var(--rule);border-top:3px solid var(--s);padding:16px 18px;border-radius:2px;page-break-inside:avoid}
+.spot .si{flex:0 0 34px;height:34px;border-radius:50%;border:2px solid var(--s);color:var(--s);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px}
+.spot b{font-family:var(--serif);font-size:17px;font-weight:600;line-height:1.25}.spot p{margin:6px 0 0;font-size:13.5px;color:var(--ink2)}
+.basis{font-size:11.5px;color:var(--mute);margin:6px 0 22px}
+.dash,.roads{border:1px solid var(--rule);border-radius:2px;overflow:hidden;margin:8px 0 24px;background:#fff}
+.grp{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--mute);margin:30px 0 14px;font-weight:800;display:flex;align-items:center;gap:12px}
+.grp:after{content:"";flex:1;height:1px;background:var(--rule)}
+.sub{font-family:var(--serif);font-size:18px;color:var(--c);margin:20px 0 10px;font-weight:600}
+.escs{display:grid;gap:10px;margin-bottom:20px}.esc{display:flex;gap:14px;background:#fff;border:1px solid var(--rule);padding:12px 16px;border-radius:2px}
+.esc b{font-family:var(--serif);font-size:16px}.esc em{display:block;font-style:normal;font-size:12px;color:var(--mute)}.esc p{margin:6px 0 0;font-size:13.5px;color:var(--ink2)}
+.lvl{flex:0 0 auto;height:fit-content;font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.1em;padding:4px 9px;color:#fff;background:#b7860b;border-radius:2px}.lcritical{background:#b42318}.lelevated{background:#e2611b}
+.lvlbig{font-family:var(--sans);font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;background:var(--l);color:#fff;padding:6px 14px;border-radius:30px}
+.tt{width:100%;border-collapse:collapse;font-size:13.5px;margin:4px 0 10px;background:#fff}
+.tt th{text-align:left;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--mute);border-bottom:2px solid var(--ink);padding:9px 12px}
+.tt td{border-bottom:1px solid var(--rule);padding:12px;vertical-align:top}.tt td b{font-family:var(--serif);font-size:16px}.tt small{display:block;color:var(--mute);font-size:11.5px;margin-top:3px}
+.tt td.n{font-family:var(--serif);font-size:22px;font-weight:600}.tt td.n small{font-family:var(--sans);font-weight:400}.quiet{font-size:13.5px;color:var(--ink2);background:#eef3ee;border-left:3px solid #3f8f5f;padding:10px 14px;margin:6px 0 18px}.tup{color:#b42318!important;font-weight:700}.tdown{color:#2e7d4f!important;font-weight:700}
+.chip{display:inline-block;background:var(--l);color:#fff;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;padding:4px 10px;border-radius:30px}
+.areas{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:24px}.area{background:#fff;border:1px solid var(--rule);border-left:4px solid var(--l);padding:12px 14px;border-radius:2px}
+.area b{font-family:var(--serif);font-size:16px;margin-left:8px}.area small{display:block;color:var(--mute);font-size:12px;margin-top:5px}
+.ent{display:grid;grid-template-columns:96px 1fr;gap:26px;padding:24px 0;border-top:1px solid var(--rule);page-break-inside:avoid;scroll-margin-top:16px}
+.ent:first-of-type{border-top:0}
+.rail .no{font-family:var(--serif);font-size:40px;line-height:1;color:var(--c);font-weight:400;margin-bottom:10px}
+.rail .pri{margin-bottom:7px}.rail .conf{font-size:11px;color:var(--mute);line-height:1.3}.rail .conf b{color:var(--ink);display:block;font-size:12px}
+.rail .upd{margin-top:7px;font-size:9.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8a6d00;border:1px solid #e3cf8c;display:inline-block;padding:2px 7px;border-radius:2px}
+.emeta{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);font-weight:700;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}.emeta i{font-style:normal;color:var(--rule)}
+.rk{color:var(--r);border:1px solid color-mix(in srgb,var(--r) 45%,transparent);padding:1px 8px;border-radius:30px;font-size:9.5px}
+.ent h3{font-family:var(--serif);font-size:24px;line-height:1.2;margin:8px 0 10px;font-weight:600;letter-spacing:-.005em}
+.ent p{margin:0 0 12px;font-size:15.5px;color:var(--ink2)}
+.why{font-family:var(--serif);font-style:italic;font-size:16px!important;border-left:3px solid var(--gold);padding:2px 0 2px 16px;color:var(--ink)!important}
+.why span,.clash span{display:block;font-family:var(--sans);font-style:normal;font-size:10px;letter-spacing:.18em;text-transform:uppercase;font-weight:800;color:var(--gold);margin-bottom:3px}
+.clash{background:#fdf3e7;border-left:3px solid #d4541a;padding:10px 14px;font-size:14px!important}.clash span{color:#b8460f}
+.src{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px}.src b{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);margin-right:4px}
+.src a{text-decoration:none;border:1px solid var(--rule);background:#fff;padding:3px 10px;border-radius:30px;color:#1d3f73;font-weight:600}.src a:hover{border-color:#1d3f73}.src a span{color:var(--mute);font-weight:400;margin-left:6px}
+.ew{background:#fff;border:1px solid #eed9c9;border-left:4px solid #7c2d12;padding:18px 22px;margin-bottom:14px;page-break-inside:avoid}
+.ewh{display:flex;justify-content:space-between;gap:14px;align-items:baseline}.ewh b{font-family:var(--serif);font-size:19px;font-weight:600}.ewh span{font-size:10px;letter-spacing:.14em;text-transform:uppercase;font-weight:800;color:#7c2d12;white-space:nowrap}
+.ew dl{display:grid;grid-template-columns:120px 1fr;gap:8px 16px;margin:14px 0 0;font-size:14.5px}.ew dt{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#7c2d12;font-weight:800;padding-top:4px}.ew dd{margin:0;color:var(--ink2)}
+.watch{margin:0;padding:0;list-style:none;counter-reset:w}.watch li{counter-increment:w;padding:12px 0 12px 46px;position:relative;border-bottom:1px solid var(--rule);font-size:15.5px}
+.watch li:before{content:counter(w);position:absolute;left:0;top:8px;width:28px;height:28px;border-radius:50%;border:2px solid var(--ink);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px}
+.cov{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border:1px solid var(--rule);background:#fff;margin-bottom:16px}.cov div{padding:16px 18px;border-right:1px solid var(--rule)}.cov div:last-child{border-right:0}
+.cov span{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--mute);font-weight:800}.cov b{display:block;font-family:var(--serif);font-size:17px;font-weight:600;margin:6px 0 2px}.cov small{font-size:12px;color:var(--mute)}
+.covl{font-size:14px;color:var(--ink2);padding-left:20px}.covl li{margin-bottom:6px}
+.refs{font-size:13px;padding-left:22px;columns:2;column-gap:40px}.refs li{margin-bottom:12px;break-inside:avoid}.refs a{font-weight:600;text-decoration:none}.refs a.ext{display:block;font-weight:400;color:#1d3f73;font-size:12px;margin-top:2px}
+footer{background:#0b1726;color:#9fb2c8;padding:28px 56px 34px;font-size:12px;line-height:1.6}footer b{color:var(--gold2);letter-spacing:.2em;font-size:10.5px}
+@media print{body{background:#fff}.page{box-shadow:none;max-width:none}.cover,.mapsec,footer,.pri,.kpri,.chip,.lvl,.lvlbig,.side .outlook,.gauge span{-webkit-print-color-adjust:exact;print-color-adjust:exact}.mapsec,.dash,.roads{page-break-inside:avoid}}
+@media(max-width:820px){.cover,.sec,.mapsec,footer{padding-left:22px;padding-right:22px}.cvgrid,.twocol{grid-template-columns:1fr}.cover h1{font-size:40px}.spots,.areas{grid-template-columns:1fr}.ent{grid-template-columns:1fr;gap:8px}.rail{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rail .no{font-size:28px;margin:0}.cov{grid-template-columns:repeat(2,1fr)}.refs{columns:1}.ew dl{grid-template-columns:1fr}}
 </style></head><body><div class="page">
-<header><div class="kicker">Afrilens · The Lens</div><h1>${title}</h1>
-<div class="meta"><span><b>Developments of</b> ${esc(longDay(c.day))}</span><span><b>Reporting period</b> 00:00–23:59 Nairobi time (21:00–20:59 UTC)</span><span><b>Issued</b> ${esc(longDay(issued).replace(/^\w+, /, ""))}, 06:00 EAT</span>${
-    c.coverage ? `<span><b>Languages monitored</b> ${esc(c.coverage.languages.join(", "))}</span>` : ""
-  }</div></header>
-<section style="--c:#0f1b2d"><h2><i>1</i>Executive Intelligence Summary</h2>${c.overview ? `<p class="lead">${esc(c.overview)}</p>` : ""}${exec}${outlook}</section>
-${map ? `<div class="mapsec"><div class="frame">${map.svg}</div><p class="mapnote">Conflict and security only. Hover a marker for its details; click a numbered pin to open its source. Shading: incidents recorded by the Lens in each area on the day; hatching: escalations flagged by the Lens.</p></div>` : ""}
-${picture}
-${body}${ew}${watch}${coverage}${refs}
-<footer>Covers news published on ${esc(longDay(c.day))} (00:00–24:00 Nairobi time), from ${c.itemsScanned} reports in the outlets, wires and news searches the platform reads, and the Lens's own conflict monitoring. Summaries and assessments are machine-written from those reports and should be checked against the sources before acting on them; confidence ratings describe the claims, not the outlets.</footer>
+${cover}
+${s1}
+${mapSec}
+${fortnight}
+${travel}
+${pillars}${ew}${watch}${coverage}${refs}
+<footer><b>METHOD</b><br>Covers news published on ${esc(longDay(c.day))} (00:00–24:00 Nairobi time), read from ${c.itemsScanned} reports in the outlets, wires and news searches the platform monitors, and the Lens's own conflict monitoring over the past 14 days. Summaries and assessments are machine-written from those reports; check the sources before acting on them. Priority reflects significance, not media attention; confidence describes the claims, not the outlets. Travel ratings measure recorded incidents and are not forecasts. Afrilens · The Lens.</footer>
 </div></body></html>`;
 }
 const clipText = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
