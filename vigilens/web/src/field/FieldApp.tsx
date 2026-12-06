@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { encodeStatus, encodeIncident, encodeNote, decodeNote, noteBytes, NOTE_RE, NOTE_MAX_BYTES, TYPE_LABEL, type MsgType } from '../../../shared/codec';
 import { MeshRadio, meshSupported } from './mesh';
+import { NativeLoRa, isNative } from './native';
+import { hold, sharePhoneMesh, startPhoneMesh, uploadHeld } from './relay';
 import { enablePushAlerts, pushState, startAlarm, unlockAudio } from './alerts';
 import { getFix, lastFix, onFix, primeLocation, startTracking, stopTracking, type Fix } from './location';
 import { IncidentForm, tacticLabel, type Report, type IncidentDraft } from './IncidentForm';
@@ -46,6 +48,7 @@ function Enroll({ onDone }: { onDone: (d: Device) => void }) {
         <button className="f-btn f-primary" disabled={busy || code.replace(/[^A-Z0-9]/gi, '').length < 8}>{busy ? 'Enrolling…' : 'Enroll this phone'}</button>
       </form>
       <p className="f-mute f-small">Enroll before you travel: the code works once and needs internet. After that, the app opens and sends with no network.</p>
+      <GetAndroidApp />
     </div>
   );
 }
@@ -72,7 +75,9 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
   const [orgKey, setOrgKey] = useState<string>(() => device.orgKey || store.get('orgKey', ''));
   const [orgId, setOrgId] = useState<number>(() => device.orgId || store.get('orgId', 0));
   const [radio, setRadio] = useState<{ connected: boolean; name: string; error?: string }>({ connected: false, name: '' });
-  const radioRef = useRef<MeshRadio | null>(null);
+  const radioRef = useRef<MeshRadio | NativeLoRa | null>(null);
+  const [radioChoices, setRadioChoices] = useState<{ id: string; name: string }[] | null>(null);
+  const [peerCount, setPeerCount] = useState(0);
   const boardRef = useRef(board);
   const keyRef = useRef(orgKey);
   keyRef.current = orgKey;
@@ -103,6 +108,11 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
     for (const p of packets) {
       try {
         const n = await decodeNote(p, keyRef.current);
+        // An HQ alert or roll call carried phone to phone: it rings like any HQ alert, it isn't a board note.
+        if (n.deviceId === 0 && /^HQ (ALERT|ROLL CALL)/.test(n.author)) {
+          addToInbox({ id: n.seq, kind: n.author === 'HQ ROLL CALL' ? 'rollcall' : 'alert', body: n.text, created_at: n.sentAt });
+          continue;
+        }
         const key = `${n.deviceId}-${n.seq}-${n.sentAt}`;
         const ex = list.find((x) => x.key === key);
         if (ex) { if (state === 'hq' && ex.state !== 'hq') list = list.map((x) => (x.key === key ? { ...x, state: 'hq' } : x)); continue; }
@@ -113,7 +123,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
     list = list.sort((a, b) => b.sentAt - a.sentAt).slice(0, 300);
     saveBoard(list);
     return added;
-  }, [device.deviceId, saveBoard]);
+  }, [device.deviceId, saveBoard, addToInbox]);
 
   const flush = useCallback(async (): Promise<boolean> => {
     const pending = outRef.current.filter((m) => !m.delivered);
@@ -142,7 +152,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
     try {
       const after = store.get('lastAlert', 0);
       const boardAfter = store.get('boardAfter', 0);
-      const r = await api<{ alerts: Alert[]; received: { seq: number; channels: string }[]; me: Me; board: { id: number; packet: string }[]; incidents?: { seq: number; occurred_at: number; channels: string }[]; orgKey: string; orgId: number }>(`/api/device/sync?after=${after}&board=${boardAfter}`, { token: device.token, timeoutMs: 9000 });
+      const r = await api<{ alerts: Alert[]; received: { seq: number; channels: string }[]; me: Me; board: { id: number; packet: string }[]; incidents?: { seq: number; occurred_at: number; channels: string }[]; alertCodes?: string[]; orgKey: string; orgId: number }>(`/api/device/sync?after=${after}&board=${boardAfter}`, { token: device.token, timeoutMs: 9000 });
       if (r.incidents?.length) {
         const got = new Map(r.incidents.map((x) => [`${x.seq}-${x.occurred_at}`, x.channels]));
         const names: Record<string, string> = { internet: 'Internet', sms: 'SMS', sat: 'Satellite', mesh: 'Mesh', email: 'Satellite messenger', voice: 'Radio relay' };
@@ -153,6 +163,10 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
       }
       if (r.orgKey && r.orgKey !== keyRef.current) { keyRef.current = r.orgKey; setOrgKey(r.orgKey); store.set('orgKey', r.orgKey); }
       if (r.orgId) { setOrgId(r.orgId); store.set('orgId', r.orgId); }
+      // Carry what HQ has (board notes, alerts) to phones that have no internet, over the phone mesh.
+      if (r.board?.length) hold(r.board.map((b) => b.packet), true);
+      if (r.alertCodes?.length) { hold(r.alertCodes, true); await mergePackets(r.alertCodes, 'hq'); }
+      void uploadHeld(device.token).catch(() => undefined);
       if (r.board?.length) {
         const added = await mergePackets(r.board.map((b) => b.packet).reverse(), 'hq');
         store.set('boardAfter', Math.max(boardAfter, ...r.board.map((b) => b.id)));
@@ -194,6 +208,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
     const text = await encodeStatus({ type, deviceId: device.deviceId, seq, lat: fix?.lat ?? null, lon: fix?.lon ?? null, sentAt: createdAt }, device.secret);
     const item: OutItem = { seq, type, text, createdAt, delivered: false, via: '', attempts: [] };
     saveOut([item, ...outRef.current].slice(0, 50));
+    sharePhoneMesh([text]);
     const ll = { type, at: createdAt };
     setLastLocal(ll); store.set('lastLocal', ll);
     const ok = await flush();
@@ -217,6 +232,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
     const packet = await encodeNote({ orgId, deviceId: device.deviceId, seq, sentAt, author, text }, keyRef.current);
     const note: BoardNote = { key: `${device.deviceId}-${seq}-${Math.floor(sentAt / 60000) * 60000}`, deviceId: device.deviceId, author, text, sentAt: Math.floor(sentAt / 60000) * 60000, packet, mine: true, state: 'phone', attempts: [] };
     saveBoard([note, ...boardRef.current]);
+    sharePhoneMesh([packet]);
     setDraft('');
     // Mesh first when a radio is linked: colleagues nearby see it even if HQ can't be reached.
     if (radioRef.current?.connected) {
@@ -237,6 +253,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
       const toll = [d.killed ? `${d.killed} killed` : '', d.injured ? `${d.injured} injured` : '', d.kidnapped ? `${d.kidnapped} kidnapped` : ''].filter(Boolean).join(', ');
       const rep: Report = { seq, occurredAt, packet, summary: tacticLabel(d.tactic) + (toll ? ` · ${toll}` : ''), state: 'phone', via: '', attempts: [] };
       saveReports([rep, ...repRef.current].slice(0, 100));
+      sharePhoneMesh([packet]);
       if (radioRef.current?.connected) {
         try { await radioRef.current.send(packet); saveReports(repRef.current.map((x) => (x.seq === seq ? { ...x, state: 'mesh' } : x))); } catch { /* ignore */ }
       }
@@ -256,25 +273,61 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
     saveBoard(boardRef.current.map((x) => (x.key === n.key && !x.attempts.includes(how) ? { ...x, attempts: [...x.attempts, how] } : x)));
   }
 
+  function onRadioText(text: string) {
+    const notes = text.match(NOTE_RE);
+    if (notes) mergePackets(notes, 'mesh').then((n) => { if (n) { navigator.vibrate?.(80); setToast('New note over the mesh'); } });
+    // HQ alerts and roll calls rebroadcast by a base gateway arrive as plain text over the mesh.
+    const m = text.match(/^VIGILENS (ALERT|ROLL CALL)\b[^:]*:\s*([\s\S]+)/);
+    if (m) {
+      let h = 0; for (const ch of text) h = (h * 31 + ch.charCodeAt(0)) | 0;
+      addToInbox({ id: -Math.abs(h || 1), kind: m[1] === 'ROLL CALL' ? 'rollcall' : 'alert', body: m[2].trim(), created_at: Date.now() });
+    }
+  }
+
   async function connectRadio() {
     try {
-      const r = new MeshRadio(
-        (text) => {
-          const notes = text.match(NOTE_RE);
-          if (notes) mergePackets(notes, 'mesh').then((n) => { if (n) { navigator.vibrate?.(80); setToast('New note over the mesh'); } });
-          // HQ alerts and roll calls rebroadcast by a base gateway arrive as plain text over the mesh.
-          const m = text.match(/^VIGILENS (ALERT|ROLL CALL)\b[^:]*:\s*([\s\S]+)/);
-          if (m) {
-            let h = 0; for (const ch of text) h = (h * 31 + ch.charCodeAt(0)) | 0;
-            addToInbox({ id: -Math.abs(h || 1), kind: m[1] === 'ROLL CALL' ? 'rollcall' : 'alert', body: m[2].trim(), created_at: Date.now() });
-          }
-        },
-        (connected, name) => setRadio({ connected, name }),
-      );
+      if (isNative) {
+        // Android app: find Meshtastic radios over the phone's own Bluetooth, then let the person pick one.
+        setRadio({ connected: false, name: '', error: 'Looking for radios…' });
+        const found = await NativeLoRa.scan();
+        setRadio({ connected: false, name: '', error: found.length ? '' : 'No radio found. Switch the radio on, keep it close, and try again.' });
+        setRadioChoices(found);
+        return;
+      }
+      const r = new MeshRadio(onRadioText, (connected, name) => setRadio({ connected, name }));
       radioRef.current = r;
       await r.connect();
     } catch (e) { setRadio({ connected: false, name: '', error: (e as Error).message }); }
   }
+
+  async function pickRadio(id: string) {
+    setRadioChoices(null);
+    try {
+      setRadio({ connected: false, name: '', error: 'Connecting… if the radio asks for a PIN, enter the one it shows.' });
+      const r = new NativeLoRa(onRadioText, (connected, name) => setRadio({ connected, name }));
+      radioRef.current = r;
+      await r.connect(id);
+    } catch (e) { setRadio({ connected: false, name: '', error: (e as Error).message }); }
+  }
+
+  // Android app: the phone-to-phone mesh runs whenever Vigilens is open, carrying this phone's own codes and
+  // everyone else's between phones in Bluetooth / Wi-Fi range.
+  useEffect(() => {
+    if (!isNative) return;
+    const DAY = 24 * 3600e3;
+    void startPhoneMesh({
+      own: () => [
+        ...outRef.current.filter((m) => !m.delivered || Date.now() - m.createdAt < DAY).map((m) => m.text),
+        ...boardRef.current.filter((n) => n.mine && Date.now() - n.sentAt < 3 * DAY).map((n) => n.packet),
+        ...repRef.current.filter((r) => Date.now() - r.occurredAt < 3 * DAY).map((r) => r.packet),
+      ],
+      onNewCodes: (codes) => {
+        const notes = codes.filter((c) => c.startsWith('VGB.'));
+        if (notes.length) mergePackets(notes, 'mesh').then((n) => { if (n) { navigator.vibrate?.(80); setToast('New note from a nearby phone'); } });
+      },
+      onPeerCount: setPeerCount,
+    }).then((ok) => { if (!ok) setToast('Allow Bluetooth and nearby devices so Vigilens can reach other phones without internet.'); });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // While offline, push anything HQ hasn't confirmed out over the mesh once; a gateway relays it by satellite.
   useEffect(() => {
@@ -392,7 +445,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
       ) : tab === 'board' ? (
         <BoardView
           notes={board} draft={draft} setDraft={setDraft} onPost={postNote} ready={!!orgKey && !!orgId}
-          author={device.staff.name} radio={radio} onConnect={connectRadio}
+          author={device.staff.name} radio={radio} onConnect={connectRadio} choices={radioChoices} onPick={pickRadio} peers={peerCount}
           onSendAnother={(n) => setSheet({ text: n.packet, noun: 'note', onAttempt: (h) => noteAttempt(n, h) })}
         />
       ) : (<>
@@ -464,8 +517,8 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
           <li><b>Voice or radio</b> — read the code out to the duty officer</li>
         </ul>
         <div className="f-row">
-          <span><b>HQ alerts on this phone</b> — {alertsOn === 'on' ? <span className="f-on">on, even when Vigilens is closed</span> : alertsOn === 'denied' ? <span className="f-err">blocked in this browser’s settings: allow notifications for this site</span> : alertsOn === 'unsupported' ? 'install Vigilens to your home screen first' : 'off'}</span>
-          {alertsOn !== 'on' && alertsOn !== 'unsupported' && (
+          <span><b>HQ alerts on this phone</b> — {isNative ? 'they ring in Vigilens while it is open (also when they arrive from a nearby phone or the radio); when it is closed they come by SMS' : alertsOn === 'on' ? <span className="f-on">on, even when Vigilens is closed</span> : alertsOn === 'denied' ? <span className="f-err">blocked in this browser’s settings: allow notifications for this site</span> : alertsOn === 'unsupported' ? 'install Vigilens to your home screen first' : 'off'}</span>
+          {!isNative && alertsOn !== 'on' && alertsOn !== 'unsupported' && (
             <button className="f-btn f-primary f-small-btn" onClick={async () => {
               const r = await enablePushAlerts(device.token);
               setAlertsOn(r === 'on' ? 'on' : pushState());
@@ -474,6 +527,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
             }}>Turn on alerts</button>
           )}
         </div>
+        <GetAndroidApp />
         <p className="f-mute">Device #{device.deviceId}. {confirmReset ? (
           <>Remove enrollment from this phone? <button className="f-link" onClick={onReset}>Yes, remove</button> <button className="f-link" onClick={() => setConfirmReset(false)}>Keep</button></>
         ) : <button className="f-link" onClick={() => setConfirmReset(true)}>Remove this phone</button>}</p>
@@ -535,9 +589,21 @@ function SosButton({ onFire, disabled, busy }: { onFire: () => void; disabled: b
   );
 }
 
-function BoardView({ notes, draft, setDraft, onPost, ready, author, radio, onConnect, onSendAnother }: {
+/** On an Android phone in the browser: offer the Android app, which adds the phone-to-phone mesh. */
+function GetAndroidApp() {
+  if (isNative || !/Android/i.test(navigator.userAgent)) return null;
+  return (
+    <p className="f-small f-getapp">
+      <a className="f-btn f-small-btn" href="/download/vigilens.apk">Get the Vigilens Android app</a>
+      <span className="f-mute">It adds phone-to-phone messaging with no internet and works with LoRa radios. Allow installs from your browser when Android asks, then open the app and enroll with a new code.</span>
+    </p>
+  );
+}
+
+function BoardView({ notes, draft, setDraft, onPost, ready, author, radio, onConnect, onSendAnother, choices, onPick, peers }: {
   notes: BoardNote[]; draft: string; setDraft: (s: string) => void; onPost: () => void; ready: boolean; author: string;
   radio: { connected: boolean; name: string; error?: string }; onConnect: () => void; onSendAnother: (n: BoardNote) => void;
+  choices: { id: string; name: string }[] | null; onPick: (id: string) => void; peers: number;
 }) {
   const short = author.split(' ').map((w, i) => (i === 0 ? w : w[0] + '.')).join(' ');
   const left = NOTE_MAX_BYTES - noteBytes(short, draft);
@@ -554,13 +620,23 @@ function BoardView({ notes, draft, setDraft, onPost, ready, author, radio, onCon
         {!ready && <p className="f-small f-mute">Connect to the internet once so this phone receives your organisation’s board key.</p>}
       </section>
       <section className="f-card f-small">
+        {isNative && (
+          <div className="f-row">
+            <span><b>Nearby phones</b> · {peers ? <span className="f-on">{peers} Vigilens {peers === 1 ? 'phone' : 'phones'} in range — notes pass between you with no internet</span> : <span className="f-mute">none in range yet (Bluetooth and Wi-Fi on)</span>}</span>
+          </div>
+        )}
         <div className="f-row">
-          <span><b>Mesh radio</b> · {radio.connected ? <span className="f-on">linked to {radio.name}</span> : <span className="f-mute">not linked</span>}</span>
-          {!radio.connected && (meshSupported()
+          <span><b>LoRa radio</b> · {radio.connected ? <span className="f-on">linked to {radio.name}</span> : <span className="f-mute">not linked</span>}</span>
+          {!radio.connected && (isNative || meshSupported()
             ? <button className="f-btn f-small-btn" onClick={onConnect}>Link radio</button>
-            : <span className="f-mute">Needs Chrome on Android</span>)}
+            : <span className="f-mute">Needs the Vigilens Android app or Chrome on Android</span>)}
         </div>
-        {radio.error && <p className="f-err">{radio.error}</p>}
+        {choices && (
+          <div className="f-choices">
+            {choices.map((c) => <button key={c.id} className="f-btn f-small-btn" onClick={() => onPick(c.id)}>{c.name}</button>)}
+          </div>
+        )}
+        {radio.error && <p className={radio.error.endsWith('…') || radio.error.startsWith('Connecting') ? 'f-mute' : 'f-err'}>{radio.error}</p>}
       </section>
       <ul className="f-board" aria-label="Team board">
         {notes.length === 0 && <li className="f-mute f-small">No notes yet.</li>}

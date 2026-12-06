@@ -41,6 +41,11 @@ function parse(buf: Uint8Array): Fields {
   return f;
 }
 
+/** ToRadio{want_config_id}: asks a radio to start streaming (and send its queued messages). */
+export function wantConfig(): Uint8Array {
+  return new Uint8Array(vField(3, Math.floor(Math.random() * 1e9)));
+}
+
 export function encodeTextToRadio(text: string, channel = 0): Uint8Array {
   const data = [...vField(1, TEXT_MESSAGE_APP), ...lenField(2, new TextEncoder().encode(text))];
   const id = crypto.getRandomValues(new Uint32Array(1))[0];

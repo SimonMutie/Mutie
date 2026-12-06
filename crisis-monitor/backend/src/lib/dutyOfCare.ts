@@ -59,7 +59,7 @@ interface FieldIncident {
   coded: { tactic: string; operation: string; sector: string; sectorCode: string; opCode: string } | null;
 }
 
-const CHANNEL: Record<string, string> = { internet: "internet", sms: "SMS", sat: "satellite", mesh: "mesh radio + satellite", email: "satellite messenger", voice: "voice/radio relay", "sms-plain": "SMS" };
+const CHANNEL: Record<string, string> = { internet: "internet", sms: "SMS", sat: "satellite", mesh: "mesh radio + satellite", email: "satellite messenger", voice: "voice/radio relay", "sms-plain": "SMS", p2p: "phone mesh" };
 
 /** East Africa Time (UTC+3, no daylight saving): the day and time a field report gives. */
 function eat(ms: number): { date: string; time: string } {

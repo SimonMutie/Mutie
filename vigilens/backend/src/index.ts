@@ -7,7 +7,7 @@ import {
   StaffRow, computeStatus, logEvent, now, hhmm, GRACE_MIN,
 } from './lib';
 import { ingestText, ingestSms, downlink, CHANNEL_LABEL, type Channel, type IngestResult } from './ingest';
-import { orgBoardKey, postFromHq } from './board';
+import { orgBoardKey, postFromHq, alertAsNote } from './board';
 import { sendSms, sendSat } from './notify';
 
 interface User { id: string; org_id: number | null; name: string; role: 'admin' | 'officer'; readOnly: boolean }
@@ -433,6 +433,16 @@ route('POST', '/api/device/push', async (req, env) => {
   return json(env, { ok: true });
 });
 
+// Codes this phone picked up from other phones (phone mesh) and now hands to HQ. Each is authenticated by its own
+// author's key, so the carrying phone needn't (and can't) vouch for them.
+route('POST', '/api/device/relay', async (req, env) => {
+  await requireDevice(req, env);
+  const b = await body<{ packets?: string[] }>(req);
+  const packets = (b.packets || []).slice(0, 200).map((x) => str(x, 300));
+  const results = await ingestText(env, packets.join(' '), 'p2p');
+  return json(env, { accepted: results.filter((r) => r.ok).length, total: results.length });
+});
+
 route('GET', '/api/device/sync', async (req, env, _p, url) => {
   const s = await requireDevice(req, env);
   const after = Number(url.searchParams.get('after')) || 0;
@@ -450,8 +460,12 @@ route('GET', '/api/device/sync', async (req, env, _p, url) => {
   const boardAfter = Number(url.searchParams.get('board')) || 0;
   const board = (await env.DB.prepare('SELECT id, packet, channels FROM board_notes WHERE org_id=? AND id>? ORDER BY id DESC LIMIT 100')
     .bind(s.org_id, boardAfter).all()).results;
+  // Org-wide alerts of the last 48 hours as codes this phone can pass on to phones without internet.
+  const recent = (await env.DB.prepare("SELECT id, org_id, kind, body, created_at FROM alerts WHERE org_id=? AND staff_id IS NULL AND kind IN ('alert','rollcall') AND created_at>? ORDER BY id DESC LIMIT 20")
+    .bind(s.org_id, t - 48 * 3600e3).all<{ id: number; org_id: number; kind: string; body: string; created_at: number }>()).results;
+  const alertCodes = await Promise.all(recent.map((a) => alertAsNote(env, a)));
   return json(env, {
-    alerts, received, incidents, board, orgId: s.org_id, orgKey: await orgBoardKey(env, s.org_id), serverTime: t,
+    alerts, received, incidents, board, alertCodes, orgId: s.org_id, orgKey: await orgBoardKey(env, s.org_id), serverTime: t,
     me: { name: s.name, interval: s.checkin_interval_min, status: computeStatus(s, t), lastSentAt: s.last_sent_at, sosAckedAt: s.sos_acked_at },
   });
 });

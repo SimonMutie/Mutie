@@ -166,3 +166,5 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
 .f-alarm .f-ghost{border-color:#fff8;color:#fff}
 @keyframes f-flash{50%{background:#a8160c}}
 @media (prefers-reduced-motion:reduce){.f-alarm{animation:none}}
+.f-choices{display:grid;gap:6px}
+.f-getapp{display:grid;gap:6px;margin:4px 0}

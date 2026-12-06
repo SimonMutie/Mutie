@@ -41,7 +41,7 @@ export const STATUS_COLOR: Record<DutyStatus, string> = {
   sos: "#d1352b", help: "#c2410c", missed: "#8a1c7c", overdue: "#b3690b", ok: "#17924f", awaiting: "#5b6577", not_enrolled: "#8892a3", inactive: "#c5ccd2",
 };
 export const RANK: DutyStatus[] = ["sos", "help", "missed", "overdue", "awaiting", "ok", "not_enrolled", "inactive"];
-export const CHANNEL_NAME: Record<string, string> = { internet: "Internet", sms: "SMS", sat: "Satellite", mesh: "Mesh", email: "Sat messenger", "sms-plain": "SMS keyword", voice: "Voice relay" };
+export const CHANNEL_NAME: Record<string, string> = { internet: "Internet", sms: "SMS", sat: "Satellite", mesh: "Mesh", email: "Sat messenger", "sms-plain": "SMS keyword", voice: "Voice relay", p2p: "Phone mesh" };
 
 export const duty = <T,>(path: string, body?: unknown, method?: string) =>
   api.dutyOfCare<T>(path, body === undefined ? (method ? { method } : undefined) : { method: method || "POST", body: JSON.stringify(body) });

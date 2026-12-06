@@ -4,9 +4,9 @@ import { sendSms, sendSat } from './notify';
 import { ingestNotes, type NoteResult } from './board';
 import { ingestIncidents, type IncidentResult } from './incidents';
 
-export type Channel = 'internet' | 'sms' | 'sat' | 'mesh' | 'email' | 'sms-plain' | 'voice';
+export type Channel = 'internet' | 'sms' | 'sat' | 'mesh' | 'email' | 'sms-plain' | 'voice' | 'p2p';
 export const CHANNEL_LABEL: Record<Channel, string> = {
-  internet: 'Internet', sms: 'SMS', sat: 'Satellite', mesh: 'Mesh + satellite', email: 'Satellite messenger (email)', 'sms-plain': 'SMS (keyword)', voice: 'Voice / radio relay',
+  internet: 'Internet', sms: 'SMS', sat: 'Satellite', mesh: 'Mesh + satellite', email: 'Satellite messenger (email)', 'sms-plain': 'SMS (keyword)', voice: 'Voice / radio relay', p2p: 'Phone mesh',
 };
 
 export interface IngestResult {

@@ -176,3 +176,30 @@ if (fails) process.exit(1);
 }
 console.log(fails ? `\n${fails} FAILED` : '\nLENS LINK PASSED');
 if (fails) process.exit(1);
+
+// ── phone mesh relay and HQ alerts as carriable codes ──
+{
+  const { encodeStatus, encodeNote, decodeNote } = await import('../../shared/codec.ts');
+  const mk = async (name: string) => { const a = await call('POST', '/api/ops/staff', { token: T, json: { org, name, base: 'Garissa' } }); const e = await call('POST', '/api/enroll', { json: { code: a.data.enrollCode } }); return { ...e.data, staffId: a.data.id }; };
+  const offline = await mk('No Signal'), carrier = await mk('Has Signal');
+  const sos = await encodeStatus({ type: 'sos', deviceId: offline.deviceId, seq: 1, lat: -0.45, lon: 39.64, sentAt: Date.now() }, offline.secret);
+  const note = await encodeNote({ orgId: org, deviceId: offline.deviceId, seq: 2, sentAt: Date.now(), author: 'No S.', text: 'Cut off at the compound' }, offline.orgKey);
+  const rel = await call('POST', '/api/device/relay', { token: carrier.token, json: { packets: [sos, note] } });
+  check(rel.data.accepted === 2, 'codes carried by another phone reach HQ (phone mesh relay)');
+  const ov = await call('GET', `/api/ops/overview?org=${org}`, { token: T });
+  const ns = ov.data.staff.find((s: { id: number }) => s.id === offline.staffId);
+  check(ns.status === 'sos' && ns.channel === 'Phone mesh', `relayed SOS shows on the console via ${ns.channel}`);
+  const rc = await call('POST', '/api/ops/alerts', { token: T, json: { org, kind: 'alert', body: 'Road to Dadaab closed after an IED. Do not travel.' } });
+  const sync = await call('GET', '/api/device/sync', { token: carrier.token });
+  const codes: string[] = sync.data.alertCodes;
+  const dec = await Promise.all(codes.map((c) => decodeNote(c, sync.data.orgKey)));
+  const hit = dec.find((d) => d.text.startsWith('Road to Dadaab'));
+  check(hit && hit.deviceId === 0 && hit.author === 'HQ ALERT' && hit.seq === (rc.data.id & 0xffff), 'HQ alert comes as a code phones can pass on');
+  const again = await call('GET', '/api/device/sync', { token: carrier.token });
+  check(again.data.alertCodes.includes(codes[dec.indexOf(hit!)]), 'same alert gives the same code every time');
+  const back = await call('POST', '/api/device/relay', { token: carrier.token, json: { packets: codes } });
+  const board = await call('GET', `/api/ops/board?org=${org}`, { token: T });
+  check(back.status === 200 && !board.data.notes.some((n: { body: string }) => n.body.startsWith('Road to Dadaab')), 'alert codes carried back to HQ are not posted on the board');
+}
+console.log(fails ? `\n${fails} FAILED` : '\nRELAY PASSED');
+if (fails) process.exit(1);

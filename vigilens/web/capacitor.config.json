@@ -1,0 +1,6 @@
+{
+  "appId": "com.afrilens.vigilens",
+  "appName": "Vigilens",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false }
+}

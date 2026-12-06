@@ -1,4 +1,4 @@
-import { decodeNote, encodeNote, peekNote, randomSecret, NOTE_RE } from '../../shared/codec';
+import { decodeNote, encodeNote, peekNote, randomSecret, NOTE_RE, NOTE_MAX_BYTES, noteBytes } from '../../shared/codec';
 import { Env, now, logEvent, hhmm } from './lib';
 import { sendSms, sendSat } from './notify';
 import type { Channel } from './ingest';
@@ -35,6 +35,8 @@ export async function ingestNote(env: Env, packet: string, channel: Channel, opt
     await logEvent(env, h.orgId, null, 'reject', `Rejected board note via ${channel}: ${(e as Error).message}`);
     return { ok: false, board: true, error: (e as Error).message };
   }
+  // HQ alerts travel between phones as board-key notes from device 0 ("HQ ALERT …"); they already exist here as alerts.
+  if (h.deviceId === 0 && /^HQ (ALERT|ROLL CALL)/.test(note.author)) return { ok: true, board: true, duplicate: true };
   const staff = h.deviceId ? await env.DB.prepare('SELECT id, name, org_id FROM staff WHERE device_id=?').bind(h.deviceId).first<{ id: number; name: string; org_id: number }>() : null;
   if (h.deviceId && (!staff || staff.org_id !== h.orgId)) return { ok: false, board: true, error: 'unknown author device' };
 
@@ -76,4 +78,16 @@ export async function postFromHq(env: Env, orgId: number, author: string, text: 
   const seq = crypto.getRandomValues(new Uint16Array(1))[0];
   const packet = await encodeNote({ orgId, deviceId: 0, seq, sentAt: now(), author: author.slice(0, 24), text }, key);
   return ingestNote(env, packet, 'internet');
+}
+
+/**
+ * An HQ alert or roll call as a board-key note, so phones can carry it to each other over the phone mesh and LoRa.
+ * The same alert always gives the same code (same number, time and key), so phones recognise it however it arrives.
+ */
+export async function alertAsNote(env: Env, a: { id: number; org_id: number; kind: string; body: string; created_at: number }): Promise<string> {
+  const key = await orgBoardKey(env, a.org_id);
+  const author = a.kind === 'rollcall' ? 'HQ ROLL CALL' : 'HQ ALERT';
+  let text = a.body;
+  while (noteBytes(author, text) > NOTE_MAX_BYTES) text = text.slice(0, -2) + '…';
+  return encodeNote({ orgId: a.org_id, deviceId: 0, seq: a.id & 0xffff, sentAt: a.created_at, author, text }, key);
 }
