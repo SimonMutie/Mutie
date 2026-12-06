@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type AppNotification } from "../api";
 import TaskMapViewer from "./TaskMapViewer";
+import DigestViewer from "./DigestViewer";
 
 /**
  * The bell beside the account name: AfrIntel's finished tasks (maps) and other notices. Shows how many are unread,
@@ -13,11 +14,13 @@ const ago = (iso: string) => {
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 };
 
-export default function NotificationBell() {
+export default function NotificationBell({ isAdmin = false }: { isAdmin?: boolean }) {
   const [items, setItems] = useState<AppNotification[]>([]);
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
+  // A digest to open: its id, or "" for the latest.
+  const [digest, setDigest] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
@@ -53,6 +56,10 @@ export default function NotificationBell() {
       setViewing(n.link_id);
       setOpen(false);
     }
+    if (n.link_kind === "daily_digest" && n.link_id) {
+      setDigest(n.link_id);
+      setOpen(false);
+    }
   };
 
   return (
@@ -76,17 +83,20 @@ export default function NotificationBell() {
         <div role="menu" style={{ position: "absolute", top: "calc(100% + 6px)", right: 0, width: 360, maxHeight: 480, overflowY: "auto", background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 10, boxShadow: "0 12px 32px rgba(0,0,0,0.35)", zIndex: 2000 }}>
           <div style={{ display: "flex", alignItems: "center", padding: "10px 12px", borderBottom: "1px solid var(--border-soft, var(--border))" }}>
             <b style={{ fontSize: 13, color: "var(--text-primary)", flex: 1 }}>Notifications</b>
+            <button onClick={() => (setDigest(""), setOpen(false))} title="Daily country digests" style={{ background: "none", border: "none", color: "var(--signal, #d4af37)", cursor: "pointer", fontSize: 12, marginRight: 8 }}>
+              📰 Daily digests
+            </button>
             {unread > 0 && (
               <button onClick={() => void api.notificationsRead().then(load)} style={{ background: "none", border: "none", color: "var(--signal, #d4af37)", cursor: "pointer", fontSize: 12 }}>
                 Mark all read
               </button>
             )}
           </div>
-          {items.length === 0 && <div style={{ padding: 16, fontSize: 12.5, color: "var(--text-muted)" }}>Nothing yet. Maps and other work you ask AfrIntel for arrive here.</div>}
+          {items.length === 0 && <div style={{ padding: 16, fontSize: 12.5, color: "var(--text-muted)" }}>Nothing yet. Daily digests, and maps and other work you ask AfrIntel for, arrive here.</div>}
           {items.map((n) => (
             <div key={n.id} style={{ display: "flex", gap: 8, padding: "10px 12px", borderBottom: "1px solid var(--border-soft, var(--border))", background: n.read_at ? "transparent" : "var(--signal-dim, rgba(212,175,55,0.08))" }}>
               <button onClick={() => void openItem(n)} style={{ flex: 1, textAlign: "left", background: "none", border: "none", padding: 0, cursor: n.link_id ? "pointer" : "default", color: "var(--text-primary)", fontFamily: "inherit" }}>
-                <div style={{ fontSize: 12.5, fontWeight: n.read_at ? 500 : 700 }}>{n.link_kind === "afrintel_task" ? "🗺 " : ""}{n.title}</div>
+                <div style={{ fontSize: 12.5, fontWeight: n.read_at ? 500 : 700 }}>{n.link_kind === "afrintel_task" ? "🗺 " : n.link_kind === "daily_digest" ? "📰 " : ""}{n.title}</div>
                 <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>{n.body}</div>
                 <div style={{ fontSize: 11, color: "var(--text-faint)", marginTop: 3 }}>{ago(n.created_at)}</div>
               </button>
@@ -97,6 +107,7 @@ export default function NotificationBell() {
       )}
 
       {viewing && <TaskMapViewer taskId={viewing} onClose={() => setViewing(null)} />}
+      {digest !== null && <DigestViewer initialId={digest || null} isAdmin={isAdmin} onClose={() => setDigest(null)} />}
     </div>
   );
 }
