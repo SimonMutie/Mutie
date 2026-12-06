@@ -3,10 +3,11 @@ import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
 import {
-  deliverDigest, digestCountries, digestDayFor, digestHtml, getDigest, isFollowing, listDigests, setDigestCountry, setFollowing, writeDigest,
+  deliverDigest, digestCountries, digestDayFor, eatDay, digestHtml, getDigest, isFollowing, listDigests, setDigestCountry, setFollowing, writeDigest,
   type DigestContent,
 } from "../lib/dailyDigest";
 import { isReviewCountry } from "../lib/reviewCollector";
+import { AFRICA_GEO_COUNTRIES } from "../lib/africaGeo";
 
 /** Daily country digests: read, follow, and (admins) choose the countries and write one now. */
 export const digestsRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }>();
@@ -15,7 +16,8 @@ digestsRouter.use("*", requireAuth);
 digestsRouter.get("/", async (c) => {
   const [digests, countries] = await Promise.all([listDigests(c.env), digestCountries(c.env)]);
   const following = Object.fromEntries(await Promise.all(countries.map(async (k) => [k, await isFollowing(c.env, c.get("userId"), k)] as const)));
-  return c.json({ digests, countries, following });
+  const available = [...Object.entries(AFRICA_GEO_COUNTRIES).map(([code, i]) => ({ code, name: i.name }))].sort((a, b) => a.name.localeCompare(b.name));
+  return c.json({ digests, countries, following, available });
 });
 
 digestsRouter.get("/:id", async (c) => {
@@ -45,14 +47,17 @@ digestsRouter.post("/countries", requireAdmin, async (c) => {
   return c.json({ countries: await digestCountries(c.env) });
 });
 
-const runSchema = z.object({ country: z.string().length(2), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), deliver: z.boolean().optional() });
-/** Writes a digest now (yesterday's by default) and, if asked, sends it to the bell straight away. */
+const runSchema = z.object({ country: z.string().length(2), day: z.union([z.literal("today"), z.literal("yesterday"), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional() });
+/** An admin writes a digest now, for any country: yesterday's (the default) or today's so far. It goes to their own
+ *  bell at once; followers still get the country's digest at 06:00 (a day written while it was under way is written
+ *  again once it is over). */
 digestsRouter.post("/run", requireAdmin, async (c) => {
   const p = runSchema.safeParse(await c.req.json().catch(() => ({})));
-  if (!p.success) return c.json({ error: "country is required; day as YYYY-MM-DD" }, 400);
+  if (!p.success) return c.json({ error: "country is required; day as today, yesterday or YYYY-MM-DD" }, 400);
   const code = p.data.country.toUpperCase();
-  const row = await writeDigest(c.env, code, p.data.day ?? digestDayFor(Date.now()));
-  if (p.data.deliver !== false && row.status === "ready") await deliverDigest(c.env, row);
-  const fresh = await getDigest(c.env, row.id);
-  return c.json({ digest: { id: row.id, status: fresh?.status, error: fresh?.error } }, row.content ? 200 : 502);
+  if (!isReviewCountry(code)) return c.json({ error: "Unknown country" }, 400);
+  const day = p.data.day === "today" ? eatDay(Date.now()) : p.data.day && p.data.day !== "yesterday" ? p.data.day : digestDayFor(Date.now());
+  const row = await writeDigest(c.env, code, day);
+  if (row.content) await deliverDigest(c.env, row, c.get("userId"));
+  return c.json({ digest: { id: row.id, status: row.status, error: row.error } }, row.content ? 200 : 502);
 });
