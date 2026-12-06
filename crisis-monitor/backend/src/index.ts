@@ -54,6 +54,8 @@ import { SS_WATCH } from "./lib/southSudanWatch";
 import { dueDiligenceRouter } from "./routes/dueDiligence";
 import { refreshStaleLists } from "./lib/dd/sanctionsLists";
 import { notificationsRouter } from "./routes/notifications";
+import { digestsRouter } from "./routes/digests";
+import { runDigestsIfDue } from "./lib/dailyDigest";
 import { runWaitingTasks } from "./lib/afrIntelTasks";
 import { geofencesRouter } from "./routes/geofences";
 import { poisRouter, publicPoisRouter } from "./routes/pois";
@@ -174,6 +176,7 @@ app.route("/api/alert-subscriptions", alertSubscriptionsRouter);
 app.route("/api/geofences", geofencesRouter);
 app.route("/api/pois", poisRouter);
 app.route("/api/notifications", notificationsRouter);
+app.route("/api/digests", digestsRouter);
 app.route("/api/source-register", sourceRegisterRouter);
 app.route("/api/broadcasts", broadcastsRouter);
 app.route("/api/contacts", contactsRouter);
@@ -253,6 +256,8 @@ export default {
     }
     if (controller.cron === REVIEW_CRON) {
       await runWaitingTasks(env).catch((err) => console.error("[afrintel] waiting tasks failed", err));
+      // Daily country digests: written from 05:00 Nairobi time, in the bell at 06:00 (lib/dailyDigest.ts).
+      await runDigestsIfDue(env, controller.scheduledTime).catch((err) => console.error("[digest] run failed", err));
       await queueDailyIfDue(env).catch((err) => console.error("[review] daily queue failed", err));
       await advanceReview(env, Date.now() + 240_000, 90)
         .then((r) => r.processed && console.log(`[review] read ${r.processed} for ${r.job}${r.stopped ? ` (stopped: ${r.stopped})` : ""}`))
