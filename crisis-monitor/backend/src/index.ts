@@ -72,6 +72,8 @@ import { runEscalationPipeline } from "./escalationIncidents";
 import { stageDailyIfDue } from "./incidentStaging";
 import { advanceReview, queueDailyIfDue , fillPendingRows, getReviewSettings} from "./lib/reviewCollector";
 import { incidentStagingRouter } from "./routes/incidentStaging";
+import { dutyOfCareRouter } from "./routes/dutyOfCare";
+import { syncDutyOfCare } from "./lib/dutyOfCare";
 import { incidentCodebookRouter } from "./routes/incidentCodebook";
 import { recodeIncidents } from "./lib/incidentRecoder";
 import { electionTimelineRouter, electionReviewRouter } from "./routes/electionTimeline";
@@ -162,6 +164,7 @@ app.route("/api/datasets", datasetsRouter);
 app.route("/api/clients", clientsRouter);
 app.route("/api/map-settings", mapSettingsRouter);
 app.route("/api/tracking", trackingRouter);
+app.route("/api/duty-of-care", dutyOfCareRouter);
 app.route("/api/control-maps", controlMapsRouter);
 app.route("/api/boundaries", boundariesRouter);
 app.route("/api/ai-settings", aiSettingsRouter);
@@ -286,6 +289,9 @@ export default {
     await ensureSchema(env);
     // Safety net independent of HTTP traffic: re-kick the actors' alarms here too.
     ctx.waitUntil(bootstrapActors(env).catch((err) => console.error("[cron] bootstrap failed", err)));
+
+    // Duty of Care (Vigilens): field incident reports into the review queue, urgent events into the bell.
+    ctx.waitUntil(syncDutyOfCare(env));
 
     // Copy existing incidents into the slim counting table, a chunk per tick, until it is complete
     // (lib/incidentFacts.ts); new and edited incidents reach it by trigger.
