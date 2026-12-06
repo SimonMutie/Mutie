@@ -40,16 +40,24 @@ describe("rendering", () => {
 });
 
 describe("fresh events only", () => {
-  it("alerts on today's and yesterday's events, not on ones from days ago, however late they were reported", () => {
-    const now = Date.parse("2026-12-02T09:00:00Z");
-    expect(isFreshEvent("2026-12-02", now)).toBe(true);
-    expect(isFreshEvent("2026-12-01", now)).toBe(true);
-    expect(isFreshEvent("2026-11-29", now)).toBe(false);
-    expect(isFreshEvent("2026-11-30T08:00:00Z", now)).toBe(false);
-    expect(isFreshEvent(null, now)).toBe(true);
-    const old = incident({ id: "old", level: "critical", lastEventDate: "2026-11-29" });
-    const today = incident({ id: "today", level: "critical", lastEventDate: "2026-12-02" });
-    expect(detectChanges([old, today], new Map(), "elevated", now).map((c) => c.incident.id)).toEqual(["today"]);
+  it("alerts on today's events, and yesterday's only overnight, not on what is reported a day or more later", () => {
+    // 07:00 in Nairobi on 5 Dec: last night's events still go out, the 4th's daytime ones were alerted yesterday.
+    const morning = Date.parse("2026-12-05T04:00:00Z");
+    expect(isFreshEvent("2026-12-05", morning)).toBe(true);
+    expect(isFreshEvent("2026-12-04", morning)).toBe(true);
+    // 14:00 in Nairobi on 5 Dec: events of 4 Dec are no longer alerts.
+    const afternoon = Date.parse("2026-12-05T11:00:00Z");
+    expect(isFreshEvent("2026-12-05", afternoon)).toBe(true);
+    expect(isFreshEvent("2026-12-04", afternoon)).toBe(false);
+    // 03:40 in Nairobi on 6 Dec: 4 Dec is two days old.
+    expect(isFreshEvent("2026-12-04", Date.parse("2026-12-06T00:40:00Z"))).toBe(false);
+    // A timed event: twelve hours.
+    expect(isFreshEvent("2026-12-05T02:00:00Z", afternoon)).toBe(true);
+    expect(isFreshEvent("2026-12-04T20:00:00Z", afternoon)).toBe(false);
+    expect(isFreshEvent(null, afternoon)).toBe(true);
+    const old = incident({ id: "old", level: "critical", lastEventDate: "2026-12-04" });
+    const today = incident({ id: "today", level: "critical", lastEventDate: "2026-12-05" });
+    expect(detectChanges([old, today], new Map(), "elevated", afternoon).map((c) => c.incident.id)).toEqual(["today"]);
   });
 });
 
