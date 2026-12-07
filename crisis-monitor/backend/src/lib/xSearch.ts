@@ -28,8 +28,10 @@ export interface XPost {
 }
 
 const CACHE_MINUTES = 15;
-const DEFAULT_DAILY_LIMIT = 600;
-const PER_SEARCH = 20;
+// Set as high as the Settings form allows, at Simon's request (2026-12-07): nothing missed. X's own spending limit
+// in its Developer Console is the real cap on the bill.
+const DEFAULT_DAILY_LIMIT = 200_000;
+const PER_SEARCH = 100; // X's maximum per recent-search request
 const ready = new WeakSet<D1Database>();
 async function ensure(db: D1Database) {
   if (ready.has(db)) return;

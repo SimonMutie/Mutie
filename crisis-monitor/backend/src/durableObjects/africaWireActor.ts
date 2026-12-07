@@ -132,10 +132,10 @@ function isSearchFeed(url: string): boolean {
 }
 /**
  * Watched X accounts as a source: "https://x.com/search?q=from:a OR from:b" is read through the X API (lib/xSearch.ts,
- * with the admin's token and daily read limit) every two hours, each post an item credited to its author. Without a
+ * with the admin's token and daily read limit) every 15 minutes (X's own search results are kept that long), each post an item credited to its author. Without a
  * token set in Settings it reads nothing and shows as such under collection health.
  */
-const X_EVERY_MS = 2 * 60 * 60_000;
+const X_EVERY_MS = 15 * 60_000;
 function isXSource(url: string): boolean {
   return /(^|\.)(x|twitter)\.com$/.test(domainOf(url));
 }
@@ -421,7 +421,7 @@ export class AfricaWireActor implements DurableObject {
           description: p.text,
           translationTried: true,
         }));
-      await this.state.storage.put(`items:${index}`, items.slice(0, ITEMS_PER_SOURCE * 2));
+      await this.state.storage.put(`items:${index}`, items.slice(0, 100));
       await this.state.storage.put(key, base);
     } catch (err) {
       await this.state.storage.put(key, { ...base, lastError: err instanceof Error ? err.message : "X read failed" });
