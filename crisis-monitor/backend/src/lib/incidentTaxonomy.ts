@@ -527,6 +527,12 @@ export const COUNTRY_TERMS: Record<string, string[]> = {
   SD: ["tribal clashes", "militia violence", "armed clashes", "rapid support forces", "janjaweed"],
   CD: ["rebel attacks", "militia activity", "community massacre", "armed group clashes", "m23", "adf$", "codeco", "wazalendo", "mai-mai", "mai mai"],
   MZ: ["insurgent attacks", "cabo delgado violence", "militant activity", "al-shabaab"],
+  CF: [
+    "anti-balaka", "antibalaka", "ex-séléka", "ex-seleka", "séléka", "seleka", "retour, réclamation et réhabilitation", "3r$", "du 3r$", "le 3r$", "les 3r$", "rebelles du 3r", "groupe 3r", "de l'upc$", "rebelles de l'upc", "du mpc$", "de la cpc$", "rebelles de la cpc", "sidiki", "upc$", "unité pour la paix en centrafrique", "ali darassa",
+    "mpc$", "fprc$", "cpc$", "coalition des patriotes pour le changement", "azande ani kpi gbe", "aakg", "zaraguinas", "zaraguina", "coupeurs de route", "faca$", "forces armées centrafricaines",
+    "minusca", "casques bleus", "wagner", "africa corps", "instructeurs russes", "lra$", "armée de résistance du seigneur", "transhumance", "transhumants", "peuls armés", "éléments armés",
+    "porteurs d'armes", "exactions", "mbororo", "bêafrîka", "ködörösêse", "bira$", "kpale", "zo kue", "aturugu", "a-turugu", "asurusu",
+  ],
   CM: ["separatist violence", "anglophone crisis", "lockdown", "ghost town", "amba", "ambazonia", "amba boys"],
   ML: ["jihadist attacks", "armed group activity", "community defence militia", "bandit attacks", "fama$", "jnim"],
   BF: ["jihadist attacks", "vdp$", "koglweogo", "armed group activity"],
@@ -662,7 +668,7 @@ export const STREAM_COUNTRIES: { code: string; en: string; fr?: string; pt?: str
   { code: "BI", en: "Burundi", fr: "Burundi", sw: "Burundi" },
   { code: "CV", en: "Cape Verde", pt: "Cabo Verde" },
   { code: "CM", en: "Cameroon", fr: "Cameroun" },
-  { code: "CF", en: "Central African Republic", fr: "Centrafrique" },
+  { code: "CF", en: "Central African Republic", fr: "Centrafrique", ar: "أفريقيا الوسطى" },
   { code: "TD", en: "Chad", fr: "Tchad", ar: "تشاد" },
   { code: "KM", en: "Comoros", fr: "Comores", ar: "جزر القمر" },
   { code: "CG", en: "Republic of Congo", fr: "Congo-Brazzaville" },
@@ -802,7 +808,18 @@ export function taxonomyStreams(): StreamSearch[] {
  * Countries searched region by region as well as nationally: local news names the region or town, not the country
  * ("Majambazi wavamia Mbeya"). Each region gets a Swahili and an English search, refreshed with the other searches.
  */
-export const REGION_STREAMS: Record<string, { country: string; regions: string[]; sw?: string; en: string }> = {
+export const REGION_STREAMS: Record<string, { country: string; regions: string[]; sw?: string; fr?: string; en: string }> = {
+  CF: {
+    country: "Central African Republic",
+    // Bangui, the 20 prefectures, and the towns where CAR's violence is reported.
+    regions: [
+      "Bangui", "Ombella-M'Poko", "Lobaye", "Mambéré-Kadéï", "Nana-Mambéré", "Sangha-Mbaéré", "Ouham-Pendé", "Lim-Pendé", "Ouham", "Ouham-Fafa", "Kémo", "Nana-Grébizi", "Ouaka",
+      "Basse-Kotto", "Mbomou", "Haut-Mbomou", "Haute-Kotto", "Vakaga", "Bamingui-Bangoran", "Mambéré", "Bambari", "Bria", "Kaga-Bandoro", "Bossangoa", "Paoua", "Bouar",
+      "Berbérati", "Bangassou", "Obo", "Zémio", "Mboki", "Birao", "Ndélé", "Bozoum", "Bocaranga", "Alindao", "Batangafo", "Markounda", "Ippy", "Sibut", "Bouca", "Rafaï",
+    ],
+    fr: 'attaque OR rebelles OR "hommes armés" OR "éléments armés" OR tués OR enlèvement OR affrontements OR exactions OR FACA OR MINUSCA OR "coupeurs de route" OR "engin explosif"',
+    en: 'attack OR rebels OR killed OR "armed group" OR clashes OR kidnapped OR MINUSCA OR Wagner',
+  },
   TZ: {
     country: "Tanzania",
     // The 26 mainland regions, Zanzibar and Pemba, and the towns that make their own news.
@@ -821,10 +838,14 @@ export function regionStreams(): StreamSearch[] {
   const out: StreamSearch[] = [];
   for (const [code, r] of Object.entries(REGION_STREAMS)) {
     for (const region of r.regions) {
-      const place = /\s/.test(region) ? `"${region}"` : region;
+      const place = /[\s'-]/.test(region) ? `"${region}"` : region;
       if (r.sw) {
         const query = `${place} (${r.sw})`;
         out.push({ country: code, lang: "sw", stream: `region:${region}`, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=sw&cc=KE` });
+      }
+      if (r.fr) {
+        const query = `${/[\s']/.test(region) || region.includes("-") ? `"${region}"` : region} (${r.fr})`;
+        out.push({ country: code, lang: "fr", stream: `region:${region}`, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=fr&cc=FR` });
       }
       const query = `${place} ${r.country} (${r.en})`;
       out.push({ country: code, lang: "en", stream: `region:${region}`, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=en&cc=US` });
