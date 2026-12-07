@@ -18,6 +18,19 @@ const coding = (...events: RawCodedEvent[]): RawCoding => ({ is_event_report: tr
 const TIGRAY = "Ethiopian federal forces carried out a drone strike near Mekelle on Wednesday, killing seven people, Tigray officials said. Fuel convoys from Djibouti were delayed.";
 
 describe("verifyCoding", () => {
+  it("files a story under the country of the town or region its headline names, not the outlet's or a sidebar's", () => {
+    // Read from a Gambian outlet whose page text was about Gambia, not about the strike.
+    const text = "The Gambia government said on Saturday that drone strikes on civilian buildings were condemned by the regional bloc. Banjul residents marched on Friday.";
+    const out = verifyCoding(
+      coding(event({ country: "Gambia", country_iso2: "GM", indicators: [{ id: "air_or_drone_strike", quote: "drone strikes on civilian buildings" }] })),
+      article(text, { title: "RSF drone strikes civilian buildings in Wad al-Mahi, Blue Nile state, no casualties reported" }),
+      NOW
+    );
+    expect(out.reports[0].countryCode).toBe("SD");
+    expect(out.reports[0].admin1).toBe("Blue Nile");
+    expect(out.reports[0].notes.join(" ")).toMatch(/Country corrected from Gambia to Sudan/);
+  });
+
   it("keeps an indicator only when its quote is really in the article", () => {
     const out = verifyCoding(
       coding(event({ place: "Mekelle", admin1: "Tigray", indicators: [{ id: "air_or_drone_strike", quote: "carried out a drone strike near Mekelle" }, { id: "major_territorial_change", quote: "federal forces captured the regional capital" }] })),
