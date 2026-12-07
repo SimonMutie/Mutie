@@ -984,25 +984,38 @@ const isPointLevel = (p: GeoPrecision) => p === "place" || p === "approximate";
  *    - A report that names only a region joins that region's incident.
  *    - A report that names only the country joins that country's
  *      country-level incident. */
+/** Reports this close together with no place name between them are the same spot. */
+export const SAME_SPOT_KM = 5;
+
+/**
+ * Which incident a report belongs to. Incidents are NOT grouped: one incident is one event at one place. Reports
+ * join an incident only when they report the same place, so several outlets covering one event add their sources
+ * to one alert, but fighting at Irob and fighting at Tsorona, or two towns in one state, are always separate.
+ *   - a located report joins the incident at the same named place (within CLUSTER_RADIUS_KM, for spelling and
+ *     geocoding drift), or one within SAME_SPOT_KM when either has no name;
+ *   - a report naming only a region joins only the incident for that region (never one at a town in it);
+ *   - a report naming only the country joins only that country's country-level incident.
+ */
 export function assignIncident(report: Pick<StoredReport, "countryCode" | "admin1" | "lat" | "lon" | "geoPrecision" | "geoLabel">, incidents: IncidentAnchor[]): string | null {
   const sameCountry = incidents.filter((i) => i.countryCode === report.countryCode);
   const regionKey = report.geoPrecision === "region" && !report.admin1 ? looseKey(report.geoLabel ?? "") : regionKeyOf(report.countryCode, report.admin1);
 
   if (isPointLevel(report.geoPrecision)) {
+    const mine = placeKey(report.geoLabel);
     const near = sameCountry
       .filter((i) => isPointLevel(i.geoPrecision))
       .map((i) => ({ i, d: distanceKm(report.lat, report.lon, i.lat, i.lon) }))
-      .filter((x) => x.d <= CLUSTER_RADIUS_KM)
-      // A report at another named place more than DISTINCT_PLACE_KM away is a separate front, not the same incident.
-      .filter((x) => !(x.d > DISTINCT_PLACE_KM && placeKey(report.geoLabel) && placeKey(x.i.label) && placeKey(report.geoLabel) !== placeKey(x.i.label)))
+      .filter((x) => {
+        const theirs = placeKey(x.i.label);
+        if (mine && theirs) return mine === theirs && x.d <= CLUSTER_RADIUS_KM;
+        return x.d <= SAME_SPOT_KM;
+      })
       .sort((a, b) => a.d - b.d)[0];
-    if (near) return near.i.id;
-    const regional = regionKey ? sameCountry.find((i) => i.geoPrecision === "region" && i.regionKey === regionKey) : undefined;
-    return regional?.id ?? null;
+    return near?.i.id ?? null;
   }
   if (report.geoPrecision === "region") {
     if (!regionKey) return null;
-    const matches = sameCountry.filter((i) => i.regionKey === regionKey && !i.pinned).sort((a, b) => b.reportCount - a.reportCount);
+    const matches = sameCountry.filter((i) => i.geoPrecision === "region" && i.regionKey === regionKey && !i.pinned).sort((a, b) => b.reportCount - a.reportCount);
     return matches[0]?.id ?? null;
   }
   return sameCountry.find((i) => i.geoPrecision === "country")?.id ?? null;
@@ -1731,6 +1744,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
     await restoreTsoronaOnce(env).catch((err) => console.error("[escalation] restoring the Tsorona incident failed", err));
     await separateIrobOnce(env).catch((err) => console.error("[escalation] separating the Irob incident failed", err));
+    await ungroupIncidentsOnce(env).catch((err) => console.error("[escalation] ungrouping incidents failed", err));
     await correctStoredCountries(env).catch((err) => console.error("[escalation] country correction failed", err));
     await assignNewReports(env);
     const incidents = await refreshIncidents(env);
@@ -2216,6 +2230,37 @@ export async function separateIrobOnce(env: Env): Promise<number> {
   await setState(env, SEPARATE_IROB_KEY, "1");
   console.log(`[escalation] Irob: ${stray.length} report(s) moved to their own incident${target ? "" : " (none found)"}`);
   return stray.length;
+}
+
+/** One-off (7 Dec 2026): incidents are no longer grouped (assignIncident). Reports in an active incident that are not
+ *  at its place (another town, or only its region) are let go and get incidents of their own on the next assignment. */
+const UNGROUP_KEY = "ungroup_incidents_2026_12_07";
+export async function ungroupIncidentsOnce(env: Env): Promise<number> {
+  await ensureTables(env);
+  if ((await getState(env, UNGROUP_KEY)) === "1") return 0;
+  const incs = await all<IncidentDbRow>(env.DB, "SELECT * FROM escalation_incidents WHERE status = 'active'");
+  let released = 0;
+  for (const inc of incs) {
+    if (!isPointLevel(inc.geo_precision)) continue;
+    const key = placeKey(inc.manual_label ?? inc.location_label);
+    const rows = (await all<ReportDbRow>(env.DB, `${REPORT_SELECT} WHERE r.incident_id = ?`, [inc.id])).map(toStoredReport);
+    const lat = inc.manual_lat ?? inc.lat;
+    const lon = inc.manual_lon ?? inc.lon;
+    const strays = rows.filter((r) => {
+      if (!isPointLevel(r.geoPrecision)) return true;
+      const mine = placeKey(r.geoLabel);
+      if (mine && key) return mine !== key && distanceKm(r.lat, r.lon, lat, lon) > SAME_SPOT_KM;
+      return distanceKm(r.lat, r.lon, lat, lon) > SAME_SPOT_KM * 3;
+    });
+    // Never empty an incident: if none of its reports is at its label, it keeps them all.
+    if (!strays.length || strays.length === rows.length) continue;
+    for (const r of strays) await run(env.DB, "UPDATE escalation_reports SET incident_id = NULL WHERE id = ?", [r.id]);
+    await run(env.DB, "UPDATE escalation_incidents SET state_hash = NULL WHERE id = ?", [inc.id]);
+    released += strays.length;
+  }
+  await setState(env, UNGROUP_KEY, "1");
+  console.log(`[escalation] ungrouped: ${released} report(s) given incidents of their own`);
+  return released;
 }
 
 export async function dismissIncident(env: Env, id: string): Promise<boolean> {
