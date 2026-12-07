@@ -64,8 +64,10 @@ import type { EscalationCandidate } from "./durableObjects/africaWireActor";
  * met. The audit and status endpoints in routes/liveLayers.ts read these.
  */
 
-const DEFAULT_ARTICLES_PER_TICK = 12;
-const CLAUDE_ARTICLES_PER_TICK = 25;
+// Read everything that passes the headline gate, as soon as it is seen (7 Dec 2026: "no limit, nothing delayed").
+// The pipeline runs every minute; these are what one run can read before the next one starts.
+const DEFAULT_ARTICLES_PER_TICK = 30;
+const CLAUDE_ARTICLES_PER_TICK = 60;
 /** On the free Workers AI allowance. What reserving one article's reading
  *  takes (worst case: a full-length article and a full-length answer), and
  *  what one typically ends up costing — used to pace reading over the day. */
@@ -88,25 +90,23 @@ export function freeAllowancePacing(ai: Pick<AiUsage, "used" | "budget">, now = 
   const allowedByNow = coderBudget * Math.min(1, (minutesIntoDay + PACING_HEAD_START_MINUTES) / 1440);
   return { articles: Math.max(0, Math.floor((allowedByNow - ai.used) / TYPICAL_NEURONS_PER_ARTICLE)), reached: false };
 }
-/** How many articles this tick may read on Claude: today's call limit (less a share kept for assessments and
- *  summaries) spread over the day, as for the free allowance. */
-export function claudePacing(u: Pick<ClaudeUsage, "calls" | "limit">, now = new Date()): { articles: number; reached: boolean } {
+/** How many articles this tick may read on Claude: whatever is left of today's call limit (less a share kept for
+ *  assessments and summaries). Not spread over the day: what comes in is read at once, so nothing waits. */
+export function claudePacing(u: Pick<ClaudeUsage, "calls" | "limit">, _now = new Date()): { articles: number; reached: boolean } {
   const coderLimit = u.limit * CODER_BUDGET_SHARE;
   if (u.calls + 1 > coderLimit) return { articles: 0, reached: true };
-  const minutesIntoDay = now.getUTCHours() * 60 + now.getUTCMinutes();
-  const allowedByNow = coderLimit * Math.min(1, (minutesIntoDay + PACING_HEAD_START_MINUTES) / 1440);
-  return { articles: Math.max(0, Math.floor(allowedByNow - u.calls)), reached: false };
+  return { articles: Math.max(0, Math.floor(coderLimit - u.calls)), reached: false };
 }
-const CODING_CONCURRENCY = 3;
-const SYNTHESES_PER_TICK = 4;
-const GEOCODER_CALLS_PER_TICK = 6;
+const CODING_CONCURRENCY = 6;
+const SYNTHESES_PER_TICK = 15;
+const GEOCODER_CALLS_PER_TICK = 15;
 /** Nothing published longer ago than the active window can be about an
  *  event inside it, so older items are not collected, read or coded. */
 const CANDIDATE_MAX_AGE_HOURS = ACTIVE_WINDOW_HOURS;
 const GDELT_CANDIDATE_WINDOW_HOURS = 48;
 const MAX_ATTEMPTS = 3;
 /** The most first-pass (headline) reports stored in one tick. */
-const HEADLINE_REPORTS_PER_TICK = 40;
+const HEADLINE_REPORTS_PER_TICK = 200;
 /** Stored as an incident's synthesis_model when its text was assembled from
  *  headlines alone, with no model involved. */
 const HEADLINE_SYNTHESIS = "headline-summary";
