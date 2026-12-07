@@ -966,7 +966,13 @@ export interface IncidentAnchor {
    *  of that spot: a report naming just the region, or a place elsewhere in it, opens or joins its own incident,
    *  so a pinned Badme incident cannot take in fighting reported at Irob and keep showing Badme. */
   pinned?: boolean;
+  /** The place the incident is at, for telling two nearby fronts apart (Tsorona and Irob are 45 km apart). */
+  label?: string | null;
 }
+
+/** Two named places further apart than this are separate incidents, even within CLUSTER_RADIUS_KM. */
+export const DISTINCT_PLACE_KM = 20;
+const placeKey = (label: string | null | undefined) => looseKey((label ?? "").split(",")[0]);
 
 const isPointLevel = (p: GeoPrecision) => p === "place" || p === "approximate";
 
@@ -987,6 +993,8 @@ export function assignIncident(report: Pick<StoredReport, "countryCode" | "admin
       .filter((i) => isPointLevel(i.geoPrecision))
       .map((i) => ({ i, d: distanceKm(report.lat, report.lon, i.lat, i.lon) }))
       .filter((x) => x.d <= CLUSTER_RADIUS_KM)
+      // A report at another named place more than DISTINCT_PLACE_KM away is a separate front, not the same incident.
+      .filter((x) => !(x.d > DISTINCT_PLACE_KM && placeKey(report.geoLabel) && placeKey(x.i.label) && placeKey(report.geoLabel) !== placeKey(x.i.label)))
       .sort((a, b) => a.d - b.d)[0];
     if (near) return near.i.id;
     const regional = regionKey ? sameCountry.find((i) => i.geoPrecision === "region" && i.regionKey === regionKey) : undefined;
@@ -1323,7 +1331,7 @@ async function assignNewReports(env: Env): Promise<void> {
     env.DB,
     `SELECT i.*, (SELECT COUNT(*) FROM escalation_reports r WHERE r.incident_id = i.id) AS report_count FROM escalation_incidents i WHERE i.status = 'active'`
   );
-  const anchors: IncidentAnchor[] = rows.map((i) => ({ id: i.id, countryCode: i.country_code, regionKey: i.region_key, lat: i.lat, lon: i.lon, geoPrecision: i.geo_precision, reportCount: i.report_count, pinned: i.manual_lat != null }));
+  const anchors: IncidentAnchor[] = rows.map((i) => ({ id: i.id, countryCode: i.country_code, regionKey: i.region_key, lat: i.lat, lon: i.lon, geoPrecision: i.geo_precision, reportCount: i.report_count, pinned: i.manual_lat != null, label: i.location_label }));
 
   // Most specifically located first, so a vaguer report joins the incident a
   // precise one has already anchored rather than the other way round.
@@ -1346,7 +1354,7 @@ async function assignNewReports(env: Env): Promise<void> {
          VALUES (?,?,?,?,?,?,?,?,?, 'none', 'active', ?, ?)`,
         [incidentId, r.countryCode, r.countryName, regionKey, r.geoLabel, r.admin1, r.lat, r.lon, r.geoPrecision, ts, ts]
       );
-      anchors.push({ id: incidentId, countryCode: r.countryCode, regionKey, lat: r.lat, lon: r.lon, geoPrecision: r.geoPrecision, reportCount: 0 });
+      anchors.push({ id: incidentId, countryCode: r.countryCode, regionKey, lat: r.lat, lon: r.lon, geoPrecision: r.geoPrecision, reportCount: 0, label: r.geoLabel });
     }
     const anchor = anchors.find((a) => a.id === incidentId)!;
     anchor.reportCount++;
@@ -1508,7 +1516,8 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
     // An alert is raised only for what is happening now: an incident whose latest event is from an earlier day
     // (reported late, or a feed catching up) stays on the map but raises no alert (lib/freshness.ts).
     const needsNewAlert = !inc.alert_id || (inc.alerted_level === "elevated" && c.level === "critical");
-    if (needsNewAlert && !isFreshEvent(c.lastEventDate)) {
+    // An incident an admin chose to keep on the map is alerted whatever the date of its reports.
+    if (needsNewAlert && !isFreshEvent(c.lastEventDate) && !inc.keep_until) {
       if (!inc.alert_id) continue;
       await run(env.DB, "UPDATE alerts SET description = ?, metric_snapshot = ?, geo_label = ?, geo_lat = ?, geo_lng = ? WHERE id = ?", [description, snapshot, geoLabel, c.location.lat, c.location.lon, inc.alert_id]);
     } else if (needsNewAlert) {
@@ -1721,6 +1730,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await restoreRemovedAxumOnce(env).catch((err) => console.error("[escalation] restoring removed incidents failed", err));
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
     await restoreTsoronaOnce(env).catch((err) => console.error("[escalation] restoring the Tsorona incident failed", err));
+    await separateIrobOnce(env).catch((err) => console.error("[escalation] separating the Irob incident failed", err));
     await correctStoredCountries(env).catch((err) => console.error("[escalation] country correction failed", err));
     await assignNewReports(env);
     const incidents = await refreshIncidents(env);
@@ -2161,6 +2171,51 @@ export async function restoreTsoronaOnce(env: Env): Promise<number> {
   await setState(env, RESTORE_TSORONA_KEY, "1");
   console.log(`[escalation] restored ${rows.length} Tsorona incident(s) removed by mistake`);
   return rows.length;
+}
+
+/** One-off (7 Dec 2026): the Irob escalation had been folded into the Tsorona incident 45 km away (and went when that
+ *  was removed). Its reports get their own incident again, at Irob, alerted and kept on the map for three days; an
+ *  Irob incident that was removed is brought back. Tsorona keeps its own. */
+const SEPARATE_IROB_KEY = "separate_irob_2026_12_07";
+const IROB_RE = /\b(irob|erob|alitena|alitiena|dawhan|dauhan)\b/i;
+export async function separateIrobOnce(env: Env): Promise<number> {
+  await ensureTables(env);
+  if ((await getState(env, SEPARATE_IROB_KEY)) === "1") return 0;
+  const since = new Date(Date.now() - 5 * 86_400_000).toISOString();
+  const incs = await all<IncidentDbRow>(env.DB, "SELECT * FROM escalation_incidents WHERE updated_at >= ? AND (status = 'active' OR status = 'dismissed') AND country_code IN ('ET','ER')", [since]);
+  const isIrob = (i: IncidentDbRow) => IROB_RE.test(i.location_label ?? "") || IROB_RE.test(i.manual_label ?? "");
+  // Reports at Irob held by an incident placed elsewhere.
+  const stray: StoredReport[] = [];
+  for (const inc of incs.filter((i) => !isIrob(i))) {
+    const rows = (await all<ReportDbRow>(env.DB, `${REPORT_SELECT} WHERE r.incident_id = ?`, [inc.id])).map(toStoredReport);
+    stray.push(...rows.filter((r) => IROB_RE.test(`${r.geoLabel ?? ""} ${r.place ?? ""}`)));
+    if (rows.some((r) => IROB_RE.test(`${r.geoLabel ?? ""} ${r.place ?? ""}`))) await run(env.DB, "UPDATE escalation_incidents SET state_hash = NULL WHERE id = ?", [inc.id]);
+  }
+  let target = incs.find((i) => isIrob(i) && i.status === "active") ?? incs.find((i) => isIrob(i));
+  if (!target && stray.length) {
+    const id = newId();
+    const ts = nowIso();
+    await run(
+      env.DB,
+      `INSERT INTO escalation_incidents (id, country_code, country_name, region_key, location_label, admin1, lat, lon, geo_precision, level, status, created_at, updated_at)
+       VALUES (?, 'ET', 'Ethiopia', ?, 'Irob', 'Tigray', 14.45, 39.6, 'place', 'none', 'active', ?, ?)`,
+      [id, regionKeyOf("ET", "Tigray"), ts, ts]
+    );
+    target = (await first<IncidentDbRow>(env.DB, "SELECT * FROM escalation_incidents WHERE id = ?", [id]))!;
+  }
+  if (target) {
+    for (const r of stray) {
+      const loc = await resolvePlace(env, { countryCode: "ET", place: r.place ?? "Irob", admin1: "Tigray", modelLat: null, modelLon: null }, { remaining: 0 });
+      await run(env.DB, "UPDATE escalation_reports SET country_code = 'ET', country_name = 'Ethiopia', lat = ?, lon = ?, geo_precision = ?, geo_method = ?, geo_label = ?, incident_id = ? WHERE id = ?", [
+        loc.lat, loc.lon, loc.precision, loc.method, loc.label, target.id, r.id,
+      ]);
+    }
+    await keepIncident(env, target.id, 3);
+    await run(env.DB, "UPDATE escalation_incidents SET state_hash = NULL WHERE id = ?", [target.id]);
+  }
+  await setState(env, SEPARATE_IROB_KEY, "1");
+  console.log(`[escalation] Irob: ${stray.length} report(s) moved to their own incident${target ? "" : " (none found)"}`);
+  return stray.length;
 }
 
 export async function dismissIncident(env: Env, id: string): Promise<boolean> {
