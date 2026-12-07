@@ -69,7 +69,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
       "violação do cessar-fogo", "tomaram o controlo", "retomaram",
     ],
     es: ["conflicto armado", "ataque armado", "enfrentamientos", "combates", "bombardeo", "ataque aéreo", "emboscada", "asedio", "grupos armados", "rebeldes"],
-    sw: ["mapigano", "vita$", "mashambulizi", "shambulio", "waasi", "wanamgambo", "mashambulio ya anga", "kombora", "makombora", "ndege isiyo na rubani", "kuvizia", "kuzingira", "majeshi"],
+    sw: ["mapigano", "vita$", "mashambulizi", "shambulio", "waasi", "wanamgambo", "mashambulio ya anga", "kombora", "makombora", "ndege isiyo na rubani", "kuvizia", "kuzingira", "majeshi", "uvamizi", "jeshi la wananchi", "milio ya risasi", "mashambulizi ya silaha"],
     search: {
       en: '"armed clashes" OR "heavy fighting" OR airstrike OR "drone strike" OR shelling OR ambush OR "rebels attack" OR "militants attack" OR "military operation" OR "ceasefire violation"',
       fr: 'affrontements OR combats OR "attaque armée" OR "frappe aérienne" OR drone OR embuscade OR bombardement OR "groupe armé"',
@@ -99,7 +99,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["هجوم إرهابي", "إرهابي", "ارهابي", "إرهاب", "تفجير", "انتحاري", "عبوة ناسفة", "سيارة مفخخة", "انفجار", "تنظيم الدولة", "داعش", "الشباب", "بوكو حرام", "القاعدة", "متطرف", "جهادي"],
     pt: ["ataque terrorista", "terroristas", "atentado", "explosão", "engenho explosivo", "bomba", "jihadistas", "extremistas", "insurgência", "estado islâmico"],
     es: ["ataque terrorista", "atentado", "explosión", "artefacto explosivo", "coche bomba", "yihadistas", "terroristas"],
-    sw: ["ugaidi", "magaidi", "gaidi", "shambulio la kigaidi", "bomu", "mlipuko", "vilipuzi", "kilipuzi", "kujitoa mhanga", "al-shabaab"],
+    sw: ["ugaidi", "magaidi", "gaidi", "shambulio la kigaidi", "bomu", "mlipuko", "vilipuzi", "kilipuzi", "kujitoa mhanga", "al-shabaab", "milipuko", "vitisho vya usalama", "washukiwa wa ugaidi", "vikundi vya kigaidi"],
     search: {
       en: '"terrorist attack" OR "suicide bomber" OR IED OR "roadside bomb" OR explosion OR jihadists OR "claimed responsibility" OR "Islamic State" OR "al-Shabaab" OR JNIM',
       fr: '"attaque terroriste" OR attentat OR "engin explosif" OR jihadistes OR djihadistes OR "hommes armés" OR explosion',
@@ -136,7 +136,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     sw: [
       "mauaji", "aliuawa", "waliuawa", "kuuawa", "ujambazi", "majambazi", "jambazi", "wizi wa mifugo", "wezi wa mifugo", "uporaji", "wizi wa kutumia silaha", "genge", "magenge",
       "kupigwa risasi", "alipigwa risasi", "kudungwa kisu", "ubakaji", "kubakwa", "ulanguzi", "biashara ya dawa za kulevya", "mihadarati", "haki ya umati", "mwili ulipatikana",
-    ],
+      "uhalifu", "uhalifu wa kupangwa", "wizi", "unyang'anyi", "usafirishaji wa dawa za kulevya", "usafirishaji haramu wa binadamu", "usafirishaji haramu", "biashara haramu", "silaha haramu", "uteketezaji wa mali", "watu wasiojulikana", "panya road", "panya roads", "wahalifu", "ujangili", "majangili", "wizi wa magari", "mauaji ya kikatili", "alikatwa mapanga", "kukatwa mapanga", "kuchomwa moto", "walichomwa moto"],
     search: {
       en: 'murder OR "shot dead" OR "armed robbery" OR bandits OR "cattle rustlers" OR "mob justice" OR gang OR "human trafficking" OR "drug trafficking" OR "body found" OR "unknown gunmen"',
       fr: 'meurtre OR assassinat OR braquage OR "coupeurs de route" OR "bandits armés" OR "trafic de drogue" OR "justice populaire" OR "tué par balle"',
@@ -169,7 +169,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["عملية عسكرية", "قوات الأمن", "الشرطة", "اعتقالات", "اعتقال", "اعتقل", "حملة أمنية", "مداهمة", "إطلاق النار", "الرصاص الحي", "الغاز المسيل للدموع", "قمع", "إعدام ميداني", "اختفاء قسري"],
     pt: ["operação militar", "operação policial", "detidos", "detenções", "gás lacrimogéneo", "balas reais", "repressão", "execuções sumárias", "desaparecimento forçado", "fuga da cadeia"],
     es: ["operación militar", "operación policial", "detenidos", "gases lacrimógenos", "represión", "ejecuciones extrajudiciales"],
-    sw: ["operesheni ya polisi", "operesheni ya kijeshi", "msako", "walikamatwa", "kukamatwa", "mabomu ya machozi", "risasi za moto", "ukatili wa polisi", "kupotea kwa lazima", "aliuawa na polisi", "walitoroka gerezani"],
+    sw: ["operesheni ya polisi", "operesheni ya kijeshi", "msako", "walikamatwa", "kukamatwa", "mabomu ya machozi", "risasi za moto", "ukatili wa polisi", "kupotea kwa lazima", "aliuawa na polisi", "walitoroka gerezani", "jeshi la polisi", "operesheni za polisi", "matumizi ya nguvu", "risasi za moto", "walikamatwa", "kamanda wa polisi", "taarifa ya polisi", "askari polisi", "askari", "wanajeshi", "mahabusu", "alifariki akiwa mahabusu", "alipigwa risasi na polisi"],
     search: {
       en: '"security forces" OR "police opened fire" OR "military operation" OR crackdown OR "extrajudicial" OR "enforced disappearance" OR "died in custody" OR "mass arrests" OR curfew',
       fr: '"opération militaire" OR ratissage OR "forces de défense" OR bavure OR répression OR "exécutions sommaires" OR "disparition forcée"',
@@ -194,7 +194,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["احتجاج", "احتجاجات", "مظاهرات", "مظاهرة", "متظاهرين", "أعمال شغب", "شغب", "إضراب", "عصيان مدني", "اعتصام"],
     pt: ["manifestação", "manifestações", "manifestantes", "protestos", "motins", "distúrbios", "greve", "pilhagem", "barricadas", "pneus queimados"],
     es: ["manifestación", "manifestantes", "protestas", "disturbios", "huelga", "saqueos"],
-    sw: ["maandamano", "waandamanaji", "ghasia", "vurugu", "mgomo", "kuchoma matairi", "uporaji", "fujo"],
+    sw: ["maandamano", "waandamanaji", "ghasia", "vurugu", "mgomo", "kuchoma matairi", "uporaji", "fujo", "migomo", "mgomo wa wafanyabiashara", "machafuko", "vurugu za kisiasa", "polisi walitawanya"],
     search: {
       en: 'protest OR protesters OR riot OR "civil unrest" OR "teargas" OR "general strike" OR looting OR "burning tyres" OR "demonstrators"',
       fr: 'manifestation OR manifestants OR émeutes OR "ville morte" OR grève OR barricades OR pillage',
@@ -221,7 +221,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["اشتباكات قبلية", "نزاع قبلي", "قبلية", "صراع قبلي", "عنف طائفي", "طائفي", "اقتتال قبلي", "ثأر", "نزاع على الأرض", "الرعاة", "المزارعين"],
     pt: ["violência comunitária", "conflitos étnicos", "conflito étnico", "confrontos entre comunidades", "conflito de terras", "pastores", "represálias", "massacre"],
     es: ["violencia intercomunitaria", "enfrentamientos étnicos", "conflicto de tierras", "represalias"],
-    sw: ["mapigano ya kikabila", "ukabila", "mapigano ya koo", "mzozo wa ardhi", "wafugaji na wakulima", "kulipiza kisasi", "mapigano ya jamii", "uvamizi wa mifugo"],
+    sw: ["mapigano ya kikabila", "ukabila", "mapigano ya koo", "mzozo wa ardhi", "wafugaji na wakulima", "kulipiza kisasi", "mapigano ya jamii", "uvamizi wa mifugo", "migogoro ya ardhi", "migogoro ya kijamii", "mgogoro wa wakulima na wafugaji", "mapigano ya wakulima na wafugaji", "ugomvi wa ardhi"],
     search: {
       en: '"intercommunal" OR "communal clashes" OR "ethnic clashes" OR "tribal clashes" OR "clan clashes" OR herders OR "farmer-herder" OR "revenge attack" OR massacre OR "cattle raid"',
       fr: '"conflit communautaire" OR intercommunautaires OR "conflit ethnique" OR éleveurs OR "conflit foncier" OR représailles OR massacre',
@@ -248,7 +248,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["اغتيال", "محاولة اغتيال", "انقلاب", "محاولة انقلاب", "تمرد عسكري", "عنف سياسي", "عنف انتخابي", "اعتقال معارضين", "صحفي"],
     pt: ["violência política", "assassinato político", "tentativa de golpe", "golpe de estado", "golpe militar", "violência eleitoral", "violência pós-eleitoral", "jornalista morto"],
     es: ["violencia política", "intento de golpe", "golpe de estado", "violencia electoral"],
-    sw: ["ghasia za kisiasa", "vurugu za uchaguzi", "jaribio la mapinduzi", "mapinduzi", "aliuawa mwanasiasa", "mwanahabari ashambuliwa", "wahuni wa kisiasa"],
+    sw: ["ghasia za kisiasa", "vurugu za uchaguzi", "jaribio la mapinduzi", "mapinduzi", "aliuawa mwanasiasa", "mwanahabari ashambuliwa", "wahuni wa kisiasa", "usalama wa uchaguzi", "vurugu za uchaguzi", "uchochezi", "kutekwa kwa mwanasiasa", "mwanaharakati atekwa", "mwanaharakati", "kiongozi wa upinzani akamatwa"],
     search: {
       en: 'assassination OR "coup attempt" OR coup OR mutiny OR "election violence" OR "political violence" OR "opposition leader arrested" OR "journalist attacked" OR "activist abducted"',
       fr: 'assassinat OR "coup d\'État" OR "tentative de coup" OR mutinerie OR "violences électorales" OR "violence politique"',
@@ -274,7 +274,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["فيضانات", "فيضان", "سيول", "أمطار غزيرة", "إعصار", "عاصفة", "جفاف", "انهيار أرضي", "انزلاق", "زلزال", "هزة أرضية", "حرائق", "حريق غابات", "انهيار سد"],
     pt: ["inundação", "inundações", "cheias", "chuvas torrenciais", "ciclone", "tempestade", "seca", "deslizamento de terra", "sismo", "terramoto", "incêndio florestal", "desalojados"],
     es: ["inundación", "inundaciones", "lluvias torrenciales", "ciclón", "sequía", "deslizamiento de tierra", "terremoto", "incendio forestal"],
-    sw: ["mafuriko", "mvua kubwa", "maporomoko ya ardhi", "ukame", "kimbunga", "tetemeko la ardhi", "moto wa msitu", "kusombwa na maji", "radi"],
+    sw: ["mafuriko", "mvua kubwa", "maporomoko ya ardhi", "ukame", "kimbunga", "tetemeko la ardhi", "moto wa msitu", "kusombwa na maji", "radi", "maafa", "mvua za masika", "mafuriko makubwa", "maporomoko ya udongo", "tetemeko"],
     search: {
       en: 'floods OR "flash flood" OR landslide OR cyclone OR earthquake OR drought OR "torrential rain" OR "swept away" OR "homes destroyed" OR wildfire OR "dam burst"',
       fr: 'inondations OR "pluies diluviennes" OR "glissement de terrain" OR cyclone OR séisme OR sécheresse OR sinistrés',
@@ -302,7 +302,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["حادث مروري", "حادث سير", "تصادم", "انقلاب حافلة", "تحطم طائرة", "غرق قارب", "غرق مركب", "غرق", "انهيار مبنى", "انهيار منجم", "انفجار", "حريق", "تدافع"],
     pt: ["acidente de viação", "acidente rodoviário", "colisão", "descarrilamento", "queda de avião", "naufrágio", "afogamento", "desabamento", "incêndio", "explosão", "debandada"],
     es: ["accidente de tráfico", "choque", "descarrilamiento", "accidente aéreo", "naufragio", "derrumbe", "incendio", "estampida"],
-    sw: ["ajali ya barabarani", "ajali", "ajali mbaya", "basi lilipinduka", "ajali ya treni", "ajali ya ndege", "boti ilizama", "kuzama", "walizama", "jengo liliporomoka", "kuporomoka", "moto mkubwa", "mlipuko wa gesi", "mkanyagano"],
+    sw: ["ajali ya barabarani", "ajali", "ajali mbaya", "basi lilipinduka", "ajali ya treni", "ajali ya ndege", "boti ilizama", "kuzama", "walizama", "jengo liliporomoka", "kuporomoka", "moto mkubwa", "mlipuko wa gesi", "mkanyagano", "ajali ya basi", "ajali ya pikipiki", "ajali ya boda boda", "ajali ya lori", "ajali ya moto", "moto uliteketeza", "soko liliungua", "kuungua kwa soko", "jengo kuanguka", "kivuko kilizama", "mtumbwi ulizama", "ajali ya mgodi", "mgodi uliporomoka"],
     search: {
       en: '"road crash" OR "bus crash" OR accident OR "plane crash" OR "boat capsized" OR "building collapse" OR "mine collapse" OR "tanker explosion" OR "market fire" OR stampede OR derailment',
       fr: '"accident de la route" OR naufrage OR "accident d\'avion" OR effondrement OR incendie OR déraillement OR bousculade',
@@ -329,7 +329,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["تفشي", "وباء", "كوليرا", "إيبولا", "حمى", "الحصبة", "التهاب السحايا", "تسمم", "سوء التغذية", "مجاعة", "حالات إصابة", "أزمة صحية", "طوارئ صحية"],
     pt: ["surto", "epidemia", "cólera", "ébola", "sarampo", "meningite", "febre amarela", "intoxicação", "envenenamento", "desnutrição", "fome", "emergência sanitária", "casos suspeitos"],
     es: ["brote", "epidemia", "cólera", "ébola", "sarampión", "intoxicación", "desnutrición", "emergencia sanitaria"],
-    sw: ["mlipuko wa ugonjwa", "kipindupindu", "ebola", "surua", "homa ya manjano", "ugonjwa usiojulikana", "sumu", "utapiamlo", "njaa", "mgomo wa madaktari", "pombe haramu"],
+    sw: ["mlipuko wa ugonjwa", "kipindupindu", "ebola", "surua", "homa ya manjano", "ugonjwa usiojulikana", "sumu", "utapiamlo", "njaa", "mgomo wa madaktari", "pombe haramu", "kipindupindu", "mlipuko wa kipindupindu", "homa ya dengue", "mpox", "marburg", "vifo visivyoeleweka", "sumu kwenye chakula", "uhaba wa dawa"],
     search: {
       en: 'outbreak OR cholera OR Ebola OR Marburg OR mpox OR measles OR meningitis OR "mystery illness" OR "mass poisoning" OR "suspected cases" OR famine',
       fr: 'épidémie OR choléra OR Ebola OR rougeole OR méningite OR mpox OR "intoxication alimentaire" OR "cas suspects"',
@@ -354,7 +354,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["قرصنة", "قراصنة", "اختطاف سفينة", "سفينة", "زورق", "خفر السواحل", "قارب مهاجرين", "صيد غير قانوني"],
     pt: ["pirataria", "piratas", "navio sequestrado", "tripulação raptada", "pesca ilegal", "guarda costeira"],
     es: ["piratería", "piratas", "buque secuestrado", "pesca ilegal", "guardacostas", "cayuco"],
-    sw: ["uharamia", "maharamia", "meli ilitekwa", "uvuvi haramu", "walinzi wa pwani"],
+    sw: ["uharamia", "maharamia", "meli ilitekwa", "uvuvi haramu", "walinzi wa pwani", "usalama wa baharini", "usalama wa bandari", "wavuvi haramu", "boti ya wahamiaji", "maharamia wa baharini"],
     search: {
       en: 'piracy OR pirates OR "vessel hijacked" OR "crew kidnapped" OR UKMTO OR "suspicious vessel" OR "migrant boat" OR "illegal fishing" OR "coast guard"',
       fr: 'piraterie OR pirates OR "navire détourné" OR "marins enlevés" OR pirogue OR "garde-côtes"',
@@ -378,7 +378,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["توغل", "الحدود", "إغلاق الحدود", "عبور الحدود", "لاجئين", "تدفق اللاجئين", "مهاجرين", "ترحيل"],
     pt: ["incursão", "fronteira encerrada", "encerramento da fronteira", "refugiados", "migrantes mortos", "deportados"],
     es: ["incursión", "frontera cerrada", "refugiados", "migrantes", "deportados"],
-    sw: ["mpaka ulifungwa", "kuvuka mpaka", "uvamizi wa mpakani", "wakimbizi", "wahamiaji haramu"],
+    sw: ["mpaka ulifungwa", "kuvuka mpaka", "uvamizi wa mpakani", "wakimbizi", "wahamiaji haramu", "usalama wa mipaka", "ulinzi wa mipaka", "uhamiaji haramu", "wahamiaji haramu wakamatwa", "waliingia nchini kinyume cha sheria"],
     search: {
       en: '"border incursion" OR "cross-border" OR "border closed" OR "border clashes" OR "refugees fled" OR "migrants died" OR "missing migrants" OR deported',
       fr: 'incursion OR "frontière fermée" OR "afflux de réfugiés" OR "migrants morts" OR refoulés',
@@ -403,7 +403,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["اختطاف", "خطف", "مختطفين", "رهائن", "رهينة", "فدية", "مفقود", "مفقودين", "اختفاء"],
     pt: ["rapto", "raptados", "raptado", "sequestro", "sequestrados", "reféns", "resgate", "desaparecido", "desaparecidos"],
     es: ["secuestro", "secuestrados", "rehenes", "rescate", "desaparecidos"],
-    sw: ["utekaji nyara", "walitekwa nyara", "kutekwa nyara", "aliyetekwa", "mateka", "fidia", "kutoweka", "hajulikani aliko", "waliopotea"],
+    sw: ["utekaji nyara", "walitekwa nyara", "kutekwa nyara", "aliyetekwa", "mateka", "fidia", "kutoweka", "hajulikani aliko", "waliopotea", "walitekwa", "alitekwa", "kutekwa", "watekaji", "kupotea kwa", "haijulikani alipo", "wasiojulikana walimchukua"],
     search: {
       en: 'kidnapped OR abducted OR kidnapping OR hostages OR "mass abduction" OR ransom OR "taken hostage" OR "students abducted" OR "went missing"',
       fr: 'enlèvement OR enlevés OR kidnappés OR otages OR rançon OR "porté disparu"',
@@ -428,7 +428,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["نزوح", "نازحين", "النازحين", "لاجئين", "مخيم", "فروا", "أزمة إنسانية", "المساعدات الإنسانية", "قافلة مساعدات", "عمال الإغاثة"],
     pt: ["deslocados", "deslocação", "refugiados", "campo de deslocados", "fugiram", "crise humanitária", "ajuda humanitária", "trabalhadores humanitários"],
     es: ["desplazados", "refugiados", "crisis humanitaria", "ayuda humanitaria", "trabajadores humanitarios"],
-    sw: ["wakimbizi wa ndani", "wakimbizi", "kuhama makazi", "walikimbia makazi", "kambi ya wakimbizi", "msaada wa kibinadamu", "mgogoro wa kibinadamu"],
+    sw: ["wakimbizi wa ndani", "wakimbizi", "kuhama makazi", "walikimbia makazi", "kambi ya wakimbizi", "msaada wa kibinadamu", "mgogoro wa kibinadamu", "uhamisho wa watu", "wakimbizi", "uhaba wa chakula", "njaa kali", "kambi ya wakimbizi ya nyarugusu", "nduta"],
     search: {
       en: 'displaced OR "fled their homes" OR IDPs OR "refugee camp" OR "aid workers" OR "aid convoy" OR "humanitarian access" OR evacuation OR "residents flee"',
       fr: 'déplacés OR réfugiés OR "ont fui" OR "crise humanitaire" OR "convoi humanitaire" OR "travailleurs humanitaires"',
@@ -454,7 +454,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["تخريب", "انقطاع الكهرباء", "انقطاع التيار", "انقطاع الإنترنت", "قطع الإنترنت", "هجوم سيبراني", "اختراق", "أزمة وقود", "شح الوقود", "إغلاق المطار", "تعليق الرحلات", "خط أنابيب"],
     pt: ["sabotagem", "apagão", "corte de energia", "corte de internet", "ataque informático", "ciberataque", "escassez de combustível", "aeroporto encerrado"],
     es: ["sabotaje", "apagón", "corte de internet", "ciberataque", "escasez de combustible"],
-    sw: ["hujuma", "kukatika kwa umeme", "giza nchi nzima", "mtandao kuzimwa", "intaneti kuzimwa", "shambulio la mtandaoni", "uhaba wa mafuta"],
+    sw: ["hujuma", "kukatika kwa umeme", "giza nchi nzima", "mtandao kuzimwa", "intaneti kuzimwa", "shambulio la mtandaoni", "uhaba wa mafuta", "uhalifu wa mtandaoni", "udukuzi", "ulinzi wa miundombinu", "usalama wa nishati", "kukatika kwa umeme", "mgao wa umeme", "intaneti imezimwa", "mitandao ya kijamii imefungwa", "uhaba wa mafuta"],
     search: {
       en: '"internet shutdown" OR blackout OR "power outage" OR sabotage OR cyberattack OR ransomware OR "fuel shortage" OR "pipeline" OR "airport closed" OR "flights suspended"',
       fr: '"coupure d\'internet" OR délestage OR "coupure d\'électricité" OR sabotage OR cyberattaque OR "pénurie de carburant"',
@@ -501,7 +501,7 @@ export const EARLY_WARNING: string[] = [
   "hate speech", "incitement", "inflammatory", "displacement feared", "armed men spotted", "gunmen sighted", "suspicious movement", "infiltration feared", "standoff", "stand-off",
   // French, Portuguese, Swahili, Arabic
   "montée des tensions", "menace d'attaque", "mobilisation", "appel à manifester", "ultimatum", "discours de haine", "tensão crescente", "ameaça", "convocada manifestação",
-  "hali ya wasiwasi", "vitisho", "tishio la shambulio", "تصاعد التوتر", "تهديد", "حشد", "حشود عسكرية",
+  "hali ya wasiwasi", "vitisho", "tishio la shambulio", "tahadhari", "onyo la kiusalama", "taarifa za kiusalama", "tukio la kiusalama", "dharura", "hali ya hatari", "uchochezi", "taarifa za uongo", "تصاعد التوتر", "تهديد", "حشد", "حشود عسكرية",
 ];
 
 /**
@@ -519,6 +519,7 @@ export const REGIONAL_TERMS: Record<string, string[]> = {
 };
 export const COUNTRY_TERMS: Record<string, string[]> = {
   KE: ["maandamano", "cattle rustling", "bandit attack", "intercommunal clashes", "gen z protest"],
+  TZ: ["panya road", "panya roads", "watu wasiojulikana", "unknown people", "abducted activist", "jeshi la polisi tanzania", "cuf$", "chadema", "kibiti", "rufiji", "mkuranga", "ngorongoro eviction", "loliondo"],
   NG: ["banditry", "cult clash", "communal clash", "farmer-herder", "sit-at-home", "unknown gunmen", "ipob", "esn$", "lakurawa", "ansaru", "yan sakai"],
   ZA: ["xenophobic attack", "service-delivery protest", "taxi violence", "community unrest", "cit heist", "cash-in-transit"],
   ET: ["ethnic clashes", "militia violence", "fano", "regional armed conflict", "shene", "command post"],
@@ -554,6 +555,7 @@ const GATE_SKIP = new Set(
     "front", "marche", "march", "offensive", "fight$", "vita$", "incursion", "refugees", "réfugiés", "refugiados", "لاجئين", "مخيم", "الحدود", "الشرطة", "الجيش", "سفينة", "سيطرة", "استعادة",
     "boarded", "hacked", "deported", "deportation", "detained", "arrested", "dispersed", "disappeared", "drowned", "poisoned", "drought", "sécheresse", "seca", "sequía", "ukame", "جفاف",
     "coast guard", "garde-côtes", "guarda costeira", "guardacostas", "border crossing", "cross-border", "quarantine", "returnees", "blackout", "hijacked", "seismic", "tremor",
+    "askari", "wanajeshi", "wakimbizi", "dharura", "maafa", "wizi", "uhalifu", "mwanaharakati", "tetemeko", "mpox", "marburg",
     "evacuated", "evacuation", "infiltrat", "skiff", "sumu", "njaa", "fome", "hambre", "collision", "choque", "front line", "pirogue", "زورق", "ola$", "nas$", "3r$", "upc$", "mpc$", "tdf$", "esn$", "fama$", "dozo$", "vdp$", "adf$",
   ].map((w) => w.toLowerCase())
 );
@@ -788,6 +790,44 @@ export function taxonomyStreams(): StreamSearch[] {
         add(g.id, terms || undefined);
       }
       add("early-warning", EARLY_STREAM[lang]);
+    }
+  }
+  return out;
+}
+
+
+/* ── Region-by-region searches ─────────────────────────────────────────────────────────────────────────────── */
+
+/**
+ * Countries searched region by region as well as nationally: local news names the region or town, not the country
+ * ("Majambazi wavamia Mbeya"). Each region gets a Swahili and an English search, refreshed with the other searches.
+ */
+export const REGION_STREAMS: Record<string, { country: string; regions: string[]; sw?: string; en: string }> = {
+  TZ: {
+    country: "Tanzania",
+    // The 26 mainland regions, Zanzibar and Pemba, and the towns that make their own news.
+    regions: [
+      "Arusha", "Dar es Salaam", "Dodoma", "Geita", "Iringa", "Kagera", "Katavi", "Kigoma", "Kilimanjaro", "Lindi", "Manyara", "Mara", "Mbeya", "Morogoro", "Mtwara",
+      "Mwanza", "Njombe", "Pwani", "Rukwa", "Ruvuma", "Shinyanga", "Simiyu", "Singida", "Songwe", "Tabora", "Tanga", "Zanzibar", "Pemba", "Bukoba", "Songea", "Musoma",
+      "Tunduma", "Kahama", "Kibaha", "Moshi",
+    ],
+    sw: 'mauaji OR majambazi OR uhalifu OR "jeshi la polisi" OR ajali OR "utekaji nyara" OR mapigano OR vurugu OR maandamano OR mafuriko OR moto OR "panya road"',
+    en: 'killed OR police OR attack OR robbery OR crash OR protest OR clashes OR kidnapped OR abducted OR floods OR fire',
+  },
+};
+
+/** Every region search (see REGION_STREAMS). */
+export function regionStreams(): StreamSearch[] {
+  const out: StreamSearch[] = [];
+  for (const [code, r] of Object.entries(REGION_STREAMS)) {
+    for (const region of r.regions) {
+      const place = /\s/.test(region) ? `"${region}"` : region;
+      if (r.sw) {
+        const query = `${place} (${r.sw})`;
+        out.push({ country: code, lang: "sw", stream: `region:${region}`, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=sw&cc=KE` });
+      }
+      const query = `${place} ${r.country} (${r.en})`;
+      out.push({ country: code, lang: "en", stream: `region:${region}`, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=en&cc=US` });
     }
   }
   return out;
