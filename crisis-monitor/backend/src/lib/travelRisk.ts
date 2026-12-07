@@ -137,10 +137,10 @@ export interface TravelRisk {
   basis: string;
 }
 
-const ROAD_TACTIC = /ambush|ied|improvised|roadside|road|highway|convoy|vehicle|bus\b|truck|lorry|checkpoint|robber|carjack|kidnap|abduct|bandit|hijack|mine|blockade|extortion/i;
+export const ROAD_TACTIC = /ambush|ied|improvised|roadside|road|highway|convoy|vehicle|bus\b|truck|lorry|checkpoint|robber|carjack|kidnap|abduct|bandit|hijack|mine|blockade|extortion/i;
 const HEAVY = /armed clash|clash|attack|airstrike|air strike|drone|shell|assault|raid|massacre/i;
 const LIGHT = /protest|demonstrat|riot|unrest|arrest|security operation|patrol/i;
-function weight(tactic: string): number {
+export function weight(tactic: string): number {
   if (ROAD_TACTIC.test(tactic)) return 3;
   if (HEAVY.test(tactic)) return 2;
   if (LIGHT.test(tactic)) return 0.8;
@@ -149,7 +149,7 @@ function weight(tactic: string): number {
 export function levelOf(score: number): TravelLevel {
   return score >= 14 ? "Extreme" : score >= 6 ? "High" : score >= 2 ? "Moderate" : "Low";
 }
-function advise(level: TravelLevel, threats: string[], roadThreat: boolean): string {
+export function advise(level: TravelLevel, threats: string[], roadThreat: boolean): string {
   const t = threats.length ? ` Recorded threats: ${threats.slice(0, 3).join(", ").toLowerCase()}.` : "";
   switch (level) {
     case "Extreme":
