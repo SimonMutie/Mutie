@@ -382,13 +382,13 @@ describe("escalation pipeline, end to end", () => {
     expect(firstPass).toHaveLength(3);
     expect(firstPass.every((r) => r.status === "coded" && r.attempts === 0)).toBe(true);
     expect((db.prepare("SELECT COUNT(*) AS n FROM escalation_reports").get() as { n: number }).n).toBe(3);
-    // Only the first group of three was attempted each tick, not the whole
-    // batch: one first-pass article and two others, which are queued.
+    // Only the first group (six at a time) was attempted each tick, then reading stopped: the articles not read in
+    // full stay queued.
     const failed = rows.filter((r) => r.model !== "headline-rules");
-    expect(failed).toHaveLength(2);
+    expect(failed).toHaveLength(4);
     expect(failed.every((r) => r.status === "error" && r.rejection_reason === "model_unavailable")).toBe(true);
     const last = JSON.parse((db.prepare("SELECT value FROM escalation_pipeline_state WHERE key = 'last_run'").get() as { value: string }).value);
-    expect(last.modelFailures).toBe(3);
+    expect(last.modelFailures).toBe(6);
     expect(last.lastModelError.message).toMatch(/down for test|not valid JSON|503/);
 
     // The model comes back: everything is read, including the articles that failed four times.
