@@ -2557,6 +2557,13 @@ async function auditLocations(env: Env): Promise<{ checked: number; moved: numbe
     auditColumns = true;
   }
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  // Checked again under rules added since (7 Dec 2026: the countries a text names by its people, "Yemeni army").
+  const recheck = "loc_audit_recheck_2026_12_07_demonyms";
+  if ((await getState(env, recheck)) !== "1") {
+    await run(env.DB, `UPDATE escalation_reports SET loc_audit = NULL WHERE created_at >= ? AND loc_audit IN ('ok', 'checked', 'ai-checked')`, [since]);
+    await run(env.DB, `UPDATE situation_events SET loc_audit = NULL WHERE created_at >= ? AND loc_audit IN ('ok', 'checked', 'ai-checked')`, [since]);
+    await setState(env, recheck, "1");
+  }
   const budget: GeocodeBudget = { remaining: 5 };
   let checked = 0, moved = 0, fixes = 0;
 
