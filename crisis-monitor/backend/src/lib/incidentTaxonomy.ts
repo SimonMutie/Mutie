@@ -1,0 +1,794 @@
+/**
+ * The Africa-wide security incident taxonomy (Afrilens master collection library, December 2026): fifteen primary
+ * categories, each with its keywords in English, French, Arabic, Portuguese, Spanish and Swahili, the indirect
+ * phrases that describe an incident without naming it, early-warning language, regional and country terms, and the
+ * news-search streams the crawl runs for every African country.
+ *
+ * What it drives:
+ *  - the headline gate (titleGate.ts): any keyword or trigger phrase gets an item read;
+ *  - the crawl's news searches (data/africaSources.ts → taxonomySearchSources): nine streams per country, in English
+ *    and in the country's other news languages, each a Bing News search refreshed every 15 minutes;
+ *  - the coder (escalationCoder.ts): every coded event carries one primary category and any secondary ones, and
+ *    non-armed incidents (crime, accidents, disasters, outbreaks, infrastructure, maritime and border) are recorded
+ *    and mapped rather than dropped;
+ *  - the map: markers take their category's colour.
+ *
+ * Matching follows incidentKeywords.ts: a Latin-script term is a stem at the start of a word ("kidnap" → kidnapped),
+ * "$" at the end means whole word only, spaces and hyphens match either way, case is ignored. Arabic and Ge'ez terms
+ * match anywhere (their prefixes attach to the word). These are search vocabulary, not proof that an incident
+ * happened or that a group was responsible: the coder decides from the full article.
+ */
+
+export type TaxonomyCode = "CON" | "TER" | "CRI" | "SEC" | "PRO" | "COM" | "POL" | "DIS" | "ACC" | "HEA" | "MAR" | "BOR" | "KID" | "HUM" | "INF";
+
+export interface TaxonomyCategory {
+  code: TaxonomyCode;
+  label: string;
+  /** What the category covers, as the coder is told. */
+  covers: string;
+  /** Marker colour on the map. */
+  color: string;
+  /** Tier 1, direct incident words, by language. */
+  en: string[];
+  fr: string[];
+  ar: string[];
+  pt: string[];
+  es: string[];
+  sw: string[];
+  /** Search groups: short OR lists run with each country's name. English, then the other languages. */
+  search: { en: string; fr?: string; pt?: string; ar?: string; es?: string; sw?: string };
+}
+
+export const TAXONOMY: TaxonomyCategory[] = [
+  {
+    code: "CON",
+    label: "Armed conflict",
+    covers: "Fighting between organised armed actors: battles, offensives, airstrikes, shelling, drone and missile strikes, sieges, territory taken or lost, ceasefire violations, attacks on bases, convoys, peacekeepers or settlements.",
+    color: "#dc2626",
+    en: [
+      "armed conflict", "armed clash", "heavy fighting", "renewed fighting", "fierce fighting", "fighting erupt", "fighting broke out", "hostilities", "military offensive", "counteroffensive",
+      "counter-offensive", "ground offensive", "airstrike", "air strike", "air raid", "aerial bombardment", "bombard", "artillery", "shelling", "shelled", "mortar", "rocket attack", "rocket fire",
+      "missile strike", "drone strike", "drone attack", "armed confrontation", "cross-border attack", "border clash", "territorial advance", "insurgent offensive", "rebel offensive",
+      "rebel attack", "militant attack", "guerrilla", "siege", "besieged", "encircle", "ambush", "infiltrat", "ceasefire violation", "truce violation", "violated the ceasefire",
+      "resumption of hostilities", "attack on military base", "military base attack", "attack on convoy", "military convoy", "attack on police station", "police post attacked",
+      "attack on peacekeepers", "peacekeepers attacked", "town captured", "captured the town", "seized control", "took control of", "recaptured", "retook", "overran", "fell to",
+      "civilian casualties", "military casualties", "fighters killed", "soldiers killed", "troops killed", "rebels killed", "militants killed", "forced recruitment", "child soldier",
+      "frontline", "front line", "gun battle", "exchange of fire", "firefight", "skirmish", "warplane", "fighter jet", "gunship", "heavy weapons", "tank fire",
+    ],
+    fr: [
+      "conflit armé", "affrontements", "affrontement", "combats", "attaque armée", "offensive", "contre-offensive", "frappe aérienne", "frappes aériennes", "bombardement", "pilonnage",
+      "obus", "tirs de mortier", "roquette", "frappe de drone", "embuscade", "siège", "encerclement", "violation du cessez-le-feu", "reprise des hostilités", "accrochage", "accrochages",
+      "prise de la ville", "ont pris le contrôle", "repris le contrôle", "militaires tués", "soldats tués", "rebelles", "groupe armé", "groupes armés", "assaut", "front",
+    ],
+    ar: [
+      "اشتباكات", "اشتباك", "معارك", "معركة", "قتال", "نزاع مسلح", "قصف", "غارة", "غارات", "غارة جوية", "مسيرة", "مسيّرة", "طائرة مسيرة", "صاروخ", "صواريخ", "مدفعية", "حصار",
+      "كمين", "هجوم مسلح", "سيطرة", "استعادة", "هدنة", "خرق الهدنة", "انتهاك وقف إطلاق النار", "قوات الدعم السريع", "الجيش", "متمردين", "مسلحين",
+    ],
+    pt: [
+      "conflito armado", "ataque armado", "confrontos", "combates", "ofensiva", "bombardeamento", "ataque aéreo", "emboscada", "cerco", "insurgentes", "grupos armados", "militares mortos",
+      "violação do cessar-fogo", "tomaram o controlo", "retomaram",
+    ],
+    es: ["conflicto armado", "ataque armado", "enfrentamientos", "combates", "bombardeo", "ataque aéreo", "emboscada", "asedio", "grupos armados", "rebeldes"],
+    sw: ["mapigano", "vita$", "mashambulizi", "shambulio", "waasi", "wanamgambo", "mashambulio ya anga", "kombora", "makombora", "ndege isiyo na rubani", "kuvizia", "kuzingira", "majeshi"],
+    search: {
+      en: '"armed clashes" OR "heavy fighting" OR airstrike OR "drone strike" OR shelling OR ambush OR "rebels attack" OR "militants attack" OR "military operation" OR "ceasefire violation"',
+      fr: 'affrontements OR combats OR "attaque armée" OR "frappe aérienne" OR drone OR embuscade OR bombardement OR "groupe armé"',
+      pt: 'confrontos OR "ataque armado" OR insurgentes OR emboscada OR bombardeamento OR "grupos armados"',
+      ar: 'اشتباكات OR قصف OR غارة OR مسيرة OR "هجوم مسلح" OR معارك',
+      es: 'enfrentamientos OR "ataque armado" OR bombardeo OR emboscada',
+      sw: 'mapigano OR shambulio OR waasi OR wanamgambo',
+    },
+  },
+  {
+    code: "TER",
+    label: "Terrorism and violent extremism",
+    covers: "Attacks by jihadist, extremist or designated terrorist groups: suicide and vehicle bombings, IEDs, roadside bombs, coordinated attacks, mass shootings, claimed or foiled plots, explosive devices found, landmines and unexploded ordnance.",
+    color: "#7f1d1d",
+    en: [
+      "terrorist attack", "terror attack", "terrorism", "terrorist", "suicide bomb", "suicide attack", "suicide vest", "bombing", "bomb blast", "improvised explosive", "ied$", "ieds$",
+      "roadside bomb", "car bomb", "vehicle-borne", "vbied", "explosion", "blast", "explosions", "detonat", "armed assault", "mass shooting", "coordinated attack", "extremist",
+      "violent extremism", "jihadist", "jihadi", "islamist militant", "radicalis", "radicaliz", "terrorist cell", "claimed responsibility", "claimed the attack", "attack foiled",
+      "foiled plot", "terror plot", "planned attack", "attempted attack", "explosive device", "bomb threat", "unexploded ordnance", "landmine", "land mine", "explosive remnants",
+      "al-shabaab", "al shabaab", "shabaab", "boko haram", "iswap", "islamic state", "isis$", "is-sahel", "isgs", "jnim", "aqim", "al-qaeda", "al qaeda", "ansaru", "lakurawa",
+      "adf$", "allied democratic forces", "iscap", "ahlu sunnah", "al-sunnah", "mahmuda", "katiba", "macina", "ansarul islam",
+    ],
+    fr: [
+      "attaque terroriste", "attentat", "attentat-suicide", "kamikaze", "engin explosif", "engin explosif improvisé", "mine artisanale", "explosion", "djihadiste", "djihadistes",
+      "jihadiste", "terroriste", "terroristes", "groupe terroriste", "hommes armés non identifiés", "revendiqué", "complot déjoué", "eiis", "état islamique", "gsim", "aqmi",
+    ],
+    ar: ["هجوم إرهابي", "إرهابي", "ارهابي", "إرهاب", "تفجير", "انتحاري", "عبوة ناسفة", "سيارة مفخخة", "انفجار", "تنظيم الدولة", "داعش", "الشباب", "بوكو حرام", "القاعدة", "متطرف", "جهادي"],
+    pt: ["ataque terrorista", "terroristas", "atentado", "explosão", "engenho explosivo", "bomba", "jihadistas", "extremistas", "insurgência", "estado islâmico"],
+    es: ["ataque terrorista", "atentado", "explosión", "artefacto explosivo", "coche bomba", "yihadistas", "terroristas"],
+    sw: ["ugaidi", "magaidi", "gaidi", "shambulio la kigaidi", "bomu", "mlipuko", "vilipuzi", "kilipuzi", "kujitoa mhanga", "al-shabaab"],
+    search: {
+      en: '"terrorist attack" OR "suicide bomber" OR IED OR "roadside bomb" OR explosion OR jihadists OR "claimed responsibility" OR "Islamic State" OR "al-Shabaab" OR JNIM',
+      fr: '"attaque terroriste" OR attentat OR "engin explosif" OR jihadistes OR djihadistes OR "hommes armés" OR explosion',
+      pt: '"ataque terrorista" OR insurgentes OR explosão OR "engenho explosivo" OR "Estado Islâmico"',
+      ar: '"هجوم إرهابي" OR تفجير OR انتحاري OR "عبوة ناسفة" OR داعش',
+      es: '"ataque terrorista" OR atentado OR explosión',
+      sw: 'ugaidi OR magaidi OR bomu OR mlipuko OR al-Shabaab',
+    },
+  },
+  {
+    code: "CRI",
+    label: "Crime and organised crime",
+    covers: "Violent and organised crime: murders, shootings, armed robbery, banditry and highway robbery, gang and cult violence, cattle rustling, mob justice, ritual killings, trafficking of people, drugs, arms, gold, fuel or wildlife, illegal mining, poaching, extortion.",
+    color: "#2563eb",
+    en: [
+      "homicide", "murder", "murdered", "attempted murder", "manslaughter", "mass killing", "multiple killings", "shooting", "shot dead", "gunned down", "gunfire", "armed robbery",
+      "robbers", "robbery", "gang violence", "gang-related", "gangsters", "stabbing", "stabbed", "hacked to death", "lynch", "lynched", "mob justice", "jungle justice", "mob killing",
+      "vigilante", "sexual assault", "rape$", "raped", "femicide", "gender-based violence", "child abuse", "human trafficking", "trafficked", "smuggl", "extortion", "torture",
+      "criminal syndicate", "criminal network", "criminal gang", "organised crime", "organized crime", "drug trafficking", "narcotics", "drug seizure", "cocaine", "heroin",
+      "arms trafficking", "illegal firearms", "illicit weapons", "migrant smuggling", "wildlife trafficking", "poaching", "poachers", "ivory", "rhino horn", "pangolin", "illegal mining",
+      "galamsey", "zama zama", "zama-zama", "gold smuggling", "fuel smuggling", "oil theft", "bunkering", "pipeline vandal", "cargo theft", "carjack", "cattle rustl", "rustlers",
+      "livestock theft", "cattle raid", "banditry", "bandits", "bandit attack", "highway robbery", "highway bandits", "armed gang", "cult clash", "cultist", "cult-related",
+      "ritual killing", "ritual murder", "witchcraft-related", "witch-hunt", "human sacrifice", "land grab", "illegal logging", "body found", "bodies found", "dumped body",
+      "unknown gunmen", "gunmen", "taxi violence", "xenophobic",
+    ],
+    fr: [
+      "meurtre", "assassinat", "assassiné", "homicide", "braquage", "braqueurs", "vol à main armée", "coupeurs de route", "bandits armés", "banditisme", "criminalité", "gang",
+      "kuluna", "enlèvement", "trafic de drogue", "trafic d'armes", "traite des êtres humains", "orpaillage illégal", "orpaillage clandestin", "contrebande", "vol de bétail",
+      "justice populaire", "lynchage", "corps sans vie", "retrouvé mort", "tué par balle", "abattu", "poignardé", "viol",
+    ],
+    ar: ["جريمة قتل", "جريمة", "قتل", "سطو مسلح", "سرقة", "عصابة", "عصابات", "تهريب", "اتجار بالبشر", "مخدرات", "سلب", "نهب", "طعن", "اغتصاب", "جثة"],
+    pt: ["homicídio", "assassinato", "assassinado", "assalto à mão armada", "assalto", "roubo", "gangues", "tráfico de droga", "tráfico humano", "contrabando", "linchamento", "baleado", "esfaqueado", "corpo encontrado", "violação"],
+    es: ["homicidio", "asesinato", "asesinado", "robo a mano armada", "atraco", "pandillas", "narcotráfico", "tráfico de personas", "contrabando"],
+    sw: [
+      "mauaji", "aliuawa", "waliuawa", "kuuawa", "ujambazi", "majambazi", "jambazi", "wizi wa mifugo", "wezi wa mifugo", "uporaji", "wizi wa kutumia silaha", "genge", "magenge",
+      "kupigwa risasi", "alipigwa risasi", "kudungwa kisu", "ubakaji", "kubakwa", "ulanguzi", "biashara ya dawa za kulevya", "mihadarati", "haki ya umati", "mwili ulipatikana",
+    ],
+    search: {
+      en: 'murder OR "shot dead" OR "armed robbery" OR bandits OR "cattle rustlers" OR "mob justice" OR gang OR "human trafficking" OR "drug trafficking" OR "body found" OR "unknown gunmen"',
+      fr: 'meurtre OR assassinat OR braquage OR "coupeurs de route" OR "bandits armés" OR "trafic de drogue" OR "justice populaire" OR "tué par balle"',
+      pt: 'homicídio OR assassinato OR assalto OR "tráfico de droga" OR linchamento OR baleado',
+      ar: '"جريمة قتل" OR "سطو مسلح" OR عصابة OR تهريب OR مخدرات',
+      es: 'homicidio OR asesinato OR atraco OR narcotráfico',
+      sw: 'mauaji OR majambazi OR "wizi wa mifugo" OR "kupigwa risasi" OR genge',
+    },
+  },
+  {
+    code: "SEC",
+    label: "Security force and state action",
+    covers: "Operations and violence by armies, police, gendarmerie, intelligence services, prison authorities, peacekeepers, foreign forces and private military companies: raids, sweeps, arrests, deployments, curfew enforcement, and alleged abuses (security forces opening fire, extrajudicial killings, enforced disappearances, custodial deaths, crackdowns, forced evictions).",
+    color: "#166534",
+    en: [
+      "military operation", "police operation", "security operation", "joint operation", "counterterrorism operation", "counter-terrorism", "counterinsurgency", "counter-insurgency",
+      "security raid", "police raid", "crackdown", "mass arrests", "arrested", "detained", "detention", "troops deployed", "military deployment", "security reinforcement",
+      "border security", "clearance operation", "disarmament", "weapons recovered", "arms recovered", "curfew enforcement", "security forces open fire", "police opened fire",
+      "opened fire on", "live ammunition", "live bullets", "tear gas", "teargas", "water cannon", "police brutality", "excessive force", "extrajudicial", "summary execution",
+      "arbitrary arrest", "unlawful detention", "enforced disappearance", "abducted by security", "torture in custody", "died in custody", "custodial death", "death in custody",
+      "prison riot", "jailbreak", "prison break", "prison escape", "inmates escaped", "killed by police", "killed by soldiers", "shot by police", "protester shot", "military abuses",
+      "human rights violations", "forced eviction", "collective punishment", "alleged massacre", "neutralised", "neutralized", "eliminated", "gendarmerie", "gendarmes",
+      "special forces", "presidential guard", "republican guard", "wagner", "africa corps", "private military",
+    ],
+    fr: [
+      "opération militaire", "opération de police", "ratissage", "bavure", "bavure policière", "tirs à balles réelles", "gaz lacrymogène", "répression", "arrestations", "interpellé",
+      "interpellations", "exécutions sommaires", "exécutions extrajudiciaires", "disparition forcée", "mort en détention", "évasion", "mutinerie", "fds", "fama", "vdp", "gendarmerie",
+      "neutralisé", "neutralisés", "garde républicaine",
+    ],
+    ar: ["عملية عسكرية", "قوات الأمن", "الشرطة", "اعتقالات", "اعتقال", "اعتقل", "حملة أمنية", "مداهمة", "إطلاق النار", "الرصاص الحي", "الغاز المسيل للدموع", "قمع", "إعدام ميداني", "اختفاء قسري"],
+    pt: ["operação militar", "operação policial", "detidos", "detenções", "gás lacrimogéneo", "balas reais", "repressão", "execuções sumárias", "desaparecimento forçado", "fuga da cadeia"],
+    es: ["operación militar", "operación policial", "detenidos", "gases lacrimógenos", "represión", "ejecuciones extrajudiciales"],
+    sw: ["operesheni ya polisi", "operesheni ya kijeshi", "msako", "walikamatwa", "kukamatwa", "mabomu ya machozi", "risasi za moto", "ukatili wa polisi", "kupotea kwa lazima", "aliuawa na polisi", "walitoroka gerezani"],
+    search: {
+      en: '"security forces" OR "police opened fire" OR "military operation" OR crackdown OR "extrajudicial" OR "enforced disappearance" OR "died in custody" OR "mass arrests" OR curfew',
+      fr: '"opération militaire" OR ratissage OR "forces de défense" OR bavure OR répression OR "exécutions sommaires" OR "disparition forcée"',
+      pt: '"operação militar" OR "operação policial" OR repressão OR detidos OR "balas reais"',
+      ar: '"عملية عسكرية" OR "قوات الأمن" OR اعتقالات OR مداهمة OR قمع',
+      es: '"operación militar" OR represión OR detenidos',
+      sw: '"operesheni ya polisi" OR msako OR "ukatili wa polisi" OR walikamatwa',
+    },
+  },
+  {
+    code: "PRO",
+    label: "Protests and civil unrest",
+    covers: "Demonstrations, marches, strikes and sit-ins; riots, looting, arson, barricades and burning tyres; protests dispersed or cracked down on; protesters injured or killed; service-delivery protests, stay-aways and sit-at-home orders.",
+    color: "#f59e0b",
+    en: [
+      "protest", "protesters", "protestors", "demonstration", "demonstrators", "street protest", "mass protest", "nationwide protests", "anti-government protest", "general strike",
+      "sit-in", "stay-away", "stayaway", "sit-at-home", "riot", "rioting", "rioters", "civil unrest", "unrest", "violent demonstration", "protest clashes", "clash with police",
+      "mob violence", "vandalism", "arson", "looting", "looted", "barricade", "roadblock", "burning tyres", "burning tires", "stormed", "torched", "set ablaze", "set on fire",
+      "crowd violence", "protest crackdown", "protester killed", "protesters killed", "protester injured", "maandamano", "service delivery protest", "dispersed", "teargas",
+    ],
+    fr: ["manifestation", "manifestants", "manifestations", "émeute", "émeutes", "protestation", "grève", "grève générale", "ville morte", "villes mortes", "barricades", "pneus brûlés", "pillage", "saccagé", "incendié", "marche"],
+    ar: ["احتجاج", "احتجاجات", "مظاهرات", "مظاهرة", "متظاهرين", "أعمال شغب", "شغب", "إضراب", "عصيان مدني", "اعتصام"],
+    pt: ["manifestação", "manifestações", "manifestantes", "protestos", "motins", "distúrbios", "greve", "pilhagem", "barricadas", "pneus queimados"],
+    es: ["manifestación", "manifestantes", "protestas", "disturbios", "huelga", "saqueos"],
+    sw: ["maandamano", "waandamanaji", "ghasia", "vurugu", "mgomo", "kuchoma matairi", "uporaji", "fujo"],
+    search: {
+      en: 'protest OR protesters OR riot OR "civil unrest" OR "teargas" OR "general strike" OR looting OR "burning tyres" OR "demonstrators"',
+      fr: 'manifestation OR manifestants OR émeutes OR "ville morte" OR grève OR barricades OR pillage',
+      pt: 'manifestação OR manifestantes OR protestos OR motins OR greve',
+      ar: 'احتجاجات OR مظاهرات OR متظاهرين OR "أعمال شغب" OR إضراب',
+      es: 'manifestación OR protestas OR disturbios OR huelga',
+      sw: 'maandamano OR waandamanaji OR ghasia OR mgomo',
+    },
+  },
+  {
+    code: "COM",
+    label: "Communal, ethnic and tribal violence",
+    covers: "Violence between communities, clans, tribes, ethnic or religious groups: intercommunal and clan clashes, farmer-herder and pastoralist conflict, cattle raids between communities, revenge and reprisal attacks, village attacks, land, water, grazing, boundary and chieftaincy disputes that turn violent.",
+    color: "#eab308",
+    en: [
+      "intercommunal", "inter-communal", "communal clash", "communal violence", "communal conflict", "ethnic clash", "ethnic violence", "ethnic killing", "tribal clash", "tribal violence",
+      "tribal fighting", "interethnic", "inter-ethnic", "intertribal", "inter-tribal", "community clash", "clan clash", "clan fighting", "clan conflict", "interclan", "inter-clan",
+      "sectarian", "religious clash", "religious violence", "communal killing", "retaliatory attack", "reprisal attack", "revenge attack", "revenge killing", "tit-for-tat", "massacre",
+      "village attack", "villages attacked", "farmer-herder", "farmers and herders", "herders", "herdsmen", "pastoralist", "pastoralists", "grazing dispute", "land dispute",
+      "boundary dispute", "border dispute between", "chieftaincy", "chieftaincy dispute", "water dispute", "resource conflict", "cattle raid", "livestock raid", "raiders",
+      "ethnic tension", "communal tension", "inter-village", "militia from", "self-defence group", "self-defense group", "vigilante group",
+    ],
+    fr: ["conflit communautaire", "affrontements intercommunautaires", "violences intercommunautaires", "conflit ethnique", "violences ethniques", "conflit foncier", "éleveurs", "agriculteurs et éleveurs", "conflit agropastoral", "représailles", "chefferie", "massacre", "tuerie"],
+    ar: ["اشتباكات قبلية", "نزاع قبلي", "قبلية", "صراع قبلي", "عنف طائفي", "طائفي", "اقتتال قبلي", "ثأر", "نزاع على الأرض", "الرعاة", "المزارعين"],
+    pt: ["violência comunitária", "conflitos étnicos", "conflito étnico", "confrontos entre comunidades", "conflito de terras", "pastores", "represálias", "massacre"],
+    es: ["violencia intercomunitaria", "enfrentamientos étnicos", "conflicto de tierras", "represalias"],
+    sw: ["mapigano ya kikabila", "ukabila", "mapigano ya koo", "mzozo wa ardhi", "wafugaji na wakulima", "kulipiza kisasi", "mapigano ya jamii", "uvamizi wa mifugo"],
+    search: {
+      en: '"intercommunal" OR "communal clashes" OR "ethnic clashes" OR "tribal clashes" OR "clan clashes" OR herders OR "farmer-herder" OR "revenge attack" OR massacre OR "cattle raid"',
+      fr: '"conflit communautaire" OR intercommunautaires OR "conflit ethnique" OR éleveurs OR "conflit foncier" OR représailles OR massacre',
+      pt: '"violência comunitária" OR "conflitos étnicos" OR represálias OR massacre',
+      ar: '"اشتباكات قبلية" OR "نزاع قبلي" OR "اقتتال قبلي" OR ثأر',
+      es: '"violencia intercomunitaria" OR "enfrentamientos étnicos"',
+      sw: '"mapigano ya kikabila" OR ukabila OR "mapigano ya koo" OR "mzozo wa ardhi"',
+    },
+  },
+  {
+    code: "POL",
+    label: "Political violence and instability",
+    covers: "Violence for political ends and threats to the political order: assassinations and attempts, targeted killings, attacks on politicians, officials, candidates, activists, journalists or rights defenders, election violence, coups, mutinies, constitutional crises, political repression and intimidation.",
+    color: "#c026d3",
+    en: [
+      "political violence", "politically motivated", "assassination", "assassinated", "assassination attempt", "targeted killing", "political kidnapping", "attack on opposition",
+      "opposition supporters", "ruling party supporters", "party supporters clash", "attack on journalist", "journalist killed", "journalist attacked", "activist killed", "activist abducted",
+      "human rights defender", "election violence", "post-election violence", "pre-election violence", "electoral violence", "campaign violence", "polling station attacked",
+      "election commission attacked", "disputed election", "coup attempt", "attempted coup", "coup d'état", "coup$", "military takeover", "mutiny", "mutineers", "putsch", "junta",
+      "constitutional crisis", "government overthrow", "overthrown", "ousted", "political intimidation", "political persecution", "political repression", "opposition crackdown",
+      "goons", "state of emergency",
+    ],
+    fr: ["violence politique", "assassinat politique", "tentative d'assassinat", "tentative de coup d'état", "coup d'état", "putsch", "mutinerie", "junte", "violences électorales", "violences post-électorales", "opposants arrêtés", "journaliste tué", "journaliste enlevé"],
+    ar: ["اغتيال", "محاولة اغتيال", "انقلاب", "محاولة انقلاب", "تمرد عسكري", "عنف سياسي", "عنف انتخابي", "اعتقال معارضين", "صحفي"],
+    pt: ["violência política", "assassinato político", "tentativa de golpe", "golpe de estado", "golpe militar", "violência eleitoral", "violência pós-eleitoral", "jornalista morto"],
+    es: ["violencia política", "intento de golpe", "golpe de estado", "violencia electoral"],
+    sw: ["ghasia za kisiasa", "vurugu za uchaguzi", "jaribio la mapinduzi", "mapinduzi", "aliuawa mwanasiasa", "mwanahabari ashambuliwa", "wahuni wa kisiasa"],
+    search: {
+      en: 'assassination OR "coup attempt" OR coup OR mutiny OR "election violence" OR "political violence" OR "opposition leader arrested" OR "journalist attacked" OR "activist abducted"',
+      fr: 'assassinat OR "coup d\'État" OR "tentative de coup" OR mutinerie OR "violences électorales" OR "violence politique"',
+      pt: '"golpe de estado" OR "tentativa de golpe" OR "violência eleitoral" OR "violência política"',
+      ar: 'اغتيال OR انقلاب OR "محاولة انقلاب" OR "عنف سياسي"',
+      es: '"golpe de estado" OR "violencia política"',
+      sw: 'mapinduzi OR "ghasia za kisiasa" OR "vurugu za uchaguzi"',
+    },
+  },
+  {
+    code: "DIS",
+    label: "Natural disaster and environmental hazard",
+    covers: "Floods, flash floods, dam failures, storms and cyclones, droughts, heatwaves, landslides and mudslides, earthquakes, volcanic eruptions, tsunamis, wildfires, chemical and oil spills, toxic or gas leaks — with people killed, missing, trapped, displaced or homes, roads and bridges destroyed.",
+    color: "#0ea5e9",
+    en: [
+      "flood", "floods", "flooding", "flash flood", "dam burst", "dam collapse", "dam failure", "torrential rain", "heavy rains", "cyclone", "tropical storm", "storm kills",
+      "hurricane", "windstorm", "tornado", "hailstorm", "lightning strike", "struck by lightning", "drought", "heatwave", "heat wave", "landslide", "mudslide", "mudflow",
+      "earthquake", "tremor", "seismic", "volcanic eruption", "volcano erupt", "tsunami", "wildfire", "bushfire", "forest fire", "oil spill", "chemical spill", "toxic leak",
+      "gas leak", "sinkhole", "homes destroyed", "homes submerged", "roads washed away", "bridge washed away", "swept away", "people trapped", "mass evacuation", "disaster declaration",
+      "declared a national disaster", "locust",
+    ],
+    fr: ["inondation", "inondations", "crue", "pluies diluviennes", "pluies torrentielles", "cyclone", "tempête", "sécheresse", "glissement de terrain", "éboulement", "séisme", "tremblement de terre", "éruption volcanique", "incendie de forêt", "feux de brousse", "sinistrés", "emportés par les eaux"],
+    ar: ["فيضانات", "فيضان", "سيول", "أمطار غزيرة", "إعصار", "عاصفة", "جفاف", "انهيار أرضي", "انزلاق", "زلزال", "هزة أرضية", "حرائق", "حريق غابات", "انهيار سد"],
+    pt: ["inundação", "inundações", "cheias", "chuvas torrenciais", "ciclone", "tempestade", "seca", "deslizamento de terra", "sismo", "terramoto", "incêndio florestal", "desalojados"],
+    es: ["inundación", "inundaciones", "lluvias torrenciales", "ciclón", "sequía", "deslizamiento de tierra", "terremoto", "incendio forestal"],
+    sw: ["mafuriko", "mvua kubwa", "maporomoko ya ardhi", "ukame", "kimbunga", "tetemeko la ardhi", "moto wa msitu", "kusombwa na maji", "radi"],
+    search: {
+      en: 'floods OR "flash flood" OR landslide OR cyclone OR earthquake OR drought OR "torrential rain" OR "swept away" OR "homes destroyed" OR wildfire OR "dam burst"',
+      fr: 'inondations OR "pluies diluviennes" OR "glissement de terrain" OR cyclone OR séisme OR sécheresse OR sinistrés',
+      pt: 'inundações OR cheias OR ciclone OR "deslizamento de terra" OR seca OR desalojados',
+      ar: 'فيضانات OR سيول OR "أمطار غزيرة" OR إعصار OR زلزال OR "انهيار سد"',
+      es: 'inundaciones OR "lluvias torrenciales" OR terremoto',
+      sw: 'mafuriko OR "maporomoko ya ardhi" OR kimbunga OR ukame',
+    },
+  },
+  {
+    code: "ACC",
+    label: "Accident and industrial incident",
+    covers: "Transport accidents (road crashes, bus and truck crashes, derailments, plane and helicopter crashes, boats capsizing, drownings), and industrial and structural failures: explosions at factories, depots, pipelines or mines, building, bridge or mine collapses, market, warehouse, hospital or school fires, stampedes and crowd crushes.",
+    color: "#b45309",
+    en: [
+      "road accident", "road crash", "traffic accident", "fatal crash", "head-on collision", "multi-vehicle", "bus crash", "bus accident", "truck crash", "lorry crash", "tanker explosion",
+      "tanker fire", "derail", "train collision", "train crash", "railway accident", "plane crash", "aircraft crash", "helicopter crash", "crash-landed", "aviation incident",
+      "boat capsized", "capsize", "boat accident", "ferry accident", "ferry sank", "shipwreck", "drowned", "drowning", "industrial accident", "factory explosion", "factory fire",
+      "building collapse", "collapsed building", "structural collapse", "bridge collapse", "mine collapse", "mine accident", "mining accident", "mine explosion", "tunnel collapse",
+      "gas explosion", "gas cylinder explosion", "chemical explosion", "fuel depot fire", "depot explosion", "refinery fire", "pipeline explosion", "pipeline fire", "electrocuted",
+      "construction accident", "crane collapse", "stampede", "crowd crush", "market fire", "market gutted", "gutted by fire", "warehouse fire", "hospital fire", "school fire",
+      "dormitory fire", "building fire", "inferno", "burnt to death", "fire razed", "fire destroyed",
+    ],
+    fr: ["accident de la route", "accident de la circulation", "collision", "accident de bus", "déraillement", "crash d'avion", "accident d'avion", "naufrage", "chavire", "chaviré", "noyade", "noyés", "explosion d'usine", "effondrement", "éboulement d'une mine", "incendie", "incendie du marché", "bousculade", "électrocuté"],
+    ar: ["حادث مروري", "حادث سير", "تصادم", "انقلاب حافلة", "تحطم طائرة", "غرق قارب", "غرق مركب", "غرق", "انهيار مبنى", "انهيار منجم", "انفجار", "حريق", "تدافع"],
+    pt: ["acidente de viação", "acidente rodoviário", "colisão", "descarrilamento", "queda de avião", "naufrágio", "afogamento", "desabamento", "incêndio", "explosão", "debandada"],
+    es: ["accidente de tráfico", "choque", "descarrilamiento", "accidente aéreo", "naufragio", "derrumbe", "incendio", "estampida"],
+    sw: ["ajali ya barabarani", "ajali", "ajali mbaya", "basi lilipinduka", "ajali ya treni", "ajali ya ndege", "boti ilizama", "kuzama", "walizama", "jengo liliporomoka", "kuporomoka", "moto mkubwa", "mlipuko wa gesi", "mkanyagano"],
+    search: {
+      en: '"road crash" OR "bus crash" OR accident OR "plane crash" OR "boat capsized" OR "building collapse" OR "mine collapse" OR "tanker explosion" OR "market fire" OR stampede OR derailment',
+      fr: '"accident de la route" OR naufrage OR "accident d\'avion" OR effondrement OR incendie OR déraillement OR bousculade',
+      pt: '"acidente de viação" OR naufrágio OR desabamento OR incêndio OR explosão',
+      ar: '"حادث مروري" OR "تحطم طائرة" OR "غرق قارب" OR "انهيار مبنى" OR حريق',
+      es: '"accidente de tráfico" OR naufragio OR derrumbe OR incendio',
+      sw: 'ajali OR "boti ilizama" OR "jengo liliporomoka" OR "moto mkubwa"',
+    },
+  },
+  {
+    code: "HEA",
+    label: "Public health emergency",
+    covers: "Disease outbreaks and epidemics (cholera, Ebola, Marburg, mpox, yellow fever, measles, meningitis, polio, Lassa, Rift Valley fever, anthrax, plague, dengue), mass poisoning, contaminated water or food, unexplained deaths, malnutrition and famine emergencies, attacks on health workers or facilities, health-system collapse and health strikes.",
+    color: "#10b981",
+    en: [
+      "outbreak", "epidemic", "pandemic", "cholera", "ebola", "marburg", "mpox", "monkeypox", "yellow fever", "measles", "meningitis", "polio", "lassa", "rift valley fever", "anthrax",
+      "plague", "typhoid", "dengue", "chikungunya", "acute watery diarrhoea", "acute watery diarrhea", "haemorrhagic fever", "hemorrhagic fever", "suspected cases", "confirmed cases",
+      "cluster of cases", "mystery illness", "mystery disease", "unexplained deaths", "unknown disease", "mass poisoning", "food poisoning", "poisoned", "contaminated water",
+      "toxic alcohol", "illicit brew", "methanol", "malnutrition", "severe acute malnutrition", "famine", "starvation", "hospital attacked", "health workers attacked",
+      "health worker killed", "ambulance attacked", "medicine shortage", "drug shortage", "oxygen shortage", "doctors' strike", "doctors strike", "nurses strike", "health emergency",
+      "quarantine", "isolation centre",
+    ],
+    fr: ["épidémie", "flambée", "choléra", "ebola", "fièvre jaune", "rougeole", "méningite", "variole simienne", "mpox", "fièvre de lassa", "intoxication alimentaire", "empoisonnement", "malnutrition", "famine", "urgence sanitaire", "cas suspects", "cas confirmés", "maladie inconnue", "grève des médecins"],
+    ar: ["تفشي", "وباء", "كوليرا", "إيبولا", "حمى", "الحصبة", "التهاب السحايا", "تسمم", "سوء التغذية", "مجاعة", "حالات إصابة", "أزمة صحية", "طوارئ صحية"],
+    pt: ["surto", "epidemia", "cólera", "ébola", "sarampo", "meningite", "febre amarela", "intoxicação", "envenenamento", "desnutrição", "fome", "emergência sanitária", "casos suspeitos"],
+    es: ["brote", "epidemia", "cólera", "ébola", "sarampión", "intoxicación", "desnutrición", "emergencia sanitaria"],
+    sw: ["mlipuko wa ugonjwa", "kipindupindu", "ebola", "surua", "homa ya manjano", "ugonjwa usiojulikana", "sumu", "utapiamlo", "njaa", "mgomo wa madaktari", "pombe haramu"],
+    search: {
+      en: 'outbreak OR cholera OR Ebola OR Marburg OR mpox OR measles OR meningitis OR "mystery illness" OR "mass poisoning" OR "suspected cases" OR famine',
+      fr: 'épidémie OR choléra OR Ebola OR rougeole OR méningite OR mpox OR "intoxication alimentaire" OR "cas suspects"',
+      pt: 'surto OR cólera OR epidemia OR sarampo OR intoxicação',
+      ar: 'تفشي OR وباء OR كوليرا OR تسمم OR "حالات إصابة"',
+      es: 'brote OR epidemia OR cólera',
+      sw: 'kipindupindu OR "mlipuko wa ugonjwa" OR surua OR "ugonjwa usiojulikana"',
+    },
+  },
+  {
+    code: "MAR",
+    label: "Maritime and coastal security",
+    covers: "Piracy and armed robbery at sea, vessel and crew hijacking or kidnapping, suspicious or unidentified vessels, attacks on shipping, maritime smuggling and trafficking, illegal fishing, naval confrontations and territorial-waters violations, migrant boats in distress.",
+    color: "#1e3a8a",
+    en: [
+      "piracy", "pirates", "pirate attack", "armed robbery at sea", "hijacked vessel", "vessel hijack", "ship hijack", "hijacked ship", "boarded", "crew kidnapped", "crew abducted",
+      "seafarers kidnapped", "vessel seized", "ship seized", "attack on shipping", "attack on a vessel", "merchant vessel", "tanker attacked", "suspicious vessel", "suspicious approach",
+      "unidentified vessel", "skiff", "ukmto", "illegal fishing", "iuu fishing", "maritime smuggling", "naval confrontation", "territorial waters", "coast guard", "migrant boat",
+      "boat carrying migrants", "migrants drowned", "shipwreck off", "maritime incident",
+    ],
+    fr: ["piraterie", "pirates", "navire détourné", "détournement de navire", "marins enlevés", "pêche illégale", "garde-côtes", "embarcation de migrants", "pirogue", "naufrage de migrants"],
+    ar: ["قرصنة", "قراصنة", "اختطاف سفينة", "سفينة", "زورق", "خفر السواحل", "قارب مهاجرين", "صيد غير قانوني"],
+    pt: ["pirataria", "piratas", "navio sequestrado", "tripulação raptada", "pesca ilegal", "guarda costeira"],
+    es: ["piratería", "piratas", "buque secuestrado", "pesca ilegal", "guardacostas", "cayuco"],
+    sw: ["uharamia", "maharamia", "meli ilitekwa", "uvuvi haramu", "walinzi wa pwani"],
+    search: {
+      en: 'piracy OR pirates OR "vessel hijacked" OR "crew kidnapped" OR UKMTO OR "suspicious vessel" OR "migrant boat" OR "illegal fishing" OR "coast guard"',
+      fr: 'piraterie OR pirates OR "navire détourné" OR "marins enlevés" OR pirogue OR "garde-côtes"',
+      pt: 'pirataria OR piratas OR "navio sequestrado"',
+      ar: 'قرصنة OR قراصنة OR "اختطاف سفينة" OR "قارب مهاجرين"',
+      es: 'piratería OR cayuco OR "buque secuestrado"',
+      sw: 'uharamia OR maharamia',
+    },
+  },
+  {
+    code: "BOR",
+    label: "Border and territorial security",
+    covers: "Border incursions and violations, cross-border raids and shootings, border clashes between states or forces, border closures and blockades, refugee and migrant influxes, mass border crossings, migrant deaths and missing migrants, deportation incidents.",
+    color: "#0f766e",
+    en: [
+      "border incursion", "incursion", "border violation", "cross-border raid", "cross-border", "border shooting", "border clash", "border closure", "border closed", "closed the border",
+      "border blockade", "border post attacked", "border crossing", "refugee influx", "influx of refugees", "migrant influx", "mass border crossing", "fled across the border",
+      "irregular migration", "migrants died", "migrant deaths", "missing migrants", "deported", "deportation", "expelled migrants", "stranded migrants", "desert migrants",
+    ],
+    fr: ["incursion", "violation de la frontière", "frontière fermée", "fermeture de la frontière", "afflux de réfugiés", "migrants morts", "migrants disparus", "expulsés", "refoulés", "poste frontière attaqué"],
+    ar: ["توغل", "الحدود", "إغلاق الحدود", "عبور الحدود", "لاجئين", "تدفق اللاجئين", "مهاجرين", "ترحيل"],
+    pt: ["incursão", "fronteira encerrada", "encerramento da fronteira", "refugiados", "migrantes mortos", "deportados"],
+    es: ["incursión", "frontera cerrada", "refugiados", "migrantes", "deportados"],
+    sw: ["mpaka ulifungwa", "kuvuka mpaka", "uvamizi wa mpakani", "wakimbizi", "wahamiaji haramu"],
+    search: {
+      en: '"border incursion" OR "cross-border" OR "border closed" OR "border clashes" OR "refugees fled" OR "migrants died" OR "missing migrants" OR deported',
+      fr: 'incursion OR "frontière fermée" OR "afflux de réfugiés" OR "migrants morts" OR refoulés',
+      pt: 'incursão OR "fronteira encerrada" OR refugiados OR "migrantes mortos"',
+      ar: 'توغل OR "إغلاق الحدود" OR "تدفق اللاجئين" OR ترحيل',
+      es: 'incursión OR "frontera cerrada" OR migrantes',
+      sw: '"mpaka ulifungwa" OR wakimbizi',
+    },
+  },
+  {
+    code: "KID",
+    label: "Kidnapping, hostage-taking and missing persons",
+    covers: "Kidnappings and abductions (mass abductions, schoolchildren, students, teachers, worshippers, workers, foreigners, aid workers, travellers, traditional or political leaders), hostage situations, ransom demands and payments, hostages released or rescued, missing and disappeared persons.",
+    color: "#7c3aed",
+    en: [
+      "kidnap", "kidnapped", "kidnappers", "kidnapping", "abduct", "abducted", "abductors", "abduction", "mass abduction", "hostage", "hostages", "hostage-taking", "taken hostage",
+      "held captive", "captives", "schoolchildren abducted", "students kidnapped", "pupils abducted", "worshippers abducted", "foreigners kidnapped", "aid workers abducted",
+      "travellers abducted", "passengers abducted", "ransom", "ransom demand", "hostages released", "hostages freed", "hostages rescued", "rescued victims", "missing persons",
+      "went missing", "disappeared", "missing children", "missing fishermen", "missing crew", "whereabouts unknown",
+    ],
+    fr: ["enlèvement", "enlèvements", "enlevé", "enlevés", "kidnappé", "kidnappés", "kidnapping", "otage", "otages", "prise d'otages", "rançon", "libérés", "disparu", "disparus", "porté disparu"],
+    ar: ["اختطاف", "خطف", "مختطفين", "رهائن", "رهينة", "فدية", "مفقود", "مفقودين", "اختفاء"],
+    pt: ["rapto", "raptados", "raptado", "sequestro", "sequestrados", "reféns", "resgate", "desaparecido", "desaparecidos"],
+    es: ["secuestro", "secuestrados", "rehenes", "rescate", "desaparecidos"],
+    sw: ["utekaji nyara", "walitekwa nyara", "kutekwa nyara", "aliyetekwa", "mateka", "fidia", "kutoweka", "hajulikani aliko", "waliopotea"],
+    search: {
+      en: 'kidnapped OR abducted OR kidnapping OR hostages OR "mass abduction" OR ransom OR "taken hostage" OR "students abducted" OR "went missing"',
+      fr: 'enlèvement OR enlevés OR kidnappés OR otages OR rançon OR "porté disparu"',
+      pt: 'rapto OR raptados OR sequestro OR reféns',
+      ar: 'اختطاف OR خطف OR رهائن OR فدية',
+      es: 'secuestro OR secuestrados OR rehenes',
+      sw: '"walitekwa nyara" OR "utekaji nyara" OR mateka OR kutoweka',
+    },
+  },
+  {
+    code: "HUM",
+    label: "Humanitarian emergency and displacement",
+    covers: "Mass and forced displacement, IDP and refugee movements and returns, evacuations, humanitarian access blocked, aid workers or convoys attacked, aid looted, attacks on refugee or IDP camps, blockades and sieges cutting off supplies, conflict-related sexual violence.",
+    color: "#38bdf8",
+    en: [
+      "displaced", "displacement", "internally displaced", "idps$", "idp camp", "refugee camp", "refugees", "fled their homes", "forced to flee", "residents flee", "residents fled",
+      "mass exodus", "evacuated", "evacuation", "humanitarian crisis", "humanitarian emergency", "humanitarian access", "aid convoy", "aid workers attacked", "aid worker killed",
+      "humanitarian worker killed", "aid looted", "food aid stolen", "relief supplies looted", "warehouse looted", "camp attacked", "blockade", "cut off from aid", "humanitarian corridor",
+      "conflict-related sexual violence", "sexual violence", "returnees",
+    ],
+    fr: ["déplacés", "déplacement massif", "déplacés internes", "réfugiés", "camp de déplacés", "camp de réfugiés", "ont fui", "fuient", "exode", "crise humanitaire", "accès humanitaire", "travailleurs humanitaires", "convoi humanitaire", "pillage de l'aide"],
+    ar: ["نزوح", "نازحين", "النازحين", "لاجئين", "مخيم", "فروا", "أزمة إنسانية", "المساعدات الإنسانية", "قافلة مساعدات", "عمال الإغاثة"],
+    pt: ["deslocados", "deslocação", "refugiados", "campo de deslocados", "fugiram", "crise humanitária", "ajuda humanitária", "trabalhadores humanitários"],
+    es: ["desplazados", "refugiados", "crisis humanitaria", "ayuda humanitaria", "trabajadores humanitarios"],
+    sw: ["wakimbizi wa ndani", "wakimbizi", "kuhama makazi", "walikimbia makazi", "kambi ya wakimbizi", "msaada wa kibinadamu", "mgogoro wa kibinadamu"],
+    search: {
+      en: 'displaced OR "fled their homes" OR IDPs OR "refugee camp" OR "aid workers" OR "aid convoy" OR "humanitarian access" OR evacuation OR "residents flee"',
+      fr: 'déplacés OR réfugiés OR "ont fui" OR "crise humanitaire" OR "convoi humanitaire" OR "travailleurs humanitaires"',
+      pt: 'deslocados OR refugiados OR fugiram OR "ajuda humanitária"',
+      ar: 'نزوح OR نازحين OR لاجئين OR "قافلة مساعدات"',
+      es: 'desplazados OR refugiados OR "crisis humanitaria"',
+      sw: '"wakimbizi wa ndani" OR wakimbizi OR "walikimbia makazi"',
+    },
+  },
+  {
+    code: "INF",
+    label: "Critical infrastructure and cyber",
+    covers: "Attacks on, sabotage of or failure of critical infrastructure: power grids and national blackouts, telecom towers, internet shutdowns and disruptions, undersea cable damage, cyberattacks, ransomware and data breaches against public bodies, banks or utilities, fuel shortages and crises, attacks on oil, gas, water, rail, port or airport infrastructure, airport and port closures.",
+    color: "#f97316",
+    en: [
+      "infrastructure attack", "sabotage", "sabotaged", "power grid", "national grid", "grid collapse", "nationwide blackout", "blackout", "power outage", "load shedding", "load-shedding",
+      "telecom tower", "mast vandal", "internet shutdown", "internet disruption", "internet blackout", "social media blocked", "network disruption", "undersea cable", "submarine cable",
+      "cyberattack", "cyber attack", "cyber-attack", "ransomware", "data breach", "hacked", "website hacked", "ddos", "atm attack", "bank robbery", "banking system disruption",
+      "fuel shortage", "fuel crisis", "fuel queues", "pipeline attack", "pipeline sabotage", "oil installation", "oil field attack", "gas installation", "water supply cut",
+      "railway sabotage", "rail line attacked", "port disruption", "port closed", "airport closed", "airport closure", "flights suspended", "airspace closed",
+    ],
+    fr: ["sabotage", "délestage", "coupure d'électricité", "panne générale", "black-out", "coupure d'internet", "internet coupé", "réseaux sociaux bloqués", "câble sous-marin", "cyberattaque", "piratage", "pénurie de carburant", "aéroport fermé", "vols suspendus"],
+    ar: ["تخريب", "انقطاع الكهرباء", "انقطاع التيار", "انقطاع الإنترنت", "قطع الإنترنت", "هجوم سيبراني", "اختراق", "أزمة وقود", "شح الوقود", "إغلاق المطار", "تعليق الرحلات", "خط أنابيب"],
+    pt: ["sabotagem", "apagão", "corte de energia", "corte de internet", "ataque informático", "ciberataque", "escassez de combustível", "aeroporto encerrado"],
+    es: ["sabotaje", "apagón", "corte de internet", "ciberataque", "escasez de combustible"],
+    sw: ["hujuma", "kukatika kwa umeme", "giza nchi nzima", "mtandao kuzimwa", "intaneti kuzimwa", "shambulio la mtandaoni", "uhaba wa mafuta"],
+    search: {
+      en: '"internet shutdown" OR blackout OR "power outage" OR sabotage OR cyberattack OR ransomware OR "fuel shortage" OR "pipeline" OR "airport closed" OR "flights suspended"',
+      fr: '"coupure d\'internet" OR délestage OR "coupure d\'électricité" OR sabotage OR cyberattaque OR "pénurie de carburant"',
+      pt: 'apagão OR "corte de energia" OR sabotagem OR ciberataque OR "escassez de combustível"',
+      ar: '"انقطاع الكهرباء" OR "انقطاع الإنترنت" OR تخريب OR "أزمة وقود"',
+      es: 'apagón OR sabotaje OR ciberataque',
+      sw: '"kukatika kwa umeme" OR hujuma OR "uhaba wa mafuta"',
+    },
+  },
+];
+
+export const TAXONOMY_BY_CODE = Object.fromEntries(TAXONOMY.map((c) => [c.code, c])) as Record<TaxonomyCode, TaxonomyCategory>;
+export const TAXONOMY_CODES = TAXONOMY.map((c) => c.code);
+
+/**
+ * Tier 2: words that describe an incident without naming it ("residents flee after gunshots"), and the early stages
+ * of reporting (suspected, ongoing, escalating, aftermath). In any language the Lens reads.
+ */
+export const CONTEXTUAL_TRIGGERS: string[] = [
+  "gunshots heard", "shots fired", "shots were fired", "sporadic gunfire", "heavy gunfire", "explosion heard", "loud explosion", "explosions heard", "residents flee", "residents fled",
+  "residents trapped", "villagers fled", "security alert", "authorities warn", "schools closed", "schools shut", "businesses shut", "shops closed", "roads blocked", "road blocked",
+  "curfew imposed", "curfew declared", "emergency declared", "state of emergency", "military deployed", "troops deployed", "police deployed", "troops on high alert", "high alert",
+  "reinforcements sent", "borders closed", "flights suspended", "evacuation ordered", "tensions erupt", "violence erupts", "violence erupted", "situation deteriorat", "clashes feared",
+  "fresh violence", "renewed unrest", "renewed violence", "more attacks", "communities on edge", "tense calm", "palpable tension", "fighting continues", "clashes continue",
+  "unrest ongoing", "intensified fighting", "spreading violence", "spread to", "suspected attack", "suspected explosion", "alleged attack", "unconfirmed reports", "eyewitnesses",
+  "death toll rises", "death toll rose", "toll rises", "casualties", "injured", "wounded", "bodies recovered", "mass grave", "reprisals", "retaliation", "damage assessment",
+  "surrendered", "surrender", "rescue operation", "rescued", "manhunt",
+  // French
+  "tirs entendus", "coups de feu", "détonations", "panique", "les habitants fuient", "situation tendue", "climat tendu", "couvre-feu", "état d'urgence", "bilan s'alourdit", "blessés", "victimes",
+  "fosse commune", "représailles", "renforts",
+  // Portuguese, Spanish
+  "tiroteio", "disparos", "pânico", "recolher obrigatório", "estado de emergência", "feridos", "vítimas", "toque de queda", "heridos", "víctimas",
+  // Swahili
+  "milio ya risasi", "taharuki", "hofu", "amri ya kutotoka nje", "hali ya hatari", "waliojeruhiwa", "majeruhi", "miili",
+  // Arabic
+  "إطلاق نار", "أصوات انفجار", "دوي انفجار", "حظر تجوال", "حالة الطوارئ", "توتر", "جرحى", "قتلى", "ضحايا", "مقبرة جماعية",
+];
+
+/** Tier 3: early warning. Threats, mobilisation, rising tension and planned action, before an incident happens. */
+export const EARLY_WARNING: string[] = [
+  "rising tension", "rising tensions", "growing tension", "growing unrest", "emerging tension", "tensions mount", "tensions high", "threat issued", "threatened to attack", "threatens to",
+  "warning issued", "security warning", "travel advisory", "terror alert", "planned protest", "protest planned", "protest called", "calls for protest", "planned attack", "mobilis",
+  "mobiliz", "massing troops", "troop build-up", "troop buildup", "build-up of forces", "ultimatum", "imminent attack", "fears of violence", "fear of attack", "on the brink",
+  "hate speech", "incitement", "inflammatory", "displacement feared", "armed men spotted", "gunmen sighted", "suspicious movement", "infiltration feared", "standoff", "stand-off",
+  // French, Portuguese, Swahili, Arabic
+  "montée des tensions", "menace d'attaque", "mobilisation", "appel à manifester", "ultimatum", "discours de haine", "tensão crescente", "ameaça", "convocada manifestação",
+  "hali ya wasiwasi", "vitisho", "tishio la shambulio", "تصاعد التوتر", "تهديد", "حشد", "حشود عسكرية",
+];
+
+/**
+ * Regional and country terms local reporting uses (section 3 of the taxonomy). In the gate when they are specific
+ * enough to mean an incident on their own; otherwise they stay search vocabulary.
+ */
+export const REGIONAL_TERMS: Record<string, string[]> = {
+  "West Africa": ["banditry", "cattle rustling", "farmer-herder", "cult clash", "jihadist attack", "chieftaincy dispute", "unknown gunmen", "sit-at-home", "kidnappers", "bandits"],
+  "Central Africa": ["armed group attack", "militia violence", "rebel activity", "mining-related violence", "intercommunal violence", "codeco", "m23", "wazalendo", "anti-balaka", "ex-seleka", "3r$", "upc$", "mpc$"],
+  "East Africa": ["al-shabaab attack", "clan clash", "cattle raid", "pastoralist conflict", "border incursion", "maandamano", "bandit attack", "rustlers"],
+  "Horn of Africa": ["clan conflict", "militia clashes", "fano", "shene", "ola$", "oromo liberation army", "tplf", "tdf$", "rsf$", "rapid support forces", "sudan people's liberation", "splm-io", "white army", "nas$", "national salvation front"],
+  "Southern Africa": ["xenophobic violence", "xenophobic attack", "service-delivery protest", "service delivery protest", "taxi violence", "taxi feud", "mine violence", "zama zama", "illegal miners", "operation dudula"],
+  "North Africa": ["militant attack", "tribal clashes", "migrant violence", "armed group activity", "border clashes", "polisario"],
+  Sahel: ["jihadist insurgency", "community defence group", "self-defence militia", "koglweogo", "dozo$", "volunteers for the defence of the homeland", "vdp$", "dan na ambassagou", "wagner", "africa corps"],
+};
+export const COUNTRY_TERMS: Record<string, string[]> = {
+  KE: ["maandamano", "cattle rustling", "bandit attack", "intercommunal clashes", "gen z protest"],
+  NG: ["banditry", "cult clash", "communal clash", "farmer-herder", "sit-at-home", "unknown gunmen", "ipob", "esn$", "lakurawa", "ansaru", "yan sakai"],
+  ZA: ["xenophobic attack", "service-delivery protest", "taxi violence", "community unrest", "cit heist", "cash-in-transit"],
+  ET: ["ethnic clashes", "militia violence", "fano", "regional armed conflict", "shene", "command post"],
+  SO: ["clan clashes", "al-shabaab attack", "inter-clan conflict", "ma'awisley", "macawisley"],
+  SD: ["tribal clashes", "militia violence", "armed clashes", "rapid support forces", "janjaweed"],
+  CD: ["rebel attacks", "militia activity", "community massacre", "armed group clashes", "m23", "adf$", "codeco", "wazalendo", "mai-mai", "mai mai"],
+  MZ: ["insurgent attacks", "cabo delgado violence", "militant activity", "al-shabaab"],
+  CM: ["separatist violence", "anglophone crisis", "lockdown", "ghost town", "amba", "ambazonia", "amba boys"],
+  ML: ["jihadist attacks", "armed group activity", "community defence militia", "bandit attacks", "fama$", "jnim"],
+  BF: ["jihadist attacks", "vdp$", "koglweogo", "armed group activity"],
+  NE: ["jihadist attacks", "bandit attacks", "lakurawa", "community defence"],
+};
+
+/* ── Matching ───────────────────────────────────────────────────────────────────────────────────────────────── */
+
+const isLatin = (w: string) => /[a-z]/i.test(w);
+const escapeTerm = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[ -]/g, "[\\s-]*").replace(/['’]/g, "['’]?");
+/** Latin-script terms as stems at the start of a word ("$" = whole word); other scripts anywhere. */
+export function termsRegExp(words: string[]): RegExp {
+  const sorted = [...new Set(words.map((w) => w.toLowerCase().trim()).filter((w) => w.length >= 2))].sort((a, b) => b.length - a.length);
+  const latin = sorted.filter(isLatin).map((w) => (w.endsWith("$") ? `${escapeTerm(w.slice(0, -1))}(?![\\p{L}\\p{N}])` : escapeTerm(w)));
+  const other = sorted.filter((w) => !isLatin(w)).map(escapeTerm);
+  const parts = [latin.length ? `(?<![\\p{L}\\p{N}])(?:${latin.join("|")})` : "", other.length ? `(?:${other.join("|")})` : ""].filter(Boolean);
+  return new RegExp(parts.join("|") || "(?!)", "iu");
+}
+
+/**
+ * Words too ordinary to get an item read on their own: they still count toward a category once an item is read,
+ * and searches still run them with a country's name.
+ */
+const GATE_SKIP = new Set(
+  [
+    "front", "marche", "march", "offensive", "fight$", "vita$", "incursion", "refugees", "réfugiés", "refugiados", "لاجئين", "مخيم", "الحدود", "الشرطة", "الجيش", "سفينة", "سيطرة", "استعادة",
+    "boarded", "hacked", "deported", "deportation", "detained", "arrested", "dispersed", "disappeared", "drowned", "poisoned", "drought", "sécheresse", "seca", "sequía", "ukame", "جفاف",
+    "coast guard", "garde-côtes", "guarda costeira", "guardacostas", "border crossing", "cross-border", "quarantine", "returnees", "blackout", "hijacked", "seismic", "tremor",
+    "evacuated", "evacuation", "infiltrat", "skiff", "sumu", "njaa", "fome", "hambre", "collision", "choque", "front line", "pirogue", "زورق", "ola$", "nas$", "3r$", "upc$", "mpc$", "tdf$", "esn$", "fama$", "dozo$", "vdp$", "adf$",
+  ].map((w) => w.toLowerCase())
+);
+
+const CATEGORY_RE: Record<TaxonomyCode, RegExp> = Object.fromEntries(TAXONOMY.map((c) => [c.code, termsRegExp([...c.en, ...c.fr, ...c.ar, ...c.pt, ...c.es, ...c.sw])])) as Record<TaxonomyCode, RegExp>;
+const CONTEXT_RE = termsRegExp(CONTEXTUAL_TRIGGERS);
+const WARNING_RE = termsRegExp(EARLY_WARNING);
+
+/** Ordinary uses of incident words that are not incidents: sport, entertainment, markets, games. */
+const EXCLUDE_RE =
+  /\b(?:premier league|champions league|afcon|world cup|qualifier|fixture|striker|goalkeeper|midfielder|penalt(?:y|ies)|match report|scored|hat-trick|derby|semi-final|quarter-final|box office|album|movie|film review|trailer|season finale|video game|gaming|esports|stock market|shares fell|shares rose|bull market|bear market|price war|trade war|talent war|war of words|bidding war|flood of (?:offers|orders|applications)|storm(?:ed)? (?:to|into) (?:victory|the final|top)|killer (?:app|deal|heels)|attack(?:ing)? (?:midfield|third|line)|kidnapped (?:the|a) (?:show|spotlight))\b/i;
+
+export interface TaxonomyMatch {
+  /** Categories whose words the text uses, most matches first. */
+  codes: TaxonomyCode[];
+  /** 1: names an incident; 2: describes one indirectly; 3: early warning only; 0: nothing. */
+  tier: 0 | 1 | 2 | 3;
+  /** True when the text reads as sport, entertainment or markets. */
+  excluded: boolean;
+}
+
+/** What a text touches. A hint for gating, searching and display, never the coding decision. */
+export function classifyText(text: string): TaxonomyMatch {
+  const t = (text ?? "").slice(0, 4000);
+  if (!t.trim()) return { codes: [], tier: 0, excluded: false };
+  const scored: { code: TaxonomyCode; n: number }[] = [];
+  for (const c of TAXONOMY) {
+    const re = new RegExp(CATEGORY_RE[c.code].source, "giu");
+    const n = t.match(re)?.length ?? 0;
+    if (n) scored.push({ code: c.code, n });
+  }
+  scored.sort((a, b) => b.n - a.n);
+  const tier = scored.length ? 1 : CONTEXT_RE.test(t) ? 2 : WARNING_RE.test(t) ? 3 : 0;
+  return { codes: scored.map((s) => s.code), tier, excluded: EXCLUDE_RE.test(t) };
+}
+
+/** The words that get a headline read: tier 1 (less the too-ordinary ones), tier 2, tier 3, and regional terms. */
+export function taxonomyGateWords(): string[] {
+  const words = [
+    ...TAXONOMY.flatMap((c) => [...c.en, ...c.fr, ...c.ar, ...c.pt, ...c.es, ...c.sw]),
+    ...CONTEXTUAL_TRIGGERS,
+    ...EARLY_WARNING,
+    ...Object.values(REGIONAL_TERMS).flat(),
+    ...Object.values(COUNTRY_TERMS).flat(),
+  ];
+  return [...new Set(words.map((w) => w.toLowerCase().trim()))].filter((w) => w.length >= 3 && !GATE_SKIP.has(w));
+}
+const GATE_RE = termsRegExp(taxonomyGateWords());
+
+/** True when a headline (or a post's opening) uses any taxonomy word and does not read as sport or entertainment. */
+export function taxonomyGate(text: string | null | undefined): boolean {
+  const t = (text ?? "").trim();
+  if (!t) return false;
+  if (!GATE_RE.test(t)) return false;
+  // A sports or entertainment headline passes only when it also names deaths or injuries.
+  return !EXCLUDE_RE.test(t) || /\b(?:killed|dead|died|deaths|injured|wounded|shot|stabbed|stampede|crush)\b/i.test(t);
+}
+
+/* ── Priority ───────────────────────────────────────────────────────────────────────────────────────────────── */
+
+export type Priority = "P1" | "P2" | "P3" | "P4";
+export const PRIORITY_LABEL: Record<Priority, string> = { P1: "Critical", P2: "High", P3: "Moderate", P4: "Low / monitoring" };
+
+/**
+ * P1: mass-casualty events (10+ killed), and any terrorist or armed-conflict event with deaths, or 50,000+ affected.
+ * P2: deaths in any category, a coup, assassination, mass abduction, or 5,000+ affected.
+ * P3: an incident with no deaths stated.
+ * P4: early warning and unverified (low-confidence) reports.
+ * Severity, scale and ongoing risk, not the words in a headline.
+ */
+export function priorityFor(code: TaxonomyCode | null, deaths: number | null, affected: number | null, opts: { confidence?: string; text?: string } = {}): Priority {
+  const d = deaths ?? 0, a = affected ?? 0;
+  if (d >= 10 || a >= 50_000 || ((code === "TER" || code === "CON") && d >= 1)) return "P1";
+  if (d >= 1 || a >= 5_000 || /\b(?:coup|assassinat|mass abduction|mutiny)/i.test(opts.text ?? "")) return "P2";
+  if (opts.confidence === "low") return "P4";
+  return "P3";
+}
+
+/* ── Prompt text for the coder ──────────────────────────────────────────────────────────────────────────────── */
+
+export function taxonomyPromptText(): string {
+  return TAXONOMY.map((c) => `- ${c.code} ${c.label}: ${c.covers}`).join("\n");
+}
+
+/** A valid code, or null. */
+export function asTaxonomyCode(v: unknown): TaxonomyCode | null {
+  const s = typeof v === "string" ? v.trim().toUpperCase() : "";
+  return (TAXONOMY_CODES as string[]).includes(s) ? (s as TaxonomyCode) : null;
+}
+
+/* ── Search streams ─────────────────────────────────────────────────────────────────────────────────────────── */
+
+/**
+ * The 54 African states and Western Sahara, with the names news uses for them in each language the streams run in.
+ * Languages: "en" for every country, plus French, Portuguese, Arabic, Spanish and Swahili where the country's own
+ * news is written in them.
+ */
+export const STREAM_COUNTRIES: { code: string; en: string; fr?: string; pt?: string; ar?: string; es?: string; sw?: string }[] = [
+  { code: "DZ", en: "Algeria", fr: "Algérie", ar: "الجزائر" },
+  { code: "AO", en: "Angola", pt: "Angola" },
+  { code: "BJ", en: "Benin", fr: "Bénin" },
+  { code: "BW", en: "Botswana" },
+  { code: "BF", en: "Burkina Faso", fr: "Burkina Faso" },
+  { code: "BI", en: "Burundi", fr: "Burundi", sw: "Burundi" },
+  { code: "CV", en: "Cape Verde", pt: "Cabo Verde" },
+  { code: "CM", en: "Cameroon", fr: "Cameroun" },
+  { code: "CF", en: "Central African Republic", fr: "Centrafrique" },
+  { code: "TD", en: "Chad", fr: "Tchad", ar: "تشاد" },
+  { code: "KM", en: "Comoros", fr: "Comores", ar: "جزر القمر" },
+  { code: "CG", en: "Republic of Congo", fr: "Congo-Brazzaville" },
+  { code: "CD", en: "DR Congo", fr: "RDC", sw: "DRC" },
+  { code: "CI", en: "Ivory Coast", fr: "Côte d'Ivoire" },
+  { code: "DJ", en: "Djibouti", fr: "Djibouti", ar: "جيبوتي" },
+  { code: "EG", en: "Egypt", ar: "مصر" },
+  { code: "GQ", en: "Equatorial Guinea", es: "Guinea Ecuatorial", fr: "Guinée équatoriale" },
+  { code: "ER", en: "Eritrea", ar: "إريتريا" },
+  { code: "SZ", en: "Eswatini" },
+  { code: "ET", en: "Ethiopia" },
+  { code: "GA", en: "Gabon", fr: "Gabon" },
+  { code: "GM", en: "Gambia" },
+  { code: "GH", en: "Ghana" },
+  { code: "GN", en: "Guinea Conakry", fr: "Guinée" },
+  { code: "GW", en: "Guinea-Bissau", pt: "Guiné-Bissau" },
+  { code: "KE", en: "Kenya", sw: "Kenya" },
+  { code: "LS", en: "Lesotho" },
+  { code: "LR", en: "Liberia" },
+  { code: "LY", en: "Libya", ar: "ليبيا" },
+  { code: "MG", en: "Madagascar", fr: "Madagascar" },
+  { code: "MW", en: "Malawi" },
+  { code: "ML", en: "Mali", fr: "Mali" },
+  { code: "MR", en: "Mauritania", fr: "Mauritanie", ar: "موريتانيا" },
+  { code: "MU", en: "Mauritius" },
+  { code: "MA", en: "Morocco", fr: "Maroc", ar: "المغرب" },
+  { code: "MZ", en: "Mozambique", pt: "Moçambique" },
+  { code: "NA", en: "Namibia" },
+  { code: "NE", en: "Niger", fr: "Niger" },
+  { code: "NG", en: "Nigeria" },
+  { code: "RW", en: "Rwanda", fr: "Rwanda" },
+  { code: "ST", en: "Sao Tome", pt: "São Tomé" },
+  { code: "SN", en: "Senegal", fr: "Sénégal" },
+  { code: "SC", en: "Seychelles" },
+  { code: "SL", en: "Sierra Leone" },
+  { code: "SO", en: "Somalia", ar: "الصومال" },
+  { code: "ZA", en: "South Africa" },
+  { code: "SS", en: "South Sudan" },
+  { code: "SD", en: "Sudan", ar: "السودان" },
+  { code: "TZ", en: "Tanzania", sw: "Tanzania" },
+  { code: "TG", en: "Togo", fr: "Togo" },
+  { code: "TN", en: "Tunisia", fr: "Tunisie", ar: "تونس" },
+  { code: "UG", en: "Uganda", sw: "Uganda" },
+  { code: "ZM", en: "Zambia" },
+  { code: "ZW", en: "Zimbabwe" },
+  { code: "EH", en: "Western Sahara", fr: "Sahara occidental", ar: "الصحراء الغربية", es: "Sáhara Occidental" },
+];
+
+/** Search markets for each language (Bing News: the language of results and the edition asked). */
+const MARKET: Record<string, { lang: string; cc: string }> = {
+  en: { lang: "en", cc: "US" },
+  fr: { lang: "fr", cc: "FR" },
+  pt: { lang: "pt", cc: "PT" },
+  ar: { lang: "ar", cc: "SA" },
+  es: { lang: "es", cc: "ES" },
+  sw: { lang: "sw", cc: "KE" },
+};
+
+/** Streams run with every country: the taxonomy's categories in groups that fit one news search each. */
+export const STREAM_GROUPS: { id: string; codes: TaxonomyCode[] }[] = [
+  { id: "conflict", codes: ["CON"] },
+  { id: "terrorism", codes: ["TER"] },
+  { id: "crime", codes: ["CRI"] },
+  { id: "kidnapping", codes: ["KID"] },
+  { id: "security-forces", codes: ["SEC"] },
+  { id: "unrest", codes: ["PRO"] },
+  { id: "communal", codes: ["COM"] },
+  { id: "political", codes: ["POL"] },
+  { id: "disaster", codes: ["DIS"] },
+  { id: "accident", codes: ["ACC"] },
+  { id: "health", codes: ["HEA"] },
+  { id: "humanitarian", codes: ["HUM"] },
+  { id: "maritime-border", codes: ["MAR", "BOR"] },
+  { id: "infrastructure", codes: ["INF"] },
+];
+
+const PAIRED_GROUPS: { id: string; codes: TaxonomyCode[] }[] = [
+  { id: "conflict-terrorism", codes: ["CON", "TER"] },
+  { id: "crime-kidnapping", codes: ["CRI", "KID"] },
+  { id: "security-political", codes: ["SEC", "POL"] },
+  { id: "unrest-communal", codes: ["PRO", "COM"] },
+  { id: "disaster-accident-health", codes: ["DIS", "ACC", "HEA"] },
+  { id: "humanitarian-maritime-infrastructure", codes: ["HUM", "MAR", "BOR", "INF"] },
+];
+
+/** The early-warning stream: the contextual and early-warning phrases most often used before or as violence starts. */
+const EARLY_STREAM: Record<string, string> = {
+  en: '"gunshots heard" OR "residents flee" OR "curfew imposed" OR "tension" OR "troops deployed" OR "state of emergency" OR "violence erupts" OR "security alert" OR ultimatum',
+  fr: '"tirs entendus" OR "couvre-feu" OR "tension" OR panique OR "état d\'urgence" OR renforts',
+  pt: 'tiroteio OR "recolher obrigatório" OR tensão OR pânico',
+  ar: '"إطلاق نار" OR "حظر تجوال" OR توتر OR "حالة الطوارئ"',
+  es: 'disparos OR "toque de queda" OR tensión',
+  sw: '"milio ya risasi" OR taharuki OR "amri ya kutotoka nje"',
+};
+
+export interface StreamSearch {
+  country: string;
+  lang: string;
+  stream: string;
+  query: string;
+  url: string;
+}
+
+/**
+ * Every standing news search: for each country, one per stream group and one early-warning search, in English and
+ * in each other language its news uses. Kenya keeps its own deeper searches too (incidentKeywords.ts).
+ */
+export function taxonomyStreams(): StreamSearch[] {
+  const out: StreamSearch[] = [];
+  for (const c of STREAM_COUNTRIES) {
+    for (const lang of ["en", "fr", "pt", "ar", "es", "sw"] as const) {
+      const name = c[lang];
+      if (!name) continue;
+      const place = /[\s'-]/.test(name) ? `"${name}"` : name;
+      const m = MARKET[lang];
+      const add = (stream: string, terms: string | undefined) => {
+        if (!terms) return;
+        const query = `${place} (${terms})`;
+        out.push({ country: c.code, lang, stream, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=${m.lang}&cc=${m.cc}` });
+      };
+      // English runs every stream group on its own; the other languages, whose term lists are shorter, run them
+      // paired, so a country's French or Arabic news is searched as often with fewer searches.
+      for (const g of lang === "en" ? STREAM_GROUPS : PAIRED_GROUPS) {
+        const terms = g.codes.map((code) => TAXONOMY_BY_CODE[code].search[lang]).filter(Boolean).join(" OR ");
+        add(g.id, terms || undefined);
+      }
+      add("early-warning", EARLY_STREAM[lang]);
+    }
+  }
+  return out;
+}
