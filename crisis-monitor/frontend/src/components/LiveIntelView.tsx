@@ -1987,7 +1987,17 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
       const data = layers[def.key]?.data;
       if (data) all.push(...data);
     }
-    return all;
+    // While an escalation is a triangle (its first 36 hours), no other marker of the same incident sits under it:
+    // a recent incident or event within 5 km gives way. Once the triangle goes, the incident's own pin shows.
+    const triangles = all.filter((p) => p.escalationLevel);
+    if (!triangles.length) return all;
+    const recent = Date.now() - 3 * 86_400_000;
+    return all.filter((p) => {
+      if (p.escalationLevel) return true;
+      const t = p.time ? Date.parse(p.time) : NaN;
+      if (!Number.isFinite(t) || t < recent) return true;
+      return !triangles.some((q) => Math.hypot((q.lat - p.lat) * 110.6, (q.lng - p.lng) * 111.3 * Math.cos((p.lat * Math.PI) / 180)) <= 5);
+    });
   }, [layers, enabled, incidentSearchResults, hiddenIncidents.hiddenIds, incidentViewMode, near]);
 
   // Tool overlays rendered as ordinary GlobePoints — the marker rendering
