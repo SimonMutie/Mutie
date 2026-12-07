@@ -1,6 +1,7 @@
 import { candidatePriority, isCandidateText } from "./escalationKeywords";
 import { aiSettingsNow } from "./aiSettings";
 import { gateWords, stemsRegExp } from "./incidentKeywords";
+import { taxonomyGate } from "./incidentTaxonomy";
 
 /**
  * The headline gate: an article is read (and costs an AI call) only when its headline is about conflict, security,
@@ -18,7 +19,11 @@ import { gateWords, stemsRegExp } from "./incidentKeywords";
  *   2. the stems below, by category and language, and the collection keyword library's words for each kind of
  *      incident (incidentKeywords.ts: conflict, crime, security forces action, terrorism/AOG, intercommunal
  *      violence, protests, political violence);
- *   3. any extra words an admin adds in Settings → AI reading.
+ *   3. the Africa-wide incident taxonomy (incidentTaxonomy.ts): fifteen categories (conflict, terrorism, crime,
+ *      security forces, unrest, communal, political, disasters, accidents, health, maritime, border, kidnapping,
+ *      humanitarian, infrastructure and cyber) in six languages, the indirect phrases that describe an incident
+ *      ("gunshots heard", "residents flee") and early-warning language;
+ *   4. any extra words an admin adds in Settings → AI reading.
  */
 
 /** Latin-script stems. Each is matched at the start of a word ("kill" matches killed, killings, killers). */
@@ -165,7 +170,7 @@ function extraWords(): RegExp | null {
 export function titleIsRelevant(title: string | null | undefined): boolean {
   const t = (title ?? "").trim();
   if (!t) return false;
-  return STEM_RE.test(t) || LIBRARY_RE.test(t) || NON_LATIN.some((w) => t.includes(w)) || isCandidateText(t) || candidatePriority(t) > 0 || !!extraWords()?.test(t);
+  return STEM_RE.test(t) || LIBRARY_RE.test(t) || NON_LATIN.some((w) => t.includes(w)) || isCandidateText(t) || candidatePriority(t) > 0 || taxonomyGate(t) || !!extraWords()?.test(t);
 }
 
 /** What an item is judged by: its headline and the start of its text (a feed's summary, or a post's opening).
