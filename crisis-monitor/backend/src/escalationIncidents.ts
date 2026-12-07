@@ -2079,6 +2079,31 @@ export async function getMapIncidents(env: Env): Promise<IncidentView[]> {
   return rows.map(toIncidentView);
 }
 
+/**
+ * An escalation shows as a warning triangle for its first 24 hours: while its newest report is less than a day old
+ * (or an admin is keeping it on the map). After that it shows as an ordinary incident pin on the risk picture, in its
+ * actor's colour, like every other incident (lib/riskPicture.ts).
+ */
+export const ESCALATION_MARKER_HOURS = 24;
+export async function triangleIncidentIds(env: Env, now = Date.now()): Promise<Set<string>> {
+  await ensureTables(env);
+  const since = new Date(now - ESCALATION_MARKER_HOURS * 3600_000).toISOString();
+  const rows = await all<{ id: string }>(
+    env.DB,
+    `SELECT i.id FROM escalation_incidents i
+      WHERE i.status = 'active' AND i.level IN ('watch','elevated','critical') AND i.headline IS NOT NULL
+        AND ((i.keep_until IS NOT NULL AND i.keep_until > ?) OR (SELECT MAX(r.created_at) FROM escalation_reports r WHERE r.incident_id = i.id) >= ?)`,
+    [new Date(now).toISOString(), since]
+  );
+  return new Set(rows.map((r) => r.id));
+}
+
+/** The escalations shown as triangles on the map now (see triangleIncidentIds). */
+export async function getEscalationMarkers(env: Env): Promise<IncidentView[]> {
+  const [all, fresh] = await Promise.all([getMapIncidents(env), triangleIncidentIds(env)]);
+  return all.filter((i) => fresh.has(i.id));
+}
+
 /** Where and when every located incident of the last `days` days was, whatever became of it. Used as the baseline for map pulses. */
 export async function getIncidentHistoryPoints(env: Env, days: number): Promise<{ lat: number; lon: number; when: string }[]> {
   await ensureTables(env);
