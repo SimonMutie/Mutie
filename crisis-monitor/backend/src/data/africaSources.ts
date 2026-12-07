@@ -1,5 +1,5 @@
 import { categorySearches, kenyaGangSearches, kenyaPlaceSearches } from "../lib/incidentKeywords";
-import { taxonomyStreams } from "../lib/incidentTaxonomy";
+import { regionStreams, taxonomyStreams } from "../lib/incidentTaxonomy";
 /**
  * Country-by-country (plus pan-African and institutional) source list for
  * the "Africa Wire" crawl — see durableObjects/africaWireActor.ts.
@@ -140,6 +140,49 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   { url: "https://www.jamhurimedia.co.tz/", country: "TZ" },
   { url: "https://swahilitimes.co.tz/", country: "TZ" },
   { url: "https://www.police.go.tz/", country: "TZ" },
+
+  // Requested 8 Dec 2026 (Tanzania master list): more broadcasters and radio, JamiiForums, the BBC's Swahili service,
+  // AllAfrica's Tanzania page, the UN, and the security institutions (police, home affairs, immigration, defence, fire
+  // and rescue, prisons, PCCB, TCRA, State House, foreign affairs, Zanzibar government).
+  { url: "https://www.cloudsmedia.co.tz/", country: "TZ" },
+  { url: "https://www.azamtv.co.tz/", country: "TZ" },
+  { url: "https://www.wasafimedia.co.tz/", country: "TZ" },
+  { url: "https://mwanahalisionline.com/", country: "TZ" },
+  { url: "https://www.jamiiforums.com/", country: "TZ" },
+  { url: "https://www.eastafricaradio.com/", country: "TZ" },
+  { url: "https://www.rfa.co.tz/", country: "TZ" },
+  { url: "https://www.capitalradiotz.com/", country: "TZ" },
+  { url: "https://efm.co.tz/", country: "TZ" },
+  { url: "https://www.radiomaria.co.tz/", country: "TZ" },
+  { url: "https://www.ippmedia.com/sw", country: "TZ" },
+  { url: "https://www.bbc.com/swahili", country: "TZ" },
+  { url: "https://allafrica.com/tanzania/", country: "TZ" },
+  { url: "https://tanzania.un.org/", country: "TZ" },
+  { url: "https://www.polisi.go.tz/", country: "TZ" },
+  { url: "https://www.moha.go.tz/", country: "TZ" },
+  { url: "https://immigration.go.tz/", country: "TZ" },
+  { url: "https://www.modans.go.tz/", country: "TZ" },
+  { url: "https://www.tanzania.go.tz/", country: "TZ" },
+  { url: "https://www.zimamoto.go.tz/", country: "TZ" },
+  { url: "https://www.prisons.go.tz/", country: "TZ" },
+  { url: "https://www.pccb.go.tz/", country: "TZ" },
+  { url: "https://www.tcra.go.tz/", country: "TZ" },
+  { url: "https://www.ikulu.go.tz/", country: "TZ" },
+  { url: "https://www.foreign.go.tz/", country: "TZ" },
+  { url: "https://www.zanzibar.go.tz/", country: "TZ" },
+  //    X: Tanzanian newsrooms and live searches for security news in English and Swahili (read through the X API).
+  { url: "https://x.com/search?q=from%3ATheCitizenTz%20OR%20from%3AMwananchiNews%20OR%20from%3AJamiiForums", country: "TZ" },
+  { url: "https://x.com/search?q=Tanzania%20%28security%20OR%20protests%20OR%20police%20OR%20crime%20OR%20border%20OR%20killed%20OR%20attack%29%20-filter%3Aretweets", country: "TZ" },
+  { url: "https://x.com/search?q=%28polisi%20OR%20mauaji%20OR%20majambazi%20OR%20%22utekaji%20nyara%22%20OR%20maandamano%20OR%20ajali%29%20%28Tanzania%20OR%20Dar%20OR%20Zanzibar%20OR%20Arusha%20OR%20Mwanza%20OR%20Dodoma%29%20-filter%3Aretweets", country: "TZ" },
+  //    News searches from the master list.
+  { url: "https://www.bing.com/news/search?q=Tanzania%20security&format=rss&setlang=en&cc=US", country: "TZ" },
+  { url: "https://www.bing.com/news/search?q=Tanzania%20protests&format=rss&setlang=en&cc=US", country: "TZ" },
+  { url: "https://www.bing.com/news/search?q=Tanzania%20police&format=rss&setlang=en&cc=US", country: "TZ" },
+  { url: "https://www.bing.com/news/search?q=Tanzania%20crime&format=rss&setlang=en&cc=US", country: "TZ" },
+  { url: "https://www.bing.com/news/search?q=Tanzania%20border%20security&format=rss&setlang=en&cc=US", country: "TZ" },
+  { url: "https://www.bing.com/news/search?q=Tanzania%20politics&format=rss&setlang=en&cc=US", country: "TZ" },
+  { url: "https://www.bing.com/news/search?q=Zanzibar%20security&format=rss&setlang=en&cc=US", country: "TZ" },
+  { url: "https://www.bing.com/news/search?q=Tanzania%20Mozambique%20border%20Mtwara&format=rss&setlang=en&cc=US", country: "TZ" },
   // ── Kenya ──
   { url: "https://www.theeastafrican.co.ke/", country: "KE" },
   { url: "https://nation.africa/", country: "KE" },
@@ -871,6 +914,9 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   //    News searches for every African country (lib/incidentTaxonomy.ts): one per category group, plus an
   //    early-warning search, in English and in each other language the country's news is written in.
   ...taxonomyStreams().map((s) => ({ url: s.url, country: s.country })),
+  //    Region by region for the countries with region lists (lib/incidentTaxonomy.ts REGION_STREAMS): Tanzania's 26
+  //    regions and Zanzibar, in Swahili and English.
+  ...regionStreams().map((s) => ({ url: s.url, country: s.country })),
 ];
 
 /** Kenya's standing news searches: one per search group of each incident category, then the counties, hotspots and
