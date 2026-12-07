@@ -3060,6 +3060,7 @@ export const api = {
     escalationBust = Date.now();
     return req<EscalationIncident>(`/api/live-layers/conflict-escalation/incidents/${encodeURIComponent(id)}/keep`, { method: "POST", body: JSON.stringify({ days }) });
   },
+  searchIncidents: (q: string) => req<{ incidents: (EscalationIncident & { status: string; alertOpen: boolean })[] }>(`/api/live-layers/conflict-escalation/search?q=${encodeURIComponent(q)}`),
   expiredIncidents: () => req<{ incidents: (EscalationIncident & { removed?: boolean })[] }>("/api/live-layers/conflict-escalation/expired"),
   /** Admin: what became of an area's reporting (an area such as "tigray", or comma-separated place names). */
   escalationCoverage: (q: string, hours: number) => req<EscalationCoverage>(`/api/live-layers/conflict-escalation/coverage?q=${encodeURIComponent(q)}&hours=${hours}`),
