@@ -194,6 +194,9 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
       const c = String(s.country ?? "").trim();
       if (d !== day || !(codes.includes(c.toUpperCase()) || names.includes(c.toLowerCase()))) continue;
       const num = (k: string) => Number(s[k]) || 0;
+      const sLat = Number(s.latitude), sLon = Number(s.longitude);
+      // Already in the incident database (pushed under another row, or entered by hand): counted once.
+      if (Number.isFinite(sLat) && Number.isFinite(sLon) && rows.some((x) => x.reviewed && near(x, sLat, sLon, d, (s.precise_location as string) ?? (s.city as string) ?? null))) continue;
       rows.push({
         d, country: c, province: (s.province as string) ?? null, county: (s.county as string) ?? null, city: (s.city as string) ?? null,
         precise_location: (s.precise_location as string) ?? null, latitude: (s.latitude as number) ?? null, longitude: (s.longitude as number) ?? null,
@@ -212,8 +215,15 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
   // the Lens conflict monitor's coded reports for the same 30 days are added, without the ones the database already
   // has (same day, within 15 km); if the picture is still thin, a quick top-up from GDELT's located reports of
   // killings, injuries and kidnappings.
-  const near = (a: Row, lat: number, lon: number, d: string) =>
-    a.d === d && a.latitude != null && a.longitude != null && Math.hypot((a.latitude - lat) * 110.6, (a.longitude - lon) * 111.3 * Math.cos((lat * Math.PI) / 180)) < 15;
+  // The same incident: same day, within 5 km, and not at two differently named places (two villages 4 km apart are
+  // two incidents, never one).
+  const placeName = (x: string | null | undefined) => (x ?? "").toLowerCase().normalize("NFKD").replace(/[^a-z]/g, "");
+  const near = (a: Row, lat: number, lon: number, d: string, place?: string | null) => {
+    if (a.d !== d || a.latitude == null || a.longitude == null) return false;
+    const pa = placeName(a.precise_location ?? a.city), pb = placeName(place);
+    if (pa && pb && pa !== pb) return false;
+    return Math.hypot((a.latitude - lat) * 110.6, (a.longitude - lon) * 111.3 * Math.cos((lat * Math.PI) / 180)) < 5;
+  };
   let monitorCount = 0;
   const hasArticles = await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'escalation_articles'").first().catch(() => null);
   try {
@@ -226,7 +236,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     for (const e of r.results ?? []) {
       const d = e.event_date.slice(0, 10);
       const k = `${e.incident_id ?? ""}|${d}|${Math.round(e.lat * 10)}|${Math.round(e.lon * 10)}`;
-      if (seen.has(k) || rows.some((x) => near(x, e.lat, e.lon, d))) continue;
+      if (seen.has(k) || rows.some((x) => near(x, e.lat, e.lon, d, e.place))) continue;
       seen.add(k);
       let actors: string[] = [];
       let indicators: { id: string }[] = [];
@@ -253,7 +263,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     ).bind(from, day).all<{ event_date: string; place: string | null; country_name: string; lat: number; lon: number; type: string; taxonomy: string | null; deaths: number | null; summary: string; url: string }>();
     for (const e of r.results ?? []) {
       const d = e.event_date.slice(0, 10);
-      if (rows.some((x) => near(x, e.lat, e.lon, d))) continue;
+      if (rows.some((x) => near(x, e.lat, e.lon, d, e.place))) continue;
       const sector = e.taxonomy === "SEC" ? "Security Forces" : e.type === "protest_or_unrest" ? "Political unrest" : "Criminal";
       rows.push({
         d, country: e.country_name, province: null, county: null, city: e.place, precise_location: e.place, latitude: e.lat, longitude: e.lon,
@@ -281,7 +291,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
         const named = resolveCountryCode(g.place_name?.split(",").pop()?.trim() ?? null);
         if (named && named !== p.country) continue;
         const d = g.date_added.slice(0, 10);
-        if (rows.some((x) => near(x, g.lat, g.lon, d))) continue;
+        if (rows.some((x) => near(x, g.lat, g.lon, d, g.place_name?.split(",")[0] ?? null))) continue;
         rows.push({
           d, country: AFRICA_GEO_COUNTRIES[p.country]?.name ?? p.country, province: p.name, county: null, city: null, precise_location: g.place_name?.split(",")[0] ?? null,
           latitude: g.lat, longitude: g.lon, sector: null, sector_code: null, actor: null, interest_group: null,
