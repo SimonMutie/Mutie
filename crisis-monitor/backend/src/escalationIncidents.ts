@@ -14,7 +14,7 @@ import { resolvePlace, type GeocodeBudget } from "./lib/geocoder";
 import { isFreshEvent } from "./lib/freshness";
 import { defaultAdvice } from "./lib/incidentAdvice";
 import { restrictedCountries, restrictionFor, type RestrictionReport } from "./lib/commsRestrictions";
-import { countryAt, countryName, distanceKm, locateText, lookupKnownPlace, looseKey, mentionsAfrica, normalizeName, resolveCountryCode, type GeoPrecision } from "./lib/africaGeo";
+import { countryAt, countryName, distanceKm, isInOrNearCountry, locateText, lookupKnownPlace, looseKey, mentionsAfrica, namedLocations, normalizeName, resolveCountryCode, type GeoPrecision } from "./lib/africaGeo";
 import { ACTIVE_WINDOW_HOURS, RESTRICTED_WINDOW_HOURS, decideLevel, INDICATOR_BY_ID, MASS_CASUALTY_THRESHOLD, SEVERE_WINDOW_HOURS, type Confidence, type EscalationLevel, type IndicatorId, type Trajectory } from "./lib/escalationCodebook";
 import { CODER_BUDGET_SHARE, describeProvider, getLastModelError } from "./lib/llm";
 import { getAiUsage, type AiUsage } from "./lib/aiBudget";
@@ -515,8 +515,36 @@ async function claimArticle(env: Env, c: Candidate): Promise<boolean> {
   return (retried.meta?.changes ?? 0) > 0;
 }
 
+/**
+ * One report that names several distinct places (strikes "near Irob, Badme and Sheraro") becomes one report per place,
+ * so each place is its own incident and alert rather than one bundled under a single pin. Places count as distinct
+ * when they are more than DISTINCT_PLACE_KM apart; only towns and places the report's own description names, in its
+ * country or just across its border, are used. A death toll stated for the event as a whole stays with the report's
+ * own place (or the first named), and the others say so, so one toll is not counted three times.
+ */
+export function splitByPlace<T extends Pick<VerifiedReport, "countryCode" | "countryName" | "place" | "admin1" | "modelLat" | "modelLon" | "fatalities" | "whatHappened" | "notes">>(r: T): T[] {
+  const named = namedLocations(r.whatHappened).filter((l) => l.precision === "place" && (l.countryCode === r.countryCode || isInOrNearCountry(r.countryCode, l.lat, l.lon)));
+  const places: typeof named = [];
+  for (const l of named) if (!places.some((p) => distanceKm(p.lat, p.lon, l.lat, l.lon) <= DISTINCT_PLACE_KM)) places.push(l);
+  if (places.length < 2) return [r];
+  const ownKey = r.place ? looseKey(r.place) : null;
+  const ownIdx = Math.max(0, places.findIndex((p) => ownKey && (looseKey(p.label) === ownKey || looseKey(p.matchedName) === ownKey)));
+  const others = places.map((p) => p.label);
+  return places.map((p, i) => ({
+    ...r,
+    countryCode: p.countryCode,
+    countryName: countryName(p.countryCode),
+    place: p.label,
+    admin1: p.countryCode === r.countryCode ? r.admin1 : null,
+    modelLat: null,
+    modelLon: null,
+    fatalities: i === ownIdx ? r.fatalities : null,
+    notes: [...r.notes, `One of ${places.length} places the report names (${others.join(", ")}): filed as its own incident.${i !== ownIdx && r.fatalities ? ` The toll of ${r.fatalities} is given for the event as a whole and kept with ${places[ownIdx].label}.` : ""}`],
+  }));
+}
+
 async function storeReports(env: Env, articleId: string, reports: VerifiedReport[], text: string, geocodeBudget: GeocodeBudget): Promise<void> {
-  for (const r of reports) {
+  for (const r of reports.flatMap(splitByPlace)) {
     const loc = await resolvePlace(env, { countryCode: r.countryCode, place: r.place, admin1: r.admin1, modelLat: r.modelLat, modelLon: r.modelLon }, geocodeBudget);
     await run(
       env.DB,
@@ -1749,6 +1777,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await restoreFrontOnce(env, TSORONA).catch((err) => console.error("[escalation] restoring Tsorona failed", err));
     await restoreFrontOnce(env, IROB).catch((err) => console.error("[escalation] restoring Irob failed", err));
     await reopenTsoronaAlertOnce(env).catch((err) => console.error("[escalation] reopening the Tsorona alert failed", err));
+    await splitStoredReportsOnce(env).catch((err) => console.error("[escalation] splitting reports by place failed", err));
     await ungroupIncidentsOnce(env).catch((err) => console.error("[escalation] ungrouping incidents failed", err));
     await correctStoredCountries(env).catch((err) => console.error("[escalation] country correction failed", err));
     await assignNewReports(env);
@@ -2356,6 +2385,45 @@ export async function reopenTsoronaAlertOnce(env: Env): Promise<number> {
   await setState(env, key, "1");
   console.log(`[escalation] Tsorona: ${rows.length} alert(s) reopened`);
   return rows.length;
+}
+
+/** One-off (7 Dec 2026): reports of the last four days that name several distinct places (the Telegram post on strikes
+ *  near Irob, Badme and Sheraro) are split as new ones now are (splitByPlace), and each copy finds its own incident.
+ *  Incidents that lose reports this way are written again; a kept incident stays kept. */
+export async function splitStoredReportsOnce(env: Env): Promise<number> {
+  await ensureTables(env);
+  const key = "split_reports_by_place_2026_12_07";
+  if ((await getState(env, key)) === "1") return 0;
+  const since = new Date(Date.now() - 4 * 86_400_000).toISOString();
+  const rows = (await all<ReportDbRow>(env.DB, `${REPORT_SELECT} WHERE r.created_at >= ?`, [since])).map(toStoredReport);
+  const budget: GeocodeBudget = { remaining: 0 };
+  let made = 0;
+  for (const r of rows) {
+    const parts = splitByPlace({ countryCode: r.countryCode, countryName: r.countryName, place: r.place, admin1: r.admin1, modelLat: null, modelLon: null, fatalities: r.fatalities, whatHappened: r.whatHappened, notes: [] });
+    if (parts.length < 2) continue;
+    for (const [i, p] of parts.entries()) {
+      const loc = await resolvePlace(env, { countryCode: p.countryCode, place: p.place, admin1: p.admin1, modelLat: null, modelLon: null }, budget);
+      if (i === 0) {
+        await run(env.DB, "UPDATE escalation_reports SET country_code = ?, country_name = ?, place = ?, admin1 = ?, lat = ?, lon = ?, geo_precision = ?, geo_method = ?, geo_label = ?, fatalities = ?, incident_id = NULL WHERE id = ?", [
+          p.countryCode, p.countryName, p.place, p.admin1, loc.lat, loc.lon, loc.precision, loc.method, loc.label, p.fatalities, r.id,
+        ]);
+      } else {
+        await run(
+          env.DB,
+          `INSERT INTO escalation_reports (id, article_id, incident_id, country_code, country_name, place, admin1, lat, lon, geo_precision, geo_method, geo_label,
+             event_date, date_basis, actors, indicators, fatalities, trajectory, trajectory_reason, what_happened, significance, confidence, notes, excerpt, created_at)
+           SELECT ?, article_id, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, event_date, date_basis, actors, indicators, ?, trajectory, trajectory_reason, what_happened, significance, confidence, notes, excerpt, created_at
+             FROM escalation_reports WHERE id = ?`,
+          [newId(), p.countryCode, p.countryName, p.place, p.admin1, loc.lat, loc.lon, loc.precision, loc.method, loc.label, p.fatalities, r.id]
+        );
+        made++;
+      }
+    }
+    if (r.incidentId) await run(env.DB, "UPDATE escalation_incidents SET state_hash = NULL WHERE id = ?", [r.incidentId]);
+  }
+  await setState(env, key, "1");
+  console.log(`[escalation] split by place: ${made} report(s) added for places named alongside others`);
+  return made;
 }
 
 export async function dismissIncident(env: Env, id: string): Promise<boolean> {
