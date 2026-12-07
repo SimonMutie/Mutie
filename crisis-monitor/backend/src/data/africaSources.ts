@@ -689,6 +689,8 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   { url: "https://x.com/search?q=from%3Arbarwanda%20OR%20from%3Akigalitoday%20OR%20from%3ARwandaHealth%20OR%20from%3AAngelMutabaruka%20OR%20from%3ARwandaTV%20OR%20from%3APaulKagame%20OR%20from%3Arwandaredcross", country: "RW" },
   { url: "https://x.com/search?q=from%3AHeraldZimbabwe%20OR%20from%3AZBCNewsonline%20OR%20from%3ADailyNewsZim%20OR%20from%3Aedmnangagwa%20OR%20from%3AZimEye%20OR%20from%3AInfoMinZW%20OR%20from%3AZrcsRed", country: "ZW" },
   { url: "https://x.com/search?q=from%3Antvkenya%20OR%20from%3Acitizentvkenya%20OR%20from%3AKenyaRedCross%20OR%20from%3ALarryMadowo%20OR%20from%3AWilliamsRuto", country: "KE" },
+  //    Requested 7 Dec 2026: Middle East Spectator's X account (self-described pro-Iran / Resistance Axis, partisan).
+  { url: "https://x.com/search?q=from%3Aspectator_mena", country: PAN_AFRICAN },
   //    News searches (Bing News RSS): every outlet and blog reporting an incident in Kenya, built from the collection
   //    keyword library (lib/incidentKeywords.ts), one search per group of each category. Each item is credited to
   //    its outlet. Rewording a search there rewords it here; the crawler notices the change and starts it afresh.

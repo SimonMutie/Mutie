@@ -77,6 +77,7 @@ const TELEGRAM_CHANNELS: Feed[] = [
   // are followed for what they push as much as what they report, so their lean says so.
   { handle: "Middle_East_Spectator", name: "Middle East Spectator", lean: "Self-described partisan, pro-Iran / Resistance Axis", bloc: "regional" },
   { handle: "infodefENGLAND", name: "InfoDefense (English)", lean: "Pro-Kremlin volunteer network, documented as a Russian disinformation outlet", bloc: "russian" },
+  { handle: "me_observer_TG", name: "Middle East Observer", lean: "Relays posts from unnamed Palestinian sources; operator not established", bloc: "regional", seen: true },
   // Africa-focused channels, added at Simon's request (2026-11-16). The handles came from a list he supplied and
   // could not be opened from the build environment, so none is confirmed to exist: a handle that returns nothing
   // shows a count of 0 in the feed's source list. "lean" says who runs the channel as far as is known; an
@@ -245,6 +246,7 @@ const TELEGRAM_CHANNELS: Feed[] = [
   // Added at Simon's request (2026-12-07), with a public preview page that day. Its stated focus is attacks on white
   // South Africans and land expropriation: a single-issue, racially framed channel, labelled as such.
   { handle: "SouthAfricaReports", name: "South Africa Reports", lean: "Anonymous single-issue channel on attacks on white South Africans; racially framed", bloc: "independent", africa: true, seen: true },
+  { handle: "ZA_future_of_the_West", name: "South Africa, future of the West", lean: "Anonymous channel on riots, farm attacks and attacks on civilians; racially framed, forwards unverified", bloc: "independent", africa: true, seen: true },
 ];
 
 /** The single outlet every Telegram post is filed under in the escalation pipeline, so that no number of channels can corroborate one another. */
