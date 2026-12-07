@@ -33,6 +33,27 @@ export function useRiskPicture(on: boolean) {
   return on ? data : null;
 }
 
+export interface RoadNetwork { type: "FeatureCollection"; features: { type: "Feature"; properties: { country: string; road: string }; geometry: { type: "LineString"; coordinates: [number, number][] } }[] }
+
+/** Every major road (drawn whole beneath the ratings); fetched once, the browser keeps it for a day. */
+let networkLoad: Promise<RoadNetwork> | null = null;
+export function useRoadNetwork(on: boolean) {
+  const [net, setNet] = useState<RoadNetwork | null>(null);
+  useEffect(() => {
+    if (!on || net) return;
+    networkLoad ??= api.getRoadNetwork().then((r) => ({
+      type: "FeatureCollection" as const,
+      features: r.roads.map(([country, road, coordinates]) => ({ type: "Feature" as const, properties: { country, road }, geometry: { type: "LineString" as const, coordinates } })),
+    }));
+    let live = true;
+    networkLoad.then((n) => live && setNet(n)).catch(() => (networkLoad = null));
+    return () => {
+      live = false;
+    };
+  }, [on, net]);
+  return on ? net : null;
+}
+
 const rampFor = (share: number) => AREA_RAMP[Math.min(AREA_RAMP.length - 1, Math.floor(share * AREA_RAMP.length))];
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
@@ -44,7 +65,8 @@ function incidentHtml(p: Record<string, unknown>) {
   return `<div style="font:12px/1.4 system-ui;max-width:280px"><b style="color:${esc(p.color)}">${esc(p.group)}</b> · ${esc(p.tactic)}<br><b>${esc(p.place)}</b>, ${esc(p.country)} · ${age < 1 ? "today" : `${Math.round(age)} day(s) ago`}${Number(p.deaths) ? ` · ${p.deaths} killed` : ""}<br><span style="opacity:.8">${esc(p.details)}</span></div>`;
 }
 function roadHtml(p: Record<string, unknown>) {
-  return `<div style="font:12px/1.4 system-ui;max-width:280px"><b>${esc(p.name)}</b> · <b style="color:${ROAD_COLOR[String(p.level)] ?? "#999"}">${esc(p.level)}</b> travel risk<br>${p.week} incident(s) near the road this week${p.threats ? ` (${esc(p.threats)})` : ""}${p.approximate ? " · route approximate" : ""}<br><span style="opacity:.8">${esc(p.advice)}</span></div>`;
+  const title = [p.road ? `Road ${esc(p.road)}` : "Road", p.between ? esc(p.between) : ""].filter(Boolean).join(" · ");
+  return `<div style="font:12px/1.4 system-ui;max-width:280px"><b>${title}</b> (${esc(p.country)}) · <b style="color:${ROAD_COLOR[String(p.level)] ?? "#999"}">${esc(p.level)}</b> travel risk<br>${p.week} incident(s) within 10 km this week${Number(p.deaths) ? `, ${p.deaths} killed` : ""}${p.threats ? ` (${esc(p.threats)})` : ""}${p.escalation ? `<br><span style="color:#dc2626;font-weight:700">Escalation nearby:</span> ${esc(p.escalation)}` : ""}<br><span style="opacity:.8">${esc(p.advice)}</span></div>`;
 }
 
 /** A diagonal red hatch for escalated areas. */
@@ -63,12 +85,12 @@ function hatchImage(): ImageData {
   return g.getImageData(0, 0, 12, 12);
 }
 
-const SOURCES = ["lens-risk-areas", "lens-risk-roads", "lens-risk-incidents"] as const;
-const LAYERS = ["lens-risk-fill", "lens-risk-hatch", "lens-risk-outline", "lens-risk-esc-line", "lens-risk-road-casing", "lens-risk-road", "lens-risk-inc"];
+const SOURCES = ["lens-risk-areas", "lens-risk-network", "lens-risk-roads", "lens-risk-incidents"] as const;
+const LAYERS = ["lens-risk-fill", "lens-risk-hatch", "lens-risk-outline", "lens-risk-esc-line", "lens-risk-road-net", "lens-risk-road-casing", "lens-risk-road", "lens-risk-inc"];
 
 /* ── Globe (MapLibre) ─────────────────────────────────────────────────────── */
 
-export function GlobeRiskLayers({ map, data, hiddenGroups, showRoads }: { map: MapLibreMap | null; data: RiskPicture | null; hiddenGroups: string[]; showRoads: boolean }) {
+export function GlobeRiskLayers({ map, data, network, hiddenGroups, showRoads }: { map: MapLibreMap | null; data: RiskPicture | null; network: RoadNetwork | null; hiddenGroups: string[]; showRoads: boolean }) {
   const shaded = useMemo(() => {
     if (!data) return null;
     return {
@@ -89,9 +111,13 @@ export function GlobeRiskLayers({ map, data, hiddenGroups, showRoads }: { map: M
       map.addLayer({ id: "lens-risk-hatch", type: "fill", source: "lens-risk-areas", filter: ["==", ["get", "escalated"], true], paint: { "fill-pattern": "lens-risk-hatch", "fill-opacity": 0.8 } }, before);
       map.addLayer({ id: "lens-risk-outline", type: "line", source: "lens-risk-areas", paint: { "line-color": "#7c2d12", "line-width": 0.6, "line-opacity": 0.55 } }, before);
       map.addLayer({ id: "lens-risk-esc-line", type: "line", source: "lens-risk-areas", filter: ["==", ["get", "escalated"], true], paint: { "line-color": "#b91c1c", "line-width": 1.8, "line-dasharray": [2, 1.5] } }, before);
+      map.addLayer(
+        { id: "lens-risk-road-net", type: "line", source: "lens-risk-network", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ROAD_COLOR.Low, "line-opacity": 0.6, "line-width": ["interpolate", ["linear"], ["zoom"], 2, 0.5, 6, 1.4, 9, 2.2] } },
+        before
+      );
       const roadColor = ["match", ["get", "level"], ...ROAD_ORDER.flatMap((k) => [k, ROAD_COLOR[k]]), "#999"] as unknown as ExpressionSpecification;
-      map.addLayer({ id: "lens-risk-road-casing", type: "line", source: "lens-risk-roads", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#0b0f17", "line-width": 5, "line-opacity": 0.55 } }, before);
-      map.addLayer({ id: "lens-risk-road", type: "line", source: "lens-risk-roads", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": roadColor, "line-width": 2.8 } }, before);
+      map.addLayer({ id: "lens-risk-road-casing", type: "line", source: "lens-risk-roads", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#0b0f17", "line-width": ["interpolate", ["linear"], ["zoom"], 2, 3, 7, 6], "line-opacity": 0.55 } }, before);
+      map.addLayer({ id: "lens-risk-road", type: "line", source: "lens-risk-roads", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": roadColor, "line-width": ["interpolate", ["linear"], ["zoom"], 2, 1.6, 7, 3.6] } }, before);
       map.addLayer(
         {
           id: "lens-risk-inc",
@@ -132,14 +158,17 @@ export function GlobeRiskLayers({ map, data, hiddenGroups, showRoads }: { map: M
     if (!shaded) return;
     (map.getSource("lens-risk-areas") as GeoJSONSource).setData(shaded.areas as never);
     (map.getSource("lens-risk-roads") as GeoJSONSource).setData(shaded.roads as never);
+    if (network) (map.getSource("lens-risk-network") as GeoJSONSource).setData(network as never);
     (map.getSource("lens-risk-incidents") as GeoJSONSource).setData(shaded.incidents as never);
-  }, [map, shaded, showRoads]);
+  }, [map, shaded, network, showRoads]);
   return null;
 }
 
 /* ── Flat (Leaflet) ───────────────────────────────────────────────────────── */
 
-export function FlatRiskLayers({ data, hiddenGroups, showRoads }: { data: RiskPicture | null; hiddenGroups: string[]; showRoads: boolean }) {
+// Thousands of road lines: drawn on a canvas, not as SVG elements (GeoJSON passes its options to each line).
+const onCanvas = { renderer: L.canvas({ padding: 0.3 }) } as object;
+export function FlatRiskLayers({ data, network, hiddenGroups, showRoads }: { data: RiskPicture | null; network: RoadNetwork | null; hiddenGroups: string[]; showRoads: boolean }) {
   if (!data) return null;
   const key = `${data.fetchedAt}:${hiddenGroups.join(",")}:${showRoads}`;
   return (
@@ -155,11 +184,13 @@ export function FlatRiskLayers({ data, hiddenGroups, showRoads }: { data: RiskPi
         }}
         onEachFeature={(f, layer) => layer.bindTooltip(areaHtml(f.properties as Record<string, unknown>), { sticky: true })}
       />
+      {showRoads && network && <GeoJSON key="net" data={network as never} {...onCanvas} interactive={false} style={() => ({ color: ROAD_COLOR.Low, weight: 1.1, opacity: 0.6 })} />}
       {showRoads && (
         <GeoJSON
           key={`r:${key}`}
           data={data.roads as never}
-          style={(f) => ({ color: ROAD_COLOR[String(f?.properties?.level)] ?? "#999", weight: 3.2, lineCap: "round" })}
+          {...onCanvas}
+          style={(f) => ({ color: ROAD_COLOR[String(f?.properties?.level)] ?? "#999", weight: 3.4, lineCap: "round" })}
           onEachFeature={(f, layer) => layer.bindTooltip(roadHtml(f.properties as Record<string, unknown>), { sticky: true })}
         />
       )}
@@ -224,7 +255,7 @@ export function RiskLegend({ data, hiddenGroups, onToggleGroup, showRoads, onTog
               ROAD_ORDER.map((k) => (
                 <div key={k} style={{ display: "flex", alignItems: "center", gap: 7 }}>
                   <span style={{ width: 18, height: 3, borderRadius: 2, background: ROAD_COLOR[k] }} />
-                  <span>{k}</span>
+                  <span>{k === "Low" ? "Low / none recorded" : k}</span>
                 </div>
               ))}
             <div style={{ marginTop: 7, opacity: 0.6, fontSize: 10.5, lineHeight: 1.35 }}>{data.basis}</div>
