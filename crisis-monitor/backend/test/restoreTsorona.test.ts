@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/bindings";
 import { fakeD1 } from "./fakeD1";
-import { dismissIncident, getIncident, restoreTsoronaOnce, relocateIncident } from "../src/escalationIncidents";
+import { assignIncident, dismissIncident, getIncident, restoreTsoronaOnce, relocateIncident, separateIrobOnce } from "../src/escalationIncidents";
 
 describe("bringing back the Tsorona alert removed by mistake", () => {
   it("restores it, with its alert, and only once", async () => {
@@ -19,5 +19,36 @@ describe("bringing back the Tsorona alert removed by mistake", () => {
     expect((await d1.db.prepare("SELECT status FROM escalation_incidents WHERE id = 'o1'").get() as { status: string }).status).toBe("dismissed");
     expect((await getIncident(env, "t1"))?.keptUntil).toBeTruthy();
     expect(await restoreTsoronaOnce(env)).toBe(0);
+  });
+});
+
+describe("Tsorona and Irob are two incidents", () => {
+  it("a report at Irob does not join the incident at Tsorona, 45 km away", () => {
+    const tsorona = { id: "t", countryCode: "ET", regionKey: "x", lat: 14.62, lon: 39.22, geoPrecision: "place" as const, reportCount: 3, label: "Tsorona" };
+    expect(assignIncident({ countryCode: "ET", admin1: "Tigray", lat: 14.45, lon: 39.6, geoPrecision: "place", geoLabel: "Irob" }, [tsorona])).toBeNull();
+    // A report at Tsorona itself, or an unnamed spot nearby, still joins.
+    expect(assignIncident({ countryCode: "ET", admin1: "Tigray", lat: 14.6, lon: 39.25, geoPrecision: "place", geoLabel: "Tsorona" }, [tsorona])).toBe("t");
+  });
+
+  it("gives the Irob reports their own incident again, kept on the map", async () => {
+    const d1 = fakeD1();
+    const env = { DB: d1.DB } as unknown as Env;
+    await relocateIncident(env, "nope", { lat: 0, lon: 0, userId: "x" });
+    const now = new Date().toISOString();
+    d1.db.exec(`INSERT INTO escalation_incidents (id, country_code, country_name, region_key, location_label, admin1, lat, lon, geo_precision, level, status, headline, created_at, updated_at)
+      VALUES ('t1','ET','Ethiopia','ET|tigray','Tsorona','Tigray',14.6,39.2,'place','elevated','active','Fighting in and around Tsorona','${now}','${now}');
+      INSERT INTO escalation_articles (id, url, title, domain, origin, status, processed_at) VALUES ('a1','https://x/1','Fighting at Irob','x','wire','coded','${now}'), ('a2','https://x/2','Fighting at Tsorona','x','wire','coded','${now}');`);
+    const ins = d1.db.prepare("INSERT INTO escalation_reports (id, article_id, incident_id, country_code, country_name, place, admin1, lat, lon, geo_precision, geo_method, geo_label, event_date, date_basis, actors, indicators, fatalities, trajectory, what_happened, confidence, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    ins.run("r1", "a1", "t1", "ET", "Ethiopia", "Irob", "Tigray", 14.45, 39.6, "place", "curated", "Irob", "2026-12-05", "stated", "[]", "[]", null, "escalation", "x", "high", now);
+    ins.run("r2", "a2", "t1", "ET", "Ethiopia", "Tsorona", "Tigray", 14.6, 39.2, "place", "curated", "Tsorona", "2026-12-05", "stated", "[]", "[]", null, "escalation", "x", "high", now);
+    expect(await separateIrobOnce(env)).toBe(1);
+    const r1 = d1.db.prepare("SELECT incident_id FROM escalation_reports WHERE id = 'r1'").get() as { incident_id: string };
+    const r2 = d1.db.prepare("SELECT incident_id FROM escalation_reports WHERE id = 'r2'").get() as { incident_id: string };
+    expect(r2.incident_id).toBe("t1");
+    expect(r1.incident_id).not.toBe("t1");
+    const irob = await getIncident(env, r1.incident_id);
+    expect(irob?.locationLabel).toBe("Irob");
+    expect(irob?.keptUntil).toBeTruthy();
+    expect(await separateIrobOnce(env)).toBe(0);
   });
 });
