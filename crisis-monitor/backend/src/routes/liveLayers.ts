@@ -11,7 +11,7 @@ import type { Env } from "../bindings";
 import { REAL_SHIPPING_LANES } from "../data/maritimeLanes";
 import { COUNTRY_CENTROIDS as GDELT_SOURCE_COUNTRY_CENTROIDS } from "../connectors/gdelt";
 import { queryBulkEvents, TONE_OVERRIDE_THRESHOLD, type BulkEventPoint } from "../connectors/gdeltBulk";
-import { getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, coverageCheck, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
+import { getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, searchIncidents, coverageCheck, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
 import { isGeocodeContradictedBySlug } from "../lib/gdeltGeoSanity";
 import { countryName, resolveCountryCode } from "../lib/africaGeo";
 import { roadRoute, type RoadRoute, type RouteMode } from "../lib/routing";
@@ -717,6 +717,8 @@ liveLayersRouter.get("/conflict-escalation/coverage", requireAdmin, async (c) =>
 
 /** Admin: incidents that left the map in the last week, to bring one back. */
 liveLayersRouter.get("/conflict-escalation/expired", requireAdmin, async (c) => c.json({ incidents: await recentlyExpired(c.env) }));
+/** Admin: find any incident of the last two weeks by a word in it or its reports, to bring it back. */
+liveLayersRouter.get("/conflict-escalation/search", requireAdmin, async (c) => c.json({ incidents: await searchIncidents(c.env, c.req.query("q") ?? "") }));
 
 liveLayersRouter.get("/conflict-escalation/incidents/:id", async (c) => {
   const incident = await getIncident(c.env, c.req.param("id"));
