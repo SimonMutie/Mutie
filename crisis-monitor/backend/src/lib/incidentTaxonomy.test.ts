@@ -74,3 +74,12 @@ describe("Central African Republic", () => {
     expect(cf.some((s) => s.query.startsWith('"Haut-Mbomou"'))).toBe(true);
   });
 });
+
+describe("Uganda", () => {
+  it("reads Ugandan reporting and searches every sub-region", async () => {
+    const { regionStreams } = await import("./incidentTaxonomy");
+    for (const h of ["Karimojong warriors raid kraal in Napak", "Abazigu balumbye amaka e Masaka", "Boda boda thugs kill rider in Wakiso", "Mob justice: suspected thief lynched in Mbale", "Kifeesi gang terrorises Kampala suburbs"]) expect(taxonomyGate(h), h).toBe(true);
+    const ug = regionStreams().filter((s) => s.country === "UG");
+    expect(ug.length).toBe(46 * 2);
+  });
+});
