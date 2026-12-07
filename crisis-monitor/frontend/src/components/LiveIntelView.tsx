@@ -8,7 +8,7 @@ import VehicleAlertPopups from "./VehicleAlertPopups";
 import { FlatWatchZones, GlobeWatchZones, useWatchZoneAreas, ZoneEditBar, type ZoneAction, type ZoneView } from "./WatchZoneAreas";
 import { BoundaryLibraryPanel, FlatBoundaryLayers, GlobeBoundaryLayers, useBoundaryLibrary, useZoneComposer, type BoundaryLib } from "./BoundaryLibrary";
 import type { RiskPicture } from "../api";
-import { FlatRiskLayers, GlobeRiskLayers, RiskLegend, useRiskPicture, useRoadNetwork, type RoadNetwork } from "./riskMap";
+import { FlatRiskLayers, GlobeRiskLayers, RiskLegend, useRiskPicture } from "./riskMap";
 import { ControlLegend, ControlMapsPanel, FlatControlLayers, GlobeControlLayers, TerritorialControlRows, hiddenControlLayers, useControlCountriesOn, useControlMaps, useOverlayUrls, type FlatControlProps } from "./controlMaps";
 import { GlobeDatasets, GlobeFocus, GlobeOverlays, loadDataset, type GlobeOverlayState, type MapTilerDataset } from "./globeExtras";
 import { loadLensFocus, LENS_FOCUS_STYLE, type LensFocus } from "../lensFocus";
@@ -746,11 +746,9 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
       /* storage unavailable */
     }
   };
-  // The risk picture (riskMap.tsx): which actor groups are hidden, and whether the roads show.
+  // The risk picture (riskMap.tsx): which actor groups are hidden.
   const riskPicture = useRiskPicture(!!enabled["risk-picture"]);
-  const roadNetwork = useRoadNetwork(!!enabled["risk-picture"]);
   const [riskHidden, setRiskHidden] = useState<string[]>([]);
-  const [riskRoads, setRiskRoads] = useState(true);
   const toggleRiskGroup = (g: string) => setRiskHidden((h) => (h.includes(g) ? h.filter((x) => x !== g) : [...h, g]));
   const [shownOverlays, setShownOverlays] = useState<string[]>([]);
   const overlayUrls = useOverlayUrls(control.overlays, shownOverlays);
@@ -2376,7 +2374,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
             zoneEdit={zoneEdit}
             onZoneEdited={onZoneEdited}
             canEditZones={isAdmin}
-            risk={{ data: riskPicture, network: roadNetwork, hiddenGroups: riskHidden, showRoads: riskRoads }}
+            risk={{ data: riskPicture, hiddenGroups: riskHidden }}
             control={{
               layers: control.layers,
               areas: control.areas,
@@ -2496,9 +2494,9 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
             {zoneMsg}
           </div>
         )}
-        <GlobeRiskLayers map={globeMap} data={riskPicture} network={roadNetwork} hiddenGroups={riskHidden} showRoads={riskRoads} />
+        <GlobeRiskLayers map={globeMap} data={riskPicture} hiddenGroups={riskHidden} />
         <GlobeControlLayers map={globeMap} layers={control.layers} areas={control.areas} hidden={controlHiddenOnMap} overlays={control.overlays} overlayUrls={overlayUrls} shownOverlays={shownOverlays} />
-        {riskPicture && <RiskLegend data={riskPicture} hiddenGroups={riskHidden} onToggleGroup={toggleRiskGroup} showRoads={riskRoads} onToggleRoads={() => setRiskRoads((v) => !v)} />}
+        {riskPicture && <RiskLegend data={riskPicture} hiddenGroups={riskHidden} onToggleGroup={toggleRiskGroup} />}
         {controlLegend && controlLayersShown.length > 0 && <ControlLegend layers={controlLayersShown} areas={control.areas} hidden={controlHidden} onToggle={toggleControlLayer} />}
         {controlOpen && (
           <ControlMapsPanel
@@ -3113,7 +3111,7 @@ function FlatMap({
   /** Duty of Care staff positions (empty when the layer is off). */
   dutyStaff: StaffPoint[];
   /** The risk picture (riskMap.tsx), drawn beneath territorial control. */
-  risk: { data: RiskPicture | null; network: RoadNetwork | null; hiddenGroups: string[]; showRoads: boolean };
+  risk: { data: RiskPicture | null; hiddenGroups: string[] };
   /** Territorial control areas, images to trace over, and drawing (controlMaps.tsx). */
   control: FlatControlProps;
   /** Watch zones as areas (WatchZoneAreas.tsx), and editing one. */
