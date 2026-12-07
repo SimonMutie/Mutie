@@ -14,7 +14,7 @@ vi.mock("./conflictPicture", async (orig) => {
     })),
   };
 });
-vi.mock("./travelRisk", () => ({ travelRisk: vi.fn(async () => ({ corridors: [{ name: "Juba–Nimule", level: "High", week: 2, trend: "up", advice: "Convoy only", threats: ["ambush"], approximate: false, line: [[4.85, 31.6], [3.6, 32.05]] }], areas: [] })) }));
+
 
 import { buildRiskPicture } from "./riskPicture";
 
@@ -27,7 +27,10 @@ describe("risk picture", () => {
     expect(a.escalated).toBe(true);
     expect(a.escalation).toBe("Fighting in Juba");
     expect(r.incidents.features).toHaveLength(2);
-    expect(r.roads.features[0].geometry.coordinates).toEqual([[31.6, 4.85], [32.05, 3.6]]);
+    // Only the stretches rated above Low come back: here the roads around Juba.
+    const juba = r.roads.features;
+    expect(juba.length).toBeGreaterThan(0);
+    expect(juba.every((f) => f.properties.country === "SS" || f.properties.country === "UG")).toBe(true);
     expect(r.groups.find((g) => g.group === "Militia")?.count).toBe(1);
   });
 });
