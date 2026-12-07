@@ -1,3 +1,5 @@
+import { priorityFor, type Priority, type TaxonomyCode } from "./incidentTaxonomy";
+
 /**
  * Humanitarian and political events: what the escalation pipeline reads but does not count as armed conflict.
  *
@@ -6,25 +8,35 @@
  * falling). These are kept apart from escalation: they never raise an incident's level or set off an alert. They
  * get their own severity, S1 to S3, from fixed rules on the event's type and the numbers the article states.
  */
-export type SituationCategory = "humanitarian" | "political";
+export type SituationCategory = "humanitarian" | "political" | "security" | "hazard";
 
-export const SITUATION_TYPES: { id: string; category: SituationCategory; label: string; definition: string }[] = [
-  { id: "displacement", category: "humanitarian", label: "Displacement", definition: "People newly forced from their homes or crossing a border as refugees, with a figure or a named place." },
-  { id: "disease_outbreak", category: "humanitarian", label: "Disease outbreak", definition: "A declared or spreading outbreak (cholera, measles, mpox, Ebola, Marburg, dengue and so on) with cases or deaths reported." },
-  { id: "food_crisis", category: "humanitarian", label: "Hunger or famine", definition: "Famine declared, or famine or emergency hunger conditions reported for a named area." },
-  { id: "disaster", category: "humanitarian", label: "Flood, drought or disaster", definition: "A flood, landslide, drought, storm, earthquake or similar disaster with people killed, affected or displaced." },
-  { id: "aid_access", category: "humanitarian", label: "Aid blocked or suspended", definition: "Aid operations suspended, convoys blocked, aid workers expelled, or crossings closed to relief." },
-  { id: "protest_or_unrest", category: "political", label: "Protest or unrest", definition: "Mass protests, riots or strikes, or a security-force crackdown on them, with no organised armed group involved." },
-  { id: "election", category: "political", label: "Election", definition: "Voting, results, a disputed count, or a candidate barred or arrested, in a national or major regional election." },
-  { id: "government_change", category: "political", label: "Change of government", definition: "A head of state or government resigns, is dismissed or replaced, a cabinet falls, or a transition is announced (not by force: that is a coup)." },
-  { id: "rights_restriction", category: "political", label: "Crackdown or shutdown", definition: "An internet shutdown, media ban, party ban, mass arrest of opponents, or a state of emergency not tied to armed violence." },
-  { id: "diplomatic_rupture", category: "political", label: "Diplomatic rupture or sanctions", definition: "Ambassadors expelled or recalled, relations cut, a border closed, or sanctions imposed." },
-  { id: "peace_process", category: "political", label: "Peace talks or deal", definition: "Peace talks opened or collapsed, or a ceasefire or peace deal signed." },
+/** Each type's category on the map, and its code in the incident taxonomy (lib/incidentTaxonomy.ts). */
+export const SITUATION_TYPES: { id: string; category: SituationCategory; taxonomy: TaxonomyCode; label: string; definition: string }[] = [
+  { id: "displacement", category: "humanitarian", taxonomy: "HUM", label: "Displacement", definition: "People newly forced from their homes or crossing a border as refugees, with a figure or a named place." },
+  { id: "disease_outbreak", category: "humanitarian", taxonomy: "HEA", label: "Disease outbreak", definition: "A declared or spreading outbreak (cholera, measles, mpox, Ebola, Marburg, dengue and so on) with cases or deaths reported." },
+  { id: "health_emergency", category: "humanitarian", taxonomy: "HEA", label: "Health emergency", definition: "Mass poisoning, toxic alcohol, contaminated water, unexplained deaths, a hospital overwhelmed or attacked, a health-system strike or medicine shortage with patients affected." },
+  { id: "food_crisis", category: "humanitarian", taxonomy: "HEA", label: "Hunger or famine", definition: "Famine declared, or famine or emergency hunger conditions reported for a named area." },
+  { id: "disaster", category: "hazard", taxonomy: "DIS", label: "Flood, drought or disaster", definition: "A flood, landslide, drought, storm, earthquake, wildfire or similar disaster with people killed, affected or displaced, or homes, roads or bridges destroyed." },
+  { id: "aid_access", category: "humanitarian", taxonomy: "HUM", label: "Aid blocked or suspended", definition: "Aid operations suspended, convoys blocked or looted, aid workers expelled, or crossings closed to relief." },
+  { id: "protest_or_unrest", category: "political", taxonomy: "PRO", label: "Protest or unrest", definition: "Mass protests, riots or strikes, or a security-force crackdown on them, with no organised armed group involved." },
+  { id: "election", category: "political", taxonomy: "POL", label: "Election", definition: "Voting, results, a disputed count, or a candidate barred or arrested, in a national or major regional election." },
+  { id: "government_change", category: "political", taxonomy: "POL", label: "Change of government", definition: "A head of state or government resigns, is dismissed or replaced, a cabinet falls, or a transition is announced (not by force: that is a coup)." },
+  { id: "rights_restriction", category: "political", taxonomy: "SEC", label: "Crackdown or shutdown", definition: "A media ban, party ban, mass arrest of opponents, or a state of emergency not tied to armed violence." },
+  { id: "diplomatic_rupture", category: "political", taxonomy: "POL", label: "Diplomatic rupture or sanctions", definition: "Ambassadors expelled or recalled, relations cut, a border closed, or sanctions imposed." },
+  { id: "peace_process", category: "political", taxonomy: "POL", label: "Peace talks or deal", definition: "Peace talks opened or collapsed, or a ceasefire or peace deal signed." },
+  { id: "violent_crime", category: "security", taxonomy: "CRI", label: "Violent crime", definition: "A murder, shooting, armed robbery, highway robbery, carjacking, gang or cult killing, mob justice or lynching, ritual killing, or a body found, by criminals or unknown attackers rather than an organised armed group." },
+  { id: "organised_crime", category: "security", taxonomy: "CRI", label: "Trafficking or organised crime", definition: "A seizure or bust of drugs, arms, gold, fuel or wildlife, a trafficking or smuggling ring broken up or found, illegal mining violence, poaching, cattle rustling by criminals." },
+  { id: "kidnapping", category: "security", taxonomy: "KID", label: "Kidnapping or missing persons", definition: "A kidnapping or abduction for ransom or by unknown people, hostages released or rescued, or people reported missing in suspicious circumstances." },
+  { id: "maritime", category: "security", taxonomy: "MAR", label: "Maritime incident", definition: "Piracy or armed robbery at sea, a vessel boarded, hijacked or seized, a suspicious vessel, a migrant boat in distress, illegal fishing caught." },
+  { id: "border", category: "security", taxonomy: "BOR", label: "Border incident", definition: "A border incursion or shooting by border forces, a border closure or blockade, a refugee or migrant influx, migrants found dead or missing, a mass deportation." },
+  { id: "accident", category: "hazard", taxonomy: "ACC", label: "Accident", definition: "A road, rail, air or boat accident (crash, derailment, capsizing, drowning) with people killed, injured or missing." },
+  { id: "fire_or_collapse", category: "hazard", taxonomy: "ACC", label: "Fire, explosion or collapse", definition: "A building, bridge, mine or dam collapse, a fire at a market, school, hospital or depot, an industrial, gas, tanker or pipeline explosion, or a stampede or crowd crush." },
+  { id: "infrastructure", category: "hazard", taxonomy: "INF", label: "Infrastructure or cyber", definition: "A national or regional blackout, an internet shutdown or major disruption, an undersea cable cut, a cyberattack or ransomware against a public body, bank or utility, sabotage of power, pipeline, rail or telecom infrastructure, a fuel crisis, or an airport or port closed." },
 ];
 export const SITUATION_TYPE_IDS = SITUATION_TYPES.map((t) => t.id);
 export const SITUATION_BY_ID = Object.fromEntries(SITUATION_TYPES.map((t) => [t.id, t]));
 /** Rejection reasons whose articles may carry a non-armed event. */
-export const SITUATION_REASONS = new Set(["humanitarian_only", "diplomatic_or_political_only", "crime_or_unrest_without_armed_actor"]);
+export const SITUATION_REASONS = new Set(["humanitarian_only", "diplomatic_or_political_only", "crime_or_unrest_without_armed_actor", "other_incident"]);
 
 export type SituationSeverity = 1 | 2 | 3;
 
@@ -37,7 +49,7 @@ export type SituationSeverity = 1 | 2 | 3;
 export function situationSeverity(type: string, deaths: number | null, affected: number | null): SituationSeverity {
   if ((deaths ?? 0) >= 25 || (affected ?? 0) >= 100_000 || type === "government_change") return 3;
   if ((deaths ?? 0) >= 1 || (affected ?? 0) >= 10_000) return 2;
-  if (["protest_or_unrest", "election", "rights_restriction", "disease_outbreak", "aid_access", "diplomatic_rupture", "peace_process"].includes(type)) return 2;
+  if (["protest_or_unrest", "election", "rights_restriction", "disease_outbreak", "aid_access", "diplomatic_rupture", "peace_process", "kidnapping", "maritime", "infrastructure"].includes(type)) return 2;
   return 1;
 }
 
@@ -66,6 +78,7 @@ export interface SituationRow {
   summary: string;
   quote: string;
   confidence: string;
+  taxonomy?: TaxonomyCode | null;
 }
 
 export interface SituationEvent {
@@ -74,6 +87,9 @@ export interface SituationEvent {
   typeLabel: string;
   category: SituationCategory;
   severity: SituationSeverity;
+  /** Taxonomy category code and its colour-coded label; priority P1-P4 (lib/incidentTaxonomy.ts). */
+  taxonomy: TaxonomyCode | null;
+  priority: Priority;
   countryCode: string;
   countryName: string;
   place: string | null;
@@ -124,6 +140,8 @@ export function groupSituationRows(rows: SituationRow[]): SituationEvent[] {
         typeLabel: SITUATION_BY_ID[lead.type]?.label ?? lead.type,
         category: lead.category,
         severity: situationSeverity(lead.type, deaths, affected),
+        taxonomy: lead.taxonomy ?? SITUATION_BY_ID[lead.type]?.taxonomy ?? null,
+        priority: priorityFor(lead.taxonomy ?? SITUATION_BY_ID[lead.type]?.taxonomy ?? null, deaths, affected, { confidence: lead.confidence, text: lead.summary }),
         countryCode: lead.countryCode,
         countryName: lead.countryName,
         place: lead.place,
