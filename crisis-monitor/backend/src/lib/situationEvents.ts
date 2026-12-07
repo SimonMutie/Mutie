@@ -109,7 +109,8 @@ export interface SituationEvent {
 }
 
 const dayMs = (d: string) => Date.parse(`${d.slice(0, 10)}T12:00:00Z`);
-const placeKey = (r: SituationRow) => (r.place ?? "").toLowerCase().replace(/[^a-z؀-ۿ]+/g, "") || `@${r.lat.toFixed(0)},${r.lon.toFixed(0)}`;
+// Unnamed places are told apart to about 5 km (not 1°, about 110 km, which folded different towns into one event).
+const placeKey = (r: SituationRow) => (r.place ?? "").toLowerCase().replace(/[^a-z؀-ۿ]+/g, "") || `@${(Math.round(r.lat * 20) / 20).toFixed(2)},${(Math.round(r.lon * 20) / 20).toFixed(2)}`;
 
 /** Folds reports of the same event (same type, country and place, within three days) into one, with its sources. */
 export function groupSituationRows(rows: SituationRow[]): SituationEvent[] {
