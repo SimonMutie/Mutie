@@ -12,6 +12,7 @@ import { candidatePriority, isCandidateText } from "./lib/escalationKeywords";
 import { normalizeForMatch, readArticle } from "./lib/articleReader";
 import { codeArticle, verifyCoding, verifySituation, type VerifiedSituation, synthesizeIncident, fallbackSynthesis, headlineSynthesis, type ArticleForCoding, type VerifiedIndicator, type VerifiedReport, type IncidentSynthesis, type SynthesisSource } from "./lib/escalationCoder";
 import { resolvePlace, type GeocodeBudget } from "./lib/geocoder";
+import { aiLocate, pointMismatch, reconcileCountry } from "./lib/locationAudit";
 import { isFreshEvent } from "./lib/freshness";
 import { defaultAdvice } from "./lib/incidentAdvice";
 import { restrictedCountries, restrictionFor, type RestrictionReport } from "./lib/commsRestrictions";
@@ -101,6 +102,54 @@ export function claudePacing(u: Pick<ClaudeUsage, "calls" | "limit">, _now = new
 const CODING_CONCURRENCY = 6;
 const SYNTHESES_PER_TICK = 15;
 const GEOCODER_CALLS_PER_TICK = 15;
+/** AI readings of where an incident happened, per tick (lib/locationAudit.ts): for reports that cannot otherwise be
+ *  placed, or whose point and words disagree. */
+const AI_LOCATE_PER_TICK = 25;
+let aiLocateBudget = AI_LOCATE_PER_TICK;
+
+const PRECISION_SCORE: Record<string, number> = { place: 3, approximate: 2, region: 1, country: 0 };
+
+/**
+ * Where a report or event happened, checked (lib/locationAudit.ts): its country set by the places it names, then the
+ * gazetteers and geocoder, then, when the point still disagrees with its words or is only a country centre while a
+ * place is named, the AI reads the text again for where (and when) it happened.
+ */
+async function placeChecked(
+  env: Env,
+  q: { countryCode: string; place: string | null; admin1: string | null; modelLat: number | null; modelLon: number | null },
+  text: string,
+  meta: { title: string | null; publishedAt: string | null } | null,
+  budget: GeocodeBudget
+): Promise<{ q: typeof q; loc: Awaited<ReturnType<typeof resolvePlace>>; notes: string[]; aiDate: string | null; aiUsed: boolean }> {
+  const notes: string[] = [];
+  const rc = reconcileCountry(q, text);
+  let cur = rc.changed ? { ...q, countryCode: rc.countryCode, modelLat: null, modelLon: null } : q;
+  if (rc.changed && rc.why) notes.push(`Filed under ${countryName(rc.countryCode)}: ${rc.why}.`);
+  let loc = await resolvePlace(env, cur, budget);
+  let bad = pointMismatch({ countryCode: cur.countryCode, lat: loc.lat, lon: loc.lon, place: cur.place, admin1: cur.admin1, method: loc.method, precision: loc.precision });
+  const unplaced = (loc.precision === "country" && !!(cur.place || cur.admin1)) || (loc.precision === "region" && !!cur.place);
+  let aiDate: string | null = null;
+  let aiUsed = false;
+  if ((bad || unplaced) && meta && aiLocateBudget > 0 && text.trim().length >= 40) {
+    aiLocateBudget--;
+    aiUsed = true;
+    const ai = await aiLocate(env, { title: meta.title, text, publishedAt: meta.publishedAt, hintCountry: cur.countryCode }).catch(() => null);
+    if (ai && (ai.place || ai.admin1)) {
+      const q2 = { countryCode: ai.countryCode, place: ai.place ?? (ai.countryCode === cur.countryCode ? cur.place : null), admin1: ai.admin1, modelLat: ai.lat, modelLon: ai.lon };
+      const loc2 = await resolvePlace(env, q2, budget);
+      const bad2 = pointMismatch({ countryCode: q2.countryCode, lat: loc2.lat, lon: loc2.lon, place: q2.place, admin1: q2.admin1, method: loc2.method, precision: loc2.precision });
+      if (!bad2 && (bad || PRECISION_SCORE[loc2.precision] > PRECISION_SCORE[loc.precision])) {
+        notes.push(`Located by a second AI reading: ${[q2.place, q2.admin1, countryName(q2.countryCode)].filter(Boolean).join(", ")}${bad ? ` (the first placing was wrong: ${bad})` : ""}.`);
+        cur = q2;
+        loc = loc2;
+        bad = null;
+      }
+      aiDate = ai.eventDate;
+    }
+  }
+  if (bad) notes.push(`Location uncertain: ${bad}.`);
+  return { q: cur, loc, notes, aiDate, aiUsed };
+}
 /** Nothing published longer ago than the active window can be about an
  *  event inside it, so older items are not collected, read or coded. */
 const CANDIDATE_MAX_AGE_HOURS = ACTIVE_WINDOW_HOURS;
@@ -552,9 +601,18 @@ export function splitByPlace<T extends Pick<VerifiedReport, "countryCode" | "cou
   }));
 }
 
-async function storeReports(env: Env, articleId: string, reports: VerifiedReport[], text: string, geocodeBudget: GeocodeBudget): Promise<void> {
-  for (const r of reports.flatMap(splitByPlace)) {
-    const loc = await resolvePlace(env, { countryCode: r.countryCode, place: r.place, admin1: r.admin1, modelLat: r.modelLat, modelLon: r.modelLon }, geocodeBudget);
+async function storeReports(env: Env, articleId: string, reports: VerifiedReport[], text: string, geocodeBudget: GeocodeBudget, meta: { title: string | null; publishedAt: string | null } | null = null): Promise<void> {
+  for (const raw of reports.flatMap(splitByPlace)) {
+    const checked = await placeChecked(env, { countryCode: raw.countryCode, place: raw.place, admin1: raw.admin1, modelLat: raw.modelLat, modelLon: raw.modelLon }, text, meta, geocodeBudget);
+    const loc = checked.loc;
+    const r = {
+      ...raw,
+      countryCode: checked.q.countryCode,
+      countryName: countryName(checked.q.countryCode),
+      place: checked.q.place,
+      admin1: checked.q.admin1,
+      notes: [...raw.notes, ...checked.notes],
+    };
     await run(
       env.DB,
       `INSERT INTO escalation_reports
@@ -813,7 +871,7 @@ async function processCandidate(env: Env, c: Candidate, geocodeBudget: GeocodeBu
     }
 
     await dropFirstPass();
-    await storeReports(env, c.id, outcome.reports, article.text, geocodeBudget);
+    await storeReports(env, c.id, outcome.reports, article.text, geocodeBudget, { title: article.title, publishedAt: article.publishedAt });
     stats.reports += outcome.reports.length;
     stats.coded++;
     await finish("coded", { reports: outcome.reports.length, model: coded.model, title: article.title, textBasis: article.textBasis, publishedAt: article.publishedAt });
@@ -852,7 +910,9 @@ async function ensureSituationTable(env: Env): Promise<void> {
 
 async function storeSituation(env: Env, c: Candidate, article: ArticleForCoding, v: VerifiedSituation, budget: GeocodeBudget): Promise<void> {
   await ensureSituationTable(env);
-  const loc = await resolvePlace(env, { countryCode: v.countryCode, place: v.place, admin1: v.admin1, modelLat: v.modelLat, modelLon: v.modelLon }, budget);
+  const checked = await placeChecked(env, { countryCode: v.countryCode, place: v.place, admin1: v.admin1, modelLat: v.modelLat, modelLon: v.modelLon }, `${article.title}\n${article.text}`, { title: article.title, publishedAt: article.publishedAt }, budget);
+  const loc = checked.loc;
+  v = { ...v, countryCode: checked.q.countryCode, countryName: countryName(checked.q.countryCode), place: checked.q.place, admin1: checked.q.admin1 };
   await run(
     env.DB,
     `INSERT OR REPLACE INTO situation_events (id, article_id, url, domain, title, type, category, severity, country_code, country_name, place, lat, lon, precision, event_date, deaths, affected, summary, quote, confidence, created_at, taxonomy, date_basis)
@@ -1808,6 +1868,9 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await relocateRecentReports(env).catch((err) => console.error("[escalation] relocation failed", err));
     await restoreMovedIncidentsOnce(env).catch((err) => console.error("[escalation] restoring moved incidents failed", err));
     await restoreRemovedAxumOnce(env).catch((err) => console.error("[escalation] restoring removed incidents failed", err));
+    aiLocateBudget = AI_LOCATE_PER_TICK;
+    await auditLocations(env).catch((err) => console.error("[escalation] location audit failed", err));
+    await relabelNsagOnce(env).catch((err) => console.error("[escalation] NSAG relabel failed", err));
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
     await restoreTsoronaOnce(env).catch((err) => console.error("[escalation] restoring the Tsorona incident failed", err));
     await separateIrobOnce(env).catch((err) => console.error("[escalation] separating the Irob incident failed", err));
@@ -2469,6 +2532,125 @@ export async function splitStoredReportsOnce(env: Env): Promise<number> {
   await setState(env, key, "1");
   console.log(`[escalation] split by place: ${made} report(s) added for places named alongside others`);
   return made;
+}
+
+/**
+ * The location audit (lib/locationAudit.ts), every tick: the last week's reports and events not yet checked are
+ * checked against their own words (a report filed under Chad that names Borno; a point outside its country; a point
+ * far from the town it names; a country centre where a place is named). Those that fail are placed again, by the
+ * gazetteers and then by an AI reading of their text; a report that moves leaves its incident and is grouped afresh,
+ * unless an analyst placed that incident by hand. An event dated only by its publication gets the AI's date when the
+ * date's words are in the text.
+ */
+const AUDIT_FIXES_PER_TICK = 20;
+let auditColumns = false;
+async function auditLocations(env: Env): Promise<{ checked: number; moved: number }> {
+  await ensureSituationTable(env);
+  if (!auditColumns) {
+    for (const t of ["escalation_reports", "situation_events"]) {
+      try {
+        await env.DB.prepare(`ALTER TABLE ${t} ADD COLUMN loc_audit TEXT`).run();
+      } catch {
+        // already there
+      }
+    }
+    auditColumns = true;
+  }
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const budget: GeocodeBudget = { remaining: 5 };
+  let checked = 0, moved = 0, fixes = 0;
+
+  const rows = (await all<ReportDbRow>(env.DB, `${REPORT_SELECT} WHERE r.created_at >= ? AND r.loc_audit IS NULL ORDER BY r.created_at DESC LIMIT 300`, [since])).map(toStoredReport);
+  const ok: string[] = [];
+  for (const r of rows) {
+    const text = [r.title, r.whatHappened, r.excerpt].filter(Boolean).join("\n");
+    const wrongCountry = reconcileCountry({ countryCode: r.countryCode, place: r.place, admin1: r.admin1 }, text).changed;
+    const bad = wrongCountry || !!pointMismatch({ countryCode: r.countryCode, lat: r.lat, lon: r.lon, place: r.place, admin1: r.admin1, method: r.geoMethod, precision: r.geoPrecision });
+    if (!bad) {
+      ok.push(r.id);
+      continue;
+    }
+    if (fixes >= AUDIT_FIXES_PER_TICK) continue;
+    fixes++;
+    checked++;
+    const pinned = r.incidentId ? await first<{ manual_lat: number | null }>(env.DB, "SELECT manual_lat FROM escalation_incidents WHERE id = ?", [r.incidentId]) : null;
+    if (pinned?.manual_lat != null) {
+      await run(env.DB, "UPDATE escalation_reports SET loc_audit = 'pinned' WHERE id = ?", [r.id]);
+      continue;
+    }
+    const c = await placeChecked(env, { countryCode: r.countryCode, place: r.place, admin1: r.admin1, modelLat: null, modelLon: null }, text, { title: r.title, publishedAt: r.publishedAt }, budget);
+    const far = distanceKm(r.lat, r.lon, c.loc.lat, c.loc.lon) > 25 || c.q.countryCode !== r.countryCode;
+    const newDate = r.dateBasis === "publication" && c.aiDate && c.aiDate <= new Date().toISOString().slice(0, 10) && Date.now() - Date.parse(`${c.aiDate}T00:00:00Z`) <= 7 * 86_400_000 ? c.aiDate : null;
+    if (far || newDate) {
+      moved++;
+      await run(
+        env.DB,
+        `UPDATE escalation_reports SET country_code = ?, country_name = ?, place = ?, admin1 = ?, lat = ?, lon = ?, geo_precision = ?, geo_method = ?, geo_label = ?,
+           event_date = ?, date_basis = ?, notes = ?, loc_audit = 'moved', incident_id = CASE WHEN ? THEN NULL ELSE incident_id END WHERE id = ?`,
+        [
+          c.q.countryCode, countryName(c.q.countryCode), c.q.place, c.q.admin1, c.loc.lat, c.loc.lon, c.loc.precision, c.loc.method, c.loc.label,
+          newDate ?? r.eventDate, newDate ? "stated" : r.dateBasis, JSON.stringify([...r.notes, ...c.notes, ...(newDate ? [`Date ${newDate} from a second AI reading of the text.`] : [])]),
+          far ? 1 : 0, r.id,
+        ]
+      );
+      if (r.incidentId) await run(env.DB, "UPDATE escalation_incidents SET state_hash = NULL WHERE id = ?", [r.incidentId]);
+    } else {
+      await run(env.DB, "UPDATE escalation_reports SET loc_audit = ? WHERE id = ?", [c.aiUsed ? "ai-checked" : "checked", r.id]);
+    }
+  }
+  for (let i = 0; i < ok.length; i += 90) {
+    const ids = ok.slice(i, i + 90);
+    await run(env.DB, `UPDATE escalation_reports SET loc_audit = 'ok' WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
+  }
+
+  // Non-armed events.
+  const evs = await all<{ id: string; title: string; summary: string; quote: string; country_code: string; place: string | null; lat: number; lon: number; precision: string; event_date: string; created_at: string }>(
+    env.DB,
+    `SELECT id, title, summary, quote, country_code, place, lat, lon, precision, event_date, created_at FROM situation_events WHERE created_at >= ? AND loc_audit IS NULL ORDER BY created_at DESC LIMIT 300`,
+    [since]
+  );
+  const evOk: string[] = [];
+  for (const e of evs) {
+    const text = `${e.title}\n${e.summary}\n${e.quote}`;
+    const wrong = reconcileCountry({ countryCode: e.country_code, place: e.place, admin1: null }, text).changed;
+    const bad = wrong || !!pointMismatch({ countryCode: e.country_code, lat: e.lat, lon: e.lon, place: e.place, admin1: null, precision: e.precision, method: e.precision === "country" ? "country-centroid" : null });
+    if (!bad) {
+      evOk.push(e.id);
+      continue;
+    }
+    if (fixes >= AUDIT_FIXES_PER_TICK) continue;
+    fixes++;
+    checked++;
+    const c = await placeChecked(env, { countryCode: e.country_code, place: e.place, admin1: null, modelLat: null, modelLon: null }, text, { title: e.title, publishedAt: e.created_at }, budget);
+    const far = distanceKm(e.lat, e.lon, c.loc.lat, c.loc.lon) > 25 || c.q.countryCode !== e.country_code;
+    if (far) moved++;
+    await run(
+      env.DB,
+      `UPDATE situation_events SET country_code = ?, country_name = ?, place = ?, lat = ?, lon = ?, precision = ?, loc_audit = ? WHERE id = ?`,
+      far
+        ? [c.q.countryCode, countryName(c.q.countryCode), c.loc.precision === "country" ? null : c.loc.label, c.loc.lat, c.loc.lon, c.loc.precision, "moved", e.id]
+        : [e.country_code, countryName(e.country_code), e.place, e.lat, e.lon, e.precision, c.aiUsed ? "ai-checked" : "checked", e.id]
+    );
+  }
+  for (let i = 0; i < evOk.length; i += 90) {
+    const ids = evOk.slice(i, i + 90);
+    await run(env.DB, `UPDATE situation_events SET loc_audit = 'ok' WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
+  }
+  if (moved) console.log(`[escalation] location audit: ${checked} checked again, ${moved} moved or redated`);
+  return { checked, moved };
+}
+
+/** One-off (7 Dec 2026, at Simon's request): the incident database's "AOG / Terrorism" sector reads "Non-State Armed
+ *  Group (NSAG)". The sector code (AOG) is unchanged, so filters and coding are unaffected. */
+async function relabelNsagOnce(env: Env): Promise<void> {
+  const key = "relabel_nsag_2026_12_07";
+  if ((await getState(env, key)) === "1") return;
+  try {
+    await run(env.DB, `UPDATE incidents SET sector = 'Non-State Armed Group (NSAG)' WHERE UPPER(TRIM(sector)) IN ('AOG / TERRORISM', 'AOG/TERRORISM', 'AOG', 'AOG (ARMED OPPOSITION GROUP)')`);
+  } catch {
+    // no incident database here
+  }
+  await setState(env, key, "1");
 }
 
 export async function dismissIncident(env: Env, id: string): Promise<boolean> {
