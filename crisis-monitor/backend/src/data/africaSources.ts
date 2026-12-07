@@ -713,6 +713,20 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   { url: "https://x.com/search?q=%28from%3Adossier_center%20OR%20from%3Abellingcat%20OR%20from%3AFbdnStories%20OR%20from%3Aobservers%20OR%20from%3ARSF_inter%29%20%28Centrafrique%20OR%20centrafricain%20OR%20centrafricaine%20OR%20%22Central%20African%20Republic%22%20OR%20Bangui%20OR%20MINUSCA%20OR%20Touad%C3%A9ra%29", country: "CF" },
   //    Requested 7 Dec 2026: Middle East Spectator's X account (self-described pro-Iran / Resistance Axis, partisan).
   { url: "https://x.com/search?q=from%3Aspectator_mena", country: PAN_AFRICAN },
+  // ── Requested 7 Dec 2026 (4): Central African Republic media (CAR newspapers known only through Facebook are not read) ──
+  { url: "https://corbeaunews-centrafrique.org/", country: "CF" },
+  { url: "https://rjdh.org/", country: "CF" },
+  { url: "https://ndjonisango.com/", country: "CF" },
+  { url: "https://www.journaldebangui.com/", country: "CF" },
+  { url: "https://www.acap.cf/", country: "CF" },
+  { url: "https://centrafrique-presse.com/", country: "CF" },
+  { url: "https://lepotentielcentrafricain.com/", country: "CF" },
+  { url: "https://bangui24.com/", country: "CF" },
+  { url: "https://www.bbc.com/afrique", country: "CF" },
+  { url: "https://www.france24.com/fr/afrique/", country: "CF" },
+  { url: "https://allafrica.com/centralafricanrepublic/", country: "CF" },
+  { url: "https://www.thenewhumanitarian.org/africa/east-africa/central-african-republic", country: "CF" },
+  { url: "https://x.com/search?q=from%3Aradiondekeluka%20OR%20from%3ACorbeauNews%20OR%20from%3ARJDH_RCA%20OR%20from%3ANdjoniSango%20OR%20from%3AGuiraFM", country: "CF" },
   //    News searches (Bing News RSS): every outlet and blog reporting an incident in Kenya, built from the collection
   //    keyword library (lib/incidentKeywords.ts), one search per group of each category. Each item is credited to
   //    its outlet. Rewording a search there rewords it here; the crawler notices the change and starts it afresh.
