@@ -3341,7 +3341,14 @@ const top = (m: Map<string, number>, n = 3): [string, number][] => [...m.entries
 
 /** Incident rows by month → each month's count and its most common actors, tactics and sectors, for one kind of actor
  *  (or all). */
-function monthsOfGroups(rows: import("../api").MonthlyGroupRow[] | undefined, group: string | undefined): Map<string, MonthFacts> {
+/** Actor kinds as dashboards saved before they were renamed (December 2026) → today's names. */
+const RENAMED_GROUP: Record<string, string> = {
+  "Terrorism / Extremist": "NSAG – Jihadist / Extremist",
+  "AOG (Armed Opposition Group)": "Non-State Armed Group (NSAG)",
+  "AOG / Terrorism": "Non-State Armed Group (NSAG)",
+};
+function monthsOfGroups(rows: import("../api").MonthlyGroupRow[] | undefined, savedGroup: string | undefined): Map<string, MonthFacts> {
+  const group = savedGroup ? RENAMED_GROUP[savedGroup] ?? savedGroup : savedGroup;
   const acc = new Map<string, { count: number; actors: Map<string, number>; tactics: Map<string, number>; sectors: Map<string, number> }>();
   for (const r of rows ?? []) {
     if (group && groupOfVictimRow(r as never) !== group) continue;
