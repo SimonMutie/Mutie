@@ -39,9 +39,13 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&
 function areaHtml(p: Record<string, unknown>) {
   return `<div style="font:12px/1.4 system-ui;max-width:260px"><b>${esc(p.name)}</b> · ${esc(p.country)}<br>${p.count} incident(s) in 7 days${Number(p.deaths) ? `, ${p.deaths} killed` : ""} · <b>${esc(p.level)}</b> risk${p.groups ? `<br><span style="opacity:.75">${esc(p.groups)}</span>` : ""}${p.escalated ? `<br><span style="color:#dc2626;font-weight:700">Escalation flagged:</span> ${esc(p.escalation)}` : ""}</div>`;
 }
-function incidentHtml(p: Record<string, unknown>) {
-  const age = Number(p.age) || 0;
-  return `<div style="font:12px/1.4 system-ui;max-width:280px"><b style="color:${esc(p.color)}">${esc(p.group)}</b>${p.actorName ? ` (${esc(p.actorName)})` : ""} · ${esc(p.tactic)}<br><b>${esc(p.place)}</b>, ${esc(p.country)} · ${age < 1 ? "today" : `${Math.round(age)} day(s) ago`}${Number(p.deaths) ? ` · ${p.deaths} killed` : ""}<br><span style="opacity:.8">${esc(p.details)}</span></div>`;
+const fmtDay = (d: unknown) => {
+  const t = Date.parse(`${String(d ?? "").slice(0, 10)}T12:00:00Z`);
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "";
+};
+function incidentHtml(p: Record<string, unknown>, withLink = false) {
+  const link = p.url ? `<br><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa">Source${(() => { try { return ` (${new URL(String(p.url)).hostname.replace(/^www\./, "")})`; } catch { return ""; } })()} ↗</a>` : "";
+  return `<div style="font:12px/1.4 system-ui;max-width:280px"><b style="color:${esc(p.color)}">${esc(p.group)}</b>${p.actorName ? ` (${esc(p.actorName)})` : ""} · ${esc(p.tactic)}<br><b>${esc(p.place)}</b>, ${esc(p.country)} · ${esc(fmtDay(p.day))}${Number(p.deaths) ? ` · ${p.deaths} killed` : ""}<br><span style="opacity:.8">${esc(p.details)}</span>${withLink ? link : p.url ? `<br><span style="opacity:.6">Click for the source</span>` : ""}</div>`;
 }
 
 /* ── Pins: the incident database's markers ───────────────────────────────── */
@@ -66,7 +70,7 @@ function pinIcon(shape: string, color: string, big: boolean): L.DivIcon {
   const key = `${shape}${color}${big}`;
   let icon = pinIcons.get(key);
   if (!icon) {
-    const w = big ? 20 : 16;
+    const w = big ? 14 : 11;
     const h = Math.round(w * (32 / 24));
     icon = L.divIcon({ html: pinSvg(color, w, { glyphD: glyphPath(shape as IconGlyph) }), className: "incident-marker-icon", iconSize: [w, h], iconAnchor: [w / 2, h - 1], tooltipAnchor: [0, -h + 2] });
     pinIcons.set(key, icon);
@@ -144,7 +148,7 @@ export function GlobeRiskLayers({ map, data, hiddenGroups }: { map: MapLibreMap 
             "icon-anchor": "bottom",
             "icon-allow-overlap": true,
             "icon-ignore-placement": true,
-            "icon-size": ["interpolate", ["linear"], ["zoom"], 2, ["+", 0.55, ["min", ["/", ["get", "deaths"], 40], 0.25]], 7, ["+", 0.9, ["min", ["/", ["get", "deaths"], 20], 0.4]]],
+            "icon-size": ["interpolate", ["linear"], ["zoom"], 2, ["+", 0.36, ["min", ["/", ["get", "deaths"], 60], 0.14]], 6, ["+", 0.5, ["min", ["/", ["get", "deaths"], 40], 0.2]], 10, 0.75],
             "symbol-sort-key": ["-", 0, ["get", "deaths"]],
           },
           paint: { "icon-opacity": ["interpolate", ["linear"], ["get", "age"], 0, 1, 7, 0.6] },
@@ -166,6 +170,13 @@ export function GlobeRiskLayers({ map, data, hiddenGroups }: { map: MapLibreMap 
       let onTop = false;
       map.on("mousemove", "lens-risk-inc", (e) => { onTop = true; hover(incidentHtml)(e); });
       map.on("mouseleave", "lens-risk-inc", () => { onTop = false; leave(); });
+      // A click keeps the card open, with the link to the source.
+      map.on("click", "lens-risk-inc", (e) => {
+        const f = e.features?.[0];
+        if (!f) return;
+        popup.remove();
+        new Popup({ closeButton: true, maxWidth: "300px" }).setLngLat(e.lngLat).setHTML(incidentHtml(f.properties as Record<string, unknown>, true)).addTo(map);
+      });
       map.on("mousemove", "lens-risk-fill", (e) => { if (onTop || map.queryRenderedFeatures(e.point, { layers: ["lens-risk-inc"] }).length) return; hover(areaHtml)(e); });
       map.on("mouseleave", "lens-risk-fill", leave);
     }
@@ -203,7 +214,10 @@ export function FlatRiskLayers({ data, hiddenGroups }: { data: RiskPicture | nul
           const p = f.properties as Record<string, unknown>;
           return L.marker(latlng, { icon: pinIcon(String(p.shape ?? "other"), String(p.color), Number(p.deaths) >= 10), opacity: Number(p.age) > 3 ? 0.7 : 1, keyboard: false });
         }}
-        onEachFeature={(f, layer) => layer.bindTooltip(incidentHtml(f.properties as Record<string, unknown>))}
+        onEachFeature={(f, layer) => {
+          layer.bindTooltip(incidentHtml(f.properties as Record<string, unknown>));
+          layer.bindPopup(incidentHtml(f.properties as Record<string, unknown>, true), { maxWidth: 300 });
+        }}
       />
     </>
   );
@@ -235,6 +249,11 @@ export function RiskLegend({ data, hiddenGroups, onToggleGroup }: { data: RiskPi
                 </button>
               );
             })}
+            <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "2px 0", fontSize: 11 }}>
+              <span style={{ width: 14, display: "inline-flex", justifyContent: "center" }} dangerouslySetInnerHTML={{ __html: pinSvg("#dc2626", 13, { glyphD: glyphPath("terrorist") }) }} />
+              <span style={{ opacity: 0.85 }}>NSAG – Jihadist / Extremist (within NSAG)</span>
+            </div>
+            <div style={{ opacity: 0.6, fontSize: 10.5, margin: "2px 0 0" }}>Hover a pin for details; click it for the source.</div>
             <div style={head}>INCIDENTS PER AREA</div>
             <div style={{ display: "flex", height: 9, borderRadius: 3, overflow: "hidden" }}>
               {AREA_RAMP.map((c) => (
