@@ -72,3 +72,26 @@ describe("incidents already grouped are split", () => {
     expect(ids).toEqual(["k:m", "q:null", "t:null"]);
   });
 });
+
+describe("second attempt: gathering every report that names the front", () => {
+  it("brings Tsorona back from a removed incident and builds Irob from reports held elsewhere", async () => {
+    const { restoreFrontOnce, TSORONA, IROB } = await import("../src/escalationIncidents");
+    const d1 = fakeD1();
+    const env = { DB: d1.DB } as unknown as Env;
+    await relocateIncident(env, "nope", { lat: 0, lon: 0, userId: "x" });
+    const now = new Date().toISOString();
+    d1.db.exec(`INSERT INTO escalation_incidents (id, country_code, country_name, region_key, location_label, admin1, lat, lon, geo_precision, level, status, headline, created_at, updated_at)
+      VALUES ('z','ET','Ethiopia','ET|tigray','Zalambessa','Tigray',14.5,39.38,'place','elevated','dismissed','Fighting in and around Tsorona','${now}','${now}');
+      INSERT INTO escalation_articles (id, url, title, domain, origin, status, processed_at) VALUES ('a1','https://x/1','Heavy fighting near Tsorona','x','wire','coded','${now}'), ('a2','https://x/2','Shelling reported in Irob','x','wire','coded','${now}');`);
+    const ins = d1.db.prepare("INSERT INTO escalation_reports (id, article_id, incident_id, country_code, country_name, place, admin1, lat, lon, geo_precision, geo_method, geo_label, event_date, date_basis, actors, indicators, fatalities, trajectory, what_happened, confidence, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    ins.run("t", "a1", "z", "ET", "Ethiopia", null, "Tigray", 14.5, 39.38, "place", "curated", "Zalambessa", "2026-12-05", "stated", "[]", "[]", null, "escalation", "x", "high", now);
+    ins.run("i", "a2", "z", "ET", "Ethiopia", null, "Tigray", 14.5, 39.38, "place", "curated", "Zalambessa", "2026-12-05", "stated", "[]", "[]", null, "escalation", "x", "high", now);
+    expect(await restoreFrontOnce(env, TSORONA)).toBe(1);
+    expect((d1.db.prepare("SELECT status, keep_until FROM escalation_incidents WHERE id = 'z'").get() as { status: string; keep_until: string }).status).toBe("active");
+    expect(await restoreFrontOnce(env, IROB)).toBe(1);
+    const irob = d1.db.prepare("SELECT i.location_label, i.status, i.keep_until FROM escalation_reports r JOIN escalation_incidents i ON i.id = r.incident_id WHERE r.id = 'i'").get() as { location_label: string; status: string; keep_until: string | null };
+    expect(irob).toMatchObject({ location_label: "Irob", status: "active" });
+    expect(irob.keep_until).toBeTruthy();
+    expect(await restoreFrontOnce(env, IROB)).toBe(0);
+  });
+});
