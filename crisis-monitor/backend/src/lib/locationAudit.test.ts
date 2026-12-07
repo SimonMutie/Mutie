@@ -38,3 +38,13 @@ describe("location audit", () => {
     expect(rows[2].latitude).toBeCloseTo(3.9, 0);
   });
 });
+
+describe("a Yemen report filed under Libya", () => {
+  it("goes back to Yemen, at al-Jawf", async () => {
+    const text = "Yemeni army reports artillery and four air strikes on Houthi sites east of al-Hazm, al-Jawf";
+    const r = reconcileCountry({ countryCode: "LY", place: "Al Jawf", admin1: null }, text);
+    expect(r).toMatchObject({ changed: true, countryCode: "YE" });
+    const { locateText } = await import("./africaGeo");
+    expect(locateText(text)?.countryCode).toBe("YE");
+  });
+});
