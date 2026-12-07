@@ -10,7 +10,7 @@ import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
  *     digest), with an inset locator map;
  *   - every state or province shaded by the number of incidents the Lens recorded there on the day, and hatched in
  *     red where the Lens flagged an escalation;
- *   - the day's incidents from the Lens incident database as small pins in the actor colours (AOG / Terrorism red,
+ *   - the day's incidents from the Lens incident database as small pins in the actor colours (Non-State Armed Group (NSAG) red,
  *     Security Forces dark green, Criminal blue, Tribal yellow);
  *   - the Lens's escalations as pulsing diamonds;
  *   - the digest's security developments as numbered pins coloured by risk, each linked to its first source.
@@ -96,7 +96,7 @@ const RISK_ORDER: MapRisk[] = ["Extreme", "High", "Moderate", "Low"];
 const HALO: Record<MapRisk, number> = { Extreme: 56, High: 42, Moderate: 28, Low: 18 };
 const LEVEL_COLOR: Record<string, string> = { critical: "#ff3b3b", elevated: "#ff8a2a", watch: "#ffc94a" };
 const HEAT = ["#f6b73c", "#f59e0b", "#f97316", "#ef4444", "#dc2626"];
-const ACTOR_LEGEND: [string, string][] = [["AOG / Terrorism", "#dc2626"], ["Security Forces", "#166534"], ["Criminal", "#2563eb"], ["Tribal", "#eab308"], ["Militia", "#7c3aed"]];
+const ACTOR_LEGEND: [string, string][] = [["Non-State Armed Group (NSAG)", "#dc2626"], ["Security Forces", "#166534"], ["Criminal", "#2563eb"], ["Tribal", "#eab308"], ["Militia", "#7c3aed"]];
 
 const f = (n: number) => n.toFixed(1);
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
