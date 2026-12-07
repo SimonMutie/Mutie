@@ -363,6 +363,20 @@ function addToIndex(index: Map<string, Map<string, PlaceIndexEntry>>, country: s
   }
 })();
 
+/** Every country with a place or region of exactly this name (exact normalised match only), for checking that a
+ *  report filed under one country does not name a place in another ("Borno" filed under Chad). */
+export function countriesWithPlace(name: string | null | undefined): { countryCode: string; name: string; lat: number; lon: number; kind: "place" | "region"; curated: boolean }[] {
+  if (!name) return [];
+  const key = normalizeName(name).replace(/\b(?:state|province|region|county|district|governorate|prefecture|wilaya)\b/g, " ").replace(/\s+/g, " ").trim();
+  if (key.length < 3) return [];
+  const out: { countryCode: string; name: string; lat: number; lon: number; kind: "place" | "region"; curated: boolean }[] = [];
+  for (const [code, m] of EXACT_INDEX) {
+    const e = m.get(key) ?? m.get(normalizeName(name));
+    if (e) out.push({ countryCode: code, name: e.name, lat: e.lat, lon: e.lon, kind: e.kind, curated: e.method === "curated" });
+  }
+  return out;
+}
+
 /** Looks a place name up within ONE country only — never across borders.
  *  Exact normalised match first, then the transliteration-tolerant key. */
 export function lookupKnownPlace(countryCode: string, name: string | null | undefined): PlaceIndexEntry | null {
