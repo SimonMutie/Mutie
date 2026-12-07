@@ -1,7 +1,7 @@
 import type { Env } from "../bindings";
 import { callStructured } from "./llm";
 import { normalizeForMatch } from "./articleReader";
-import { AFRICA_GEO_COUNTRIES, countriesWithPlace, countryAt, distanceKm, isInOrNearCountry, namedLocations } from "./africaGeo";
+import { AFRICA_CENTROIDS, AFRICA_GEO_COUNTRIES, countriesWithPlace, countryAt, distanceKm, isInOrNearCountry, namedLocations, vouchedCountries } from "./africaGeo";
 
 /**
  * Where an incident happened, checked twice over, so no dot sits in the wrong country.
@@ -26,8 +26,17 @@ export function reconcileCountry(q: LocQuery, text: string): { countryCode: stri
   const keep = { countryCode: q.countryCode, changed: false, why: null };
   const names = [q.place, q.admin1].filter((x): x is string => !!x && x.trim().length >= 3);
   if (!names.length) return keep;
-  // Any of its names known in its own country: it stays.
   const hits = names.map((n) => countriesWithPlace(n));
+  // The text speaks only of countries far from the one it is filed under ("Yemeni army… Houthi sites… al-Jawf" filed
+  // under Libya): it goes to the country the text speaks of, where its place is known there or that is the only one.
+  const told = [...vouchedCountries(text)];
+  const home = AFRICA_CENTROIDS[q.countryCode];
+  if (told.length && !told.includes(q.countryCode) && home && told.every((c) => !AFRICA_CENTROIDS[c] || distanceKm(home[0], home[1], AFRICA_CENTROIDS[c][0], AFRICA_CENTROIDS[c][1]) > 1500)) {
+    const withPlace = told.filter((c) => hits.some((h) => h.some((e) => e.countryCode === c)));
+    const to = withPlace.length === 1 ? withPlace[0] : told.length === 1 ? told[0] : null;
+    if (to) return { countryCode: to, changed: true, why: `the report speaks of ${AFRICA_GEO_COUNTRIES[to]?.name ?? to}, not ${AFRICA_GEO_COUNTRIES[q.countryCode]?.name ?? q.countryCode}` };
+  }
+  // Any of its names known in its own country: it stays.
   if (hits.some((h) => h.some((e) => e.countryCode === q.countryCode))) return keep;
   // Countries the text itself names or implies.
   const vouched = new Set(namedLocations(text).map((l) => l.countryCode));
