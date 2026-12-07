@@ -491,7 +491,7 @@ liveLayersRouter.get("/conflict-escalation", async (c) => {
   return cachedJson(
     c.req.raw,
     async () => {
-      // Triangles for the first 24 hours only; then the incident is a pin on the risk picture.
+      // Triangles for the first 36 hours only; then the incident is a pin of its kind on the risk picture.
       const incidents = await getEscalationMarkers(c.env);
       return { type: "FeatureCollection", features: incidents.map(incidentToFeature), fetchedAt: new Date().toISOString() };
     },
