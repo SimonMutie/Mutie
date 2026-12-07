@@ -11,7 +11,7 @@ export const INCIDENT_CODEBOOK: CodebookData = {
  "sectors": [
   {
    "code": "AOG",
-   "name": "AOG / Terrorism",
+   "name": "Non-State Armed Group (NSAG)",
    "definition": "Organised non-state armed groups pursuing political, ideological, separatist or territorial aims: jihadist groups, insurgents, rebels and armed opposition. Absorbs the old 'Terrorism' sector."
   },
   {
@@ -10564,7 +10564,7 @@ export const INCIDENT_CODEBOOK: CodebookData = {
   },
   {
    "rule": "Designated criminal groups",
-   "guidance": "Cartels and gangs designated as terrorist organisations (e.g. Tren de Aragua, CJNG, Viv Ansanm) are in the AOG/Terrorism register. Code their violence as AOG; their purely criminal acts (trafficking) may stay CRM by your own policy – be consistent."
+   "guidance": "Cartels and gangs designated as terrorist organisations (e.g. Tren de Aragua, CJNG, Viv Ansanm) are in the NSAG register. Code their violence as NSAG (code AOG); their purely criminal acts (trafficking) may stay CRM by your own policy – be consistent."
   },
   {
    "rule": "Designations",
