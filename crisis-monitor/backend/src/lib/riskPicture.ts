@@ -1,7 +1,6 @@
 import type { Env } from "../bindings";
 import { provinceAt, type Province } from "./conflictZones";
 import { ACTOR_COLOR, conflictPicture, type ActorGroup } from "./conflictPicture";
-import { rateRoadNetwork } from "./roadNetwork";
 import type { TravelLevel } from "./travelRisk";
 
 /**
@@ -10,10 +9,9 @@ import type { TravelLevel } from "./travelRisk";
  *   - every state or province with incidents in the past 7 days, shaded by how many, rated for risk and hatched where
  *     the Lens has flagged an escalation;
  *   - the past week's located incidents, by actor group (AOG / Terrorism, Security Forces, Criminal, Tribal,
- *     Militia, Other), so each group can be shown or hidden;
- *   - the key roads rated by travel risk from the incidents near them.
+ *     Militia, Other), so each group can be shown or hidden.
  *
- * All three are GeoJSON. Province outlines are simplified for the map; ratings are measurements of recorded
+ * Both are GeoJSON. Province outlines are simplified for the map; ratings are measurements of recorded
  * incidents, not forecasts, and only as complete as the data.
  */
 
@@ -43,7 +41,6 @@ export interface RiskPicture {
   day: string;
   areas: FC;
   incidents: FC;
-  roads: FC;
   groups: { group: ActorGroup; color: string; count: number }[];
   maxCount: number;
   basis: string;
@@ -103,17 +100,12 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
     geometry: { type: "Point", coordinates: [i.lon, i.lat] },
   }));
 
-  // Roads: every major road rated along its length (lib/roadNetwork.ts). Only the stretches above Low are sent; the
-  // map draws the whole network beneath them from /road-network, so each road shows whole.
-  const roads = rateRoadNetwork(picture).filter((f) => f.properties.level !== "Low") as unknown as Feature[];
-
   const counts = new Map<ActorGroup, number>();
   for (const i of picture.incidents) counts.set(i.actor, (counts.get(i.actor) ?? 0) + 1);
   return {
     day,
     areas: { type: "FeatureCollection", features: areas },
     incidents: { type: "FeatureCollection", features: incidents },
-    roads: { type: "FeatureCollection", features: roads },
     groups: (Object.keys(ACTOR_COLOR) as ActorGroup[]).map((g) => ({ group: g, color: ACTOR_COLOR[g], count: counts.get(g) ?? 0 })),
     maxCount,
     basis: "Incidents the Lens recorded in the past 7 days and the escalations it flagged. A state with no recorded incident is not necessarily calm: reporting is incomplete.",
