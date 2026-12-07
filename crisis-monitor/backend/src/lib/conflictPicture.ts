@@ -65,6 +65,8 @@ export interface PictureIncident {
   actorName?: string;
   /** The source report, when known. */
   url?: string | null;
+  /** The escalation incident it belongs to (a Lens report), when it does. */
+  incidentId?: string | null;
   /** Days before the digest's day (0 = the day itself). */
   age?: number;
   day?: string;
@@ -128,6 +130,8 @@ interface Row {
   longitude: number | null;
   /** The report behind it, when known. */
   url?: string | null;
+  /** The escalation incident a Lens report belongs to. */
+  incidentId?: string | null;
   sector: string | null;
   sector_code?: string | null;
   actor: string | null;
@@ -246,7 +250,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
       rows.push({
         d, country: e.country_name, province: e.admin1, county: null, city: null, precise_location: e.place, latitude: e.lat, longitude: e.lon,
         sector: null, sector_code: null, actor: actors.join(", ") || null, interest_group: null, tactic: INDICATOR_TACTIC[ind] ?? (ind ? ind.replace(/_/g, " ") : null),
-        details: e.what_happened, deaths: e.fatalities ?? 0, kidnapped: 0, reviewed: 0, origin: 2, url: e.url,
+        details: e.what_happened, deaths: e.fatalities ?? 0, kidnapped: 0, reviewed: 0, origin: 2, url: e.url, incidentId: e.incident_id,
       });
       monitorCount++;
     }
@@ -444,7 +448,7 @@ export function summarise(scope: string, day: string, rows: Row[], escalations: 
     .map((r) => ({
       lat: r.latitude!, lon: r.longitude!,
       place: [clean(r.precise_location) || clean(r.city), placeOf(r)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "),
-      country: clean(r.country), actor: actorGroup(r), actorName: clean(r.actor).slice(0, 80) || undefined, url: /^https?:\/\//.test(String(r.url ?? "")) ? String(r.url) : null, tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 260), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
+      country: clean(r.country), actor: actorGroup(r), actorName: clean(r.actor).slice(0, 80) || undefined, url: /^https?:\/\//.test(String(r.url ?? "")) ? String(r.url) : null, incidentId: r.incidentId ?? null, tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 260), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
       age: ageOf(r.d), day: r.d,
     }));
 
