@@ -751,6 +751,11 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   };
   // The risk picture (riskMap.tsx): which actor groups are hidden.
   const riskPicture = useRiskPicture(!!enabled["risk-picture"]);
+  // Where the live escalation triangles are: the risk picture draws no pin under them.
+  const triangleSpots = useMemo(
+    () => (enabled["conflict-escalation"] ? layers["conflict-escalation"]?.data ?? [] : []).filter((p) => p.escalationLevel).map((p) => ({ lat: p.lat, lng: p.lng })),
+    [layers, enabled]
+  );
   const [riskHidden, setRiskHidden] = useState<string[]>([]);
   const toggleRiskGroup = (g: string) => setRiskHidden((h) => (h.includes(g) ? h.filter((x) => x !== g) : [...h, g]));
   const [shownOverlays, setShownOverlays] = useState<string[]>([]);
@@ -1991,11 +1996,8 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
     // a recent incident or event within 5 km gives way. Once the triangle goes, the incident's own pin shows.
     const triangles = all.filter((p) => p.escalationLevel);
     if (!triangles.length) return all;
-    const recent = Date.now() - 3 * 86_400_000;
     return all.filter((p) => {
       if (p.escalationLevel) return true;
-      const t = p.time ? Date.parse(p.time) : NaN;
-      if (!Number.isFinite(t) || t < recent) return true;
       return !triangles.some((q) => Math.hypot((q.lat - p.lat) * 110.6, (q.lng - p.lng) * 111.3 * Math.cos((p.lat * Math.PI) / 180)) <= 5);
     });
   }, [layers, enabled, incidentSearchResults, hiddenIncidents.hiddenIds, incidentViewMode, near]);
@@ -2387,7 +2389,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
             zoneEdit={zoneEdit}
             onZoneEdited={onZoneEdited}
             canEditZones={isAdmin}
-            risk={{ data: riskPicture, hiddenGroups: riskHidden }}
+            risk={{ data: riskPicture, hiddenGroups: riskHidden, avoid: triangleSpots }}
             control={{
               layers: control.layers,
               areas: control.areas,
@@ -2507,7 +2509,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
             {zoneMsg}
           </div>
         )}
-        <GlobeRiskLayers map={globeMap} data={riskPicture} hiddenGroups={riskHidden} />
+        <GlobeRiskLayers map={globeMap} data={riskPicture} hiddenGroups={riskHidden} avoid={triangleSpots} />
         <GlobeControlLayers map={globeMap} layers={control.layers} areas={control.areas} hidden={controlHiddenOnMap} overlays={control.overlays} overlayUrls={overlayUrls} shownOverlays={shownOverlays} />
         {riskPicture && <RiskLegend data={riskPicture} hiddenGroups={riskHidden} onToggleGroup={toggleRiskGroup} />}
         {controlLegend && controlLayersShown.length > 0 && <ControlLegend layers={controlLayersShown} areas={control.areas} hidden={controlHidden} onToggle={toggleControlLayer} />}
@@ -3124,7 +3126,7 @@ function FlatMap({
   /** Duty of Care staff positions (empty when the layer is off). */
   dutyStaff: StaffPoint[];
   /** The risk picture (riskMap.tsx), drawn beneath territorial control. */
-  risk: { data: RiskPicture | null; hiddenGroups: string[] };
+  risk: { data: RiskPicture | null; hiddenGroups: string[]; avoid: { lat: number; lng: number }[] };
   /** Territorial control areas, images to trace over, and drawing (controlMaps.tsx). */
   control: FlatControlProps;
   /** Watch zones as areas (WatchZoneAreas.tsx), and editing one. */
