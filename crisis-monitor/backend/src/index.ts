@@ -70,7 +70,7 @@ import { ingestGdeltBulkEvents } from "./connectors/gdeltBulk";
 import { ingestGdeltGkg } from "./connectors/gdeltGkg";
 import { getTickBudget, recordTickOutcome } from "./lib/gdeltAdaptiveBudget";
 import { runEscalationPipeline } from "./escalationIncidents";
-import { stageDailyIfDue } from "./incidentStaging";
+import { stageDailyIfDue, stageLiveCollection } from "./incidentStaging";
 import { advanceReview, queueDailyIfDue , fillPendingRows, getReviewSettings} from "./lib/reviewCollector";
 import { incidentStagingRouter } from "./routes/incidentStaging";
 import { dutyOfCareRouter } from "./routes/dutyOfCare";
@@ -264,6 +264,10 @@ export default {
       // Daily country digests: written from 05:00 Nairobi time, in the bell at 06:00 (lib/dailyDigest.ts).
       await runDigestsIfDue(env, controller.scheduledTime).catch((err) => console.error("[digest] run failed", err));
       await queueDailyIfDue(env).catch((err) => console.error("[review] daily queue failed", err));
+      // The live collection (every country, armed and non-armed) into the review as it comes in.
+      await stageLiveCollection(env)
+        .then((n) => n && console.log(`[review] ${n} live incident(s) added to the review`))
+        .catch((err) => console.error("[review] live collection staging failed", err));
       await advanceReview(env, Date.now() + 240_000, 90)
         .then((r) => r.processed && console.log(`[review] read ${r.processed} for ${r.job}${r.stopped ? ` (stopped: ${r.stopped})` : ""}`))
         .catch((err) => console.error("[review] collection failed", err));
