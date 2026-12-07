@@ -1446,17 +1446,30 @@ function MoveIncident({ incident }: { incident: EscalationIncident }) {
 
 /** Admin: escalation incidents that left the map in the last week, each with a button to bring it back. */
 export function ExpiredIncidents({ onClose }: { onClose: () => void }) {
-  const [items, setItems] = useState<(EscalationIncident & { removed?: boolean })[] | null>(null);
+  const [items, setItems] = useState<(EscalationIncident & { removed?: boolean; status?: string; alertOpen?: boolean })[] | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  // A place or word to find any incident of the last two weeks, on the map or not, its alert open or closed.
+  const [q, setQ] = useState("");
   useEffect(() => {
+    const text = q.trim();
+    if (text.length >= 3) {
+      const t = setTimeout(() => api.searchIncidents(text).then((r) => setItems(r.incidents), (e: Error) => setMsg(e.message)), 300);
+      return () => clearTimeout(t);
+    }
     api.expiredIncidents().then((r) => setItems(r.incidents), (e: Error) => setMsg(e.message));
-  }, []);
+  }, [q]);
   return (
     <div style={{ background: "rgba(10,14,26,0.97)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 10, padding: 12, width: 380, maxHeight: 420, overflowY: "auto", color: "#e8e6e0", boxShadow: "0 12px 32px rgba(0,0,0,0.5)" }}>
       <div style={{ display: "flex", alignItems: "center", marginBottom: 8 }}>
         <b style={{ flex: 1, fontSize: 13 }}>Incidents that left the map or were removed (last 7 days)</b>
         <button onClick={onClose} style={{ background: "none", border: "none", color: "#aaa", cursor: "pointer" }}>✕</button>
       </div>
+      <input
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        placeholder="Find any incident by place or word (e.g. Tsorona)…"
+        style={{ width: "100%", boxSizing: "border-box", marginBottom: 8, padding: "6px 8px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)", background: "rgba(255,255,255,0.06)", color: "#e8e6e0", fontSize: 12 }}
+      />
       {msg && <div style={{ fontSize: 12, color: "#86efac", marginBottom: 6 }}>{msg}</div>}
       {items === null && <div style={{ fontSize: 12, color: "#999" }}>Loading…</div>}
       {items?.length === 0 && <div style={{ fontSize: 12, color: "#999" }}>None.</div>}
@@ -1464,7 +1477,9 @@ export function ExpiredIncidents({ onClose }: { onClose: () => void }) {
         <div key={i.id} style={{ borderTop: "1px solid rgba(255,255,255,0.08)", padding: "7px 0", display: "flex", gap: 8, alignItems: "flex-start" }}>
           <div style={{ flex: 1, fontSize: 12 }}>
             <div style={{ fontWeight: 700 }}>
-              {i.removed && <span style={{ fontSize: 10, padding: "0 5px", marginRight: 5, borderRadius: 3, background: "rgba(255,80,80,0.2)", color: "#fca5a5" }}>REMOVED</span>}
+              {(i.removed || i.status === "dismissed") && <span style={{ fontSize: 10, padding: "0 5px", marginRight: 5, borderRadius: 3, background: "rgba(255,80,80,0.2)", color: "#fca5a5" }}>REMOVED</span>}
+              {i.status === "expired" && <span style={{ fontSize: 10, padding: "0 5px", marginRight: 5, borderRadius: 3, background: "rgba(255,255,255,0.12)", color: "#ccc" }}>EXPIRED</span>}
+              {i.status === "active" && <span style={{ fontSize: 10, padding: "0 5px", marginRight: 5, borderRadius: 3, background: "rgba(34,197,94,0.2)", color: "#86efac" }}>ON MAP{i.alertOpen === false ? " · ALERT CLOSED" : ""}</span>}
               {i.headline}
             </div>
             <div style={{ color: "#9b978e" }}>{i.locationLabel ? `${i.locationLabel}, ${i.countryName}` : i.countryName} · {i.level} · last event {i.lastEventDate ?? "—"}</div>
@@ -1483,7 +1498,7 @@ export function ExpiredIncidents({ onClose }: { onClose: () => void }) {
               )
             }
           >
-            Bring back
+            {i.status === "active" ? (i.alertOpen === false ? "Reopen alert" : "Keep 7 days") : "Bring back"}
           </button>
         </div>
       ))}
