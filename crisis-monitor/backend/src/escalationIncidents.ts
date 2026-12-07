@@ -1402,9 +1402,11 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
   }
 
   for (const inc of incidents) {
-    const live = (reportsByIncident.get(inc.id) ?? []).filter((r) => isLive(r, now));
-    // An admin asked for it to stay on the map: it does, as it is, until then.
-    if (live.length === 0 && inc.keep_until && inc.keep_until > now.toISOString()) {
+    const kept = !!inc.keep_until && inc.keep_until > now.toISOString();
+    // An admin asked for it to stay on the map: until then all its reports count, however old, so an incident
+    // brought back (or rebuilt from reports that had aged out) is written, flagged and alerted like a live one.
+    const live = kept ? reportsByIncident.get(inc.id) ?? [] : (reportsByIncident.get(inc.id) ?? []).filter((r) => isLive(r, now));
+    if (live.length === 0 && kept) {
       out.active++;
       continue;
     }
@@ -1744,6 +1746,8 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
     await restoreTsoronaOnce(env).catch((err) => console.error("[escalation] restoring the Tsorona incident failed", err));
     await separateIrobOnce(env).catch((err) => console.error("[escalation] separating the Irob incident failed", err));
+    await restoreFrontOnce(env, TSORONA).catch((err) => console.error("[escalation] restoring Tsorona failed", err));
+    await restoreFrontOnce(env, IROB).catch((err) => console.error("[escalation] restoring Irob failed", err));
     await ungroupIncidentsOnce(env).catch((err) => console.error("[escalation] ungrouping incidents failed", err));
     await correctStoredCountries(env).catch((err) => console.error("[escalation] country correction failed", err));
     await assignNewReports(env);
@@ -2261,6 +2265,53 @@ export async function ungroupIncidentsOnce(env: Env): Promise<number> {
   await setState(env, UNGROUP_KEY, "1");
   console.log(`[escalation] ungrouped: ${released} report(s) given incidents of their own`);
   return released;
+}
+
+/** A front to bring back from every report of the last five days that names it, whatever incident (removed, expired
+ *  or folded into another) holds those reports now. */
+interface FrontSpec { key: string; label: string; admin1: string; countryCode: string; countryName: string; lat: number; lon: number; names: string[] }
+export const TSORONA: FrontSpec = { key: "restore_front_tsorona_v2", label: "Tsorona", admin1: "Debub", countryCode: "ER", countryName: "Eritrea", lat: 14.6167, lon: 39.2167, names: ["tsoron", "tseron", "tsoran", "tsorom", "tserona", "tsorona", "ጾሮና", "ፆሮና"] };
+export const IROB: FrontSpec = { key: "restore_front_irob_v2", label: "Irob", admin1: "Tigray", countryCode: "ET", countryName: "Ethiopia", lat: 14.45, lon: 39.6, names: ["irob", "erob", "alitena", "alitiena", "dawhan", "dauhan", "ኢሮብ"] };
+
+/** One-off (7 Dec 2026, second attempt): the Tsorona and Irob alerts had not come back. Every report of the last five
+ *  days naming the front is gathered into one incident for it (the existing one when there is one), which is kept on
+ *  the map for three days and alerted. */
+export async function restoreFrontOnce(env: Env, f: FrontSpec): Promise<number> {
+  await ensureTables(env);
+  if ((await getState(env, f.key)) === "1") return 0;
+  const since = new Date(Date.now() - 5 * 86_400_000).toISOString();
+  const like = f.names.map(() => "(LOWER(COALESCE(r.place,'') || ' ' || COALESCE(r.geo_label,'') || ' ' || COALESCE(r.what_happened,'') || ' ' || COALESCE(a.title,'')) LIKE ?)").join(" OR ");
+  const reports = (await all<ReportDbRow>(env.DB, `${REPORT_SELECT} WHERE r.created_at >= ? AND (${like})`, [since, ...f.names.map((n) => `%${n}%`)])).map(toStoredReport);
+  const labelLike = f.names.map(() => "LOWER(COALESCE(location_label,'') || ' ' || COALESCE(manual_label,'') || ' ' || COALESCE(headline,'')) LIKE ?").join(" OR ");
+  let target = await first<IncidentDbRow>(
+    env.DB,
+    `SELECT * FROM escalation_incidents WHERE updated_at >= ? AND (${labelLike}) ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1`,
+    [since, ...f.names.map((n) => `%${n}%`)]
+  );
+  if (!target && reports.length) {
+    const id = newId();
+    const ts = nowIso();
+    await run(
+      env.DB,
+      `INSERT INTO escalation_incidents (id, country_code, country_name, region_key, location_label, admin1, lat, lon, geo_precision, level, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'place', 'none', 'active', ?, ?)`,
+      [id, f.countryCode, f.countryName, regionKeyOf(f.countryCode, f.admin1), f.label, f.admin1, f.lat, f.lon, ts, ts]
+    );
+    target = (await first<IncidentDbRow>(env.DB, "SELECT * FROM escalation_incidents WHERE id = ?", [id]))!;
+  }
+  if (target) {
+    const touched = new Set<string>();
+    for (const r of reports) {
+      if (r.incidentId && r.incidentId !== target.id) touched.add(r.incidentId);
+      await run(env.DB, "UPDATE escalation_reports SET incident_id = ? WHERE id = ?", [target.id, r.id]);
+    }
+    for (const id of touched) await run(env.DB, "UPDATE escalation_incidents SET state_hash = NULL WHERE id = ?", [id]);
+    await keepIncident(env, target.id, 3);
+    await run(env.DB, "UPDATE escalation_incidents SET state_hash = NULL, content_hash = NULL WHERE id = ?", [target.id]);
+  }
+  await setState(env, f.key, "1");
+  console.log(`[escalation] ${f.label}: ${reports.length} report(s) gathered into ${target ? target.id : "no incident (none found)"}`);
+  return reports.length;
 }
 
 export async function dismissIncident(env: Env, id: string): Promise<boolean> {
