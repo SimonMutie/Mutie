@@ -213,7 +213,8 @@ export const EXCLUSIONS: { id: string; description: string }[] = [
   { id: "crime_or_unrest_without_armed_actor", description: "Ordinary crime, protests, strikes or riots with no organised armed actor and no military or lethal security-force action." },
   { id: "outside_africa", description: "The event took place outside Africa and the Middle East, even if African forces, citizens or governments are mentioned." },
   { id: "threat_or_warning_only", description: "Threats, warnings, predictions or fears of violence where nothing has actually happened yet. (Reported troop movements that have actually occurred are mobilisation_or_reinforcement, not this.)" },
-  { id: "not_security_related", description: "Business, sport, culture, weather, accidents and other non-security news, including figurative uses of conflict words." },
+  { id: "other_incident", description: "A non-armed incident of another category: crime with no organised armed group (murder, robbery, kidnapping for ransom, trafficking bust), a road, air, rail or boat accident, a fire, explosion or collapse, a disaster, an outbreak or health emergency, a blackout, internet shutdown or cyberattack, a maritime or border incident. Fill situation_event." },
+  { id: "not_security_related", description: "Business, sport, culture, routine weather and other news with no incident in it, including figurative uses of conflict words." },
   { id: "unreadable", description: "The text is too short, garbled, paywalled or off-topic to code." },
 ];
 
