@@ -53,3 +53,14 @@ describe("incident taxonomy", () => {
     expect(new Set(s.map((x) => x.url)).size).toBe(s.length);
   });
 });
+
+describe("Tanzania", () => {
+  it("reads Swahili security headlines and searches every region", async () => {
+    const { regionStreams } = await import("./incidentTaxonomy");
+    for (const h of ["Panya road wavamia nyumba Dar es Salaam", "Jeshi la Polisi latoa taarifa ya mauaji Geita", "Kivuko kilizama Ziwa Victoria", "Mwanaharakati atekwa na watu wasiojulikana", "Mgao wa umeme waendelea Mwanza"]) expect(taxonomyGate(h), h).toBe(true);
+    expect(classifyText("Majambazi wavamia duka Mbeya").codes).toContain("CRI");
+    const tz = regionStreams().filter((s) => s.country === "TZ");
+    expect(tz.length).toBe(70);
+    expect(tz.some((s) => s.query.startsWith('"Dar es Salaam"') && s.lang === "sw")).toBe(true);
+  });
+});
