@@ -73,6 +73,10 @@ const TELEGRAM_CHANNELS: Feed[] = [
   { handle: "entre_guerras", name: "Entre Guerras", lean: "Spanish-English conflict aggregator", bloc: "independent" },
   { handle: "RFI_Fr", name: "RFI", lean: "French state international radio, French", bloc: "western" },
   { handle: "Opex360", name: "Opex360 (Zone Militaire)", lean: "French defence news blog, French", bloc: "western" },
+  // Added at Simon's request (2026-12-07); each had a public preview page that day. Both are openly partisan and
+  // are followed for what they push as much as what they report, so their lean says so.
+  { handle: "Middle_East_Spectator", name: "Middle East Spectator", lean: "Self-described partisan, pro-Iran / Resistance Axis", bloc: "regional" },
+  { handle: "infodefENGLAND", name: "InfoDefense (English)", lean: "Pro-Kremlin volunteer network, documented as a Russian disinformation outlet", bloc: "russian" },
   // Africa-focused channels, added at Simon's request (2026-11-16). The handles came from a list he supplied and
   // could not be opened from the build environment, so none is confirmed to exist: a handle that returns nothing
   // shows a count of 0 in the feed's source list. "lean" says who runs the channel as far as is known; an
@@ -238,6 +242,9 @@ const TELEGRAM_CHANNELS: Feed[] = [
   { handle: "jeuneafriquenews", name: "Jeune Afrique", lean: "Paris-based pan-African magazine, French", bloc: "western", africa: true, lang: "fr", seen: true },
   { handle: "pravdacfcom", name: "Pravda CF", lean: "Central African site of the Russian 'Pravda' network, French", bloc: "russian", africa: true, lang: "fr", seen: true },
   { handle: "CameroonTribune", name: "Cameroon Tribune", lean: "Cameroonian state newspaper, French", bloc: "regional", africa: true, lang: "fr", seen: true },
+  // Added at Simon's request (2026-12-07), with a public preview page that day. Its stated focus is attacks on white
+  // South Africans and land expropriation: a single-issue, racially framed channel, labelled as such.
+  { handle: "SouthAfricaReports", name: "South Africa Reports", lean: "Anonymous single-issue channel on attacks on white South Africans; racially framed", bloc: "independent", africa: true, seen: true },
 ];
 
 /** The single outlet every Telegram post is filed under in the escalation pipeline, so that no number of channels can corroborate one another. */
