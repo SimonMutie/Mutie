@@ -132,10 +132,10 @@ function isSearchFeed(url: string): boolean {
 }
 /**
  * Watched X accounts as a source: "https://x.com/search?q=from:a OR from:b" is read through the X API (lib/xSearch.ts,
- * with the admin's token and daily read limit) once an hour, each post an item credited to its author. Without a
+ * with the admin's token and daily read limit) every two hours, each post an item credited to its author. Without a
  * token set in Settings it reads nothing and shows as such under collection health.
  */
-const X_EVERY_MS = 60 * 60_000;
+const X_EVERY_MS = 2 * 60 * 60_000;
 function isXSource(url: string): boolean {
   return /(^|\.)(x|twitter)\.com$/.test(domainOf(url));
 }
