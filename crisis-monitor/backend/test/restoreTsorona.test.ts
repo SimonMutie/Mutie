@@ -95,3 +95,17 @@ describe("second attempt: gathering every report that names the front", () => {
     expect(await restoreFrontOnce(env, IROB)).toBe(0);
   });
 });
+
+describe("one report naming several places", () => {
+  it("becomes one report per place, the toll kept once", async () => {
+    const { splitByPlace } = await import("../src/escalationIncidents");
+    const r = { countryCode: "ET", countryName: "Ethiopia", place: "Irob", admin1: "Tigray", modelLat: null, modelLon: null, fatalities: 4, notes: [] as string[],
+      whatHappened: "Residents reported ongoing air and drone strikes near the Ethiopia–Eritrea border, around Irob, Badme and Sheraro in northern and northwestern Tigray." };
+    const parts = splitByPlace(r);
+    expect(parts.map((p) => p.place)).toEqual(["Irob", "Badme", "Sheraro"]);
+    expect(parts.map((p) => p.fatalities)).toEqual([4, null, null]);
+    expect(parts[1].notes.join(" ")).toMatch(/kept with Irob/);
+    // One place, or two names for the same spot: unchanged.
+    expect(splitByPlace({ ...r, whatHappened: "Drone strike on Irob" })).toHaveLength(1);
+  });
+});
