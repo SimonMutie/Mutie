@@ -83,3 +83,11 @@ describe("Uganda", () => {
     expect(ug.length).toBe(46 * 2);
   });
 });
+
+describe("Zambia", () => {
+  it("reads Zambian reporting and searches every province and town", async () => {
+    const { regionStreams } = await import("./incidentTaxonomy");
+    for (const h of ["PF cadres clash with UPND cadres in Kanyama", "Jerabos die in Black Mountain slag dump collapse", "Abapolisi bakwata ba kaponya ku Kitwe"]) expect(taxonomyGate(h), h).toBe(true);
+    expect(regionStreams().filter((s) => s.country === "ZM").length).toBe(35);
+  });
+});
