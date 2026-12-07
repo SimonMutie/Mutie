@@ -91,3 +91,11 @@ describe("Zambia", () => {
     expect(regionStreams().filter((s) => s.country === "ZM").length).toBe(35);
   });
 });
+
+describe("Malawi", () => {
+  it("reads Malawian reporting and searches every district town", async () => {
+    const { regionStreams } = await import("./incidentTaxonomy");
+    for (const h of ["Man with albinism abducted in Machinga", "Apolisi amanga mbava ku Lilongwe", "Mob justice: suspected thief lynched in Zomba"]) expect(taxonomyGate(h), h).toBe(true);
+    expect(regionStreams().filter((s) => s.country === "MW").length).toBe(28);
+  });
+});
