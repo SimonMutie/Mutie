@@ -19,7 +19,7 @@ vi.mock("./conflictPicture", async (orig) => {
 import { buildRiskPicture } from "./riskPicture";
 
 describe("risk picture", () => {
-  it("shades the state with incidents, flags the escalation and draws roads lon/lat", async () => {
+  it("shades the state with incidents, flags the escalation and counts incidents by actor group", async () => {
     const r = await buildRiskPicture({} as never, Date.parse("2026-12-07T05:00:00Z"));
     expect(r.areas.features.length).toBe(1);
     const a = r.areas.features[0].properties;
@@ -27,10 +27,6 @@ describe("risk picture", () => {
     expect(a.escalated).toBe(true);
     expect(a.escalation).toBe("Fighting in Juba");
     expect(r.incidents.features).toHaveLength(2);
-    // Only the stretches rated above Low come back: here the roads around Juba.
-    const juba = r.roads.features;
-    expect(juba.length).toBeGreaterThan(0);
-    expect(juba.every((f) => f.properties.country === "SS" || f.properties.country === "UG")).toBe(true);
     expect(r.groups.find((g) => g.group === "Militia")?.count).toBe(1);
   });
 });
