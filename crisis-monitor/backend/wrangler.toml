@@ -80,7 +80,7 @@ new_sqlite_classes = ["AfricaWireActor"]
 # The pipeline used to share the main run, which GDELT's bulk files, aircraft and fire collection could exhaust
 # before it finished, so new incidents appeared only when a reading round was started by hand. The fourth runs the
 # daily review's country-by-country collector (src/lib/reviewCollector.ts) alone.
-crons = ["*/5 * * * *", "1-59/5 * * * *", "2-59/5 * * * *", "3-59/5 * * * *"]
+crons = ["*/5 * * * *", "* * * * *", "2-59/5 * * * *", "3-59/5 * * * *"]
 
 # Room for the heaviest runs (GDELT bulk files, a full reading round). Paid Workers plan.
 [limits]
