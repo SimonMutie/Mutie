@@ -1,4 +1,5 @@
 import { PROVINCES, provinceAt, type Province } from "./conflictZones";
+import { fitList } from "./briefMaps";
 import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
 
 /**
@@ -348,7 +349,6 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     o.push(`${open}<g id="${id}" class="dghv dgpin an-drop" style="--i:${pin.n + 16}" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="${r}" fill="url(#dgHalo${pin.risk})"${pin.risk === "Extreme" || pin.risk === "High" ? ' class="dgPulse"' : ""}/>`);
     o.push(`<g filter="url(#dgShadow)"><path d="M${f(x)},${f(y)} c-3.5,-8 -13,-12 -13,-22 a13,13 0 1 1 26,0 c0,10 -9.5,14 -13,22z" fill="#0b1626" stroke="${color}" stroke-width="2.6"/></g>`);
     o.push(`<text x="${f(x)}" y="${f(y - 17.5)}" text-anchor="middle" font-size="12.5" font-weight="800" fill="#fff">${pin.n}</text>`);
-    if (pin.place && !continent) o.push(`<text x="${f(x + 16)}" y="${f(y - 6)}" font-size="11.5" font-weight="600" fill="#eef3fa" stroke="#0b1626" stroke-width="3" paint-order="stroke">${esc(clip(pin.place, 26))}</text>`);
     o.push(`</g>${pin.url ? "</a>" : ""}`);
     const body = [
       clip([pin.place, pin.countryName].filter(Boolean).join(", "), 46),
@@ -368,18 +368,21 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     const [tx, ty] = px(pin.lon, pin.lat);
     const dx = tx - cxm;
     const dy = ty - cym;
-    const t = Math.min((MAP.w / 2 - 92) / Math.abs(dx || 1e-6), (MAP.h / 2 - 22) / Math.abs(dy || 1e-6));
+    const t = Math.min((MAP.w / 2 - 150) / Math.abs(dx || 1e-6), (MAP.h / 2 - 22) / Math.abs(dy || 1e-6));
     const x = cxm + dx * t;
     let y = cym + dy * t;
-    while (usedEdge.some(([a, b]) => Math.abs(a - x) < 170 && Math.abs(b - y) < 26)) y += 28;
+    while (usedEdge.some(([a, b]) => Math.abs(a - x) < 260 && Math.abs(b - y) < 26)) y += 28;
     usedEdge.push([x, y]);
     const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
     const color = RISK_FILL[pin.risk];
-    const label = clip([pin.place, pin.countryName].filter(Boolean).join(", ") || pin.title, 22);
+    // The place and country in full; the chip widens to fit.
+    const label = [pin.place, pin.countryName].filter(Boolean).join(", ") || pin.title;
+    const cw = Math.max(172, Math.round(label.length * 6.2 + 56));
     const open = pin.url ? `<a href="${esc(pin.url)}" target="_blank" rel="noopener" xlink:href="${esc(pin.url)}">` : "";
-    o.push(`${open}<g transform="translate(${f(x)},${f(y)})"><rect x="-86" y="-12" width="172" height="24" rx="12" fill="#0b1626" fill-opacity="0.9" stroke="${color}" stroke-width="1.4"/>`);
-    o.push(`<circle cx="-72" cy="0" r="9" fill="${color}"/><text x="-72" y="4" text-anchor="middle" font-size="10.5" font-weight="800" fill="#0b1626">${pin.n}</text>`);
-    o.push(`<text x="-58" y="4" font-size="11" fill="#e6edf7">${esc(label)}</text><g transform="translate(76,0) rotate(${f(ang)})"><path d="M-4,-5 L5,0 L-4,5z" fill="${color}"/></g></g>${pin.url ? "</a>" : ""}`);
+    const hw = cw / 2;
+    o.push(`${open}<g transform="translate(${f(Math.min(MAP.x + MAP.w - hw - 6, Math.max(MAP.x + hw + 6, x)))},${f(y)})"><rect x="${-hw}" y="-12" width="${cw}" height="24" rx="12" fill="#0b1626" fill-opacity="0.9" stroke="${color}" stroke-width="1.4"/>`);
+    o.push(`<circle cx="${-hw + 14}" cy="0" r="9" fill="${color}"/><text x="${-hw + 14}" y="4" text-anchor="middle" font-size="10.5" font-weight="800" fill="#0b1626">${pin.n}</text>`);
+    o.push(`<text x="${-hw + 28}" y="4" font-size="11" fill="#e6edf7">${esc(label)}</text><g transform="translate(${hw - 10},0) rotate(${f(ang)})"><path d="M-4,-5 L5,0 L-4,5z" fill="${color}"/></g></g>${pin.url ? "</a>" : ""}`);
   }
 
   // Inset locator map (country digests): Africa, the country in gold.
@@ -419,19 +422,17 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     ly += 18;
   };
   head("SECURITY DEVELOPMENTS");
-  const rowH = Math.max(30, Math.min(40, 330 / Math.max(1, opts.pins.length)));
-  for (const pin of opts.pins) {
-    if (ly > TOP + 380) {
-      o.push(`<text x="${P + 20}" y="${ly}" font-size="10.5" fill="#8fa6c4">+ ${opts.pins.length - opts.pins.indexOf(pin)} more in the digest</text>`);
-      ly += 18;
-      break;
-    }
+  // Titles in full, at the size that lets the whole list fit above the legend.
+  const fitM = fitList(opts.pins.map((p) => p.title), PANEL - 70, H - (opts.roads?.length ? 345 : 315) - ly, 20, [11.8, 11, 10.4, 9.8, 9.2, 8.6, 8]);
+  opts.pins.forEach((pin, i) => {
     const color = RISK_FILL[pin.risk];
-    o.push(`<circle cx="${P + 31}" cy="${ly + 1}" r="11" fill="#0b1626" stroke="${color}" stroke-width="2.2"/><text x="${P + 31}" y="${ly + 5}" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">${pin.n}</text>`);
-    o.push(`<text x="${P + 50}" y="${ly}" font-size="11.8" font-weight="600" fill="#eef3fa">${esc(clip(pin.title, 34))}</text>`);
-    o.push(`<text x="${P + 50}" y="${ly + 14}" font-size="10" fill="${color}">${pin.risk.toUpperCase()}<tspan fill="#8fa6c4"> · ${esc(clip([pin.place, pin.countryName].filter(Boolean).join(", "), 30))}</tspan></text>`);
-    ly += rowH;
-  }
+    o.push(`<circle cx="${P + 31}" cy="${f(ly + 1)}" r="11" fill="#0b1626" stroke="${color}" stroke-width="2.2"/><text x="${P + 31}" y="${f(ly + 5)}" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">${pin.n}</text>`);
+    fitM.lines[i].forEach((l, j) => o.push(`<text x="${P + 50}" y="${f(ly + j * fitM.lead)}" font-size="${fitM.fs}" font-weight="600" fill="#eef3fa">${esc(l)}</text>`));
+    const sub = `${pin.risk.toUpperCase()} · ${[pin.place, pin.countryName].filter(Boolean).join(", ")}`;
+    const subLines = wrap(sub, 46, 99);
+    subLines.forEach((l, j) => o.push(`<text x="${P + 50}" y="${f(ly + fitM.lines[i].length * fitM.lead + 1 + j * 12)}" font-size="9.5" fill="${color}">${esc(l)}</text>`));
+    ly += fitM.lines[i].length * fitM.lead + 20 + (subLines.length - 1) * 12;
+  });
   if (!opts.pins.length) {
     o.push(`<text x="${P + 20}" y="${ly}" font-size="11" fill="#8fa6c4">No located security development in the news.</text>`);
     ly += 18;

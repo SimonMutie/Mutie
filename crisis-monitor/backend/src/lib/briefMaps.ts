@@ -28,6 +28,16 @@ const f = (n: number) => n.toFixed(1);
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const africa = new Set(Object.keys(AFRICA_GEO_COUNTRIES));
+/** Wraps every title in full (never cut short) at the largest font size that lets the whole list fit the space. */
+export function fitList(titles: string[], width: number, space: number, extraPerItem: number, sizes = [11.8, 11, 10.4, 9.8, 9.2, 8.6]) {
+  for (const fs of sizes) {
+    const chars = Math.floor(width / (fs * 0.53));
+    const lines = titles.map((t) => wrap(t, chars, 99));
+    const need = lines.reduce((sum, l) => sum + l.length * fs * 1.22 + extraPerItem, 0);
+    if (need <= space || fs === sizes[sizes.length - 1]) return { fs, lines, lead: fs * 1.22 };
+  }
+  throw new Error("unreachable");
+}
 const countryName = (c: string) => AFRICA_GEO_COUNTRIES[c]?.name ?? c;
 
 /** The projection, frame and drawing helpers shared by both maps. */
@@ -312,16 +322,19 @@ export function regionalMap(opts: { scope: string; scopeName: string; dayLabel: 
   o.push(`<text x="${P + 20}" y="${ly}" font-size="10.5" letter-spacing="2.4" font-weight="700" fill="#8fa6c4">BY COUNTRY</text>`);
   ly += 22;
   const byCountry = [...worst].sort((a, b) => RANK.indexOf(a[1]) - RANK.indexOf(b[1]));
+  const listed = byCountry.flatMap(([code]) => opts.pins.filter((x) => x.country === code));
+  const fitR = fitList(listed.map((p) => p.title), PANEL - 70, H - 180 - ly - byCountry.length * 30, 4, [11, 10.4, 9.8, 9.2, 8.6, 8]);
+  let k = 0;
   for (const [code, r] of byCountry) {
-    if (ly > H - 170) break;
-    o.push(`<rect x="${P + 20}" y="${ly - 12}" width="${PANEL - 40}" height="20" rx="3" fill="${RISK[r]}" fill-opacity="0.14"/><rect x="${P + 20}" y="${ly - 12}" width="4" height="20" fill="${RISK[r]}"/><text x="${P + 32}" y="${ly + 2}" font-size="12" font-weight="700" fill="#fff">${esc(countryName(code))}</text><text x="${P + PANEL - 26}" y="${ly + 2}" text-anchor="end" font-size="9.5" font-weight="800" letter-spacing="1" fill="${RISK[r]}">${r.toUpperCase()}</text>`);
-    ly += 22;
+    o.push(`<rect x="${P + 20}" y="${f(ly - 12)}" width="${PANEL - 40}" height="20" rx="3" fill="${RISK[r]}" fill-opacity="0.14"/><rect x="${P + 20}" y="${f(ly - 12)}" width="4" height="20" fill="${RISK[r]}"/><text x="${P + 32}" y="${f(ly + 2)}" font-size="12" font-weight="700" fill="#fff">${esc(countryName(code))}</text><text x="${P + PANEL - 26}" y="${f(ly + 2)}" text-anchor="end" font-size="9.5" font-weight="800" letter-spacing="1" fill="${RISK[r]}">${r.toUpperCase()}</text>`);
+    ly += 24;
     for (const p of opts.pins.filter((x) => x.country === code)) {
-      if (ly > H - 170) break;
-      o.push(`<text x="${P + 34}" y="${ly + 2}" font-size="11" fill="#c9d6e8"><tspan font-weight="800" fill="${RISK[p.risk]}">${p.n}</tspan>  ${esc(clip(p.title, 38))}</text>`);
-      ly += 17;
+      const lines = fitR.lines[k++];
+      o.push(`<text x="${P + 34}" y="${f(ly + 2)}" font-size="${fitR.fs}" font-weight="800" fill="${RISK[p.risk]}">${p.n}</text>`);
+      lines.forEach((l, j) => o.push(`<text x="${P + 54}" y="${f(ly + 2 + j * fitR.lead)}" font-size="${fitR.fs}" fill="#c9d6e8">${esc(l)}</text>`));
+      ly += lines.length * fitR.lead + 4;
     }
-    ly += 8;
+    ly += 6;
   }
   ly = H - 140;
   o.push(`<text x="${P + 20}" y="${ly}" font-size="10.5" letter-spacing="2.4" font-weight="700" fill="#8fa6c4">KEY</text>`);
@@ -373,11 +386,12 @@ export function warningMap(opts: { scope: string; scopeName: string; dayLabel: s
     const d = c.pathOf(p);
     if (d) o.push(`<path d="${d}" fill="#112036" stroke="#1a3150" stroke-width="0.6" fill-rule="evenodd"/>`);
   }
+  // The focus country: a wide gold line under its states' fills, so only its outer border shows.
+  if (!continent) o.push(`<path d="${PROVINCES.filter((p) => p.country === opts.scope).map((p) => c.pathOf(p)).join("")}" fill="none" stroke="#d4af37" stroke-width="5" stroke-linejoin="round" filter="url(#ewmapGlow)" stroke-opacity="0.9"/>`);
   for (const p of c.visible.filter((q) => focus.has(q.country))) {
     const d = c.pathOf(p);
-    if (d) o.push(`<path d="${d}" fill="#18304f" stroke="#2f4d72" stroke-width="0.6" fill-rule="evenodd"/>`);
+    if (d) o.push(`<path d="${d}" fill="#18304f" stroke="#18304f" stroke-width="0.8" fill-rule="evenodd"/><path d="${d}" fill="none" stroke="#2f4d72" stroke-width="0.6"/>`);
   }
-  if (!continent) o.push(`<path d="${c.outlineOf(opts.scope)}" fill="none" stroke="#d4af37" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" filter="url(#ewmapGlow)" stroke-opacity="0.9"/>`);
   c.countryLabels(o, continent ? countries : new Set(c.visible.map((p) => p.country).filter((x) => x !== opts.scope)), "#4f6f97", 14);
   // Context: the past week's incidents, faint.
   for (const i of opts.context) {
@@ -398,7 +412,7 @@ export function warningMap(opts: { scope: string; scopeName: string; dayLabel: s
     o.push(`<g id="${id}" class="bmhv an-zone" style="--i:${z.n}" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-width="2.2" stroke-dasharray="8 6"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(r * 0.55)}" fill="${color}" fill-opacity="0.12" class="bmPulse"/>${
       z.scale === "cross-border" ? `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r + 10)}" fill="none" stroke="${color}" stroke-width="1" stroke-opacity="0.6"/>` : ""
     }</g>`);
-    labels.push(`<g style="pointer-events:none"><circle cx="${f(x)}" cy="${f(y)}" r="15" fill="#0b1626" stroke="${color}" stroke-width="2.6" filter="url(#ewmapSh)"/><text x="${f(x)}" y="${f(y + 4.5)}" text-anchor="middle" font-size="12.5" font-weight="800" fill="#fff">${z.n}</text><text x="${f(x)}" y="${f(y + 32)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#fff" stroke="#0b1626" stroke-width="3.5" paint-order="stroke">${esc(clip(z.indicator, 34))}</text></g>`);
+    labels.push(`<g style="pointer-events:none"><circle cx="${f(x)}" cy="${f(y)}" r="15" fill="#0b1626" stroke="${color}" stroke-width="2.6" filter="url(#ewmapSh)"/><text x="${f(x)}" y="${f(y + 4.5)}" text-anchor="middle" font-size="12.5" font-weight="800" fill="#fff">${z.n}</text></g>`);
     const body = [
       `${z.confidence} confidence · ${z.scale} reach`,
       `Where: ${clip(z.geography, 40)}`,
@@ -419,15 +433,14 @@ export function warningMap(opts: { scope: string; scopeName: string; dayLabel: s
   let ly = TOP + 30;
   o.push(`<text x="${P + 20}" y="${ly}" font-size="10.5" letter-spacing="2.4" font-weight="700" fill="#8fa6c4">WARNINGS</text>`);
   ly += 24;
-  for (const z of opts.zones) {
-    if (ly > H - 190) break;
+  const fit = fitList(opts.zones.map((z) => z.indicator), PANEL - 76, H - 190 - ly, 26);
+  opts.zones.forEach((z, i) => {
     const color = CONF[z.confidence] ?? CONF.Low;
-    o.push(`<circle cx="${P + 32}" cy="${ly - 4}" r="11" fill="#0b1626" stroke="${color}" stroke-width="2.2"/><text x="${P + 32}" y="${ly}" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">${z.n}</text>`);
-    const tl = wrap(z.indicator, 34, 2);
-    tl.forEach((l, i) => o.push(`<text x="${P + 52}" y="${ly + i * 14}" font-size="11.8" font-weight="600" fill="#eef3fa">${esc(l)}</text>`));
-    o.push(`<text x="${P + 52}" y="${ly + tl.length * 14 + 1}" font-size="10" fill="${color}">${esc(z.confidence.toUpperCase())} CONFIDENCE<tspan fill="#8fa6c4"> · ${esc(clip(z.geography, 24))}</tspan></text>`);
-    ly += tl.length * 14 + 24;
-  }
+    o.push(`<circle cx="${P + 32}" cy="${f(ly - 4)}" r="11" fill="#0b1626" stroke="${color}" stroke-width="2.2"/><text x="${P + 32}" y="${f(ly)}" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">${z.n}</text>`);
+    fit.lines[i].forEach((l, j) => o.push(`<text x="${P + 52}" y="${f(ly + j * fit.lead)}" font-size="${fit.fs}" font-weight="600" fill="#eef3fa">${esc(l)}</text>`));
+    o.push(`<text x="${P + 52}" y="${f(ly + fit.lines[i].length * fit.lead + 1)}" font-size="9.5" font-weight="700" letter-spacing="0.6" fill="${color}">${esc(z.confidence.toUpperCase())} CONFIDENCE</text>`);
+    ly += fit.lines[i].length * fit.lead + 26;
+  });
   ly = H - 160;
   o.push(`<text x="${P + 20}" y="${ly}" font-size="10.5" letter-spacing="2.4" font-weight="700" fill="#8fa6c4">CONFIDENCE</text>`);
   ly += 20;
