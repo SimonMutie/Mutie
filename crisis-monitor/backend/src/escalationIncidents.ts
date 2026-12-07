@@ -1720,6 +1720,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await restoreMovedIncidentsOnce(env).catch((err) => console.error("[escalation] restoring moved incidents failed", err));
     await restoreRemovedAxumOnce(env).catch((err) => console.error("[escalation] restoring removed incidents failed", err));
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
+    await restoreTsoronaOnce(env).catch((err) => console.error("[escalation] restoring the Tsorona incident failed", err));
     await correctStoredCountries(env).catch((err) => console.error("[escalation] country correction failed", err));
     await assignNewReports(env);
     const incidents = await refreshIncidents(env);
@@ -2145,6 +2146,23 @@ function nearestTown(lat: number, lon: number, code: string | null, km: number, 
 
 /** An admin takes a wrongly placed or out-of-date incident off the map. It is kept, marked "dismissed": it no
  *  longer shows, raises nothing, and new reports form a new incident rather than reviving it. */
+/** One-off (7 Dec 2026): the alert on fighting in and around Tsorona was removed by mistake. It is brought back, with
+ *  its alert, and kept on the map for three days. */
+const RESTORE_TSORONA_KEY = "restore_tsorona_2026_12_07";
+export async function restoreTsoronaOnce(env: Env): Promise<number> {
+  await ensureTables(env);
+  if ((await getState(env, RESTORE_TSORONA_KEY)) === "1") return 0;
+  const like = ["%tsorona%", "%tserona%", "%tsorana%", "%tsoronna%"];
+  const where = like.map(() => "LOWER(COALESCE(headline,'') || ' ' || COALESCE(location_label,'') || ' ' || COALESCE(summary,'')) LIKE ?").join(" OR ");
+  const rows = await all<{ id: string }>(env.DB, `SELECT id FROM escalation_incidents WHERE status = 'dismissed' AND updated_at >= ? AND (${where})`, [
+    new Date(Date.now() - 3 * 86_400_000).toISOString(), ...like,
+  ]);
+  for (const r of rows) await keepIncident(env, r.id, 3);
+  await setState(env, RESTORE_TSORONA_KEY, "1");
+  console.log(`[escalation] restored ${rows.length} Tsorona incident(s) removed by mistake`);
+  return rows.length;
+}
+
 export async function dismissIncident(env: Env, id: string): Promise<boolean> {
   await ensureTables(env);
   const r = await env.DB.prepare("UPDATE escalation_incidents SET status = 'dismissed', updated_at = ? WHERE id = ? AND status != 'dismissed'").bind(nowIso(), id).run();
