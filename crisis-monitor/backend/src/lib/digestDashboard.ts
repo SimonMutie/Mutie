@@ -43,17 +43,33 @@ function delta(o: string[], x: number, y: number, label: string, now: number, be
   o.push(`<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="${SANS}" font-size="11.5" fill="${MUTE}">${esc(label)} <tspan font-weight="700" fill="${INK}">${now}</tspan> <tspan fill="${c}" font-weight="700">${arrow} ${Math.abs(pct)}%</tspan></text>`);
 }
 
-export function dashboardSvg(p: ConflictPicture): string {
+/** Animation, played as each chart comes into view where the browser can tie it to scrolling, else on opening;
+ *  never in print or in the PDF (which draws the finished state). */
+export const CHART_ANIM = `<style>
+@keyframes anGrow{from{transform:scaleY(0)}}@keyframes anGrowX{from{transform:scaleX(0)}}@keyframes anDraw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes anPop{0%{transform:scale(0);opacity:0}70%{transform:scale(1.15)}100%{transform:scale(1);opacity:1}}@keyframes anFade{from{opacity:0}}
+.an-bar{transform-box:fill-box;transform-origin:50% 100%;animation:anGrow .8s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*45ms)}
+.an-barx{transform-box:fill-box;transform-origin:0 50%;animation:anGrowX .9s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*60ms)}
+.an-line{stroke-dasharray:1;animation:anDraw 1.6s ease-out .3s both}
+.an-dot,.an-cell{transform-box:fill-box;transform-origin:center;animation:anPop .5s ease-out both;animation-delay:calc(var(--i,0)*25ms + .2s)}
+.an-fade{animation:anFade .8s ease-out both;animation-delay:calc(var(--i,0)*40ms)}
+@supports (animation-timeline: view()){.an-bar,.an-barx,.an-line,.an-dot,.an-cell,.an-fade{animation-timeline:view();animation-range:entry 0% cover 30%;animation-delay:0s}}
+@media print,(prefers-reduced-motion:reduce){.an-bar,.an-barx,.an-line,.an-dot,.an-cell,.an-fade{animation:none}}
+</style>`;
+
+export function dashboardSvg(p: ConflictPicture): string | null {
+  const fn0 = p.fortnight;
+  if (!fn0 || !fn0.days.some((d) => d.n)) return null;
+  // Heights follow the content, so no panel is left half empty.
+  const areaRows = Math.max(3, fn0.areas.length);
+  const actorRows = Math.max(2, fn0.actors.length);
+  const row2 = Math.max(120 + areaRows * 24, 120 + actorRows * 34);
   const W = 1200;
-  const H = 900;
+  const H = 10 + 320 + 10 + row2 + 10 + 220 + 10;
   const o: string[] = [];
   o.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="The past two weeks of conflict" style="width:100%;height:auto;display:block;font-family:${SANS}">`);
-  o.push(`<rect width="${W}" height="${H}" fill="${PAPER}"/>`);
-  const fn = p.fortnight;
-  if (!fn) {
-    o.push(`<text x="30" y="60" font-size="14" fill="${MUTE}">Two-week trends are available from the next digest.</text></svg>`);
-    return o.join("");
-  }
+  o.push(CHART_ANIM, `<rect width="${W}" height="${H}" fill="${PAPER}"/>`);
+  const fn = fn0;
   const groups = (Object.keys(ACTOR_COLOR) as ActorGroup[]).filter((g) => fn.days.some((d) => d.byActor[g]));
 
   // 1. Two weeks, day by day, by actor; deaths as a line.
@@ -81,17 +97,17 @@ export function dashboardSvg(p: ConflictPicture): string {
         const n = d.byActor[g] ?? 0;
         if (!n) continue;
         const bh = (n / top) * ch;
-        o.push(`<rect x="${f(cx + i * bw + bw * 0.18)}" y="${f(base - bh)}" width="${f(bw * 0.64)}" height="${f(bh)}" fill="${ACTOR_COLOR[g]}"><title>${esc(dm(d.day))} · ${esc(g)}: ${n}</title></rect>`);
+        o.push(`<rect class="an-bar" style="--i:${i}" x="${f(cx + i * bw + bw * 0.18)}" y="${f(base - bh)}" width="${f(bw * 0.64)}" height="${f(bh)}" fill="${ACTOR_COLOR[g]}"><title>${esc(dm(d.day))} · ${esc(g)}: ${n}</title></rect>`);
         base -= bh;
       }
       const last = i === fn.days.length - 1;
       o.push(`<text x="${f(cx + i * bw + bw / 2)}" y="${cy + ch + 16}" text-anchor="middle" font-size="10" fill="${last ? INK : MUTE}" font-weight="${last ? 700 : 400}">${esc(wd(d.day))}</text>`);
       if (i % 7 === 0 || last) o.push(`<text x="${f(cx + i * bw + bw / 2)}" y="${cy + ch + 30}" text-anchor="middle" font-size="10" fill="${MUTE}">${esc(dm(d.day))}</text>`);
-      if (d.n) o.push(`<text x="${f(cx + i * bw + bw / 2)}" y="${f(base - 5)}" text-anchor="middle" font-size="10" font-weight="700" fill="${INK}">${d.n}</text>`);
+      if (d.n) o.push(`<text class="an-fade" style="--i:${i + 8}" x="${f(cx + i * bw + bw / 2)}" y="${f(base - 5)}" text-anchor="middle" font-size="10" font-weight="700" fill="${INK}">${d.n}</text>`);
     });
     const pts = fn.days.map((d, i) => `${f(cx + i * bw + bw / 2)},${f(cy + ch - (d.deaths / maxD) * ch * 0.92)}`);
-    o.push(`<polyline points="${pts.join(" ")}" fill="none" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>`);
-    fn.days.forEach((d, i) => o.push(`<circle cx="${f(cx + i * bw + bw / 2)}" cy="${f(cy + ch - (d.deaths / maxD) * ch * 0.92)}" r="3" fill="#fff" stroke="${INK}" stroke-width="1.6"><title>${d.deaths} civilian deaths</title></circle>`));
+    o.push(`<polyline class="an-line" pathLength="1" points="${pts.join(" ")}" fill="none" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>`);
+    fn.days.forEach((d, i) => o.push(`<circle class="an-dot" style="--i:${i + 10}" cx="${f(cx + i * bw + bw / 2)}" cy="${f(cy + ch - (d.deaths / maxD) * ch * 0.92)}" r="3" fill="#fff" stroke="${INK}" stroke-width="1.6"><title>${d.deaths} civilian deaths</title></circle>`));
     let lx = x + 22;
     const ly = y + h - 12;
     for (const g of groups) {
@@ -103,12 +119,12 @@ export function dashboardSvg(p: ConflictPicture): string {
 
   // 2. Hotspot calendar.
   {
-    const [x, y, w, h] = [10, 340, 700, 320];
+    const [x, y, w, h] = [10, 340, 700, row2];
     panel(o, x, y, w, h, "Where", "Hotspot calendar: the busiest areas, day by day");
     const areas = fn.areas;
     const gx = x + 200, gy = y + 84, cell = Math.min(30, (w - 290) / 14);
     const max = Math.max(1, ...areas.flatMap((a) => a.days));
-    const rowH = Math.min(24, (h - 120) / Math.max(1, areas.length));
+    const rowH = 24;
     fn.days.forEach((d, i) => o.push(`<text x="${f(gx + i * cell + cell / 2)}" y="${gy - 7}" text-anchor="middle" font-size="9.5" fill="${i === 13 ? INK : MUTE}" font-weight="${i === 13 ? 700 : 400}">${esc(wd(d.day))}</text>`));
     areas.forEach((a, r) => {
       const ry = gy + r * rowH;
@@ -116,7 +132,7 @@ export function dashboardSvg(p: ConflictPicture): string {
       a.days.forEach((n, i) => {
         const t = n / max;
         const fill = n ? `rgb(${Math.round(250 - t * 70)},${Math.round(220 - t * 185)},${Math.round(190 - t * 165)})` : "#f1eee6";
-        o.push(`<rect x="${f(gx + i * cell + 1.5)}" y="${f(ry + 1.5)}" width="${f(cell - 3)}" height="${f(rowH - 3)}" rx="2.5" fill="${fill}"><title>${esc(a.place)}, ${esc(dm(fn.days[i].day))}: ${n}</title></rect>`);
+        o.push(`<rect class="an-cell" style="--i:${r * 3 + i}" x="${f(gx + i * cell + 1.5)}" y="${f(ry + 1.5)}" width="${f(cell - 3)}" height="${f(rowH - 3)}" rx="2.5" fill="${fill}"><title>${esc(a.place)}, ${esc(dm(fn.days[i].day))}: ${n}</title></rect>`);
       });
       const tx = gx + 14 * cell + 10;
       const up = a.week > a.lastWeek, dn = a.week < a.lastWeek;
@@ -129,19 +145,19 @@ export function dashboardSvg(p: ConflictPicture): string {
 
   // 3. Who: actors week on week.
   {
-    const [x, y, w, h] = [720, 340, 470, 320];
+    const [x, y, w, h] = [720, 340, 470, row2];
     panel(o, x, y, w, h, "Who", "Actors, this week against last");
     const list = fn.actors;
     const max = Math.max(1, ...list.flatMap((a) => [a.week, a.lastWeek]));
     const sx = x + 165, sw = w - 240;
-    const rowH = Math.min(38, (h - 120) / Math.max(1, list.length));
+    const rowH = Math.min(38, (h - 130) / Math.max(1, list.length));
     list.forEach((a, i) => {
       const ry = y + 96 + i * rowH;
       const x1 = sx + (a.lastWeek / max) * sw, x2 = sx + (a.week / max) * sw;
       o.push(`<text x="${x + 22}" y="${f(ry + 4)}" font-size="11.5" fill="${INK}">${esc(a.group)}</text>`);
       o.push(`<line x1="${sx}" y1="${f(ry)}" x2="${sx + sw}" y2="${f(ry)}" stroke="${FAINT}"/>`);
-      o.push(`<line x1="${f(x1)}" y1="${f(ry)}" x2="${f(x2)}" y2="${f(ry)}" stroke="${a.color}" stroke-width="3" stroke-opacity="0.5"/>`);
-      o.push(`<circle cx="${f(x1)}" cy="${f(ry)}" r="5" fill="#fff" stroke="${MUTE}" stroke-width="1.6"/><circle cx="${f(x2)}" cy="${f(ry)}" r="7" fill="${a.color}" stroke="#fff" stroke-width="1.5"/>`);
+      o.push(`<line class="an-barx" style="--i:${i}" x1="${f(Math.min(x1, x2))}" y1="${f(ry)}" x2="${f(Math.max(x1, x2))}" y2="${f(ry)}" stroke="${a.color}" stroke-width="3" stroke-opacity="0.5"/>`);
+      o.push(`<circle class="an-dot" style="--i:${i * 2}" cx="${f(x1)}" cy="${f(ry)}" r="5" fill="#fff" stroke="${MUTE}" stroke-width="1.6"/><circle class="an-dot" style="--i:${i * 2 + 6}" cx="${f(x2)}" cy="${f(ry)}" r="7" fill="${a.color}" stroke="#fff" stroke-width="1.5"/>`);
       o.push(`<text x="${x + w - 22}" y="${f(ry + 4)}" text-anchor="end" font-size="11.5" font-weight="700" fill="${INK}">${a.lastWeek} → ${a.week}</text>`);
     });
     if (!list.length) o.push(`<text x="${x + 22}" y="${y + 100}" font-size="12.5" fill="${MUTE}">No incidents recorded.</text>`);
@@ -150,7 +166,7 @@ export function dashboardSvg(p: ConflictPicture): string {
 
   // 4. How: tactics week on week.
   {
-    const [x, y, w, h] = [10, 670, 1180, 220];
+    const [x, y, w, h] = [10, 350 + row2, 1180, 220];
     panel(o, x, y, w, h, "How", "Tactics, this week against last");
     const list = fn.tactics;
     const max = Math.max(1, ...list.flatMap((t) => [t.week, t.lastWeek]));
@@ -159,7 +175,7 @@ export function dashboardSvg(p: ConflictPicture): string {
     list.forEach((t, i) => {
       const cx = x + 22 + i * colW + colW / 2;
       const h1 = (t.lastWeek / max) * ch, h2 = (t.week / max) * ch;
-      o.push(`<rect x="${f(cx - 22)}" y="${f(base - h1)}" width="18" height="${f(h1)}" fill="#cfc8b8"/><rect x="${f(cx + 2)}" y="${f(base - h2)}" width="22" height="${f(h2)}" fill="${INK}"/>`);
+      o.push(`<rect class="an-bar" style="--i:${i * 2}" x="${f(cx - 22)}" y="${f(base - h1)}" width="18" height="${f(h1)}" fill="#cfc8b8"/><rect class="an-bar" style="--i:${i * 2 + 1}" x="${f(cx + 2)}" y="${f(base - h2)}" width="22" height="${f(h2)}" fill="${INK}"/>`);
       o.push(`<text x="${f(cx + 13)}" y="${f(base - h2 - 5)}" text-anchor="middle" font-size="11" font-weight="700" fill="${INK}">${t.week}</text>`);
       if (t.lastWeek) o.push(`<text x="${f(cx - 13)}" y="${f(base - h1 - 5)}" text-anchor="middle" font-size="10" fill="${MUTE}">${t.lastWeek}</text>`);
       o.push(`<text x="${f(cx)}" y="${base + 18}" text-anchor="middle" font-size="11" fill="${INK}">${esc(clip(t.tactic, Math.floor(colW / 7)))}</text>`);
@@ -183,7 +199,7 @@ export function travelSvg(t: TravelRisk): string | null {
   const H = 34 + roads.length * rowH + 36;
   const o: string[] = [];
   o.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Travel risk on the key roads" style="width:100%;height:auto;display:block;font-family:${SANS}">`);
-  o.push(`<rect width="${W}" height="${H}" fill="#fff"/>`);
+  o.push(CHART_ANIM, `<rect width="${W}" height="${H}" fill="#fff"/>`);
   const SX = 330, SW = 680;
   o.push(`<text x="20" y="22" font-size="10" letter-spacing="1.8" font-weight="700" fill="${MUTE}">ROAD</text><text x="${SX}" y="22" font-size="10" letter-spacing="1.8" font-weight="700" fill="${MUTE}">INCIDENTS ALONG THE ROAD, PAST 7 DAYS · FAINTER = OLDER</text><text x="${W - 20}" y="22" text-anchor="end" font-size="10" letter-spacing="1.8" font-weight="700" fill="${MUTE}">RISK</text>`);
   roads.forEach((r, idx) => {
@@ -199,7 +215,7 @@ export function travelSvg(t: TravelRisk): string | null {
       const k0 = (b / bins) * L, k1 = ((b + 1) / bins) * L;
       const heat = r.events.filter((e) => e.at >= k0 - 15 && e.at <= k1 + 15).reduce((s, e) => s + (1 + e.deaths / 4) * (1 - e.age * 0.08), 0);
       const c = heat >= 4 ? LEVEL_COLOR.Extreme : heat >= 2 ? LEVEL_COLOR.High : heat > 0.5 ? LEVEL_COLOR.Moderate : "#cdd5cf";
-      o.push(`<rect x="${f(SX + (b / bins) * SW)}" y="${mid - 4}" width="${f(SW / bins + 0.6)}" height="8" fill="${c}"/>`);
+      o.push(`<rect class="an-fade" style="--i:${idx * 3 + b * 0.5}" x="${f(SX + (b / bins) * SW)}" y="${mid - 4}" width="${f(SW / bins + 0.6)}" height="8" fill="${c}"/>`);
     }
     o.push(`<circle cx="${SX}" cy="${mid}" r="4" fill="#cdd5cf"/><circle cx="${SX + SW}" cy="${mid}" r="4" fill="#cdd5cf"/>`);
     for (const tw of r.towns) {
@@ -212,7 +228,7 @@ export function travelSvg(t: TravelRisk): string | null {
       const lift = placed.filter((p) => Math.abs(p - ex) < 8).length;
       placed.push(ex);
       const ey = mid - 9 - lift * 7;
-      o.push(`<g opacity="${f(Math.max(0.35, 1 - e.age * 0.1))}"><path transform="translate(${f(ex)},${f(ey)}) scale(0.55)" d="M0,0 c-3,-7 -11,-11 -11,-19 a11,11 0 1 1 22,0 c0,8 -8,12 -11,19z" fill="${ACTOR_COLOR[e.actor]}" stroke="#fff" stroke-width="2"/><title>${esc(`${e.tactic} · ${e.actor} · km ${e.at}${e.deaths ? ` · ${e.deaths} killed` : ""} · ${e.age === 0 ? "on the day" : `${e.age} days earlier`}`)}</title></g>`);
+      o.push(`<g opacity="${f(Math.max(0.35, 1 - e.age * 0.1))}"><g class="an-dot" style="--i:${idx * 4 + 20}"><path transform="translate(${f(ex)},${f(ey)}) scale(0.55)" d="M0,0 c-3,-7 -11,-11 -11,-19 a11,11 0 1 1 22,0 c0,8 -8,12 -11,19z" fill="${ACTOR_COLOR[e.actor]}" stroke="#fff" stroke-width="2"/><title>${esc(`${e.tactic} · ${e.actor} · km ${e.at}${e.deaths ? ` · ${e.deaths} killed` : ""} · ${e.age === 0 ? "on the day" : `${e.age} days earlier`}`)}</title></g></g>`);
     }
     const c = LEVEL_COLOR[r.level];
     o.push(`<rect x="${W - 140}" y="${y + 22}" width="120" height="30" rx="15" fill="${c}"/><text x="${W - 80}" y="${y + 42}" text-anchor="middle" font-size="12.5" font-weight="800" letter-spacing="1" fill="#fff">${r.level.toUpperCase()}</text>`);

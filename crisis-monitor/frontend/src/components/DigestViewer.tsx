@@ -39,6 +39,8 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
   const [id, setId] = useState<string | null>(initialId ?? null);
   const [html, setHtml] = useState<string | null>(null);
   const [pdfData, setPdfData] = useState<import("./digestPdf").DigestPdfData | null>(null);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareMsg, setShareMsg] = useState("");
   const [current, setCurrent] = useState<DigestSummary | null>(null);
   const [following, setFollowing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -71,6 +73,8 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
         setCurrent(r.digest);
         setHtml(r.html);
         setPdfData(r.pdf ?? null);
+        setShareUrl(r.share ? `${window.location.origin}${r.share}` : null);
+        setShareMsg("");
         setFollowing(r.following);
         if (!r.html) setError(r.digest.error ? `This digest could not be written: ${r.digest.error}` : "This digest is still being written.");
       })
@@ -98,6 +102,26 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   const print = () => frame.current?.contentWindow?.print();
+  // Publish a link anyone can open without an account (the same link while it stays active), and copy it.
+  const share = async () => {
+    if (!current) return;
+    setBusy("share");
+    try {
+      const r = await api.shareDigest(current.id);
+      const url = `${window.location.origin}${r.path}`;
+      setShareUrl(url);
+      await navigator.clipboard?.writeText(url).then(() => setShareMsg("Link copied")).catch(() => setShareMsg(url));
+    } catch (e) {
+      setShareMsg(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(null);
+  };
+  const unshare = async () => {
+    if (!current || !window.confirm("Turn this link off? Anyone who has it will no longer be able to open the digest.")) return;
+    await api.unshareDigest(current.id).catch(() => undefined);
+    setShareUrl(null);
+    setShareMsg("Link turned off");
+  };
   // The interactive PDF: hover cards and links on the map, every source a link (components/digestPdf.ts).
   const downloadPdf = async () => {
     if (!pdfData) return;
@@ -105,7 +129,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
     setError(null);
     try {
       const { buildDigestPdf } = await import("./digestPdf");
-      const bytes = await buildDigestPdf(pdfData);
+      const bytes = await buildDigestPdf({ ...pdfData, shareUrl });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/pdf" }));
       a.download = `${fileName}.pdf`;
@@ -172,6 +196,11 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
             <button style={btn(true)} disabled={!pdfData || busy === "pdf"} onClick={() => void downloadPdf()} title="A PDF whose map shows each development's details on hover (Adobe Acrobat / Reader) and opens its source on click; every source is a link">
               {busy === "pdf" ? "Making the PDF…" : "Interactive PDF"}
             </button>
+            <button style={btn(!!shareUrl)} disabled={!html || busy === "share"} onClick={() => void share()} title="Publish a link anyone can open, no account needed, and copy it">
+              {busy === "share" ? "Publishing…" : shareUrl ? "Copy share link" : "Share link"}
+            </button>
+            {shareUrl && <button style={btn()} onClick={() => void unshare()} title="Turn the published link off">Unpublish</button>}
+            {shareMsg && <span style={{ fontSize: 12, color: "#9fb2c8", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{shareMsg}</span>}
             <button style={btn()} disabled={!html} onClick={print}>Print</button>
             <button style={btn()} disabled={!html} onClick={download}>Download</button>
             <button style={btn()} onClick={onClose} aria-label="Close">✕</button>

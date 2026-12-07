@@ -142,7 +142,7 @@ function canvas(countries: string[], root: string, pad = 0.08) {
     `<clipPath id="${root}Clip"><rect x="${MAP.x}" y="${MAP.y}" width="${MAP.w}" height="${MAP.h}"/></clipPath></defs>` +
     `<rect width="${W}" height="${H}" fill="#0b1626"/><rect x="${MAP.x}" y="${MAP.y}" width="${MAP.w}" height="${MAP.h}" fill="url(#${root}Sea)"/>`;
   const close = () =>
-    `<g>${cards.join("")}</g><style>.bmcard{opacity:0;pointer-events:none;transition:opacity .12s}.bmhv{cursor:pointer;outline:none}${css.length ? `${css.join(",")}{opacity:1}` : ""}@keyframes bmPulse{0%{opacity:.9;transform:scale(.9)}70%{opacity:.25;transform:scale(1.12)}100%{opacity:.9;transform:scale(.9)}}.bmPulse{transform-box:fill-box;transform-origin:center;animation:bmPulse 2.8s ease-out infinite}@media print{.bmPulse{animation:none}.bmcard{display:none}}</style></svg>`;
+    `<g>${cards.join("")}</g><style>@keyframes anDrop{from{transform:translateY(-26px);opacity:0}}@keyframes anZone{from{transform:scale(.2);opacity:0}}.an-drop{transform-box:fill-box;animation:anDrop .65s cubic-bezier(.2,.9,.3,1.25) both;animation-delay:calc(var(--i,0)*90ms + .2s)}.an-zone{transform-box:fill-box;transform-origin:center;animation:anZone 1s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*180ms + .2s)}@supports (animation-timeline: view()){.an-drop,.an-zone{animation-timeline:view();animation-range:entry 0% cover 35%;animation-delay:0s}}@media print,(prefers-reduced-motion:reduce){.an-drop,.an-zone{animation:none}}.bmcard{opacity:0;pointer-events:none;transition:opacity .12s}.bmhv{cursor:pointer;outline:none}${css.length ? `${css.join(",")}{opacity:1}` : ""}@keyframes bmPulse{0%{opacity:.9;transform:scale(.9)}70%{opacity:.25;transform:scale(1.12)}100%{opacity:.9;transform:scale(.9)}}.bmPulse{transform-box:fill-box;transform-origin:center;animation:bmPulse 2.8s ease-out infinite}@media print{.bmPulse{animation:none}.bmcard{display:none}}</style></svg>`;
   const titleStrip = (o: string[], kicker: string, title: string, hint: string) => {
     o.push(`<rect x="0" y="0" width="${W}" height="${TOP}" fill="#0f1b2d"/><rect x="0" y="${TOP - 2}" width="${W}" height="2" fill="#d4af37"/>`);
     o.push(`<text x="24" y="28" font-size="11" letter-spacing="3" font-weight="700" fill="#d4af37">${esc(kicker)}</text><text x="24" y="54" font-size="20" font-weight="700" fill="#fff">${esc(title)}</text>`);
@@ -291,7 +291,7 @@ export function regionalMap(opts: { scope: string; scopeName: string; dayLabel: 
     const id = `rgp${p.n}`;
     const glow = p.risk === "Extreme" || p.risk === "High" ? `<circle cx="${f(x)}" cy="${f(y - 20)}" r="26" fill="${color}" fill-opacity="0.18" class="bmPulse"/>` : "";
     const a = p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener" xlink:href="${esc(p.url)}">` : "";
-    marks.push(`${a}<g id="${id}" class="bmhv" tabindex="0" filter="url(#rgmapSh)">${glow}${marker(p.kind, x, y, color)}<text x="${f(x)}" y="${f(y - 18)}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff">${p.n}</text></g>${p.url ? "</a>" : ""}`);
+    marks.push(`${a}<g id="${id}" class="bmhv an-drop" style="--i:${p.n}" tabindex="0" filter="url(#rgmapSh)">${glow}${marker(p.kind, x, y, color)}<text x="${f(x)}" y="${f(y - 18)}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff">${p.n}</text></g>${p.url ? "</a>" : ""}`);
     const body = [
       clip([p.place, countryName(p.country)].filter(Boolean).join(", ") + (p.approx ? " (country)" : ""), 46),
       [KIND_LABEL[p.kind], `${p.risk} risk`, p.priority && `${p.priority} priority`].filter(Boolean).join(" · "),
@@ -395,7 +395,7 @@ export function warningMap(opts: { scope: string; scopeName: string; dayLabel: s
     const [x, y] = c.px(z.lon!, z.lat!);
     const color = CONF[z.confidence] ?? CONF.Low;
     const id = `ewz${z.n}`;
-    o.push(`<g id="${id}" class="bmhv" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-width="2.2" stroke-dasharray="8 6"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(r * 0.55)}" fill="${color}" fill-opacity="0.12" class="bmPulse"/>${
+    o.push(`<g id="${id}" class="bmhv an-zone" style="--i:${z.n}" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${color}" fill-opacity="0.12" stroke="${color}" stroke-width="2.2" stroke-dasharray="8 6"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(r * 0.55)}" fill="${color}" fill-opacity="0.12" class="bmPulse"/>${
       z.scale === "cross-border" ? `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r + 10)}" fill="none" stroke="${color}" stroke-width="1" stroke-opacity="0.6"/>` : ""
     }</g>`);
     labels.push(`<g style="pointer-events:none"><circle cx="${f(x)}" cy="${f(y)}" r="15" fill="#0b1626" stroke="${color}" stroke-width="2.6" filter="url(#ewmapSh)"/><text x="${f(x)}" y="${f(y + 4.5)}" text-anchor="middle" font-size="12.5" font-weight="800" fill="#fff">${z.n}</text><text x="${f(x)}" y="${f(y + 32)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#fff" stroke="#0b1626" stroke-width="3.5" paint-order="stroke">${esc(clip(z.indicator, 34))}</text></g>`);

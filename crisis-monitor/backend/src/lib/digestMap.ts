@@ -286,7 +286,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     const d = pts.map(([la, lo], i) => { const [x, y] = px(lo, la); return `${i ? "L" : "M"}${f(x)},${f(y)}`; }).join("");
     const id = `dgr${idx}`;
     const c = RISK_FILL[rd.level];
-    o.push(`<g id="${id}" class="dghv dgroad" tabindex="0"><path d="${d}" fill="none" stroke="transparent" stroke-width="14"/><path d="${d}" fill="none" stroke="#050b14" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.85"/><path d="${d}" fill="none" stroke="${c}" stroke-width="${rd.level === "Low" ? 2 : 3.6}" stroke-opacity="${rd.level === "Low" ? 0.55 : 1}" stroke-linecap="round" stroke-linejoin="round"${rd.approximate ? ' stroke-dasharray="7 5"' : ""}/></g>`);
+    o.push(`<g id="${id}" class="dghv dgroad an-in" style="--i:${idx}" tabindex="0"><path d="${d}" fill="none" stroke="transparent" stroke-width="14"/><path d="${d}" fill="none" stroke="#050b14" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.85"/><path d="${d}" fill="none" stroke="${c}" stroke-width="${rd.level === "Low" ? 2 : 3.6}" stroke-opacity="${rd.level === "Low" ? 0.55 : 1}" stroke-linecap="round" stroke-linejoin="round"${rd.approximate ? ' stroke-dasharray="7 5"' : ""}/></g>`);
     const mid = pts[Math.floor(pts.length / 2)];
     const [mx, my] = px(mid[1], mid[0]);
     const body = [
@@ -307,7 +307,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     const s = continent ? 0.42 : 0.55;
     const age = i.age ?? 0;
     const op = Math.max(0.35, 1 - age * 0.1);
-    o.push(`<g id="${id}" class="dghv" tabindex="0" opacity="${f(op)}"><circle cx="${f(x)}" cy="${f(y)}" r="9" fill="transparent"/>${age === 0 ? `<circle cx="${f(x)}" cy="${f(y - 7)}" r="9" fill="none" stroke="#fff" stroke-width="1.4" stroke-opacity="0.8"/>` : ""}<path transform="translate(${f(x)},${f(y)}) scale(${s})" d="M0,0 c-3,-7 -11,-11 -11,-19 a11,11 0 1 1 22,0 c0,8 -8,12 -11,19z" fill="${i.color}" stroke="#fff" stroke-width="2" stroke-opacity="0.9"/></g>`);
+    o.push(`<g id="${id}" class="dghv an-drop" style="--i:${(idx % 30) * 0.6 + 4}" tabindex="0" opacity="${f(op)}"><circle cx="${f(x)}" cy="${f(y)}" r="9" fill="transparent"/>${age === 0 ? `<circle cx="${f(x)}" cy="${f(y - 7)}" r="9" fill="none" stroke="#fff" stroke-width="1.4" stroke-opacity="0.8"/>` : ""}<path transform="translate(${f(x)},${f(y)}) scale(${s})" d="M0,0 c-3,-7 -11,-11 -11,-19 a11,11 0 1 1 22,0 c0,8 -8,12 -11,19z" fill="${i.color}" stroke="#fff" stroke-width="2" stroke-opacity="0.9"/></g>`);
     const body = [
       clip(`${i.actor} · ${i.tactic}`, 46),
       ...(i.deaths ? [`${i.deaths} civilian death${i.deaths === 1 ? "" : "s"} recorded`] : []),
@@ -324,7 +324,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     const [x, y] = px(e.lon, e.lat);
     const c = LEVEL_COLOR[e.level] ?? "#ffc94a";
     const id = `dge${idx}`;
-    o.push(`<g id="${id}" class="dghv" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="20" fill="none" stroke="${c}" stroke-width="2" class="dgPulse"/><rect x="${f(x - 8)}" y="${f(y - 8)}" width="16" height="16" transform="rotate(45 ${f(x)} ${f(y)})" fill="${c}" stroke="#fff" stroke-width="1.6" filter="url(#dgShadow)"/><text x="${f(x)}" y="${f(y + 4)}" text-anchor="middle" font-size="11" font-weight="900" fill="#1a0a0a">!</text></g>`);
+ o.push(`<g id="${id}" class="dghv an-drop" style="--i:${idx + 12}" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="20" fill="none" stroke="${c}" stroke-width="2" class="dgPulse"/><rect x="${f(x - 8)}" y="${f(y - 8)}" width="16" height="16" transform="rotate(45 ${f(x)} ${f(y)})" fill="${c}" stroke="#fff" stroke-width="1.6" filter="url(#dgShadow)"/><text x="${f(x)}" y="${f(y + 4)}" text-anchor="middle" font-size="11" font-weight="900" fill="#1a0a0a">!</text></g>`);
     const body = [clip(`${e.place}`, 46), ...wrap(e.summary || "", 46, 5)].filter(Boolean);
     card(id, x, y, c, `Escalation · ${e.level}`, e.headline, body, false);
     spots.push({ id, kind: "escalation", x, y, r: 14, title: e.headline, lines: [`${e.level.toUpperCase()} escalation`, ...body], url: null, color: c, meta: [`${e.level} escalation`, e.place].filter(Boolean), full: e.summary || "" });
@@ -345,7 +345,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     const color = RISK_FILL[pin.risk];
     const r = HALO[pin.risk];
     const open = pin.url ? `<a href="${esc(pin.url)}" target="_blank" rel="noopener" xlink:href="${esc(pin.url)}">` : "";
-    o.push(`${open}<g id="${id}" class="dghv dgpin" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="${r}" fill="url(#dgHalo${pin.risk})"${pin.risk === "Extreme" || pin.risk === "High" ? ' class="dgPulse"' : ""}/>`);
+    o.push(`${open}<g id="${id}" class="dghv dgpin an-drop" style="--i:${pin.n + 16}" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="${r}" fill="url(#dgHalo${pin.risk})"${pin.risk === "Extreme" || pin.risk === "High" ? ' class="dgPulse"' : ""}/>`);
     o.push(`<g filter="url(#dgShadow)"><path d="M${f(x)},${f(y)} c-3.5,-8 -13,-12 -13,-22 a13,13 0 1 1 26,0 c0,10 -9.5,14 -13,22z" fill="#0b1626" stroke="${color}" stroke-width="2.6"/></g>`);
     o.push(`<text x="${f(x)}" y="${f(y - 17.5)}" text-anchor="middle" font-size="12.5" font-weight="800" fill="#fff">${pin.n}</text>`);
     if (pin.place && !continent) o.push(`<text x="${f(x + 16)}" y="${f(y - 6)}" font-size="11.5" font-weight="600" fill="#eef3fa" stroke="#0b1626" stroke-width="3" paint-order="stroke">${esc(clip(pin.place, 26))}</text>`);
@@ -469,7 +469,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
 
   // Hover cards on top, hidden until their marker is hovered.
   o.push(`<g class="dgcards">${cards.join("")}</g>`);
-  o.push(`<style>.dgcard{opacity:0;pointer-events:none;transition:opacity .12s}.dghv{cursor:pointer;outline:none}.dgpin:hover path{stroke-width:3.6}${css.length ? `${css.join(",")}{opacity:1}` : ""}@keyframes dgPulse{0%{opacity:.95;transform:scale(.85)}70%{opacity:.2;transform:scale(1.2)}100%{opacity:.95;transform:scale(.85)}}.dgPulse{transform-box:fill-box;transform-origin:center;animation:dgPulse 2.4s ease-out infinite}@media print{.dgPulse{animation:none}.dgcard{display:none}}</style>`);
+  o.push(`<style>@keyframes anDrop{from{transform:translateY(-26px);opacity:0}}@keyframes anIn{from{opacity:0}}.an-drop{transform-box:fill-box;animation:anDrop .65s cubic-bezier(.2,.9,.3,1.25) both;animation-delay:calc(var(--i,0)*70ms + .2s)}.an-in{animation:anIn 1.2s ease-out both;animation-delay:calc(var(--i,0)*120ms)}@supports (animation-timeline: view()){.an-drop,.an-in{animation-timeline:view();animation-range:entry 0% cover 35%;animation-delay:0s}}@media print,(prefers-reduced-motion:reduce){.an-drop,.an-in{animation:none}}.dgcard{opacity:0;pointer-events:none;transition:opacity .12s}.dghv{cursor:pointer;outline:none}.dgpin:hover path{stroke-width:3.6}${css.length ? `${css.join(",")}{opacity:1}` : ""}@keyframes dgPulse{0%{opacity:.95;transform:scale(.85)}70%{opacity:.2;transform:scale(1.2)}100%{opacity:.95;transform:scale(.85)}}.dgPulse{transform-box:fill-box;transform-origin:center;animation:dgPulse 2.4s ease-out infinite}@media print{.dgPulse{animation:none}.dgcard{display:none}}</style>`);
   o.push(`</svg>`);
   return { svg: o.join(""), w: W, h: H, spots };
 }

@@ -137,6 +137,9 @@ export async function ensureDigestTables(env: Env): Promise<void> {
   // Every report a digest used, so no later digest of the country uses it again.
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS digest_sources (country_code TEXT NOT NULL, day TEXT NOT NULL, url TEXT NOT NULL, title_key TEXT NOT NULL)`).run();
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_digest_sources ON digest_sources (country_code, url)`).run();
+  // Published links: anyone with the token can open the digest, until the link is revoked.
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS digest_shares (token TEXT PRIMARY KEY, digest_id TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL, revoked_at TEXT)`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_digest_shares_digest ON digest_shares (digest_id)`).run();
   // South Sudan is the first country followed.
   await env.DB.prepare("INSERT OR IGNORE INTO digest_countries (country_code, added_at) VALUES ('SS', ?)").bind(nowIso()).run();
   // The Africa digest is written every day from its introduction, once (an admin can turn it off and it stays off).
@@ -1074,7 +1077,10 @@ export function digestHtml(c: DigestContent): string {
   const side = `<aside class="side">${c.outlook ? `<div class="outlook"><span>Assessment · outlook</span><p>${esc(c.outlook)}</p></div>` : ""}${
     topPatterns.length ? `<div class="mini"><span>Key patterns, past two weeks</span>${topPatterns.map((p) => `<p><b>${esc(p.title)}.</b> ${esc(p.detail)}</p>`).join("")}</div>` : ""
   }</aside>`;
-  const s1 = `<section class="sec intro" style="--c:#0d1b2a"><div class="opener" style="--c:#0d1b2a"><span class="sno">01</span><div><span class="kick">Executive intelligence summary</span><h2>Key judgements</h2></div></div><div class="twocol"><div>${judgements}</div>${side}</div></section>`;
+  const hasSide = !!c.outlook || topPatterns.length > 0;
+  const s1 = `<section class="sec intro" style="--c:#0d1b2a"><div class="opener" style="--c:#0d1b2a"><span class="sno">01</span><div><span class="kick">Executive intelligence summary</span><h2>Key judgements</h2></div></div>${
+    hasSide ? `<div class="twocol"><div>${judgements}</div>${side}</div>` : judgements
+  }</section>`;
 
   // The map.
   const mapSec = map
@@ -1098,7 +1104,9 @@ export function digestHtml(c: DigestContent): string {
   const fortnight = pic
     ? `<section class="sec" style="--c:#0d1b2a">${opener("From the Lens conflict monitoring", "The fortnight in conflict", "#0d1b2a", "Trends over the past 14 days from the Lens incident database and escalation monitor, this week against the week before.")}${spots}${
         dashboard ? `<div class="dash">${dashboard}</div>` : ""
-      }${escList}</section>`
+      }${!dashboard && !spots ? `<p class="none">No conflict incident was recorded for ${esc(c.countryName)} in the past 14 days by the Lens incident database, its conflict monitor or GDELT. This does not mean none happened.</p>` : ""}${escList}${
+        pic.sources ? `<p class="basis">Sources for the period: incident database ${pic.sources.database}${pic.sources.awaitingReview ? ` (+${pic.sources.awaitingReview} awaiting review)` : ""} · Lens conflict monitor ${pic.sources.monitor}${pic.sources.gdelt ? ` · GDELT top-up ${pic.sources.gdelt}` : ""}.</p>` : ""
+      }</section>`
     : "";
 
   // 03 Travel risk.
@@ -1236,6 +1244,11 @@ a{color:inherit}
 .covl{font-size:14px;color:var(--ink2);padding-left:20px}.covl li{margin-bottom:6px}
 .refs{font-size:13px;padding-left:22px;columns:2;column-gap:40px}.refs li{margin-bottom:12px;break-inside:avoid}.refs a{font-weight:600;text-decoration:none}.refs a.ext{display:block;font-weight:400;color:#1d3f73;font-size:12px;margin-top:2px}
 footer{background:#0b1726;color:#9fb2c8;padding:28px 56px 34px;font-size:12px;line-height:1.6}footer b{color:var(--gold2);letter-spacing:.2em;font-size:10.5px}
+.spots>.spot:last-child:nth-child(odd),.areas>.area:last-child:nth-child(odd),.ewgrid>.ew:last-child:nth-child(odd){grid-column:1/-1}
+@keyframes rise{from{opacity:0;transform:translateY(24px)}}@keyframes glow{50%{box-shadow:0 0 18px color-mix(in srgb,var(--g) 70%,transparent)}}
+.gauge span.on{animation:glow 2.6s ease-in-out infinite}
+@supports (animation-timeline: view()){.ent,.spot,.ew,.area,.esc,.kj li,.tt tr,.watch li,.plate,.dash,.roads,.mframe{animation:rise linear both;animation-timeline:view();animation-range:entry 0% cover 18%}}
+@media print,(prefers-reduced-motion:reduce){.ent,.spot,.ew,.area,.esc,.kj li,.tt tr,.watch li,.plate,.dash,.roads,.mframe,.gauge span.on{animation:none!important}}
 @media print{body{background:#fff}.page{box-shadow:none;max-width:none}.cover,.mapsec,footer,.pri,.kpri,.chip,.lvl,.lvlbig,.side .outlook,.gauge span{-webkit-print-color-adjust:exact;print-color-adjust:exact}.mapsec,.dash,.roads{page-break-inside:avoid}}
 @media(max-width:820px){.cover,.sec,.mapsec,footer{padding-left:22px;padding-right:22px}.cvgrid,.twocol{grid-template-columns:1fr}.cover h1{font-size:40px}.spots,.areas,.ewgrid{grid-template-columns:1fr}.ent{grid-template-columns:1fr;gap:8px}.rail{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rail .no{font-size:28px;margin:0}.cov{grid-template-columns:repeat(2,1fr)}.refs{columns:1}.ew dl{grid-template-columns:1fr}}
 </style></head><body><div class="page">
@@ -1249,3 +1262,11 @@ ${pillars}${ew}${watch}${coverage}
 </div></body></html>`;
 }
 const clipText = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+
+/** For tests: publish a link to a digest directly. */
+export async function shareDigestForTest(env: Env, digestId: string, by: string): Promise<string> {
+  await ensureDigestTables(env);
+  const token = `t${Math.random().toString(36).slice(2, 12)}`;
+  await env.DB.prepare("INSERT INTO digest_shares (token, digest_id, created_by, created_at) VALUES (?,?,?,?)").bind(token, digestId, by, new Date().toISOString()).run();
+  return token;
+}

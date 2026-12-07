@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
 import {
-  deliverDigest, digestCountries, digestLayout, CONTINENT, digestDayFor, eatDay, digestHtml, getDigest, isFollowing, listDigests, setDigestCountry, setFollowing, writeDigest,
+  deliverDigest, digestCountries, digestLayout, ensureDigestTables, CONTINENT, digestDayFor, eatDay, digestHtml, getDigest, isFollowing, listDigests, setDigestCountry, setFollowing, writeDigest,
   type DigestContent,
 } from "../lib/dailyDigest";
 import { isReviewCountry } from "../lib/reviewCollector";
@@ -23,17 +23,56 @@ digestsRouter.get("/", async (c) => {
   return c.json({ digests, countries, following, available });
 });
 
+/** The digest's page and the data its interactive PDF is built from. */
+function digestPayload(content: DigestContent | null) {
+  if (!content) return { html: null, pdf: null };
+  const l = digestLayout(content);
+  return {
+    html: digestHtml(content),
+    pdf: { content: { ...content, entries: l.ordered }, map: l.map, dashboard: l.dashboard, roads: l.roads, threat: l.threat, regional: l.regional, warnings: l.warnings },
+  };
+}
+const activeShare = (env: Env, digestId: string) =>
+  env.DB.prepare("SELECT token FROM digest_shares WHERE digest_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1").bind(digestId).first<{ token: string }>();
+
 digestsRouter.get("/:id", async (c) => {
   const row = await getDigest(c.env, c.req.param("id"));
   if (!row) return c.json({ error: "Digest not found" }, 404);
   const content = row.content ? (JSON.parse(row.content) as DigestContent) : null;
+  const share = await activeShare(c.env, row.id);
   return c.json({
+    share: share ? `/shared-digest/${share.token}` : null,
     digest: { id: row.id, country_code: row.country_code, day: row.day, status: row.status, error: row.error, written_at: row.written_at },
-    html: content ? digestHtml(content) : null,
-    // For the interactive PDF, built in the browser: the content, and the map with its hover spots.
-    pdf: content ? (() => { const l = digestLayout(content); return { content: { ...content, entries: l.ordered }, map: l.map, dashboard: l.dashboard, roads: l.roads, threat: l.threat, regional: l.regional, warnings: l.warnings }; })() : null,
+    ...digestPayload(content),
     following: await isFollowing(c.env, c.get("userId"), row.country_code),
   });
+});
+
+/** Publish a link to the digest (the same link while it stays active), or revoke it. */
+digestsRouter.post("/:id/share", async (c) => {
+  const row = await getDigest(c.env, c.req.param("id"));
+  if (!row || row.status === "failed" || !row.content) return c.json({ error: "This digest is not ready to share" }, 400);
+  const existing = await activeShare(c.env, row.id);
+  if (existing) return c.json({ path: `/shared-digest/${existing.token}` });
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  await c.env.DB.prepare("INSERT INTO digest_shares (token, digest_id, created_by, created_at) VALUES (?,?,?,?)").bind(token, row.id, c.get("userId"), new Date().toISOString()).run();
+  return c.json({ path: `/shared-digest/${token}` });
+});
+digestsRouter.delete("/:id/share", async (c) => {
+  await c.env.DB.prepare("UPDATE digest_shares SET revoked_at = ? WHERE digest_id = ? AND revoked_at IS NULL").bind(new Date().toISOString(), c.req.param("id")).run();
+  return c.json({ ok: true });
+});
+
+/** A published digest, for anyone with its link: the page and its PDF data, nothing else. */
+export const publicDigestsRouter = new Hono<{ Bindings: Env }>();
+publicDigestsRouter.get("/:token", async (c) => {
+  await ensureDigestTables(c.env);
+  const share = await c.env.DB.prepare("SELECT digest_id FROM digest_shares WHERE token = ? AND revoked_at IS NULL").bind(c.req.param("token")).first<{ digest_id: string }>();
+  const row = share ? await getDigest(c.env, share.digest_id) : null;
+  if (!row?.content) return c.json({ error: "This link is not active." }, 404);
+  const content = JSON.parse(row.content) as DigestContent;
+  return c.json({ title: `${content.country === CONTINENT ? "Africa" : content.countryName} Daily Intelligence Brief`, day: row.day, ...digestPayload(content) });
 });
 
 const followSchema = z.object({ country: z.string().min(2).max(3), following: z.boolean() });

@@ -53,6 +53,8 @@ export interface DigestPdfData {
   roads?: string | null;
   threat?: string;
   regional?: DigestPdfData["map"];
+  /** The published link, for the animated online version. */
+  shareUrl?: string | null;
   warnings?: DigestPdfData["map"];
   map: { svg: string; w: number; h: number; spots: { id: string; kind: string; x: number; y: number; r: number; title: string; lines: string[]; url: string | null; color: string; meta?: string[]; full?: string }[] } | null;
   dashboard: string | null;
@@ -103,7 +105,9 @@ const regionName = (() => {
 const countryName = (c: string | null) => (c === "AFR" ? "Africa" : regionName(c));
 
 async function svgToPng(svg: string, w: number, h: number, scale = 2.2): Promise<Uint8Array> {
-  const sized = svg.replace(/<svg /, `<svg width="${Math.round(w * scale)}" height="${Math.round(h * scale)}" `);
+  // The finished state of every chart and map: animations off (a PDF cannot play them; the online version does).
+  const sized = svg
+    .replace(/<svg ([^>]*)>/, `<svg width="${Math.round(w * scale)}" height="${Math.round(h * scale)}" $1><style>*{animation:none!important;transition:none!important}</style>`);
   const url = URL.createObjectURL(new Blob([sized], { type: "image/svg+xml" }));
   try {
     const img = new Image();
@@ -142,7 +146,10 @@ class Writer {
   get width() {
     return this.W - 2 * this.M;
   }
+  /** Called before each new portrait page: queued map pages go in there, at a natural break. */
+  beforeNewPage: (() => void) | null = null;
   newPage(running = true) {
+    this.beforeNewPage?.();
     this.page = this.doc.addPage(PageSizes.A4);
     this.pages.push(this.page);
     this.y = this.H - this.M;
@@ -281,6 +288,12 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
       w.page.drawText(c.travel.overall.toUpperCase(), { x: gx + 60, y: w.H - 84, size: 7.5, font: bold, color: hex(LEVEL_COLOR[c.travel.overall] ?? "#ffffff") });
     }
   }
+  if (data.shareUrl) {
+    const t = "Animated online version  >";
+    const tw = bold.widthOfTextAtSize(t, 8.5);
+    w.page.drawText(t, { x: w.W - w.M - tw, y: w.H - band + 14, size: 8.5, font: bold, color: GOLD });
+    w.link(w.page, [w.W - w.M - tw, w.H - band + 10, w.W - w.M, w.H - band + 24], data.shareUrl);
+  }
   w.y = w.H - band - 26;
 
   // 1. Executive summary.
@@ -310,52 +323,66 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     w.page.drawRectangle({ x: w.M, y: w.y, width: 3, height: top - w.y, color: GOLD });
   }
 
-  // A map on its own landscape page, then its details page. Every marker carries a PDF comment with its details,
-  // which hover-capable viewers (Adobe Acrobat and Reader, Firefox, Foxit, PDF-XChange and most web viewers built on
-  // pdf.js) show as a pop-up when the pointer is over it; under the comment, a link to the marker's entry on the
-  // details page, so a tap or click works in every viewer, phones and Chrome included.
-  const mapPage = async (m: NonNullable<DigestPdfData["map"]>, caption: string, keyTitle: string) => {
-    const png = await doc.embedPng(await svgToPng(m.svg, m.w, m.h));
-    const [LW, LH] = [PageSizes.A4[1], PageSizes.A4[0]];
-    const page = doc.addPage([LW, LH]);
-    w.pages.push(page);
-    const mw = LW - 40;
-    const mh = (mw * m.h) / m.w;
-    const mx = 20;
-    const my = Math.max(46, (LH - mh) / 2 + 8);
-    page.drawImage(png, { x: mx, y: my, width: mw, height: mh });
-    page.drawText(safe(caption), { x: mx, y: my - 13, size: 8, font: reg, color: MUTE });
-    const spots = mapSpots(m, { mx, my, mw, mh });
-    // The details page: every marker in full, with its source.
-    w.newPage();
-    const backY = w.y;
-    w.heading("•", keyTitle, "#0f1b2d");
-    w.page.drawText("< Back to the map", { x: w.W - w.M - bold.widthOfTextAtSize("< Back to the map", 8.5), y: backY - 12, size: 8.5, font: bold, color: LINK });
-    internalLink(w.page, [w.W - w.M - bold.widthOfTextAtSize("< Back to the map", 8.5), backY - 15, w.W - w.M, backY - 2], page, LH);
-    const anchors = new Map<string, { page: PDFPage; y: number }>();
-    const groups: [string, string][] = [["development", "Developments"], ["escalation", "Escalations and warnings"], ["road", "Roads"], ["incident", "Incidents, past 7 days"]];
-    for (const [kind, label] of groups) {
-      const num = (t: string) => Number(/^(?:Early warning )?(\d+)/.exec(t)?.[1] ?? 999);
-      const list = spots.filter((s) => s.kind === kind).sort((a, b) => num(a.title) - num(b.title));
-      if (!list.length) continue;
-      w.sub(label);
-      for (const s of list) {
-        w.ensure(kind === "incident" ? 26 : 44);
-        anchors.set(s.id, { page: w.page, y: w.y + 6 });
-        const top = w.y;
-        w.text(s.title, { x: w.M + 10, font: bold, size: kind === "incident" ? 8.8 : 9.8, gap: 1 });
-        w.text(s.meta.join("  ·  "), { x: w.M + 10, size: kind === "incident" ? 7.8 : 8.3, font: bold, color: MUTE, gap: 1 });
-        if (s.full) w.text(s.full, { x: w.M + 10, size: kind === "incident" ? 8 : 8.8, color: hex("#26313d"), gap: 2 });
-        if (s.url) w.links("Source:", [{ text: s.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 70), url: s.url }], w.M + 10);
-        w.page.drawRectangle({ x: w.M, y: w.y + 3, width: 3, height: Math.max(4, top - w.y - 3), color: hex(s.color) });
-        w.y -= 3;
-      }
+  // Maps on their own landscape pages, placed at the next natural page break so the text runs on without gaps; their
+  // details in an appendix at the end. Every marker carries a PDF comment with its details, which hover-capable
+  // viewers (Adobe Acrobat and Reader, Firefox, Foxit, PDF-XChange, most web viewers) show as a pop-up; under the
+  // comment, a link to the marker's entry in the appendix, so a tap or click works in every viewer.
+  type Placed = { page: PDFPage; spots: Spot[]; keyTitle: string; LH: number };
+  const placed: Placed[] = [];
+  const pending: { png: Awaited<ReturnType<typeof doc.embedPng>>; m: NonNullable<DigestPdfData["map"]>; caption: string; keyTitle: string }[] = [];
+  const flushMaps = () => {
+    for (const q of pending.splice(0)) {
+      const [LW, LH] = [PageSizes.A4[1], PageSizes.A4[0]];
+      const page = doc.addPage([LW, LH]);
+      w.pages.push(page);
+      const mw = LW - 40;
+      const mh = (mw * q.m.h) / q.m.w;
+      const mx = 20;
+      const my = Math.max(46, (LH - mh) / 2 + 8);
+      page.drawImage(q.png, { x: mx, y: my, width: mw, height: mh });
+      page.drawText(safe(q.caption), { x: mx, y: my - 13, size: 8, font: reg, color: MUTE });
+      placed.push({ page, spots: mapSpots(q.m, { mx, my, mw, mh }), keyTitle: q.keyTitle, LH });
     }
-    // The markers' comments and links, now that their entries have a place.
-    for (const s of spots) {
-      const a = anchors.get(s.id);
-      if (a) internalLink(page, s.rect, a.page, a.y);
-      addComment(page, s);
+  };
+  w.beforeNewPage = flushMaps;
+  const mapPage = async (m: NonNullable<DigestPdfData["map"]>, caption: string, keyTitle: string) => {
+    pending.push({ png: await doc.embedPng(await svgToPng(m.svg, m.w, m.h)), m, caption, keyTitle });
+  };
+  /** The appendix: every map's markers in full, and the markers' comments and links. */
+  const writeMapDetails = () => {
+    flushMaps();
+    for (const [i, pl] of placed.entries()) {
+      if (i === 0) w.ensure(220);
+      else w.newPage();
+      const backY = w.y;
+      w.heading("•", pl.keyTitle, "#0f1b2d");
+      const bt = "< Back to the map";
+      w.page.drawText(bt, { x: w.W - w.M - bold.widthOfTextAtSize(bt, 8.5), y: backY - 12, size: 8.5, font: bold, color: LINK });
+      internalLink(w.page, [w.W - w.M - bold.widthOfTextAtSize(bt, 8.5), backY - 15, w.W - w.M, backY - 2], pl.page, pl.LH);
+      const anchors = new Map<string, { page: PDFPage; y: number }>();
+      const groups: [string, string][] = [["development", "Developments"], ["escalation", "Escalations and warnings"], ["road", "Roads"], ["incident", "Incidents, past 7 days"]];
+      for (const [kind, label] of groups) {
+        const num = (t: string) => Number(/^(?:Early warning )?(\d+)/.exec(t)?.[1] ?? 999);
+        const list = pl.spots.filter((s) => s.kind === kind).sort((a, b) => num(a.title) - num(b.title));
+        if (!list.length) continue;
+        w.sub(label);
+        for (const s of list) {
+          w.ensure(kind === "incident" ? 26 : 44);
+          anchors.set(s.id, { page: w.page, y: w.y + 6 });
+          const top = w.y;
+          w.text(s.title, { x: w.M + 10, font: bold, size: kind === "incident" ? 8.8 : 9.8, gap: 1 });
+          w.text(s.meta.join("  ·  "), { x: w.M + 10, size: kind === "incident" ? 7.8 : 8.3, font: bold, color: MUTE, gap: 1 });
+          if (s.full) w.text(s.full, { x: w.M + 10, size: kind === "incident" ? 8 : 8.8, color: hex("#26313d"), gap: 2 });
+          if (s.url) w.links("Source:", [{ text: s.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 70), url: s.url }], w.M + 10);
+          w.page.drawRectangle({ x: w.M, y: w.y + 3, width: 3, height: Math.max(4, top - w.y - 3), color: hex(s.color) });
+          w.y -= 3;
+        }
+      }
+      for (const s of pl.spots) {
+        const a = anchors.get(s.id);
+        if (a) internalLink(pl.page, s.rect, a.page, a.y);
+        addComment(pl.page, s);
+      }
     }
   };
   const internalLink = (from: PDFPage, rect: [number, number, number, number], to: PDFPage, y: number) => {
@@ -384,7 +411,6 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
 
   // The conflict picture.
   if (c.picture) {
-    w.newPage();
     w.heading("•", "The fortnight in conflict - past 14 days, from the Lens conflict monitoring", "#0f1b2d");
     for (const sp of c.picture.spotlights.slice(0, 6)) {
       w.ensure(34);
@@ -394,6 +420,7 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
       w.page.drawRectangle({ x: w.M, y: w.y + 2, width: 3, height: top - w.y - 2, color: hex(SEV_COLOR[sp.severity]) });
       w.y -= 4;
     }
+    if (!c.picture.spotlights.length && !data.dashboard) w.text("No conflict incident was recorded in the past 14 days by the Lens incident database, its conflict monitor or GDELT. This does not mean none happened.", { size: 9, color: MUTE, gap: 8 });
     if (c.picture.spotlights.length) w.text(`Key patterns, measured - not forecasts. Basis: ${[...new Set(c.picture.spotlights.map((s) => s.basis))].join("; ")}.`, { size: 7.8, color: MUTE, gap: 8 });
     if (data.dashboard) {
       const [dw0, dh0] = svgSize(data.dashboard);
@@ -415,7 +442,6 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
   // Travel risk.
   if (c.travel) {
     const t = c.travel;
-    w.newPage();
     w.heading("•", `Travel risk - ${t.overall}`, "#7a3b0c");
     w.text(t.basis, { size: 8.5, color: MUTE, gap: 8 });
     if (data.roads) {
@@ -450,13 +476,11 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     neighbours: continent ? "International Developments Affecting Africa" : "Regional & Neighbouring Countries",
   };
   let no = 1;
-  w.newPage();
   for (const sec of ["security", "politics", "humanitarian", "neighbours"] as const) {
     const list = entries.map((e, i) => ({ e, n: i + 1 })).filter((x) => x.e.section === sec);
     if (!list.length) continue;
     if (sec === "neighbours" && data.regional) {
       await mapPage(data.regional, continent ? "Developments beyond Africa. Hover a marker for its details, or tap it for the full entry and source." : "The neighbours' developments. Hover a marker for its details, or tap it for the full entry and source. Dashed lines: distance to the border.", "Map details - regional developments");
-      w.newPage();
     }
     w.heading(String(++no), titles[sec], SECTION_COLOR[sec]);
     let group = "";
@@ -492,7 +516,6 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
   if (c.earlyWarnings?.length) {
     if (data.warnings) {
       await mapPage(data.warnings, "Early warnings: assessments, not confirmed events. Zone size shows the reach, colour the confidence. Hover a zone for details, or tap it.", "Map details - early warnings");
-      w.newPage();
     }
     w.heading(String(++no), "Early Warning & Emerging Risks", "#7c2d12");
     w.text("Assessments and possible developments, not confirmed events.", { size: 8.8, font: bold, color: hex("#7c2d12"), gap: 8 });
@@ -527,6 +550,8 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
   }
   w.y -= 8;
   w.text("Summaries and assessments are machine-written from the reports listed and the Lens's own conflict monitoring; check the sources before acting on them. Confidence ratings describe the claims, not the outlets.", { size: 7.8, color: MUTE });
+
+  writeMapDetails();
 
   // Links from the executive summary to the developments.
   for (const l of w.internal) {

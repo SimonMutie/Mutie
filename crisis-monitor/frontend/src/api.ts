@@ -2984,7 +2984,9 @@ export const api = {
   notificationDelete: (id: string) => req<void>(`/api/notifications/${id}`, { method: "DELETE" }),
   digests: () => req<{ digests: DigestSummary[]; countries: string[]; following: Record<string, boolean>; available: { code: string; name: string }[] }>("/api/digests"),
   digestCountry: (country: string, on: boolean) => req<{ countries: string[] }>("/api/digests/countries", { method: "POST", body: JSON.stringify({ country, on }) }),
-  digest: (id: string) => req<{ digest: DigestSummary; html: string | null; following: boolean; pdf: import("./components/digestPdf").DigestPdfData | null }>(`/api/digests/${id}`),
+  digest: (id: string) => req<{ digest: DigestSummary; html: string | null; following: boolean; share: string | null; pdf: import("./components/digestPdf").DigestPdfData | null }>(`/api/digests/${id}`),
+  shareDigest: (id: string) => req<{ path: string }>(`/api/digests/${id}/share`, { method: "POST" }),
+  unshareDigest: (id: string) => req<{ ok: boolean }>(`/api/digests/${id}/share`, { method: "DELETE" }),
   digestFollow: (country: string, following: boolean) => req<{ ok: boolean }>("/api/digests/follow", { method: "POST", body: JSON.stringify({ country, following }) }),
   digestRun: (country: string, day?: "today" | "yesterday" | string) => req<{ digest: { id: string; status: string; error: string | null } }>("/api/digests/run", { method: "POST", body: JSON.stringify({ country, day }) }),
   afrIntelTasks: () => req<{ tasks: AfrTask[] }>("/api/afrintel/tasks"),
@@ -3249,6 +3251,11 @@ export interface SharedReportPayload {
 }
 
 /** Public, no sign-in: the report behind a share link. */
+/** A daily digest opened from its published link (/shared-digest/<token>). */
+export const publicDigestApi = {
+  get: (token: string) => req<{ title: string; day: string; html: string | null; pdf: import("./components/digestPdf").DigestPdfData | null }>(`/api/public/digests/${token}`),
+};
+
 export const publicReportApi = {
   get: (token: string) => req<SharedReportPayload>(`/api/public/reports/${token}`),
 };

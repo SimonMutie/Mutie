@@ -1,6 +1,17 @@
 import type { Env } from "../bindings";
 import { INCIDENT_DAY_SQL } from "./incidentDaySql";
 import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
+import { provinceAt } from "./conflictZones";
+
+/** The conflict monitor's indicators as tactics. */
+const INDICATOR_TACTIC: Record<string, string> = {
+  air_or_drone_strike: "Air or drone strike", heavy_weapons: "Shelling / heavy weapons", armed_clash: "Armed clash", offensive_or_advance: "Offensive",
+  territorial_change: "Territorial change", major_territorial_change: "Territorial change", siege_or_blockade: "Siege or blockade", attack_on_civilians: "Attack on civilians",
+  attack_on_security_forces: "Attack on security forces", ied_or_bombing: "IED / bombing", terrorist_attack: "Terrorist attack", major_terror_attack: "Terrorist attack",
+  intercommunal_violence: "Intercommunal violence", mass_atrocity: "Mass atrocity", coup_or_mutiny: "Coup or mutiny", interstate_hostilities: "Interstate hostilities",
+  ceasefire_violation: "Ceasefire violation", ceasefire_collapse: "Ceasefire collapse", mobilisation_or_reinforcement: "Mobilisation", armed_opposition: "Armed opposition activity",
+  mass_displacement: "Mass displacement", emergency_measures: "Emergency measures",
+};
 
 /**
  * The day's conflict picture for a digest, from the Lens's own conflict monitoring, not from the news: the incident
@@ -76,6 +87,8 @@ export interface ConflictPicture {
   /** Incidents per day, the 30 days to the day included (oldest first). */
   series: { day: string; n: number; deaths: number }[];
   today: { incidents: number; deaths: number; kidnapped: number; places: number; awaitingReview: number };
+  /** Where the 30 days' events came from: the incident database, the monitor's coded reports, a quick GDELT top-up. */
+  sources?: { database: number; awaitingReview: number; monitor: number; gdelt: number };
   avg7: { incidents: number; deaths: number; places: number };
   avg30: { incidents: number; deaths: number };
   actors: { group: ActorGroup; today: number; share30: number; color: string }[];
@@ -117,6 +130,8 @@ interface Row {
   deaths: number | null;
   kidnapped: number | null;
   reviewed: number;
+  /** 1: incident database, 0: awaiting review, 2: the Lens conflict monitor, 3: GDELT. */
+  origin?: number;
 }
 
 const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -183,6 +198,66 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     /* no staging table yet */
   }
 
+  // Filling the picture: when the incident database is thin for the period (incidents are entered after review),
+  // the Lens conflict monitor's coded reports for the same 30 days are added, without the ones the database already
+  // has (same day, within 15 km); if the picture is still thin, a quick top-up from GDELT's located reports of
+  // killings, injuries and kidnappings.
+  const near = (a: Row, lat: number, lon: number, d: string) =>
+    a.d === d && a.latitude != null && a.longitude != null && Math.hypot((a.latitude - lat) * 110.6, (a.longitude - lon) * 111.3 * Math.cos((lat * Math.PI) / 180)) < 15;
+  let monitorCount = 0;
+  try {
+    const r = await env.DB.prepare(
+      `SELECT incident_id, event_date, place, admin1, country_name, lat, lon, actors, indicators, fatalities, what_happened
+         FROM escalation_reports WHERE country_code IN (${codes.map(lit).join(",")}) AND substr(event_date,1,10) BETWEEN ? AND ? LIMIT 5000`
+    ).bind(from, day).all<{ incident_id: string | null; event_date: string; place: string | null; admin1: string | null; country_name: string; lat: number; lon: number; actors: string; indicators: string; fatalities: number | null; what_happened: string }>();
+    const seen = new Set<string>();
+    for (const e of r.results ?? []) {
+      const d = e.event_date.slice(0, 10);
+      const k = `${e.incident_id ?? ""}|${d}|${Math.round(e.lat * 10)}|${Math.round(e.lon * 10)}`;
+      if (seen.has(k) || rows.some((x) => near(x, e.lat, e.lon, d))) continue;
+      seen.add(k);
+      let actors: string[] = [];
+      let indicators: { id: string }[] = [];
+      try { actors = JSON.parse(e.actors); } catch { /* none */ }
+      try { indicators = JSON.parse(e.indicators); } catch { /* none */ }
+      const ind = indicators.map((i) => i.id).find((id) => INDICATOR_TACTIC[id]) ?? indicators[0]?.id ?? "";
+      rows.push({
+        d, country: e.country_name, province: e.admin1, county: null, city: null, precise_location: e.place, latitude: e.lat, longitude: e.lon,
+        sector: null, sector_code: null, actor: actors.join(", ") || null, interest_group: null, tactic: INDICATOR_TACTIC[ind] ?? (ind ? ind.replace(/_/g, " ") : null),
+        details: e.what_happened, deaths: e.fatalities ?? 0, kidnapped: 0, reviewed: 0, origin: 2,
+      });
+      monitorCount++;
+    }
+  } catch {
+    /* no monitor tables yet */
+  }
+  let gdeltCount = 0;
+  if (rows.filter((r) => r.d >= shift(day, -13)).length < 15) {
+    try {
+      const r = await env.DB.prepare(
+        `SELECT date_added, lat, lon, place_name, source_name, impact_type, impact_count FROM gdelt_gkg_events
+          WHERE substr(date_added,1,10) BETWEEN ? AND ? AND impact_type IN ('KILL','WOUND','KIDNAP') LIMIT 4000`
+      ).bind(shift(day, -13), day).all<{ date_added: string; lat: number; lon: number; place_name: string | null; source_name: string | null; impact_type: string; impact_count: number | null }>();
+      for (const g of r.results ?? []) {
+        const p = provinceAt(g.lat, g.lon);
+        if (!p || !codes.includes(p.country)) continue;
+        const d = g.date_added.slice(0, 10);
+        if (rows.some((x) => near(x, g.lat, g.lon, d))) continue;
+        rows.push({
+          d, country: AFRICA_GEO_COUNTRIES[p.country]?.name ?? p.country, province: p.name, county: null, city: null, precise_location: g.place_name?.split(",")[0] ?? null,
+          latitude: g.lat, longitude: g.lon, sector: null, sector_code: null, actor: null, interest_group: null,
+          tactic: g.impact_type === "KIDNAP" ? "Kidnapping" : g.impact_type === "WOUND" ? "Attack (injuries reported)" : "Attack (deaths reported)",
+          details: `Reported by ${g.source_name ?? "the news"}${g.place_name ? ` near ${g.place_name}` : ""}.`, deaths: g.impact_type === "KILL" ? Math.min(g.impact_count ?? 0, 200) : 0,
+          kidnapped: g.impact_type === "KIDNAP" ? g.impact_count ?? 0 : 0, reviewed: 0, origin: 3,
+        });
+        gdeltCount++;
+      }
+    } catch {
+      /* no GDELT table */
+    }
+  }
+  const dbCount = rows.filter((r) => r.origin === undefined && r.reviewed).length;
+
   // Escalations the Lens flagged with events in the past week.
   let escalations: PictureEscalation[] = [];
   try {
@@ -200,7 +275,9 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     /* no escalation tables yet */
   }
 
-  return summarise(scope, day, rows, escalations, awaiting);
+  const picture = summarise(scope, day, rows, escalations, awaiting);
+  picture.sources = { database: dbCount, awaitingReview: awaiting, monitor: monitorCount, gdelt: gdeltCount };
+  return picture;
 }
 
 /** Pure: turns the rows into the picture and its spotlights (tested on its own). */
@@ -327,7 +404,8 @@ export function summarise(scope: string, day: string, rows: Row[], escalations: 
 
   // Spotlights: what the numbers show, each with its basis.
   const spotlights: Spotlight[] = [];
-  const basis = `${rows.length} incidents in the Lens incident database over 30 days${awaiting ? `, including ${awaiting} of the day awaiting review` : ""}`;
+  const nMon = rows.filter((r) => r.origin === 2).length, nG = rows.filter((r) => r.origin === 3).length;
+  const basis = `${rows.length} incidents over 30 days from the Lens incident database${awaiting ? ` (${awaiting} of the day awaiting review)` : ""}${nMon ? `, the Lens conflict monitor (${nMon})` : ""}${nG ? ` and a GDELT top-up (${nG})` : ""}`;
   if (today.incidents >= 3 && avg7.incidents > 0 && today.incidents >= avg7.incidents * 1.5)
     spotlights.push({ kind: "surge", severity: today.incidents >= avg7.incidents * 2.5 ? "high" : "medium", title: `Incidents ${today.incidents >= avg7.incidents * 2 ? "more than doubled" : "rose sharply"}`,
       detail: `${today.incidents} incidents recorded, against a daily average of ${avg7.incidents} over the previous 7 days and ${avg30.incidents} over 30 days.`, basis });
@@ -368,7 +446,7 @@ export function summarise(scope: string, day: string, rows: Row[], escalations: 
   // The week against the week before.
   const W = fortnight.week, L = fortnight.lastWeek;
   const pct = (a: number, b: number) => Math.round(((a - b) / Math.max(1, b)) * 100);
-  const basis14 = `${rows.filter((r) => in14.includes(r.d)).length} incidents in the Lens incident database over the past 14 days`;
+  const basis14 = `${rows.filter((r) => in14.includes(r.d)).length} incidents over the past 14 days from the Lens incident database and conflict monitor`;
   if (W.incidents >= 5 && W.incidents >= L.incidents * 1.3)
     spotlights.push({ kind: "week-up", severity: W.incidents >= L.incidents * 2 ? "high" : "medium", title: `Violence up ${pct(W.incidents, L.incidents)}% on the week`,
       detail: `${W.incidents} incidents and ${W.deaths} civilian deaths in the past 7 days, against ${L.incidents} incidents and ${L.deaths} deaths the week before.`, basis: basis14 });

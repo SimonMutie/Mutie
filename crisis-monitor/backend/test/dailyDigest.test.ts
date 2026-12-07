@@ -168,6 +168,47 @@ describe("writing and delivering the South Sudan digest", () => {
     expect(html).toContain('id="dgi0"');
   });
 
+  it("fills the dashboard from the Lens conflict monitor when the incident database is empty", async () => {
+    const d1 = (env as unknown as { DB: D1Database }).DB;
+    await d1.prepare(`CREATE TABLE IF NOT EXISTS escalation_reports (id TEXT PRIMARY KEY, article_id TEXT, incident_id TEXT, country_code TEXT, country_name TEXT, place TEXT, admin1 TEXT,
+      lat REAL, lon REAL, event_date TEXT, actors TEXT, indicators TEXT, fatalities INTEGER, what_happened TEXT)`).run();
+    const add = (id: string, d: string, admin1: string, lat: number, ind: string, dead: number) =>
+      d1.prepare("INSERT INTO escalation_reports (id, article_id, incident_id, country_code, country_name, place, admin1, lat, lon, event_date, actors, indicators, fatalities, what_happened) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id, "a" + id, "i" + id, "SS", "South Sudan", admin1, admin1, lat, 31.6, `${d}T10:00:00Z`, '["SPLA-IO"]', `[{"id":"${ind}"}]`, dead, "Fighting reported").run();
+    await add("1", day, "Central Equatoria", 4.2, "armed_clash", 3);
+    await add("2", day, "Central Equatoria", 4.6, "air_or_drone_strike", 5);
+    await add("3", "2026-12-01", "Jonglei", 7.0, "armed_clash", 1);
+    // The same report twice (two articles on one event) counts once.
+    await add("4", day, "Central Equatoria", 4.2, "armed_clash", 3);
+    await d1.prepare("UPDATE escalation_reports SET incident_id = 'i1' WHERE id = '4'").run();
+    const row = await D.writeDigest(env, "SS", day);
+    const c = JSON.parse(row.content!);
+    expect(c.picture.sources).toMatchObject({ database: 0, monitor: 3 });
+    expect(c.picture.fortnight.week.incidents).toBe(3);
+    expect(c.picture.tactics.map((t: { tactic: string }) => t.tactic)).toEqual(expect.arrayContaining(["Armed clash", "Air or drone strike"]));
+    const html = D.digestHtml(c);
+    expect(html).toContain("Lens conflict monitor 3");
+    expect(html).toContain('class="an-bar"');
+  });
+
+  it("publishes a link anyone can open, until it is turned off", async () => {
+    const row = await D.writeDigest(env, "SS", day);
+    const { digestsRouter, publicDigestsRouter } = await import("../src/routes/digests");
+    const { Hono } = await import("hono");
+    const app = new Hono();
+    app.use("*", async (c, next) => { c.set("userId" as never, "a" as never); c.set("role" as never, "admin" as never); await next(); });
+    app.route("/api/public/digests", publicDigestsRouter);
+    const shared = await D.shareDigestForTest(env, row.id, "a");
+    const r = await app.request(`/api/public/digests/${shared}`, {}, env);
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { html: string; title: string };
+    expect(body.title).toBe("South Sudan Daily Intelligence Brief");
+    expect(body.html).toContain("Daily Intelligence Brief");
+    await (env as unknown as { DB: D1Database }).DB.prepare("UPDATE digest_shares SET revoked_at = 'x'").run();
+    expect((await app.request(`/api/public/digests/${shared}`, {}, env)).status).toBe(404);
+    void digestsRouter;
+  });
+
   it("writes the Africa-wide digest, grouped by region", async () => {
     const row = await D.writeDigest(env, "AFR", day);
     expect(row.status).toBe("ready");

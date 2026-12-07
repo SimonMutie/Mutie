@@ -38,6 +38,7 @@ const LiveIntelView = lazyView(() => import("./components/LiveIntelView"));
 const RegionalSpotlight = lazyView(() => import("./components/RegionalSpotlight"));
 const PublicSpotlightView = lazyView(() => import("./components/PublicSpotlightView"));
 const SharedReport = lazyView(() => import("./components/SharedReport"));
+const SharedDigest = lazyView(() => import("./components/SharedDigest"));
 const DutyOfCareView = lazyView(() => import("./components/duty/DutyOfCareView"));
 const DutyAlertPopups = lazyView(() => import("./components/duty/DutyAlertPopups"));
 
@@ -69,6 +70,12 @@ type View = { queryId: string } | "admin" | "sources" | "broadcast" | "settings"
 /** A monthly report shared by link (/shared-report/<token>). */
 function usePublicReportToken(): string | null {
   const match = /^\/shared-report\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
+  return match ? match[1] : null;
+}
+
+/** A daily digest shared by link (/shared-digest/<token>). */
+function usePublicDigestToken(): string | null {
+  const match = /^\/shared-digest\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
   return match ? match[1] : null;
 }
 
@@ -107,6 +114,7 @@ export default function App() {
   const publicSpotlightId = usePublicSpotlightId();
   const sharedDashboardToken = usePublicShareToken();
   const sharedReportToken = usePublicReportToken();
+  const sharedDigestToken = usePublicDigestToken();
   const sharedVisualToken = usePublicVisualToken();
   const sharedPoiToken = usePublicPoiToken();
   const sharedMapToken = usePublicMapToken();
@@ -255,6 +263,14 @@ export default function App() {
     return (
       <Suspense fallback={viewLoadingFallback}>
         <SharedVisual token={sharedVisualToken} />
+      </Suspense>
+    );
+  }
+
+  if (sharedDigestToken) {
+    return (
+      <Suspense fallback={viewLoadingFallback}>
+        <SharedDigest token={sharedDigestToken} />
       </Suspense>
     );
   }
