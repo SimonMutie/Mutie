@@ -165,7 +165,9 @@ describe("locating free text from the places it names", () => {
     expect(at("RSF shells El Fasher as Kenya hosts talks")).toBe("El Fasher|SD|place");
   });
   it("needs the country named before accepting an ambiguous or very short name", () => {
-    expect(at("Clashes in Tripoli as Lebanese army deploys")).toBeNull();
+    // "Lebanese army" names Lebanon by its forces, so Tripoli is Lebanon's (africaGeo.ts vouchedCountries).
+    expect(at("Clashes in Tripoli as Lebanese army deploys")).toBe("Tripoli|LB|place");
+    expect(at("Clashes in Tripoli as the army deploys")).toBeNull();
     expect(at("Libya: clashes in Tripoli between rival militias")).toBe("Tripoli|LY|place");
     expect(at("Unity government talks stall")).toBeNull();
     expect(at("Seen from afar, the market looked calm")).toBeNull();
