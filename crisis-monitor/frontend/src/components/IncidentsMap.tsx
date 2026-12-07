@@ -117,8 +117,15 @@ export function classifyTactic(tactic: string | null | undefined): TacticCategor
  *  data (not full elements) so color/opacity can be injected once, in one
  *  place. Visually verified by rendering before writing, not just eyeballed
  *  as coordinates — small hand-authored paths are easy to get subtly wrong. */
+/** The glyph for an actor shape or tactic, for other maps that draw the same pins (riskMap.tsx). */
+export function glyphPath(shape: IconGlyph): string | null {
+  return shapePathD(shape);
+}
+
 function shapePathD(shape: IconGlyph): string | null {
   switch (shape) {
+    case "intercommunal":
+      return "M8.5 6 A1.9 1.9 0 1 1 8.49 6 Z M15.5 6 A1.9 1.9 0 1 1 15.49 6 Z M5.2 16.6 L5.2 13 Q5.2 10.9 8.5 10.9 Q11.8 10.9 11.8 13 L11.8 16.6 Z M12.2 16.6 L12.2 13 Q12.2 10.9 15.5 10.9 Q18.8 10.9 18.8 13 L18.8 16.6 Z"; // two people
     case "aog":
       return "M12 6.5 L17 15.5 L7 15.5 Z"; // triangle
     case "criminal":
