@@ -38,6 +38,9 @@ const modelOrDefault = (m: string | null | undefined): string | null => (!m ? nu
 /** About 600 full article readings a day plus assessments, digests and summaries: on Haiku 5.5, roughly a dollar a
  *  day at most. (The first default, 4,000, let a day's use reach about five dollars.) */
 export const DEFAULT_CLAUDE_DAILY_CALLS = 800;
+/** 7 Dec 2026: Simon asked for no limit on how much is read. A saved limit below this is raised to it once
+ *  (lib/aiSettings.ts liftDailyLimitOnce); it can be lowered again in Settings → AI reading. */
+export const NO_LIMIT_DAILY_CALLS = 100_000;
 /** The first default, kept in some saved settings rows; read as the current default. */
 const OLD_DEFAULT_CLAUDE_DAILY_CALLS = 4000;
 
@@ -253,4 +256,17 @@ export async function getClaudeUsage(env: Env): Promise<ClaudeUsage> {
 export function resetAiSettingsCache(): void {
   cached = null;
   ready = null;
+}
+
+/** One-off (7 Dec 2026): reading without a daily limit. Raises the saved Claude daily call limit to NO_LIMIT_DAILY_CALLS. */
+export async function liftDailyLimitOnce(env: Env): Promise<boolean> {
+  await ensureTables(env);
+  const done = await env.DB.prepare("SELECT 1 AS x FROM ai_settings WHERE id = 'limit_lifted_2026_12_07'").first().catch(() => null);
+  if (done) return false;
+  await env.DB.prepare(
+    "INSERT INTO ai_settings (id, provider, claude_daily_calls, updated_at) VALUES ('default', 'auto', ?, ?) ON CONFLICT (id) DO UPDATE SET claude_daily_calls = MAX(COALESCE(ai_settings.claude_daily_calls, 0), excluded.claude_daily_calls)"
+  ).bind(NO_LIMIT_DAILY_CALLS, new Date().toISOString()).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO ai_settings (id, provider, updated_at) VALUES ('limit_lifted_2026_12_07', 'auto', ?)").bind(new Date().toISOString()).run();
+  cached = null;
+  return true;
 }
