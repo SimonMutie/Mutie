@@ -36,8 +36,10 @@ describe("sources register", () => {
     const nation = body.entries.find((e) => e.url.includes("nation.africa"))!;
     expect(nation).toMatchObject({ name: "Nation Africa (Daily Nation)", country: "KE", region: "East Africa", role: "pulled", kind: "local_media" });
     expect(body.entries.find((e) => e.url.includes("ecb") || e.name.includes("European Central"))).toBeTruthy();
-    // References are labelled as such, never as pulled.
-    expect(body.entries.find((e) => e.name.startsWith("ACLED"))!.role).toBe("reference");
+    // References are labelled as such, never as pulled; a reference the platform now reads (ACLED's site, since
+    // 7 Dec 2026) is labelled pulled.
+    expect(body.entries.find((e) => e.name.startsWith("Uppsala"))!.role).toBe("reference");
+    expect(body.entries.find((e) => e.name.startsWith("ACLED"))!.role).toBe("pulled");
     expect(body.entries.find((e) => e.url.includes("aps.dz"))!.kind).toBe("state_media");
     expect(new Set(body.entries.map((e) => e.url.toLowerCase().replace(/\/+$/, ""))).size).toBe(body.entries.length);
   });
