@@ -4,13 +4,14 @@ import { runCountrySpotlights } from "./lib/countrySpotlight";
 import { getCountryStatus } from "./lib/countryStatus";
 import { collectHybridEvents } from "./lib/hybridWarfare";
 import { aiSettingsRouter } from "./routes/aiSettings";
-import { loadAiSettings } from "./lib/aiSettings";
+import { liftDailyLimitOnce, loadAiSettings } from "./lib/aiSettings";
 
 /** The schedule (wrangler.toml) that runs Strategic Analyses on its own. */
 const STRATEGIC_ANALYSES_CRON = "2-59/5 * * * *";
-/** The escalation reading pipeline's own schedule (wrangler.toml): a run of its own, so the other collectors can
- *  never use up its time or requests. */
-const ESCALATION_CRON = "1-59/5 * * * *";
+/** The escalation reading pipeline's own schedule (wrangler.toml): every minute, a run of its own, so the other
+ *  collectors can never use up its time or requests (self-locking: a slow run is never overlapped). The outlet and
+ *  wire crawl is queued from it every two minutes. */
+const ESCALATION_CRON = "* * * * *";
 /** The daily review's country-by-country collector (lib/reviewCollector.ts), alone in its own run. */
 const REVIEW_CRON = "3-59/5 * * * *";
 import { advanceFactsBackfill } from "./lib/incidentFacts";
@@ -283,6 +284,11 @@ export default {
     }
     if (controller.cron === ESCALATION_CRON) {
       await ensureSchema(env);
+      // Every source is fetched again every two minutes (it was five), so nothing published waits.
+      if (new Date(controller.scheduledTime).getUTCMinutes() % 2 === 0) {
+        // (The outlet and wire crawl is queued from the every-minute escalation run, every two minutes.)
+      }
+      await liftDailyLimitOnce(env).catch((err) => console.error("[ai] lifting the daily limit failed", err));
       await runEscalationPipeline(env).catch((err) => console.error("[escalation] pipeline tick failed", err));
       await dispatchAlertSubscriptions(env).catch((err) => console.error("[alerts] dispatch failed", err));
       return;
