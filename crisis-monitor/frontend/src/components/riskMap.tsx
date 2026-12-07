@@ -33,6 +33,13 @@ export function useRiskPicture(on: boolean) {
   return on ? data : null;
 }
 
+type Spot = { lat: number; lng: number };
+/** Not under a live escalation triangle (within 5 km): the triangle stands alone until it becomes this pin. */
+const clear = (avoid: Spot[]) => (f: { geometry: { coordinates: unknown } }) => {
+  const [lon, lat] = f.geometry.coordinates as [number, number];
+  return !avoid.some((t) => Math.hypot((t.lat - lat) * 110.6, (t.lng - lon) * 111.3 * Math.cos((lat * Math.PI) / 180)) <= 5);
+};
+
 const rampFor = (share: number) => AREA_RAMP[Math.min(AREA_RAMP.length - 1, Math.floor(share * AREA_RAMP.length))];
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
@@ -99,14 +106,14 @@ const LAYERS = ["lens-risk-fill", "lens-risk-hatch", "lens-risk-outline", "lens-
 
 /* ── Globe (MapLibre) ─────────────────────────────────────────────────────── */
 
-export function GlobeRiskLayers({ map, data, hiddenGroups }: { map: MapLibreMap | null; data: RiskPicture | null; hiddenGroups: string[] }) {
+export function GlobeRiskLayers({ map, data, hiddenGroups, avoid = [] }: { map: MapLibreMap | null; data: RiskPicture | null; hiddenGroups: string[]; avoid?: Spot[] }) {
   const shaded = useMemo(() => {
     if (!data) return null;
     return {
       areas: { ...data.areas, features: data.areas.features.map((f) => ({ ...f, properties: { ...f.properties, fill: rampFor(Number(f.properties.share) || 0) } })) },
-      incidents: { ...data.incidents, features: data.incidents.features.filter((f) => !hiddenGroups.includes(String(f.properties.group))).map((f) => ({ ...f, properties: { ...f.properties, pin: pinId(String(f.properties.shape ?? "other"), String(f.properties.color)) } })) },
+      incidents: { ...data.incidents, features: data.incidents.features.filter((f) => !hiddenGroups.includes(String(f.properties.group))).filter(clear(avoid)).map((f) => ({ ...f, properties: { ...f.properties, pin: pinId(String(f.properties.shape ?? "other"), String(f.properties.color)) } })) },
     };
-  }, [data, hiddenGroups]);
+  }, [data, hiddenGroups, avoid]);
   const [pinsReady, setPinsReady] = useState(0);
   // The pin images, made once per shape and colour present.
   useEffect(() => {
@@ -191,9 +198,9 @@ export function GlobeRiskLayers({ map, data, hiddenGroups }: { map: MapLibreMap 
 
 /* ── Flat (Leaflet) ───────────────────────────────────────────────────────── */
 
-export function FlatRiskLayers({ data, hiddenGroups }: { data: RiskPicture | null; hiddenGroups: string[] }) {
+export function FlatRiskLayers({ data, hiddenGroups, avoid = [] }: { data: RiskPicture | null; hiddenGroups: string[]; avoid?: Spot[] }) {
   if (!data) return null;
-  const key = `${data.fetchedAt}:${hiddenGroups.join(",")}`;
+  const key = `${data.fetchedAt}:${hiddenGroups.join(",")}:${avoid.map((a) => `${a.lat},${a.lng}`).join(";")}`;
   return (
     <>
       <GeoJSON
@@ -209,7 +216,7 @@ export function FlatRiskLayers({ data, hiddenGroups }: { data: RiskPicture | nul
       />
       <GeoJSON
         key={`i:${key}`}
-        data={{ ...data.incidents, features: data.incidents.features.filter((f) => !hiddenGroups.includes(String(f.properties.group))) } as never}
+        data={{ ...data.incidents, features: data.incidents.features.filter((f) => !hiddenGroups.includes(String(f.properties.group))).filter(clear(avoid)) } as never}
         pointToLayer={(f, latlng) => {
           const p = f.properties as Record<string, unknown>;
           return L.marker(latlng, { icon: pinIcon(String(p.shape ?? "other"), String(p.color), Number(p.deaths) >= 10), opacity: Number(p.age) > 3 ? 0.7 : 1, keyboard: false });
