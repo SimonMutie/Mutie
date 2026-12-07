@@ -225,6 +225,64 @@ export async function stageIncidents(env: Env, opts: { sinceIso?: string; batchD
   return { staged, batchDate };
 }
 
+type AnyRow = StagedRow & { _sources?: { url: string; domain: string; title: string | null; kind: string; name: string; grade: string; via: string; published: string | null }[] } & Record<string, unknown>;
+function safeRow(json: string): AnyRow {
+  try {
+    return JSON.parse(json) as AnyRow;
+  } catch {
+    return {} as AnyRow;
+  }
+}
+const placeWord = (x: unknown) =>
+  String(x ?? "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/\b(town|city|village|camp|district|county|locality|state|region|province|area)\b/g, "")
+    .replace(/[^a-z\u0600-\u06ff]/g, "");
+
+/**
+ * Two review rows are the same incident when they are in the same country, a day apart at most, at the same named
+ * place (or, when neither names one, within 2 km), and not of plainly different kinds. Never across places.
+ */
+export function sameIncidentRow(a: Partial<AnyRow>, b: Partial<AnyRow>): boolean {
+  if (!a.country || a.country !== b.country || !a.date || !b.date) return false;
+  if (Math.abs(Date.parse(String(a.date)) - Date.parse(String(b.date))) > 86_400_000) return false;
+  if (a.sector && b.sector && a.sector !== b.sector) return false;
+  const pa = [a.precise_location, a.city, a.suburb].map(placeWord).filter(Boolean);
+  const pb = [b.precise_location, b.city, b.suburb].map(placeWord).filter(Boolean);
+  if (pa.length && pb.length) return pa.some((p) => pb.includes(p));
+  if (pa.length || pb.length) return false;
+  if (a.latitude == null || a.longitude == null || b.latitude == null || b.longitude == null) return false;
+  const dLat = (Number(a.latitude) - Number(b.latitude)) * 110.6;
+  const dLon = (Number(a.longitude) - Number(b.longitude)) * 111.3 * Math.cos((Number(a.latitude) * Math.PI) / 180);
+  return Math.hypot(dLat, dLon) <= 2;
+}
+
+/** A row with its own source in its source list (the list the review shows and grades). */
+function addSource(row: Record<string, unknown>, url: string | null, title: string | null, domain: string | null): AnyRow {
+  const r = { ...row } as AnyRow;
+  const list = Array.isArray(r._sources) ? [...r._sources] : [];
+  if (url && !list.some((x) => x.url === url)) list.push({ url, domain: domain ?? "", title, kind: url.includes("t.me/") ? "telegram" : "news", name: domain ?? url, grade: "F", via: "coded", published: null });
+  r._sources = list;
+  return r;
+}
+
+/** Folds a further report into a row: its sources added, the highest figures stated, blanks filled, the fuller account. */
+export function mergeIncidentRows(base: AnyRow, add: AnyRow): AnyRow {
+  const out = { ...base } as AnyRow;
+  const o = out as unknown as Record<string, unknown>;
+  for (const [k, v] of Object.entries(add)) {
+    if (k.startsWith("_") || v == null || v === "") continue;
+    const cur = o[k];
+    if (typeof v === "number" && (typeof cur === "number" || cur == null)) o[k] = Math.max(Number(cur ?? 0), v);
+    else if (k === "details") o[k] = String(v).length > String(cur ?? "").length ? v : cur;
+    else if (cur == null || cur === "") o[k] = v;
+  }
+  const seen = new Set((base._sources ?? []).map((x) => x.url));
+  out._sources = [...(base._sources ?? []), ...(add._sources ?? []).filter((x) => !seen.has(x.url))];
+  return out;
+}
+
 /** The incident taxonomy's category (lib/incidentTaxonomy.ts) → the codebook's sector name. */
 const SECTOR_OF_TAXONOMY: Record<string, string> = {
   CON: "Non-State Armed Group (NSAG)", TER: "Non-State Armed Group (NSAG)", SEC: "Security Forces", CRI: "Criminal", KID: "Criminal", COM: "Communal / Tribal",
@@ -244,30 +302,34 @@ export async function stageLiveCollection(env: Env): Promise<number> {
   const batchDate = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10); // Nairobi's day
   const now = nowIso();
   let staged = 0;
-  // What the review already holds, read once: its keys, and its rows by country, day and place.
-  const held = await all<{ dedupe_key: string; country: string | null; date: string | null; city: string | null; loc: string | null }>(
-    env.DB,
-    `SELECT dedupe_key, json_extract(row_json, '$.country') AS country, json_extract(row_json, '$.date') AS date,
-            LOWER(json_extract(row_json, '$.city')) AS city, LOWER(json_extract(row_json, '$.precise_location')) AS loc
-       FROM incident_staging WHERE created_at >= ?`,
-    [new Date(Date.now() - 4 * 86_400_000).toISOString()]
-  );
+  // What the review already holds, read once. Each new incident is checked against it and against what this run has
+  // added: a further report of an incident already there adds its source to that row (deaths and other figures take
+  // the highest stated) rather than making a second row. Only the same place, on the same or the next day, counts as
+  // the same incident: different places are never folded together.
+  const held = (
+    await all<{ id: string; dedupe_key: string; status: string; row_json: string; source_url: string | null; source_title: string | null; source_domain: string | null }>(
+      env.DB,
+      `SELECT id, dedupe_key, status, row_json, source_url, source_title, source_domain FROM incident_staging WHERE created_at >= ? AND status IN ('pending', 'approved')`,
+      [new Date(Date.now() - 4 * 86_400_000).toISOString()]
+    )
+  ).map((h) => ({ ...h, row: safeRow(h.row_json), changed: false, fresh: false }));
   const keys = new Set(held.map((h) => h.dedupe_key));
-  const spots = new Set(held.flatMap((h) => [h.city, h.loc].filter(Boolean).map((p) => `${h.country}|${h.date}|${p}`)));
-  const known = (key: string, country: string | null, date: string | null, place: string | null) =>
-    keys.has(key) || (!!country && !!date && !!place && spots.has(`${country}|${date}|${place.toLowerCase()}`));
+  type Held = (typeof held)[number];
   const inserts: D1PreparedStatement[] = [];
+  const fresh: Held[] = [];
   const insert = (key: string, row: StagedRow, url: string | null, title: string | null, domain: string | null, confidence: string, precision: string, quote: string | null) => {
     keys.add(key);
-    if (row.country && row.date && row.city) spots.add(`${row.country}|${row.date}|${row.city.toLowerCase()}`);
-    inserts.push(
-      env.DB.prepare(
-        `INSERT OR IGNORE INTO incident_staging (id, batch_date, dedupe_key, status, row_json, source_url, source_title, source_domain, confidence, geo_precision, quote, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
-      ).bind(newId(), batchDate, key, "pending", JSON.stringify(row), url, title, domain, confidence, precision, quote, now)
-    );
+    const withSource = addSource(row as unknown as Record<string, unknown>, url, title, domain);
+    const twin = [...held, ...fresh].find((h) => sameIncidentRow(h.row, withSource));
+    if (twin) {
+      twin.row = mergeIncidentRows(addSource(twin.row, twin.source_url, twin.source_title, twin.source_domain), withSource);
+      if (!twin.fresh) twin.changed = true;
+      return;
+    }
+    fresh.push({ id: newId(), dedupe_key: key, status: "pending", row_json: "", source_url: url, source_title: title, source_domain: domain, row: withSource, changed: false, fresh: true, confidence, precision, quote } as Held & { confidence: string; precision: string; quote: string | null });
     staged++;
   };
+  const known = (key: string) => keys.has(key);
 
   let reports: (ReportRow & { taxonomy: string | null; text_basis: string | null })[] = [];
   try {
@@ -284,7 +346,7 @@ export async function stageLiveCollection(env: Env): Promise<number> {
   }
   for (const r of reports) {
     const key = `${r.article_id}|${(r.place ?? "").toLowerCase()}|${r.event_date}`;
-    if (known(key, r.country_name, r.event_date, r.place)) continue;
+    if (known(key)) continue;
     insert(key, { ...reportToStagedRow(r), sector: (r.taxonomy && SECTOR_OF_TAXONOMY[r.taxonomy]) || null }, r.url, r.title, r.domain, r.confidence, r.geo_precision, r.excerpt);
   }
 
@@ -301,7 +363,7 @@ export async function stageLiveCollection(env: Env): Promise<number> {
   }
   for (const e of events) {
     const key = `sit|${e.id}`;
-    if (known(key, e.country_name, e.event_date, e.place)) continue;
+    if (known(key)) continue;
     const located = e.precision === "place" || e.precision === "approximate";
     const row: StagedRow = {
       date: e.event_date, time: null, country: e.country_name, province: null, county: null, district: null, city: e.place, suburb: null,
@@ -313,7 +375,39 @@ export async function stageLiveCollection(env: Env): Promise<number> {
     };
     insert(key, row, e.url, e.title, e.domain, e.confidence, e.precision, e.quote);
   }
+  for (const f of fresh as (Held & { confidence: string; precision: string; quote: string | null })[]) {
+    inserts.push(
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO incident_staging (id, batch_date, dedupe_key, status, row_json, source_url, source_title, source_domain, confidence, geo_precision, quote, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+      ).bind(f.id, batchDate, f.dedupe_key, "pending", JSON.stringify(f.row), f.source_url, f.source_title, f.source_domain, f.confidence, f.precision, f.quote, now)
+    );
+  }
+  // Duplicates already in the review (from before, or one from the live feed and one from the review's own search):
+  // the later is folded into the earlier and removed, as long as it is still pending.
+  const gone = new Set<string>();
+  const byDay = new Map<string, Held[]>();
+  for (const h of held) {
+    const k = `${h.row.country ?? ""}`;
+    (byDay.get(k) ?? byDay.set(k, []).get(k)!).push(h);
+  }
+  for (const list of byDay.values()) {
+    for (let a = 0; a < list.length; a++) {
+      if (gone.has(list[a].id)) continue;
+      for (let b = a + 1; b < list.length; b++) {
+        const [keep, drop] = list[b].status === "approved" && list[a].status !== "approved" ? [list[b], list[a]] : [list[a], list[b]];
+        if (gone.has(drop.id) || gone.has(keep.id) || drop.status !== "pending" || !sameIncidentRow(keep.row, drop.row)) continue;
+        keep.row = mergeIncidentRows(addSource(keep.row, keep.source_url, keep.source_title, keep.source_domain), addSource(drop.row as Record<string, unknown>, drop.source_url, drop.source_title, drop.source_domain));
+        keep.changed = true;
+        gone.add(drop.id);
+        if (keep === list[b]) break;
+      }
+    }
+  }
+  for (const h of held) if (h.changed && !gone.has(h.id)) inserts.push(env.DB.prepare(`UPDATE incident_staging SET row_json = ? WHERE id = ?`).bind(JSON.stringify(h.row), h.id));
+  for (const id of gone) inserts.push(env.DB.prepare(`DELETE FROM incident_staging WHERE id = ? AND status = 'pending'`).bind(id));
   for (let i = 0; i < inserts.length; i += 50) await env.DB.batch(inserts.slice(i, i + 50));
+  if (gone.size) console.log(`[review] ${gone.size} duplicate row(s) folded into the incident they repeat`);
   return staged;
 }
 
