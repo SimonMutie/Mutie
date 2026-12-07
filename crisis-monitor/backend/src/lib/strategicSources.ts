@@ -100,6 +100,11 @@ export const SOURCES: Source[] = [
   /* ── West Africa and the Sahel ─────────────────────────────────────────────────────────────────── */
   af("WATHI (West Africa Think Tank)", "https://www.wathi.org/", [E, K, G, Ec, H]),
   af("Timbuktu Institute", "https://timbuktu-institute.org/", [K, G, E]),
+  af("CEPOD (Senegal, DGPPE)", "https://dgppe.sn/", [Ec, G]),
+  af("Institut Afrique Monde", "https://www.institutafriquemonde.org", [G, K]),
+  af("CEDRES (Burkina Faso)", "http://www.cedres.bf/", [Ec, G]),
+  af("CED Cameroun (Centre pour l'environnement et le développement)", "http://www.cedcameroun.org/", [Ec, H]),
+  af("CIDR (Center for Independent Development Research, Cameroon)", "http://www.cidrcam.org/", [Ec, G]),
   af("Thinking Africa", "https://thinkingafrica.org/", [K, G]),
   af("IPAR (Senegal)", "https://www.ipar.sn/", [Ec]),
   af("Kofi Annan International Peacekeeping Training Centre (KAIPTC)", "https://www.kaiptc.org/", [K, G]),
