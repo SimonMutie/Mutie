@@ -98,6 +98,21 @@ const STEMS: Record<string, string[]> = {
   kirundi_kinyarwanda: ["bishwe", "yishwe", "barishwe", "barashwe", "yarashwe", "amasasu", "amasase", "igitero", "ibitero", "inkoho", "intwaro", "abarwanyi", "inyeshyamba", "umutekano", "yanyurujwe", "barafashwe", "gupfungwa", "impunzi", "intambara", "imirwano", "ubwicanyi", "ibisasu"],
   oromo: ["rasaas", "ajjeefam", "ajjeesan", "ajjeese", "lolli", "humnoota", "poolisii", "hidhaman", "waraanni", "weerara", "lola$", "waraana", "haleel", "ajjeef", "ajjeech", "loltoota", "buqqa", "nageenya", "miidhaa", "lubbuu", "hidhame", "ukkaamf", "shanee"],
   kinyarwanda_kirundi: ["intambara", "abishwe", "yishwe", "bishwe", "kwica", "umutekano", "abarwanyi", "ibitero", "igitero", "impunzi", "inyeshyamba"],
+  // Spanish (Western Sahara and Equatorial Guinea press).
+  spanish: [
+    "ataque", "atac", "muerto", "muertos$", "muerte", "asesin", "herido", "víctima", "victima", "masacr", "matanza", "guerra", "conflicto", "enfrentamiento",
+    "combate", "violencia", "insegur", "ejército", "militar", "soldado", "policía", "rebelde", "milicia", "terroris", "yihad", "secuestr", "rehén", "rehenes",
+    "emboscada", "explosi", "bomba", "tiroteo", "disparo", "bombarde", "dron", "saqueo", "incendi", "desplazad", "refugiad", "huyen", "golpe de estado",
+    "motín", "manifestaci", "disturbio", "represión", "detenid", "arrestad", "desaparecid", "violación", "fosa común", "cadáver",
+  ],
+  // Kinyarwanda and Kirundi (Rwanda, Burundi, eastern DRC).
+  kinyarwanda: [
+    "intambara", "imirwano", "abishwe", "yishwe", "bishwe", "kwica", "barishe", "igitero", "ibitero", "abarwanyi", "inyeshyamba", "ingabo", "abasirikare",
+    "polisi", "umutekano", "impunzi", "bahunze", "guhunga", "abakomeretse", "yakomeretse", "amasasu", "igisasu", "ibisasu", "ubwicanyi", "jenoside",
+    "gushimuta", "bashimuswe", "ubujura", "abajura", "intwaro", "imbonerakure", "inzirabwoba",
+  ],
+  // Sango (Central African Republic).
+  sango: ["bira$", "abira", "kpale", "zo kue", "kui$", "akui", "fa zo", "afa zo", "a-turugu", "aturugu", "asurusu", "gbanda", "ngangu", "zia ngonga", "kpe$"],
   lingala: ["bitumba", "etumba", "babomi", "koboma", "basoda", "mobulu", "bayibi", "banyokoli", "kobunda"],
 };
 
