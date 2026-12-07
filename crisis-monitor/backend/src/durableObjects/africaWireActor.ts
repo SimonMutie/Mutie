@@ -1,3 +1,4 @@
+import { searchX } from "../lib/xSearch";
 import type { Env } from "../bindings";
 import { AFRICA_SOURCES, PAN_AFRICAN, INSTITUTION } from "../data/africaSources";
 import { AFRICA_CENTROIDS } from "../lib/africaGeo";
@@ -129,6 +130,16 @@ const SEARCH_EVERY_MS = 30 * 60_000;
 function isSearchFeed(url: string): boolean {
   return /(^|\.)bing\.com$/.test(domainOf(url));
 }
+/**
+ * Watched X accounts as a source: "https://x.com/search?q=from:a OR from:b" is read through the X API (lib/xSearch.ts,
+ * with the admin's token and daily read limit) once an hour, each post an item credited to its author. Without a
+ * token set in Settings it reads nothing and shows as such under collection health.
+ */
+const X_EVERY_MS = 60 * 60_000;
+function isXSource(url: string): boolean {
+  return /(^|\.)(x|twitter)\.com$/.test(domainOf(url));
+}
+
 function unwrapSearchLink(link: string): string {
   try {
     const u = new URL(link);
@@ -279,6 +290,10 @@ export class AfricaWireActor implements DurableObject {
     const key = `source:${index}`;
     const existing = await this.state.storage.get<SourceState>(key);
     const now = Date.now();
+    if (isXSource(source.url)) {
+      await this.readX(index, source, existing, now);
+      return;
+    }
     const needsDiscovery =
       !existing ||
       existing.url !== source.url || // the source's address changed (a news search reworded): start afresh
@@ -380,6 +395,39 @@ export class AfricaWireActor implements DurableObject {
    * address when it carries a date, else from when it first appeared on the homepage. What is on the homepage the
    * first time it is read is noted as already there, so the backlog is not taken for news.
    */
+  private async readX(index: number, source: { url: string; country: string }, existing: SourceState | undefined, now: number): Promise<void> {
+    const key = `source:${index}`;
+    const last = await this.state.storage.get<number>(`fetchedAt:${index}`);
+    if (existing?.url === source.url && last && now - last < X_EVERY_MS) return;
+    await this.state.storage.put(`fetchedAt:${index}`, now);
+    const base: SourceState = { url: source.url, country: source.country, status: "ok", feedUrl: source.url, lastCheckedAt: new Date(now).toISOString() };
+    try {
+      const q = new URL(source.url).searchParams.get("q") ?? "";
+      const posts = await searchX(this.env, `(${q}) -is:retweet`);
+      if (!posts) {
+        await this.state.storage.put(key, { ...base, status: "error", lastError: "No X API token set in Settings, or today's X read limit is reached" });
+        return;
+      }
+      const items: WireItem[] = posts
+        .filter((p) => now - Date.parse(p.createdAt) <= MAX_ITEM_AGE_MS)
+        .map((p) => ({
+          id: hashId(`${index}:${p.id}`),
+          index,
+          country: source.country,
+          domain: "x.com",
+          title: `@${p.author.username}: ${p.text.replace(/\s+/g, " ").slice(0, 240)}`,
+          link: p.url,
+          published: p.createdAt,
+          description: p.text,
+          translationTried: true,
+        }));
+      await this.state.storage.put(`items:${index}`, items.slice(0, ITEMS_PER_SOURCE * 2));
+      await this.state.storage.put(key, base);
+    } catch (err) {
+      await this.state.storage.put(key, { ...base, lastError: err instanceof Error ? err.message : "X read failed" });
+    }
+  }
+
   private async readHomepage(index: number, source: { url: string; country: string }, state: SourceState, now: number): Promise<void> {
     const key = `source:${index}`;
     try {
