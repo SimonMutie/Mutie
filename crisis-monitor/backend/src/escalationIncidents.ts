@@ -1748,6 +1748,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await separateIrobOnce(env).catch((err) => console.error("[escalation] separating the Irob incident failed", err));
     await restoreFrontOnce(env, TSORONA).catch((err) => console.error("[escalation] restoring Tsorona failed", err));
     await restoreFrontOnce(env, IROB).catch((err) => console.error("[escalation] restoring Irob failed", err));
+    await reopenTsoronaAlertOnce(env).catch((err) => console.error("[escalation] reopening the Tsorona alert failed", err));
     await ungroupIncidentsOnce(env).catch((err) => console.error("[escalation] ungrouping incidents failed", err));
     await correctStoredCountries(env).catch((err) => console.error("[escalation] country correction failed", err));
     await assignNewReports(env);
@@ -2002,6 +2003,27 @@ export async function keepIncident(env: Env, id: string, days: number): Promise<
   await run(env.DB, `UPDATE escalation_incidents SET keep_until = ?, status = CASE WHEN ? IS NOT NULL THEN 'active' ELSE status END, updated_at = ? WHERE id = ?`, [until, until, nowIso(), id]);
   if (until && inc.alert_id) await run(env.DB, "UPDATE alerts SET resolved_at = NULL WHERE id = ?", [inc.alert_id]);
   return getIncident(env, id);
+}
+
+/** Admin: every incident of the last `days` days, whatever became of it (on the map, expired, removed, or its alert
+ *  closed), whose headline, summary, place or any of its reports and their articles mention the text. */
+export async function searchIncidents(env: Env, q: string, days = 14): Promise<(IncidentView & { status: string; alertOpen: boolean })[]> {
+  await ensureTables(env);
+  const text = q.trim().toLowerCase();
+  if (text.length < 3) return [];
+  const like = `%${text}%`;
+  const rows = await all<IncidentDbRow & { status: string; alert_open: number | null }>(
+    env.DB,
+    `SELECT i.*, (SELECT CASE WHEN al.resolved_at IS NULL THEN 1 ELSE 0 END FROM alerts al WHERE al.id = i.alert_id) AS alert_open
+       FROM escalation_incidents i
+      WHERE i.updated_at >= ? AND i.headline IS NOT NULL AND (
+        LOWER(COALESCE(i.headline,'') || ' ' || COALESCE(i.summary,'') || ' ' || COALESCE(i.location_label,'') || ' ' || COALESCE(i.manual_label,'')) LIKE ?
+        OR EXISTS (SELECT 1 FROM escalation_reports r JOIN escalation_articles a ON a.id = r.article_id WHERE r.incident_id = i.id
+                   AND LOWER(COALESCE(r.place,'') || ' ' || COALESCE(r.geo_label,'') || ' ' || COALESCE(r.what_happened,'') || ' ' || COALESCE(a.title,'')) LIKE ?))
+      ORDER BY i.updated_at DESC LIMIT 40`,
+    [new Date(Date.now() - days * 86_400_000).toISOString(), like, like]
+  );
+  return rows.map((r) => ({ ...toIncidentView(r), status: r.status, alertOpen: r.alert_open === 1 }));
 }
 
 /** Admin: recently expired incidents, newest first, to bring one back with keepIncident. */
@@ -2312,6 +2334,28 @@ export async function restoreFrontOnce(env: Env, f: FrontSpec): Promise<number> 
   await setState(env, f.key, "1");
   console.log(`[escalation] ${f.label}: ${reports.length} report(s) gathered into ${target ? target.id : "no incident (none found)"}`);
   return reports.length;
+}
+
+/** One-off (7 Dec 2026, third attempt): it may be the alert, not the incident, that was closed. Any alert of the last
+ *  five days whose title or text names Tsorona is reopened, and its incident kept on the map for three days. */
+export async function reopenTsoronaAlertOnce(env: Env): Promise<number> {
+  await ensureTables(env);
+  const key = "reopen_tsorona_alert_2026_12_07";
+  if ((await getState(env, key)) === "1") return 0;
+  const names = TSORONA.names;
+  const rows = await all<{ id: string; metric_snapshot: string | null }>(
+    env.DB,
+    `SELECT id, metric_snapshot FROM alerts WHERE created_at >= ? AND (${names.map(() => "LOWER(COALESCE(title,'') || ' ' || COALESCE(description,'') || ' ' || COALESCE(geo_label,'')) LIKE ?").join(" OR ")})`,
+    [new Date(Date.now() - 5 * 86_400_000).toISOString(), ...names.map((n) => `%${n}%`)]
+  );
+  for (const r of rows) {
+    await run(env.DB, "UPDATE alerts SET resolved_at = NULL WHERE id = ?", [r.id]);
+    const incidentId = parseJson<{ incidentId?: string }>(r.metric_snapshot, {}).incidentId;
+    if (incidentId) await keepIncident(env, incidentId, 3);
+  }
+  await setState(env, key, "1");
+  console.log(`[escalation] Tsorona: ${rows.length} alert(s) reopened`);
+  return rows.length;
 }
 
 export async function dismissIncident(env: Env, id: string): Promise<boolean> {
