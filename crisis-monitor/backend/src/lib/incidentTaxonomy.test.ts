@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { TAXONOMY, classifyText, priorityFor, taxonomyGate, taxonomyStreams, asTaxonomyCode } from "./incidentTaxonomy";
+
+describe("incident taxonomy", () => {
+  it("has the fifteen categories, each with words in every language and a search", () => {
+    expect(TAXONOMY.map((c) => c.code)).toEqual(["CON", "TER", "CRI", "SEC", "PRO", "COM", "POL", "DIS", "ACC", "HEA", "MAR", "BOR", "KID", "HUM", "INF"]);
+    for (const c of TAXONOMY) {
+      for (const lang of ["en", "fr", "ar", "pt", "es", "sw"] as const) expect(c[lang].length, `${c.code} ${lang}`).toBeGreaterThan(0);
+      expect(c.search.en.length).toBeGreaterThan(10);
+    }
+  });
+
+  it("gets incident headlines read in every language, and leaves sport alone", () => {
+    for (const h of [
+      "Bus crash kills 14 on Nairobi-Mombasa highway",
+      "Cholera outbreak: 30 suspected cases in Kasai",
+      "Gunshots heard as residents flee Bunia neighbourhood",
+      "Inondations à Niamey : 12 morts",
+      "Naufrage d'une pirogue au large de Mbour",
+      "اشتباكات قبلية في جنوب دارفور",
+      "Ataque armado em Macomía deixa três mortos",
+      "Mafuriko yaua watu watano Kilifi",
+      "Internet shutdown in Ethiopia's Amhara region",
+      "Pirates board tanker off Somalia",
+      "Rising tensions in Laikipia as herders move in",
+    ]) expect(taxonomyGate(h), h).toBe(true);
+    for (const h of ["Striker scored a hat-trick in the derby", "Ghana's music awards: full list of winners"]) expect(taxonomyGate(h), h).toBe(false);
+    expect(taxonomyGate("Stampede at stadium derby leaves 4 dead")).toBe(true);
+  });
+
+  it("names the categories a text touches", () => {
+    expect(classifyText("Gunmen kidnapped 20 students and demanded ransom").codes).toContain("KID");
+    expect(classifyText("Floods swept away homes in Beira").codes[0]).toBe("DIS");
+    expect(classifyText("Rising tensions as both sides mobilise").tier).toBe(3);
+  });
+
+  it("rates priority by severity, not words", () => {
+    expect(priorityFor("ACC", 14, null)).toBe("P1");
+    expect(priorityFor("TER", 1, null)).toBe("P1");
+    expect(priorityFor("CRI", 1, null)).toBe("P2");
+    expect(priorityFor("PRO", null, null)).toBe("P3");
+    expect(priorityFor("PRO", null, null, { confidence: "low" })).toBe("P4");
+    expect(asTaxonomyCode("kid")).toBe("KID");
+    expect(asTaxonomyCode("XYZ")).toBeNull();
+  });
+
+  it("searches every African country in its news languages", () => {
+    const s = taxonomyStreams();
+    expect(new Set(s.map((x) => x.country)).size).toBe(55);
+    expect(s.filter((x) => x.country === "ML" && x.lang === "fr").length).toBeGreaterThan(5);
+    expect(s.filter((x) => x.country === "SD" && x.lang === "ar").length).toBeGreaterThan(5);
+    expect(s.every((x) => x.url.startsWith("https://www.bing.com/news/search?q=") && x.url.length < 2000)).toBe(true);
+    expect(new Set(s.map((x) => x.url)).size).toBe(s.length);
+  });
+});
