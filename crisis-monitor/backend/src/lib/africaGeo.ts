@@ -363,6 +363,37 @@ function addToIndex(index: Map<string, Map<string, PlaceIndexEntry>>, country: s
   }
 })();
 
+/** Words that name a country's people or its own armed forces and groups, by country: they tell which country a text
+ *  is about even when it names no country outright ("Yemeni army reports strikes on Houthi sites"). */
+const DEMONYMS: [RegExp, string][] = [
+  [/\b(yemeni|yemenis|houthis?|ansar allah)\b/i, "YE"], [/\b(sudanese|rapid support forces|janjaweed)\b/i, "SD"], [/\bsouth sudanese\b/i, "SS"], [/\b(ethiopian|tigrayan|amhara fano|fano militia|oromo liberation army)\b/i, "ET"],
+  [/\beritreans?\b/i, "ER"], [/\bsomalis?\b(?! region)/i, "SO"], [/\bkenyans?\b/i, "KE"], [/\bugandans?\b/i, "UG"], [/\brwandans?\b/i, "RW"], [/\bburundians?\b/i, "BI"],
+  [/\btanzanians?\b/i, "TZ"], [/\bcongolese\b(?! (?:republic|brazzaville))/i, "CD"], [/\bmalians?\b/i, "ML"], [/\bnigeriens?\b/i, "NE"], [/\bnigerians?\b/i, "NG"],
+  [/\bburkinab[eè]\b/i, "BF"], [/\bchadians?\b/i, "TD"], [/\bcameroonians?\b/i, "CM"], [/\blibyans?\b/i, "LY"], [/\begyptians?\b/i, "EG"], [/\btunisians?\b/i, "TN"],
+  [/\balgerians?\b/i, "DZ"], [/\bmoroccans?\b/i, "MA"], [/\bmozambicans?\b/i, "MZ"], [/\bivorians?\b/i, "CI"], [/\bghanaians?\b/i, "GH"], [/\bsenegalese\b/i, "SN"],
+  [/\bzimbabweans?\b/i, "ZW"], [/\bzambians?\b/i, "ZM"], [/\bangolans?\b/i, "AO"], [/\bmalawians?\b/i, "MW"], [/\btogolese\b/i, "TG"], [/\bbeninese\b/i, "BJ"],
+  [/\bmauritanians?\b/i, "MR"], [/\bsyrians?\b/i, "SY"], [/\biraqis?\b/i, "IQ"], [/\biranians?\b/i, "IR"], [/\b(lebanese|hezbollah)\b/i, "LB"], [/\bisraelis?\b/i, "IL"],
+  [/\b(palestinians?|hamas)\b/i, "PS"], [/\bjordanians?\b/i, "JO"], [/\bsaudis?\b/i, "SA"], [/\bomanis?\b/i, "OM"], [/\bemiratis?\b/i, "AE"],
+];
+function farFromAll(p: { lat: number; lon: number }, codes: Set<string>): boolean {
+  for (const c of codes) {
+    const at = AFRICA_CENTROIDS[c];
+    if (!at || distanceKm(p.lat, p.lon, at[0], at[1]) < 1500) return false;
+  }
+  return true;
+}
+
+/** Countries a text names by their people or their own forces (see DEMONYMS). */
+export function vouchedCountries(text: string | null | undefined): Set<string> {
+  const out = new Set<string>();
+  if (!text) return out;
+  for (const [re, code] of DEMONYMS) if (re.test(text)) out.add(code);
+  // "South Sudanese" is not also Sudanese.
+  if (out.has("SS") && !/\b(?<!south )sudanese\b/i.test(text)) out.delete("SD");
+  return out;
+}
+const CURATED_NAMES = new Set((CONFLICT_GAZETTEER as GazetteerPlace[]).flatMap((p) => [p.name, ...(p.aliases ?? [])].map((n) => `${p.country}|${normalizeName(n)}`)));
+
 /** Every country with a place or region of exactly this name (exact normalised match only), for checking that a
  *  report filed under one country does not name a place in another ("Borno" filed under Chad). */
 export function countriesWithPlace(name: string | null | undefined): { countryCode: string; name: string; lat: number; lon: number; kind: "place" | "region"; curated: boolean }[] {
@@ -584,6 +615,9 @@ export function namedLocations(text: string | null | undefined): TextLocation[] 
   // unambiguous place or region in them ("Tigray" vouches for Ethiopia, so
   // a short name like "Axum" beside it is accepted).
   const countries = new Set<string>();
+  // A demonym or a country-specific armed force vouches for its country too ("Yemeni army", "Houthi sites").
+  const told = vouchedCountries(text);
+  for (const c of told) countries.add(c);
   for (const f of found) {
     const codes = new Set(f.entries.map((e) => e.countryCode));
     if (f.entries.some((e) => e.kind === "country") || (codes.size === 1 && !isAmbiguous(f.name))) for (const c of codes) countries.add(c);
@@ -598,6 +632,10 @@ export function namedLocations(text: string | null | undefined): TextLocation[] 
       if (e.kind !== "country") {
         const otherCountries = f.entries.filter((x) => x.kind !== "country" && x.countryCode !== e.countryCode).length > 0;
         if ((ambiguousName || otherCountries) && !countries.has(e.countryCode)) continue;
+        // A minor town (not in the curated conflict gazetteer) in a country the text never mentions, when the text
+        // says which country it is about: "al-Jawf" in a story about the Yemeni army is not Al Jawf in Libya.
+        // Only far from every country it names: a Kenyan village in a story about Somali herders stays.
+        if (told.size && !countries.has(e.countryCode) && !CURATED_NAMES.has(`${e.countryCode}|${f.name}`) && farFromAll(e, told)) continue;
       }
       if (!pick || rank[e.kind] > rank[pick.kind]) pick = e;
     }
