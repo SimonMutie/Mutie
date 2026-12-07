@@ -850,6 +850,13 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   /** After the server has the new place: reload the markers, waves and pulses without the cache, and tell the panel. */
   const settleMove = (incidentId: string, inc: EscalationIncident & { active?: boolean }) => {
     shiftIncident(incidentId, inc.lat, inc.lon);
+    // The open panel shows the incident as it now is: its new country, place and precision, not the old ones
+    // (a Blue Nile strike filed under Gambia kept saying "Gambia" after it was moved).
+    setMap3DSelectedFeature((f) =>
+      f && f.kind === "point" && f.incident?.id === incidentId
+        ? { ...f, lat: inc.lat, lng: inc.lon, countryCode: inc.countryCode, incident: { ...f.incident, ...inc }, subtitle: inc.locationLabel ? `${inc.locationLabel}, ${inc.countryName}` : inc.countryName }
+        : f
+    );
     window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "conflict-escalation" }));
     window.dispatchEvent(new CustomEvent("lens:reload-layer", { detail: "terrorist-attacks" }));
     window.dispatchEvent(new CustomEvent("lens:reload-waves"));
