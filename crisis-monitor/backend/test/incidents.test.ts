@@ -15,8 +15,13 @@ function report(over: Partial<StoredReport>): StoredReport {
 const anchor = (over: Partial<IncidentAnchor>): IncidentAnchor => ({ id: "i1", countryCode: "ET", regionKey: "tigray", lat: 13.4967, lon: 39.4753, geoPrecision: "place", reportCount: 1, ...over });
 
 describe("incident assignment never crosses a border", () => {
-  it("joins a nearby incident in the same country", () => {
-    expect(assignIncident(report({ lat: 13.6, lon: 39.5 }), [anchor({})])).toBe("i1");
+  it("joins the incident at the same place, and only that: incidents are not grouped", () => {
+    expect(assignIncident(report({ place: "Mekelle", geoLabel: "Mekelle", lat: 13.6, lon: 39.5 }), [anchor({ label: "Mekelle" })])).toBe("i1");
+    // Another town 12 km away is another incident.
+    expect(assignIncident(report({ place: "Quiha", geoLabel: "Quiha", lat: 13.43, lon: 39.57 }), [anchor({ label: "Mekelle" })])).toBeNull();
+    // An unnamed spot joins only within a few km.
+    expect(assignIncident(report({ geoLabel: null, lat: 13.5, lon: 39.48 }), [anchor({})])).toBe("i1");
+    expect(assignIncident(report({ geoLabel: null, lat: 13.6, lon: 39.5 }), [anchor({})])).toBeNull();
   });
   it("does not join an incident in another country, however close", () => {
     // Zalambessa (ET) is a few km from Eritrea; an Eritrea incident right there must not absorb it.
@@ -25,8 +30,9 @@ describe("incident assignment never crosses a border", () => {
   it("opens a new incident for a distant place in the same region", () => {
     expect(assignIncident(report({ place: "Humera", geoLabel: "Humera", lat: 14.299, lon: 36.6136 }), [anchor({})])).toBeNull();
   });
-  it("a region-only report joins that region's incident; a country-only one does not", () => {
-    expect(assignIncident(report({ place: null, geoLabel: "Tigray", geoPrecision: "region", lat: 13.9, lon: 39.0 }), [anchor({})])).toBe("i1");
+  it("a region-only report joins only that region's own incident, never one at a town in it", () => {
+    expect(assignIncident(report({ place: null, geoLabel: "Tigray", geoPrecision: "region", lat: 13.9, lon: 39.0 }), [anchor({})])).toBeNull();
+    expect(assignIncident(report({ place: null, geoLabel: "Tigray", geoPrecision: "region", lat: 13.9, lon: 39.0 }), [anchor({ id: "r", geoPrecision: "region", label: "Tigray" })])).toBe("r");
     expect(assignIncident(report({ place: null, admin1: null, geoLabel: null, geoPrecision: "country", lat: 9.1, lon: 40.5 }), [anchor({})])).toBeNull();
   });
 });
