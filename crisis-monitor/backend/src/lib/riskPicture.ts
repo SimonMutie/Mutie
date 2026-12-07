@@ -1,3 +1,4 @@
+import { triangleIncidentIds } from "../escalationIncidents";
 import type { Env } from "../bindings";
 import { provinceAt, type Province } from "./conflictZones";
 import { ACTOR_COLOR, conflictPicture, type ActorGroup } from "./conflictPicture";
@@ -113,7 +114,9 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
     geometry: { type: "MultiPolygon", coordinates: p.rings.map((r) => [simplify(r)]) },
   }));
 
-  const incidents: Feature[] = picture.incidents.map((i) => ({
+  // An escalation still shown as a triangle (its first 24 hours) is not also a pin; after that it becomes one.
+  const triangles = await triangleIncidentIds(env, now).catch(() => new Set<string>());
+  const incidents: Feature[] = picture.incidents.filter((i) => !i.incidentId || !triangles.has(i.incidentId)).map((i) => ({
     type: "Feature",
     properties: { place: i.place, country: i.country, group: i.actor, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, day: i.day ?? null, url: i.url ?? null, reviewed: i.reviewed },
     geometry: { type: "Point", coordinates: [i.lon, i.lat] },
