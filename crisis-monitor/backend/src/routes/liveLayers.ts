@@ -11,6 +11,7 @@ import type { Env } from "../bindings";
 import { REAL_SHIPPING_LANES } from "../data/maritimeLanes";
 import { COUNTRY_CENTROIDS as GDELT_SOURCE_COUNTRY_CENTROIDS } from "../connectors/gdelt";
 import { queryBulkEvents, TONE_OVERRIDE_THRESHOLD, type BulkEventPoint } from "../connectors/gdeltBulk";
+import { buildRiskPicture } from "../lib/riskPicture";
 import { getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, searchIncidents, coverageCheck, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
 import { isGeocodeContradictedBySlug } from "../lib/gdeltGeoSanity";
 import { countryName, resolveCountryCode } from "../lib/africaGeo";
@@ -496,6 +497,10 @@ liveLayersRouter.get("/conflict-escalation", async (c) => {
     30
   );
 });
+
+/** The risk picture for the front map (lib/riskPicture.ts): states shaded by the week's incidents and hatched where
+ *  an escalation is flagged, the incidents by actor group, and roads by travel risk. Rebuilt every five minutes. */
+liveLayersRouter.get("/risk-picture", async (c) => cachedJson(c.req.raw, () => buildRiskPicture(c.env), 300));
 
 /** Every located escalation incident since ?since=YYYY-MM-DD (default: 1 Jan 2025), active or not, for the incident
  *  circles and the timeline. Compact: place, date, level, whether it was a terrorist attack. */
