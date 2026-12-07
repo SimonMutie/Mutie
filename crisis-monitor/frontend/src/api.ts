@@ -1526,6 +1526,10 @@ export interface EscalationCoverage {
 
 export interface EscalationIncident {
   id: string;
+  /** Incident taxonomy categories (taxonomy.ts), the main one first, and priority P1 (critical) to P4. */
+  categories?: string[];
+  category?: string | null;
+  priority?: "P1" | "P2" | "P3" | "P4";
   /** An admin placed this incident by hand; the reporting no longer moves it. */
   movedByAnalyst?: boolean;
   /** An admin is keeping it on the map until then. */
@@ -1746,9 +1750,12 @@ export interface SituationEvent {
   id: string;
   type: string;
   typeLabel: string;
-  category: "humanitarian" | "political";
+  category: "humanitarian" | "political" | "security" | "hazard";
   /** 3 is the most serious. */
   severity: 1 | 2 | 3;
+  /** Incident taxonomy code (taxonomy.ts) and priority P1 (critical) to P4. */
+  taxonomy?: string | null;
+  priority?: "P1" | "P2" | "P3" | "P4";
   countryCode: string;
   countryName: string;
   place: string | null;
