@@ -378,35 +378,100 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
           w.y -= 3;
         }
       }
-      for (const s of pl.spots) {
-        const a = anchors.get(s.id);
-        if (a) internalLink(pl.page, s.rect, a.page, a.y);
-        addComment(pl.page, s);
-      }
+      // Markers first, then every card above them, so a card is never covered by another marker.
+      const cards = pl.spots.map((s) => addMarker(pl.page, s, anchors.get(s.id) ?? null));
+      for (const c of cards) addCard(pl.page, c);
     }
   };
   const internalLink = (from: PDFPage, rect: [number, number, number, number], to: PDFPage, y: number) => {
     const ctx = doc.context;
     from.node.addAnnot(ctx.register(ctx.obj({ Type: "Annot", Subtype: "Link", Rect: rect, Border: [0, 0, 0], Dest: [to.ref, PDFName.of("XYZ"), null, y, null] })));
   };
-  const addComment = (page: PDFPage, s: Spot) => {
-    const ctx = doc.context;
+  // Hover cards. Each marker is an invisible button whose pointer-enter and pointer-exit actions show and hide its
+  // card, a hidden form button drawn as a styled panel: the way InDesign builds interactive PDFs. Tested to work in
+  // Chrome's and Edge's built-in viewers and in Adobe Acrobat and Reader. A click on the marker jumps to its entry
+  // in the map details at the end, with the source.
+  const ctx = doc.context;
+  const fonts = ctx.obj({ Font: { Helv: reg.ref, HeBo: bold.ref } });
+  const form = doc.getForm();
+  let fieldNo = 0;
+  type Card = { name: string; rect: [number, number, number, number]; ap: PDFRef };
+  const addMarker = (page: PDFPage, s: Spot, dest: { page: PDFPage; y: number } | null): Card => {
+    const name = `m${++fieldNo}`;
     const [x1, y1, x2, y2] = s.rect;
-    const ap = ctx.register(ctx.stream("", { Type: "XObject", Subtype: "Form", BBox: [0, 0, x2 - x1, y2 - y1] }));
+    const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+    // The card: kicker, title, facts, text, and what a click does; beside the marker, inside the page.
+    const cw = 236;
+    const wrapTo = (t: string, f: PDFFont, size: number, max: number, lines: number) => {
+      const out = w.lines(t, f, size, max);
+      if (out.length > lines) {
+        out.length = lines;
+        out[lines - 1] = out[lines - 1].replace(/\s+\S*$/, "") + "...";
+      }
+      return out;
+    };
+    const title = wrapTo(s.title, bold, 9.2, cw - 26, 3);
+    const meta = wrapTo(s.meta.join("  ·  "), bold, 6.8, cw - 26, 2);
+    const body = s.full ? wrapTo(s.full, reg, 7.4, cw - 26, 7) : [];
+    const foot = dest ? (s.url ? "Click the marker for the entry and its source" : "Click the marker for the full entry") : "";
+    const ch = 16 + 9 + title.length * 11.5 + meta.length * 9 + 4 + body.length * 9.6 + (foot ? 14 : 0) + 8;
+    const { width: PW, height: PH } = page.getSize();
+    let bx = x2 + 8;
+    if (bx + cw > PW - 12) bx = x1 - 8 - cw;
+    const by = Math.min(Math.max(14, cy - ch / 2), PH - ch - 14);
     const col = hex(s.color);
-    page.node.addAnnot(
-      ctx.register(
-        ctx.obj({
-          Type: "Annot", Subtype: "Circle", Rect: s.rect, F: 4,
-          T: PDFHexString.fromText(s.kicker),
-          Subj: PDFHexString.fromText(s.kicker),
-          Contents: PDFHexString.fromText([s.title, s.meta.join(" · "), s.full, s.url ? "Tap or click for the source." : "Tap or click for the full entry."].filter(Boolean).join("\n")),
-          C: [col.red, col.green, col.blue], CA: 0, BS: { W: 0 }, AP: { N: ap },
-          NM: PDFHexString.fromText(s.id),
-        })
-      )
+    const rr = (x: number, y: number, w2: number, h2: number, r: number) =>
+      `${x + r} ${y} m ${x + w2 - r} ${y} l ${x + w2} ${y} ${x + w2} ${y} ${x + w2} ${y + r} c ${x + w2} ${y + h2 - r} l ${x + w2} ${y + h2} ${x + w2} ${y + h2} ${x + w2 - r} ${y + h2} c ${x + r} ${y + h2} l ${x} ${y + h2} ${x} ${y + h2} ${x} ${y + h2 - r} c ${x} ${y + r} l ${x} ${y} ${x} ${y} ${x + r} ${y} c h`;
+    const ops = [
+      `q 0 0 0 rg /GS0 gs ${rr(3, 0, cw - 3, ch - 3, 7)} f Q`,
+      `q 0.04 0.08 0.14 rg ${rr(0, 3, cw - 3, ch - 3, 7)} f Q`,
+      `q ${col.red} ${col.green} ${col.blue} RG 1.2 w ${rr(0.6, 3.6, cw - 4.2, ch - 4.2, 6.5)} S Q`,
+      `q ${col.red} ${col.green} ${col.blue} rg 0.6 ${3.6 + 6} 3.4 ${ch - 4.2 - 12} re f Q`,
+      "BT",
+    ];
+    let ly = ch - 16;
+    ops.push(`/HeBo 6.6 Tf ${col.red} ${col.green} ${col.blue} rg 1 0 0 1 12 ${ly.toFixed(1)} Tm ${bold.encodeText(s.kicker.toUpperCase()).toString()} Tj`);
+    ly -= 12;
+    for (const t of title) {
+      ops.push(`/HeBo 9.2 Tf 1 1 1 rg 1 0 0 1 12 ${ly.toFixed(1)} Tm ${bold.encodeText(t).toString()} Tj`);
+      ly -= 11.5;
+    }
+    for (const t of meta) {
+      ops.push(`/HeBo 6.8 Tf 0.62 0.7 0.8 rg 1 0 0 1 12 ${ly.toFixed(1)} Tm ${bold.encodeText(t).toString()} Tj`);
+      ly -= 9;
+    }
+    ly -= 4;
+    for (const t of body) {
+      ops.push(`/Helv 7.4 Tf 0.86 0.9 0.95 rg 1 0 0 1 12 ${ly.toFixed(1)} Tm ${reg.encodeText(t).toString()} Tj`);
+      ly -= 9.6;
+    }
+    if (foot) ops.push(`/HeBo 6.8 Tf 0.95 0.84 0.48 rg 1 0 0 1 12 ${(ly - 3).toFixed(1)} Tm ${bold.encodeText(foot).toString()} Tj`);
+    ops.push("ET");
+    const res = ctx.obj({ Font: { Helv: reg.ref, HeBo: bold.ref }, ExtGState: { GS0: { Type: "ExtGState", ca: 0.35 } } });
+    const ap = ctx.register(ctx.stream(ops.join("\n"), { Type: "XObject", Subtype: "Form", BBox: [0, 0, cw, ch], Resources: res }));
+    void fonts;
+    // The marker: invisible, shows its card while the pointer is over it.
+    const show = `var f=this.getField("c${name}"); if(f) f.display=display.visible;`;
+    const hide = `var f=this.getField("c${name}"); if(f) f.display=display.hidden;`;
+    const emptyAp = ctx.register(ctx.stream("", { Type: "XObject", Subtype: "Form", BBox: [0, 0, x2 - x1, y2 - y1] }));
+    const btn = ctx.register(
+      ctx.obj({
+        Type: "Annot", Subtype: "Widget", FT: "Btn", Ff: 65536, T: PDFString.of(name), TU: PDFHexString.fromText(`${s.title}`),
+        Rect: s.rect, F: 4, P: page.ref, H: PDFName.of("N"), MK: {}, AP: { N: emptyAp },
+        ...(dest ? { A: { S: "GoTo", D: [dest.page.ref, PDFName.of("XYZ"), null, dest.y, null] } } : {}),
+        AA: { E: { S: "JavaScript", JS: PDFHexString.fromText(show) }, X: { S: "JavaScript", JS: PDFHexString.fromText(hide) } },
+      })
     );
+    page.node.addAnnot(btn);
+    form.acroForm.addField(btn);
+    return { name: `c${name}`, rect: [bx, by, bx + cw, by + ch], ap };
   };
+  const addCard = (page: PDFPage, c: Card) => {
+    const ref = ctx.register(ctx.obj({ Type: "Annot", Subtype: "Widget", FT: "Btn", Ff: 65536 | 1, T: PDFString.of(c.name), Rect: c.rect, F: 2, P: page.ref, AP: { N: c.ap }, MK: {} }));
+    page.node.addAnnot(ref);
+    form.acroForm.addField(ref);
+  };
+
   if (data.map) await mapPage(data.map, "Conflict and security, past 7 days. Hover a marker for its details, or tap it for the full entry and source.", "Map details - conflict and security, past 7 days");
 
   // The conflict picture.
