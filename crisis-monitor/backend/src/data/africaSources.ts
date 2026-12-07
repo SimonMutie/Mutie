@@ -727,6 +727,32 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   { url: "https://allafrica.com/centralafricanrepublic/", country: "CF" },
   { url: "https://www.thenewhumanitarian.org/africa/east-africa/central-african-republic", country: "CF" },
   { url: "https://x.com/search?q=from%3Aradiondekeluka%20OR%20from%3ACorbeauNews%20OR%20from%3ARJDH_RCA%20OR%20from%3ANdjoniSango%20OR%20from%3AGuiraFM", country: "CF" },
+  // ── Requested 7 Dec 2026 (5): South Sudan newsrooms, radio, opinion platforms and South Sudan pages of rights
+  //    groups and agencies; South Sudan outlets' X accounts. (Papers, stations and TV known only through Facebook are
+  //    not read; global X accounts such as BBC, AP or OCHA are not watched: their websites are read, filtered by place.)
+  { url: "https://cityreviewss.com/", country: "SS" },
+  { url: "https://onecitizendaily.com/", country: "SS" },
+  { url: "https://paanluelwel.com/", country: "SS" },
+  { url: "https://hotinjuba.com/", country: "SS" },
+  { url: "https://talkofjuba.com/", country: "SS" },
+  { url: "https://gurtong.net/", country: "SS" },
+  { url: "https://jakony.com/", country: "SS" },
+  { url: "https://nilecitizens.com/", country: "SS" },
+  { url: "https://ncmorningpost.com/", country: "SS" },
+  { url: "https://pachodo.org/", country: "SS" },
+  { url: "https://www.radiomiraya.org/", country: "SS" },
+  { url: "https://catholicradionetwork.org/", country: "SS" },
+  { url: "https://www.nyamile.com/", country: "SS" },
+  { url: "https://www.voaafrica.com/", country: PAN_AFRICAN },
+  { url: "https://unmiss.unmissions.org/", country: "SS" },
+  { url: "https://southsudan.iom.int/", country: "SS" },
+  { url: "https://www.icrc.org/en/where-we-work/africa", country: GLOBAL_AFRICA_DESK },
+  { url: "https://www.hrw.org/africa/south-sudan", country: "SS" },
+  { url: "https://www.unocha.org/south-sudan", country: "SS" },
+  { url: "https://www.crisisgroup.org/africa/horn-africa/south-sudan", country: "SS" },
+  { url: "https://cpj.org/africa/south-sudan/", country: "SS" },
+  { url: "https://rsf.org/en/country/south-sudan", country: "SS" },
+  { url: "https://x.com/search?q=from%3AEyeRadioJuba%20OR%20from%3ARadioTamazuj%20OR%20from%3ASudansPost%20OR%20from%3ASudanTribune%20OR%20from%3ACityReviewSS%20OR%20from%3AOneCitizenDaily%20OR%20from%3APaanLuelWel%20OR%20from%3AHotInJuba%20OR%20from%3ATalkofJuba%20OR%20from%3AGurtong%20OR%20from%3AJakonyMedia%20OR%20from%3ASSNANews%20OR%20from%3AUNMISSmedia", country: "SS" },
   //    News searches (Bing News RSS): every outlet and blog reporting an incident in Kenya, built from the collection
   //    keyword library (lib/incidentKeywords.ts), one search per group of each category. Each item is credited to
   //    its outlet. Rewording a search there rewords it here; the crawler notices the change and starts it afresh.
