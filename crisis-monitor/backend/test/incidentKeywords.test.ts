@@ -1,3 +1,4 @@
+import { taxonomyStreams } from "../src/lib/incidentTaxonomy";
 import { describe, expect, it } from "vitest";
 import { INCIDENT_CATEGORIES, INCIDENT_KEYWORDS, categorySearches, gateWords, kenyaGangSearches, kenyaPlaceSearches, keywordCounts, matchCategories } from "../src/lib/incidentKeywords";
 import { CONSTITUENCIES, COUNTIES, kenyaPlaceNames } from "../src/lib/kenyaNames";
@@ -64,7 +65,9 @@ describe("collection keyword library", () => {
   });
 
   it("runs Kenya's standing searches from the library", () => {
-    const kenyaSearches = AFRICA_SOURCES.filter((s) => s.country === "KE" && s.url.includes("bing.com/news/search"));
+    // Kenya's own searches, plus the Africa-wide taxonomy streams for Kenya (lib/incidentTaxonomy.ts).
+    const streams = new Set(taxonomyStreams().filter((s) => s.country === "KE").map((s) => s.url));
+    const kenyaSearches = AFRICA_SOURCES.filter((s) => s.country === "KE" && s.url.includes("bing.com/news/search") && !streams.has(s.url));
     expect(kenyaSearches.length).toBe(categorySearches("Kenya").length + kenyaPlaceSearches().length + kenyaGangSearches().length);
     expect(new Set(kenyaSearches.map((s) => s.url)).size).toBe(kenyaSearches.length);
   });
