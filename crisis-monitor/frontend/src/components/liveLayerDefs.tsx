@@ -1,3 +1,4 @@
+import { taxonomyColor, taxonomyLabel } from "../taxonomy";
 import { STANDING_HOTSPOTS } from "../standingHotspots";
 import { classifyIncident } from "./actorTheme";
 import { Activity, AlertTriangle, CloudRain, Cloud, WifiOff, Crosshair, Anchor, Bell, Bug, Cable, CloudLightning, Flame, Flag, Landmark, HeartPulse, MapPin, Navigation, Network, Send, Plane, Radar, Radiation, Radio, Satellite, Shield, Siren, Telescope, Tv, Waypoints, type LucideIcon, Skull } from "lucide-react";
@@ -18,18 +19,22 @@ export const setMyIncidentsLimit = (n: number) => {
 
 /** Map points for humanitarian or political events; bigger for higher severity, labelled with their sourcing. */
 export function situationPoints(events: SituationEvent[], layerKey: string, color: string): GlobePoint[] {
-  return events.map((e) => ({
-    id: `sit:${e.id}`,
-    layerKey,
-    lat: e.lat,
-    lng: e.lon,
-    color,
-    size: e.severity === 3 ? 0.26 : e.severity === 2 ? 0.18 : 0.12,
-    title: `S${e.severity} · ${e.typeLabel}: ${e.place ? `${e.place}, ` : ""}${e.countryName}`,
-    subtitle: `${e.summary} (${e.confidence === "confirmed" ? `${e.outlets} outlets` : "single source"}${e.precision === "country" ? "; placed at the country's centre" : ""})`,
-    time: e.lastDate,
-    url: e.sources[0]?.url ?? null,
-  }));
+  return events.map((e) => {
+    const cat = taxonomyLabel(e.taxonomy);
+    return {
+      id: `sit:${e.id}`,
+      layerKey,
+      lat: e.lat,
+      lng: e.lon,
+      // Each marker in its category's colour (taxonomy.ts), so a crash, a murder and a flood read apart at a glance.
+      color: taxonomyColor(e.taxonomy, color),
+      size: e.severity === 3 ? 0.26 : e.severity === 2 ? 0.18 : 0.12,
+      title: `${e.priority ?? `S${e.severity}`} · ${cat ? `${cat} · ` : ""}${e.typeLabel}: ${e.place ? `${e.place}, ` : ""}${e.countryName}`,
+      subtitle: `${e.summary} (${e.lastDate}${e.firstDate !== e.lastDate ? `, first reported ${e.firstDate}` : ""}; ${e.confidence === "confirmed" ? `${e.outlets} outlets` : "single source"}${e.precision === "country" ? "; placed at the country's centre" : ""})`,
+      time: e.lastDate,
+      url: e.sources[0]?.url ?? null,
+    };
+  });
 }
 
 export interface GlobePoint {
@@ -269,7 +274,7 @@ export const LAYER_DEFS: LayerDef[] = [
           // deliberate warning marker, not just another dot in the swarm.
           size: level === "critical" ? 0.4 : level === "watch" ? 0.24 : 0.3,
           title: f.properties.title,
-          subtitle: f.properties.detail,
+          subtitle: [taxonomyLabel(f.properties.incident?.category) && `${(f.properties.incident?.categories ?? []).map(taxonomyLabel).filter(Boolean).join(" · ")}${f.properties.incident?.priority ? ` (${f.properties.incident.priority})` : ""}`, f.properties.detail].filter(Boolean).join(" — "),
           time: f.properties.time,
           url: f.properties.url,
           escalationLevel: level,
@@ -524,6 +529,25 @@ export const LAYER_DEFS: LayerDef[] = [
     color: "#e879f9",
     icon: Landmark,
     fetcher: async () => situationPoints((await api.getSituationEvents()).events.filter((e) => e.category === "political"), "Political Events", "#e879f9"),
+  },
+  // Crime, kidnapping, maritime and border incidents with no organised armed group (the incident taxonomy's CRI, KID,
+  // MAR and BOR), each marker in its category's colour.
+  {
+    key: "security-events",
+    label: "Crime & Security Events",
+    group: "Threats & Intel",
+    color: "#2563eb",
+    icon: Siren,
+    fetcher: async () => situationPoints((await api.getSituationEvents()).events.filter((e) => e.category === "security"), "Crime & Security Events", "#2563eb"),
+  },
+  // Accidents, fires and collapses, disasters, and infrastructure and cyber incidents (ACC, DIS, INF).
+  {
+    key: "hazard-events",
+    label: "Accidents, Disasters & Infrastructure",
+    group: "Threats & Intel",
+    color: "#b45309",
+    icon: Flame,
+    fetcher: async () => situationPoints((await api.getSituationEvents()).events.filter((e) => e.category === "hazard"), "Accidents, Disasters & Infrastructure", "#b45309"),
   },
   // Internet outages Cloudflare has confirmed (shutdowns, power and cable cuts), and where network attacks come from.
   // Both need a Cloudflare API token on the server (CLOUDFLARE_RADAR_TOKEN); without one the layer says so.
