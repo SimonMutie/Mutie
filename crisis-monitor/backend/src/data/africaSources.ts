@@ -1,4 +1,5 @@
 import { categorySearches, kenyaGangSearches, kenyaPlaceSearches } from "../lib/incidentKeywords";
+import { taxonomyStreams } from "../lib/incidentTaxonomy";
 /**
  * Country-by-country (plus pan-African and institutional) source list for
  * the "Africa Wire" crawl — see durableObjects/africaWireActor.ts.
@@ -845,6 +846,9 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   //    keyword library (lib/incidentKeywords.ts), one search per group of each category. Each item is credited to
   //    its outlet. Rewording a search there rewords it here; the crawler notices the change and starts it afresh.
   ...kenyaSearchSources(),
+  //    News searches for every African country (lib/incidentTaxonomy.ts): one per category group, plus an
+  //    early-warning search, in English and in each other language the country's news is written in.
+  ...taxonomyStreams().map((s) => ({ url: s.url, country: s.country })),
 ];
 
 /** Kenya's standing news searches: one per search group of each incident category, then the counties, hotspots and
