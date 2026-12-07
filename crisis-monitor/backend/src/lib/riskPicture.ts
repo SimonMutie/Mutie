@@ -8,7 +8,7 @@ import type { TravelLevel } from "./travelRisk";
  *
  *   - every state or province with incidents in the past 7 days, shaded by how many, rated for risk and hatched where
  *     the Lens has flagged an escalation;
- *   - the past week's located incidents, by actor group (AOG / Terrorism, Security Forces, Criminal, Tribal,
+ *   - the past week's located incidents, by actor group (Non-State Armed Group (NSAG), Security Forces, Criminal, Tribal,
  *     Militia, Other), so each group can be shown or hidden.
  *
  * Both are GeoJSON. Province outlines are simplified for the map; ratings are measurements of recorded
@@ -45,6 +45,25 @@ export interface RiskPicture {
   maxCount: number;
   basis: string;
   fetchedAt: string;
+}
+
+/** The incident database's pin shape for an incident (frontend actorTheme.ts): a jihadist group's attack has its own. */
+const JIHADIST = /\b(al-?shabaa?b|boko haram|iswap|jnim|isis|isil|daesh|islamic state|is-sahel|isgs|aqim|al-?qaeda|ansar\w*|jihadis\w*|terroris\w*|extremis\w*|islamists?|lakurawa|mahmuda|adf)\b/i;
+function pinShape(i: { actor: ActorGroup; actorName?: string; details: string; tactic: string }): string {
+  switch (i.actor) {
+    case "Non-State Armed Group (NSAG)":
+      return JIHADIST.test(`${i.actorName ?? ""} ${i.tactic}`) || /terrorist|suicide|ied/i.test(i.tactic) ? "terrorist" : "aog";
+    case "Security Forces":
+      return "security";
+    case "Criminal":
+      return "criminal";
+    case "Tribal":
+      return "intercommunal";
+    case "Militia":
+      return "militia";
+    default:
+      return "other";
+  }
 }
 
 const eatDay = (t = Date.now()) => new Date(t + 3 * 3_600_000).toISOString().slice(0, 10);
@@ -96,7 +115,7 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
 
   const incidents: Feature[] = picture.incidents.map((i) => ({
     type: "Feature",
-    properties: { place: i.place, country: i.country, group: i.actor, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, reviewed: i.reviewed },
+    properties: { place: i.place, country: i.country, group: i.actor, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, reviewed: i.reviewed },
     geometry: { type: "Point", coordinates: [i.lon, i.lat] },
   }));
 
