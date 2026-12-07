@@ -1,7 +1,8 @@
 import type { Env } from "../bindings";
 import { provinceAt, type Province } from "./conflictZones";
 import { ACTOR_COLOR, conflictPicture, type ActorGroup } from "./conflictPicture";
-import { travelRisk, type TravelLevel } from "./travelRisk";
+import { rateRoadNetwork } from "./roadNetwork";
+import type { TravelLevel } from "./travelRisk";
 
 /**
  * The risk picture for the Live OSINT front map, the same picture the digests draw, Africa-wide:
@@ -102,17 +103,9 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
     geometry: { type: "Point", coordinates: [i.lon, i.lat] },
   }));
 
-  let roads: Feature[] = [];
-  try {
-    const travel = await travelRisk(env, "AFR", picture, picture.lastWeekPoints ?? [], { fetchBudget: 2 });
-    roads = travel.corridors.map((c) => ({
-      type: "Feature",
-      properties: { name: c.name, level: c.level, week: c.week, trend: c.trend, advice: c.advice, threats: c.threats.join(", "), approximate: c.approximate },
-      geometry: { type: "LineString", coordinates: c.line.map(([lat, lon]) => [lon, lat]) },
-    }));
-  } catch (err) {
-    console.error("[risk-picture] travel risk failed", err);
-  }
+  // Roads: every major road rated along its length (lib/roadNetwork.ts). Only the stretches above Low are sent; the
+  // map draws the whole network beneath them from /road-network, so each road shows whole.
+  const roads = rateRoadNetwork(picture).filter((f) => f.properties.level !== "Low") as unknown as Feature[];
 
   const counts = new Map<ActorGroup, number>();
   for (const i of picture.incidents) counts.set(i.actor, (counts.get(i.actor) ?? 0) + 1);
