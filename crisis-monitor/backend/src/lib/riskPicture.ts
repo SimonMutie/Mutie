@@ -1,4 +1,4 @@
-import { triangleIncidentIds } from "../escalationIncidents";
+import { triangleIncidents } from "../escalationIncidents";
 import type { Env } from "../bindings";
 import { provinceAt, type Province } from "./conflictZones";
 import { ACTOR_COLOR, conflictPicture, type ActorGroup } from "./conflictPicture";
@@ -114,9 +114,14 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
     geometry: { type: "MultiPolygon", coordinates: p.rings.map((r) => [simplify(r)]) },
   }));
 
-  // An escalation still shown as a triangle (its first 24 hours) is not also a pin; after that it becomes one.
-  const triangles = await triangleIncidentIds(env, now).catch(() => new Set<string>());
-  const incidents: Feature[] = picture.incidents.filter((i) => !i.incidentId || !triangles.has(i.incidentId)).map((i) => ({
+  // While an escalation is a triangle (its first 36 hours) nothing sits under it: not its own reports, and not the
+  // same incident as it reached the review or the database (any pin of the last two days within 5 km). After that
+  // the triangle goes and its pin, of its kind, takes its place.
+  const triangles = await triangleIncidents(env, now).catch(() => [] as { id: string; lat: number; lon: number }[]);
+  const ids = new Set(triangles.map((t) => t.id));
+  const underTriangle = (i: { lat: number; lon: number; age?: number }) =>
+    (i.age ?? 0) <= 2 && triangles.some((t) => Math.hypot((t.lat - i.lat) * 110.6, (t.lon - i.lon) * 111.3 * Math.cos((i.lat * Math.PI) / 180)) <= 5);
+  const incidents: Feature[] = picture.incidents.filter((i) => !(i.incidentId && ids.has(i.incidentId)) && !underTriangle(i)).map((i) => ({
     type: "Feature",
     properties: { place: i.place, country: i.country, group: i.actor, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, day: i.day ?? null, url: i.url ?? null, reviewed: i.reviewed },
     geometry: { type: "Point", coordinates: [i.lon, i.lat] },
