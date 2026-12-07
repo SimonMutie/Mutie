@@ -52,3 +52,23 @@ describe("Tsorona and Irob are two incidents", () => {
     expect(await separateIrobOnce(env)).toBe(0);
   });
 });
+
+describe("incidents already grouped are split", () => {
+  it("lets go the reports at other places, keeps those at the incident's own", async () => {
+    const { ungroupIncidentsOnce } = await import("../src/escalationIncidents");
+    const d1 = fakeD1();
+    const env = { DB: d1.DB } as unknown as Env;
+    await relocateIncident(env, "nope", { lat: 0, lon: 0, userId: "x" });
+    const now = new Date().toISOString();
+    d1.db.exec(`INSERT INTO escalation_incidents (id, country_code, country_name, region_key, location_label, admin1, lat, lon, geo_precision, level, status, created_at, updated_at)
+      VALUES ('m','ET','Ethiopia','ET|tigray','Mekelle','Tigray',13.4967,39.4753,'place','elevated','active','${now}','${now}');
+      INSERT INTO escalation_articles (id, url, title, domain, origin, status, processed_at) VALUES ('a','https://x/a','t','x','wire','coded','${now}');`);
+    const ins = d1.db.prepare("INSERT INTO escalation_reports (id, article_id, incident_id, country_code, country_name, place, admin1, lat, lon, geo_precision, geo_method, geo_label, event_date, date_basis, actors, indicators, fatalities, trajectory, what_happened, confidence, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    ins.run("k", "a", "m", "ET", "Ethiopia", "Mekelle", "Tigray", 13.5, 39.47, "place", "curated", "Mekelle", "2026-12-06", "stated", "[]", "[]", null, "escalation", "x", "high", now);
+    ins.run("q", "a", "m", "ET", "Ethiopia", "Quiha", "Tigray", 13.43, 39.57, "place", "curated", "Quiha", "2026-12-06", "stated", "[]", "[]", null, "escalation", "x", "high", now);
+    ins.run("t", "a", "m", "ET", "Ethiopia", null, "Tigray", 13.9, 39.0, "region", "admin1", "Tigray", "2026-12-06", "stated", "[]", "[]", null, "escalation", "x", "high", now);
+    expect(await ungroupIncidentsOnce(env)).toBe(2);
+    const ids = (d1.db.prepare("SELECT id, incident_id FROM escalation_reports ORDER BY id").all() as { id: string; incident_id: string | null }[]).map((r) => `${r.id}:${r.incident_id}`);
+    expect(ids).toEqual(["k:m", "q:null", "t:null"]);
+  });
+});
