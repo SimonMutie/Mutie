@@ -519,6 +519,10 @@ export const REGIONAL_TERMS: Record<string, string[]> = {
 };
 export const COUNTRY_TERMS: Record<string, string[]> = {
   KE: ["maandamano", "cattle rustling", "bandit attack", "intercommunal clashes", "gen z protest"],
+  MW: [
+    "mob justice", "albino", "albinism", "people with albinism", "abducted albino", "dzaleka", "kachaso", "chamba", "mbava", "akuba", "kuba$", "zipolowe", "chiwawa", "ngozi ya pa msewu",
+    "anamwalira", "anaphedwa", "kuphedwa", "apolisi", "nkhondo", "yogosya", "ziwawa",
+  ],
   ZM: [
     "cadres", "pf cadres", "upnd cadres", "party cadres", "political cadres", "jerabos", "jerabo", "illegal miners", "black mountain", "gassing", "gassed", "ritual killing", "mob justice",
     "kaponya", "kaponyas", "drug enforcement commission",
@@ -834,6 +838,15 @@ export const REGION_STREAMS: Record<string, { country: string; regions: string[]
     ],
     fr: 'attaque OR rebelles OR "hommes armés" OR "éléments armés" OR tués OR enlèvement OR affrontements OR exactions OR FACA OR MINUSCA OR "coupeurs de route" OR "engin explosif"',
     en: 'attack OR rebels OR killed OR "armed group" OR clashes OR kidnapped OR MINUSCA OR Wagner',
+  },
+  MW: {
+    country: "Malawi",
+    // The three regions and the district towns, the Lake shore, the borders and Dzaleka.
+    regions: [
+      "Lilongwe", "Blantyre", "Mzuzu", "Zomba", "Mangochi", "Karonga", "Kasungu", "Salima", "Nkhata Bay", "Nkhotakota", "Dedza", "Mchinji", "Chikwawa", "Nsanje", "Mulanje",
+      "Thyolo", "Machinga", "Balaka", "Rumphi", "Chitipa", "Dowa", "Ntcheu", "Phalombe", "Chiradzulu", "Mwanza", "Neno", "Likoma", "Dzaleka",
+    ],
+    en: 'killed OR police OR attack OR robbery OR shot OR crash OR protest OR clashes OR "mob justice" OR albinism OR floods OR capsized',
   },
   ZM: {
     country: "Zambia",
