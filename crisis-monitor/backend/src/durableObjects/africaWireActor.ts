@@ -43,7 +43,7 @@ import { titleIsRelevant } from "../lib/titleGate";
  * contributes nothing — never a guessed or fabricated feed URL.
  */
 
-const ITEMS_PER_SOURCE = 20;
+const ITEMS_PER_SOURCE = 50;
 const MAX_ITEM_AGE_MS = 5 * 24 * 3_600_000; // country papers publish far less often than a wire service
 // scoreRisk() (lib/osintFeed.ts) matches English keywords only, so a
 // French/Portuguese/Arabic item currently scores near zero regardless of
@@ -126,7 +126,7 @@ export interface FeedSearchHit {
  * A news search feed (Bing News RSS) as a source: it gathers reports from every outlet and blog that mention its
  * terms. Its links go through Bing; the outlet's own address is inside, and the item is credited to that outlet.
  */
-const SEARCH_EVERY_MS = 30 * 60_000;
+const SEARCH_EVERY_MS = 15 * 60_000;
 function isSearchFeed(url: string): boolean {
   return /(^|\.)bing\.com$/.test(domainOf(url));
 }
@@ -323,7 +323,7 @@ export class AfricaWireActor implements DurableObject {
       return;
     }
     if (state.status !== "ok" || !feedUrl) return;
-    // A news search is asked every 30 minutes, not every 5: the search engine updates no faster, and asking it
+    // A news search is asked every 15 minutes, not every 2: the search engine updates no faster, and asking it
     // dozens of times a minute would get the platform turned away.
     if (isSearchFeed(source.url)) {
       const last = await this.state.storage.get<number>(`fetchedAt:${index}`);
