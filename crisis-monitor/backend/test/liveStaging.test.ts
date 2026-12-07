@@ -69,7 +69,7 @@ describe("duplicates in the review", () => {
 });
 
 describe("escalation triangles", () => {
-  it("show for 24 hours from the newest report, then give way to pins", async () => {
+  it("show for 36 hours from the newest report, then give way to pins", async () => {
     const { triangleIncidentIds } = await import("../src/escalationIncidents");
     const d1 = fakeD1();
     const env = { DB: d1.DB } as unknown as Env;
@@ -80,9 +80,9 @@ describe("escalation triangles", () => {
     inc.run("fresh", iso(30), iso(1));
     inc.run("old", iso(30), iso(1));
     const rep = d1.db.prepare(`INSERT INTO escalation_reports (id, article_id, incident_id, country_code, country_name, lat, lon, geo_precision, geo_method, event_date, date_basis, trajectory, what_happened, confidence, created_at) VALUES (?, 'a', ?, 'SD', 'Sudan', 13, 25, 'place', 'curated', '2026-12-07', 'stated', 'unclear', 'x', 'high', ?)`);
-    rep.run("r1", "fresh", iso(30));
+    rep.run("r1", "fresh", iso(50));
     rep.run("r2", "fresh", iso(3)); // a new report keeps it a triangle
-    rep.run("r3", "old", iso(26));
+    rep.run("r3", "old", iso(37));
     expect([...(await triangleIncidentIds(env, now))]).toEqual(["fresh"]);
   });
 });
