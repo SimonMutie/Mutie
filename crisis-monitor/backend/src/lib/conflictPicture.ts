@@ -1,7 +1,8 @@
 import type { Env } from "../bindings";
 import { INCIDENT_DAY_SQL } from "./incidentDaySql";
-import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
+import { AFRICA_GEO_COUNTRIES, isInOrNearCountry, lookupKnownPlace, resolveCountryCode } from "./africaGeo";
 import { provinceAt } from "./conflictZones";
+import { reconcileCountry } from "./locationAudit";
 
 /** The conflict monitor's indicators as tactics. */
 const INDICATOR_TACTIC: Record<string, string> = {
@@ -23,18 +24,18 @@ const INDICATOR_TACTIC: Record<string, string> = {
  * day in the data, not a quiet day on the ground: reporting may lag or be missing.
  */
 
-export type ActorGroup = "AOG / Terrorism" | "Security Forces" | "Criminal" | "Tribal" | "Militia" | "Other";
+export type ActorGroup = "Non-State Armed Group (NSAG)" | "Security Forces" | "Criminal" | "Tribal" | "Militia" | "Other";
 export const ACTOR_COLOR: Record<ActorGroup, string> = {
-  "AOG / Terrorism": "#dc2626",
+  "Non-State Armed Group (NSAG)": "#dc2626",
   "Security Forces": "#166534",
   Criminal: "#2563eb",
   Tribal: "#eab308",
   Militia: "#7c3aed",
   Other: "#64748b",
 };
-const SECTOR_GROUP: Record<string, ActorGroup> = { AOG: "AOG / Terrorism", SF: "Security Forces", CRM: "Criminal", COM: "Tribal" };
+const SECTOR_GROUP: Record<string, ActorGroup> = { AOG: "Non-State Armed Group (NSAG)", SF: "Security Forces", CRM: "Criminal", COM: "Tribal" };
 const ACTOR_RULES: [RegExp, ActorGroup][] = [
-  [/\b(aog|armed opposition|non-?state|rebels?|insurgen\w*|separatists?|m23|rsf|rapid support|adf|spla-?\s?io|splm-?\s?io|white army|al-?shabaa?b|boko haram|iswap|jnim|isis|isil|daesh|islamic state|aqim|al-?qaeda|ansar\w*|jihadis\w*|terroris\w*|extremis\w*|islamists?|fano|ola\b|tplf|houthis?)\b/i, "AOG / Terrorism"],
+  [/\b(aog|armed opposition|non-?state|rebels?|insurgen\w*|separatists?|m23|rsf|rapid support|adf|spla-?\s?io|splm-?\s?io|white army|al-?shabaa?b|boko haram|iswap|jnim|isis|isil|daesh|islamic state|aqim|al-?qaeda|ansar\w*|jihadis\w*|terroris\w*|extremis\w*|islamists?|fano|ola\b|tplf|houthis?)\b/i, "Non-State Armed Group (NSAG)"],
   [/\b(tribal|tribe|clans?|intercommunal|inter-?communal|communal|inter-?ethnic|ethnic\w*|farmer-?herder|pastoralist|cattle|herders?)\b/i, "Tribal"],
   [/\b(criminal\w*|crime|gang\w*|bandit\w*|robber\w*|thie(?:f|ves)|carjack\w*|kidnap\w*|smuggl\w*|traffick\w*|unknown gunmen|gunmen)\b/i, "Criminal"],
   [/\b(security forces?|police|military|army|soldiers?|state forces?|sspdf|spla\b|nss|kdf|fardc|saf\b|upd?f|troops|gendarm\w*|navy|air force)\b/i, "Security Forces"],
@@ -60,6 +61,8 @@ export interface PictureIncident {
   details: string;
   deaths: number;
   reviewed: boolean;
+  /** Who, as the row names them ("al-Shabaab", "KDF"), when it does. */
+  actorName?: string;
   /** Days before the digest's day (0 = the day itself). */
   age?: number;
   day?: string;
@@ -241,6 +244,10 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
       for (const g of r.results ?? []) {
         const p = provinceAt(g.lat, g.lon);
         if (!p || !codes.includes(p.country)) continue;
+        // GDELT's place name ends with its country ("Maiduguri, Borno, Nigeria"): a point in another country is
+        // GDELT's own geocoding gone wrong, and is left off.
+        const named = resolveCountryCode(g.place_name?.split(",").pop()?.trim() ?? null);
+        if (named && named !== p.country) continue;
         const d = g.date_added.slice(0, 10);
         if (rows.some((x) => near(x, g.lat, g.lon, d))) continue;
         rows.push({
@@ -275,9 +282,50 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     /* no escalation tables yet */
   }
 
+  checkRowPoints(rows);
   const picture = summarise(scope, day, rows, escalations, awaiting);
   picture.sources = { database: dbCount, awaitingReview: awaiting, monitor: monitorCount, gdelt: gdeltCount };
   return picture;
+}
+
+/**
+ * Every point must lie in the country its row names. One that does not is moved to the place, county or state the row
+ * names, where that is known in its country; otherwise it keeps counting but gets no dot (a dot in the wrong country
+ * is worse than none). The incident database itself is not changed.
+ */
+export function checkRowPoints(rows: Row[]): number {
+  let fixed = 0;
+  for (const r of rows) {
+    if (r.latitude == null || r.longitude == null) continue;
+    let code = resolveCountryCode(r.country);
+    // The Lens's own coded reports and GDELT's (not the incident database): the places a row names decide its country,
+    // so a report filed under Chad that names Borno goes to Nigeria, at Borno.
+    if (code && r.origin) {
+      const rc = reconcileCountry({ countryCode: code, place: r.precise_location ?? r.city, admin1: r.province }, r.details ?? "");
+      if (rc.changed) {
+        const at = [r.precise_location, r.city, r.province].map((n) => lookupKnownPlace(rc.countryCode, n)).find(Boolean);
+        if (at) {
+          code = rc.countryCode;
+          r.country = AFRICA_GEO_COUNTRIES[code]?.name ?? r.country;
+          r.latitude = at.lat;
+          r.longitude = at.lon;
+          fixed++;
+          continue;
+        }
+      }
+    }
+    if (!code || isInOrNearCountry(code, r.latitude, r.longitude)) continue;
+    const known = [r.precise_location, r.city, r.county, r.province].map((n) => lookupKnownPlace(code, n)).find(Boolean);
+    if (known) {
+      r.latitude = known.lat;
+      r.longitude = known.lon;
+    } else {
+      r.latitude = null;
+      r.longitude = null;
+    }
+    fixed++;
+  }
+  return fixed;
 }
 
 /** Pure: turns the rows into the picture and its spotlights (tested on its own). */
@@ -354,7 +402,7 @@ export function summarise(scope: string, day: string, rows: Row[], escalations: 
     .map((r) => ({
       lat: r.latitude!, lon: r.longitude!,
       place: [clean(r.precise_location) || clean(r.city), placeOf(r)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "),
-      country: clean(r.country), actor: actorGroup(r), tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 260), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
+      country: clean(r.country), actor: actorGroup(r), actorName: clean(r.actor).slice(0, 80) || undefined, tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 260), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
       age: ageOf(r.d), day: r.d,
     }));
 
@@ -423,7 +471,7 @@ export function summarise(scope: string, day: string, rows: Row[], escalations: 
   if (steady.length)
     spotlights.push({ kind: "persistent", severity: "medium", title: steady.length === 1 ? `Sustained violence in ${steady[0].place}` : "Sustained violence in several areas",
       detail: `${steady.map((h) => h.place).join(", ")}: incidents on each of the last three days.`, basis });
-  const aog = actors.find((a) => a.group === "AOG / Terrorism");
+  const aog = actors.find((a) => a.group === "Non-State Armed Group (NSAG)");
   if (aog && today.incidents >= 4) {
     const share = Math.round((aog.today / today.incidents) * 100);
     if (share >= aog.share30 + 20)
@@ -457,7 +505,7 @@ export function summarise(scope: string, day: string, rows: Row[], escalations: 
   if (rising.length)
     spotlights.push({ kind: "rising-area", severity: "medium", title: rising.length === 1 ? `${rising[0].place} heating up` : "Violence concentrating in new hotspots",
       detail: rising.map((a) => `${a.place}: ${a.week} incidents this week, ${a.lastWeek} the week before`).join("; ") + ".", basis: basis14 });
-  const weekActorShift = fortnight.actors.find((a) => a.group === "AOG / Terrorism");
+  const weekActorShift = fortnight.actors.find((a) => a.group === "Non-State Armed Group (NSAG)");
   if (weekActorShift && W.incidents >= 6) {
     const sw = Math.round((weekActorShift.week / W.incidents) * 100), sl = Math.round((weekActorShift.lastWeek / Math.max(1, L.incidents)) * 100);
     if (sw >= sl + 15 && !spotlights.some((x) => x.kind === "actor-shift"))
