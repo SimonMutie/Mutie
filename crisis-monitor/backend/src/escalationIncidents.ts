@@ -2080,22 +2080,25 @@ export async function getMapIncidents(env: Env): Promise<IncidentView[]> {
 }
 
 /**
- * An escalation shows as a warning triangle for its first 24 hours: while its newest report is less than a day old
- * (or an admin is keeping it on the map). After that it shows as an ordinary incident pin on the risk picture, in its
- * actor's colour, like every other incident (lib/riskPicture.ts).
+ * An escalation shows as a warning triangle for its first 36 hours: while its newest report is less than 36 hours old
+ * (or an admin is keeping it on the map). After that it shows as an ordinary incident pin of its kind on the risk
+ * picture, in its actor's colour and symbol (lib/riskPicture.ts). While it is a triangle, no pin sits under it.
  */
-export const ESCALATION_MARKER_HOURS = 24;
+export const ESCALATION_MARKER_HOURS = 36;
 export async function triangleIncidentIds(env: Env, now = Date.now()): Promise<Set<string>> {
+  return new Set((await triangleIncidents(env, now)).map((t) => t.id));
+}
+/** The escalations shown as triangles now, with where they are drawn. */
+export async function triangleIncidents(env: Env, now = Date.now()): Promise<{ id: string; lat: number; lon: number }[]> {
   await ensureTables(env);
   const since = new Date(now - ESCALATION_MARKER_HOURS * 3600_000).toISOString();
-  const rows = await all<{ id: string }>(
+  return all<{ id: string; lat: number; lon: number }>(
     env.DB,
-    `SELECT i.id FROM escalation_incidents i
+    `SELECT i.id, COALESCE(i.manual_lat, i.lat) AS lat, COALESCE(i.manual_lon, i.lon) AS lon FROM escalation_incidents i
       WHERE i.status = 'active' AND i.level IN ('watch','elevated','critical') AND i.headline IS NOT NULL
         AND ((i.keep_until IS NOT NULL AND i.keep_until > ?) OR (SELECT MAX(r.created_at) FROM escalation_reports r WHERE r.incident_id = i.id) >= ?)`,
     [new Date(now).toISOString(), since]
   );
-  return new Set(rows.map((r) => r.id));
 }
 
 /** The escalations shown as triangles on the map now (see triangleIncidentIds). */
