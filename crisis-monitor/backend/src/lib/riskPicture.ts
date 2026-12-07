@@ -115,7 +115,7 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
 
   const incidents: Feature[] = picture.incidents.map((i) => ({
     type: "Feature",
-    properties: { place: i.place, country: i.country, group: i.actor, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, reviewed: i.reviewed },
+    properties: { place: i.place, country: i.country, group: i.actor, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, day: i.day ?? null, url: i.url ?? null, reviewed: i.reviewed },
     geometry: { type: "Point", coordinates: [i.lon, i.lat] },
   }));
 
