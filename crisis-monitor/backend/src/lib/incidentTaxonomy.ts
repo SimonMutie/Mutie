@@ -519,6 +519,12 @@ export const REGIONAL_TERMS: Record<string, string[]> = {
 };
 export const COUNTRY_TERMS: Record<string, string[]> = {
   KE: ["maandamano", "cattle rustling", "bandit attack", "intercommunal clashes", "gen z protest"],
+  ZM: [
+    "cadres", "pf cadres", "upnd cadres", "party cadres", "political cadres", "jerabos", "jerabo", "illegal miners", "black mountain", "gassing", "gassed", "ritual killing", "mob justice",
+    "kaponya", "kaponyas", "drug enforcement commission",
+    // Bemba, Nyanja, Tonga and Lozi starter terms from the Zambia directory (to be checked with native speakers)
+    "abapolisi", "ubulwi", "apolisi", "nkhondo", "chiwawa", "basilikali", "bulwani", "mapolisi",
+  ],
   UG: [
     "adf$", "allied democratic forces", "iscap", "karamojong warriors", "karimojong warriors", "warriors raided", "cattle rustlers", "disarmament exercise", "kalangala", "mob justice",
     "boda boda thugs", "machete gang", "machete-wielding", "kifeesi", "kifesi", "katikkiro", "nup supporters", "people power", "bobi wine", "abducted by security", "drone van",
@@ -828,6 +834,16 @@ export const REGION_STREAMS: Record<string, { country: string; regions: string[]
     ],
     fr: 'attaque OR rebelles OR "hommes armés" OR "éléments armés" OR tués OR enlèvement OR affrontements OR exactions OR FACA OR MINUSCA OR "coupeurs de route" OR "engin explosif"',
     en: 'attack OR rebels OR killed OR "armed group" OR clashes OR kidnapped OR MINUSCA OR Wagner',
+  },
+  ZM: {
+    country: "Zambia",
+    // The ten provinces, the Copperbelt towns, and the border towns and posts.
+    regions: [
+      "Lusaka", "Copperbelt", "Central Province", "Eastern Province", "Northern Province", "Luapula", "Muchinga", "North-Western Province", "Western Province", "Southern Province",
+      "Ndola", "Kitwe", "Chingola", "Mufulira", "Luanshya", "Chililabombwe", "Kalulushi", "Kabwe", "Kapiri Mposhi", "Livingstone", "Choma", "Mazabuka", "Kafue", "Chipata",
+      "Kasama", "Mpika", "Nakonde", "Mansa", "Solwezi", "Mongu", "Sesheke", "Kazungula", "Chirundu", "Siavonga", "Kasumbalesa",
+    ],
+    en: 'killed OR police OR attack OR robbery OR shot OR crash OR protest OR clashes OR cadres OR "mob justice" OR "illegal miners" OR floods',
   },
   UG: {
     country: "Uganda",
