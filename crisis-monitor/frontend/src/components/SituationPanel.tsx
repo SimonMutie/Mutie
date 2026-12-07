@@ -1,13 +1,15 @@
+import { taxonomyColor } from "../taxonomy";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type SituationEvent } from "../api";
 import { chip, muted, select, tag, text } from "./panelUi";
 
 /**
- * The Events tool: humanitarian and political events of the last week, most serious first. These come from
+ * The Events tool: humanitarian, political, crime and security, and accident and hazard events of the last week, most serious first. These come from
  * articles the incident pipeline read and found were not armed conflict, so they never raise an escalation level.
  */
 const SEV_COLOUR = { 3: "#ff6b6b", 2: "#ffb020", 1: "#93a1b8" } as const;
-const CAT_COLOUR = { humanitarian: "#38bdf8", political: "#e879f9" } as const;
+const CAT_COLOUR = { humanitarian: "#38bdf8", political: "#e879f9", security: "#2563eb", hazard: "#b45309" } as const;
+const CAT_LABEL = { all: "All", humanitarian: "Humanitarian", political: "Political", security: "Crime & security", hazard: "Accidents & hazards" } as const;
 const num = (n: number) => n.toLocaleString("en-GB");
 
 function ago(day: string): string {
@@ -18,7 +20,7 @@ function ago(day: string): string {
 export default function SituationPanel() {
   const [events, setEvents] = useState<SituationEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [category, setCategory] = useState<"all" | "humanitarian" | "political">("all");
+  const [category, setCategory] = useState<"all" | "humanitarian" | "political" | "security" | "hazard">("all");
   const [minSeverity, setMinSeverity] = useState<1 | 2 | 3>(2);
   const [days, setDays] = useState(7);
   const [open, setOpen] = useState<string | null>(null);
@@ -43,8 +45,8 @@ export default function SituationPanel() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, color: text, fontSize: 12 }}>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {(["all", "humanitarian", "political"] as const).map((c) => (
-          <button key={c} style={chip(category === c)} aria-pressed={category === c} onClick={() => setCategory(c)}>{c === "all" ? "All" : c === "humanitarian" ? "Humanitarian" : "Political"}</button>
+        {(["all", "humanitarian", "political", "security", "hazard"] as const).map((c) => (
+          <button key={c} style={chip(category === c)} aria-pressed={category === c} onClick={() => setCategory(c)}>{CAT_LABEL[c]}</button>
         ))}
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
@@ -70,7 +72,8 @@ export default function SituationPanel() {
           <div key={e.id} style={{ padding: "9px 0", borderBottom: "1px solid rgba(124,156,255,0.12)" }}>
             <div style={{ display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center", marginBottom: 4 }}>
               <span style={tag(SEV_COLOUR[e.severity])}>S{e.severity}</span>
-              <span style={tag(CAT_COLOUR[e.category])}>{e.typeLabel}</span>
+              <span style={tag(taxonomyColor(e.taxonomy, CAT_COLOUR[e.category]))}>{e.typeLabel}</span>
+              {e.priority && <span style={tag(SEV_COLOUR[e.priority === "P1" ? 3 : e.priority === "P2" ? 2 : 1])}>{e.priority}</span>}
               <span style={{ color: muted, fontSize: 10.5 }}>{e.place ? `${e.place}, ` : ""}{e.countryName} · {ago(e.lastDate)}</span>
             </div>
             <div style={{ lineHeight: 1.45 }}>{e.summary}</div>
