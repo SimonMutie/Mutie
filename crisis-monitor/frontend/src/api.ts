@@ -2609,7 +2609,6 @@ export const api = {
   /** Duty of Care (Vigilens): any call under /api/duty-of-care (backend routes/dutyOfCare.ts). See components/duty/api.ts. */
   dutyOfCare: <T,>(path: string, init?: RequestInit) => req<T>(`/api/duty-of-care${path}`, init),
   addVehicle: (v: { name: string; color: string; speedLimitKmh?: number | null }) => req<{ vehicle: Vehicle; token: string }>("/api/tracking/vehicles", { method: "POST", body: JSON.stringify(v) }),
-  getRoadNetwork: () => req<{ roads: [string, string, [number, number][]][] }>("/api/live-layers/road-network"),
   getRiskPicture: () => req<RiskPicture>("/api/live-layers/risk-picture"),
   getControlMaps: () => req<{ layers: ControlLayer[]; areas: ControlArea[] }>("/api/control-maps"),
   /** Starts a country's territorial control map: its factions and, where the platform has one, a state-by-state start. */
@@ -3530,7 +3529,6 @@ export interface RiskPicture {
   day: string;
   areas: { type: "FeatureCollection"; features: RiskFeature[] };
   incidents: { type: "FeatureCollection"; features: RiskFeature[] };
-  roads: { type: "FeatureCollection"; features: RiskFeature[] };
   groups: { group: string; color: string; count: number }[];
   maxCount: number;
   basis: string;
