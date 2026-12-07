@@ -5,6 +5,8 @@ import { Popup, type GeoJSONSource, type Map as MapLibreMap, type ExpressionSpec
 import { api, type RiskPicture } from "../api";
 import { firstDataLayer } from "./globeExtras";
 import { FloatingPanel } from "./FloatingPanel";
+import { pinSvg } from "./actorTheme";
+import { glyphPath, type IconGlyph } from "./IncidentsMap";
 
 /**
  * The risk picture on the Live OSINT front map, drawn the way the daily digests draw it: every state or province with
@@ -39,7 +41,37 @@ function areaHtml(p: Record<string, unknown>) {
 }
 function incidentHtml(p: Record<string, unknown>) {
   const age = Number(p.age) || 0;
-  return `<div style="font:12px/1.4 system-ui;max-width:280px"><b style="color:${esc(p.color)}">${esc(p.group)}</b> · ${esc(p.tactic)}<br><b>${esc(p.place)}</b>, ${esc(p.country)} · ${age < 1 ? "today" : `${Math.round(age)} day(s) ago`}${Number(p.deaths) ? ` · ${p.deaths} killed` : ""}<br><span style="opacity:.8">${esc(p.details)}</span></div>`;
+  return `<div style="font:12px/1.4 system-ui;max-width:280px"><b style="color:${esc(p.color)}">${esc(p.group)}</b>${p.actorName ? ` (${esc(p.actorName)})` : ""} · ${esc(p.tactic)}<br><b>${esc(p.place)}</b>, ${esc(p.country)} · ${age < 1 ? "today" : `${Math.round(age)} day(s) ago`}${Number(p.deaths) ? ` · ${p.deaths} killed` : ""}<br><span style="opacity:.8">${esc(p.details)}</span></div>`;
+}
+
+/* ── Pins: the incident database's markers ───────────────────────────────── */
+
+/** The legend's shape for each actor group (the pins on the map take theirs per incident). */
+const GROUP_SHAPE: Record<string, IconGlyph> = {
+  "Non-State Armed Group (NSAG)": "aog",
+  "Security Forces": "security",
+  Criminal: "criminal",
+  Tribal: "intercommunal",
+  Militia: "militia",
+  Other: "other",
+};
+const pinId = (shape: string, color: string) => `lens-pin-${shape}-${color.replace("#", "")}`;
+function pinImage(shape: string, color: string): Promise<HTMLImageElement> {
+  const img = new Image(48, 64);
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(pinSvg(color, 48, { glyphD: glyphPath(shape as IconGlyph) }))}`;
+  return img.decode().then(() => img);
+}
+const pinIcons = new Map<string, L.DivIcon>();
+function pinIcon(shape: string, color: string, big: boolean): L.DivIcon {
+  const key = `${shape}${color}${big}`;
+  let icon = pinIcons.get(key);
+  if (!icon) {
+    const w = big ? 20 : 16;
+    const h = Math.round(w * (32 / 24));
+    icon = L.divIcon({ html: pinSvg(color, w, { glyphD: glyphPath(shape as IconGlyph) }), className: "incident-marker-icon", iconSize: [w, h], iconAnchor: [w / 2, h - 1], tooltipAnchor: [0, -h + 2] });
+    pinIcons.set(key, icon);
+  }
+  return icon;
 }
 
 /** A diagonal red hatch for escalated areas. */
@@ -68,9 +100,27 @@ export function GlobeRiskLayers({ map, data, hiddenGroups }: { map: MapLibreMap 
     if (!data) return null;
     return {
       areas: { ...data.areas, features: data.areas.features.map((f) => ({ ...f, properties: { ...f.properties, fill: rampFor(Number(f.properties.share) || 0) } })) },
-      incidents: { ...data.incidents, features: data.incidents.features.filter((f) => !hiddenGroups.includes(String(f.properties.group))) },
+      incidents: { ...data.incidents, features: data.incidents.features.filter((f) => !hiddenGroups.includes(String(f.properties.group))).map((f) => ({ ...f, properties: { ...f.properties, pin: pinId(String(f.properties.shape ?? "other"), String(f.properties.color)) } })) },
     };
   }, [data, hiddenGroups]);
+  const [pinsReady, setPinsReady] = useState(0);
+  // The pin images, made once per shape and colour present.
+  useEffect(() => {
+    if (!map || !data) return;
+    const want = new Map(data.incidents.features.map((f) => [pinId(String(f.properties.shape ?? "other"), String(f.properties.color)), f.properties]));
+    let added = 0;
+    Promise.all(
+      [...want].filter(([id]) => !map.hasImage(id)).map(async ([id, p]) => {
+        const img = await pinImage(String(p.shape ?? "other"), String(p.color));
+        if (!map.hasImage(id)) {
+          map.addImage(id, img, { pixelRatio: 2 });
+          added++;
+        }
+      })
+    )
+      .then(() => added && setPinsReady((n) => n + 1))
+      .catch(() => {});
+  }, [map, data]);
 
   useEffect(() => {
     if (!map) return;
@@ -83,18 +133,21 @@ export function GlobeRiskLayers({ map, data, hiddenGroups }: { map: MapLibreMap 
       map.addLayer({ id: "lens-risk-hatch", type: "fill", source: "lens-risk-areas", filter: ["==", ["get", "escalated"], true], paint: { "fill-pattern": "lens-risk-hatch", "fill-opacity": 0.8 } }, before);
       map.addLayer({ id: "lens-risk-outline", type: "line", source: "lens-risk-areas", paint: { "line-color": "#7c2d12", "line-width": 0.6, "line-opacity": 0.55 } }, before);
       map.addLayer({ id: "lens-risk-esc-line", type: "line", source: "lens-risk-areas", filter: ["==", ["get", "escalated"], true], paint: { "line-color": "#b91c1c", "line-width": 1.8, "line-dasharray": [2, 1.5] } }, before);
+      // The incident database's own pins (actorTheme.ts): a teardrop in the actor's colour with its category's symbol.
       map.addLayer(
         {
           id: "lens-risk-inc",
-          type: "circle",
+          type: "symbol",
           source: "lens-risk-incidents",
-          paint: {
-            "circle-color": ["get", "color"],
-            "circle-radius": ["interpolate", ["linear"], ["zoom"], 2, ["+", 2.5, ["min", ["/", ["get", "deaths"], 6], 3]], 7, ["+", 5, ["min", ["/", ["get", "deaths"], 3], 6]]],
-            "circle-stroke-color": "#ffffff",
-            "circle-stroke-width": 0.9,
-            "circle-opacity": ["interpolate", ["linear"], ["get", "age"], 0, 0.95, 7, 0.5],
+          layout: {
+            "icon-image": ["get", "pin"],
+            "icon-anchor": "bottom",
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+            "icon-size": ["interpolate", ["linear"], ["zoom"], 2, ["+", 0.55, ["min", ["/", ["get", "deaths"], 40], 0.25]], 7, ["+", 0.9, ["min", ["/", ["get", "deaths"], 20], 0.4]]],
+            "symbol-sort-key": ["-", 0, ["get", "deaths"]],
           },
+          paint: { "icon-opacity": ["interpolate", ["linear"], ["get", "age"], 0, 1, 7, 0.6] },
         },
         before
       );
@@ -121,7 +174,7 @@ export function GlobeRiskLayers({ map, data, hiddenGroups }: { map: MapLibreMap 
     if (!shaded) return;
     (map.getSource("lens-risk-areas") as GeoJSONSource).setData(shaded.areas as never);
     (map.getSource("lens-risk-incidents") as GeoJSONSource).setData(shaded.incidents as never);
-  }, [map, shaded]);
+  }, [map, shaded, pinsReady]);
   return null;
 }
 
@@ -148,7 +201,7 @@ export function FlatRiskLayers({ data, hiddenGroups }: { data: RiskPicture | nul
         data={{ ...data.incidents, features: data.incidents.features.filter((f) => !hiddenGroups.includes(String(f.properties.group))) } as never}
         pointToLayer={(f, latlng) => {
           const p = f.properties as Record<string, unknown>;
-          return L.circleMarker(latlng, { radius: 4 + Math.min(Number(p.deaths) / 3, 6), color: "#fff", weight: 1, fillColor: String(p.color), fillOpacity: Number(p.age) > 3 ? 0.6 : 0.95 });
+          return L.marker(latlng, { icon: pinIcon(String(p.shape ?? "other"), String(p.color), Number(p.deaths) >= 10), opacity: Number(p.age) > 3 ? 0.7 : 1, keyboard: false });
         }}
         onEachFeature={(f, layer) => layer.bindTooltip(incidentHtml(f.properties as Record<string, unknown>))}
       />
@@ -171,12 +224,12 @@ export function RiskLegend({ data, hiddenGroups, onToggleGroup }: { data: RiskPi
         </button>
         {open && (
           <div style={{ padding: "0 10px 10px" }}>
-            <div style={head}>INCIDENTS BY ACTOR</div>
+            <div style={head}>INCIDENTS BY ACTOR (as in your database)</div>
             {data.groups.map((g) => {
               const off = hiddenGroups.includes(g.group);
               return (
                 <button key={g.group} onClick={() => onToggleGroup(g.group)} title={off ? "Show" : "Hide"} style={{ display: "flex", alignItems: "center", gap: 7, width: "100%", background: "none", border: "none", color: "inherit", padding: "2px 0", cursor: "pointer", opacity: off ? 0.4 : 1, fontFamily: "inherit", fontSize: 11.5 }}>
-                  <span style={{ width: 10, height: 10, borderRadius: "50%", background: g.color, border: "1px solid #fff" }} />
+                  <span style={{ width: 14, display: "inline-flex", justifyContent: "center" }} dangerouslySetInnerHTML={{ __html: pinSvg(g.color, 13, { glyphD: glyphPath(GROUP_SHAPE[g.group] ?? "other") }) }} />
                   <span style={{ flex: 1, textAlign: "left", textDecoration: off ? "line-through" : "none" }}>{g.group}</span>
                   <span style={{ opacity: 0.7 }}>{g.count}</span>
                 </button>
