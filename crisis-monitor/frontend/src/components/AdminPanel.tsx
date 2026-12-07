@@ -169,7 +169,7 @@ function ActivityLogSection() {
 
 /** The Afrilens incident codebook: how far the incident database is coded, a button to code the rest now (the server
  *  also does ~1,000 incidents every five minutes on its own), and the codebook itself to download. */
-const SECTOR_LABEL: Record<string, string> = { AOG: "AOG / Terrorism", SF: "Security Forces", CRM: "Criminal", COM: "Communal / Tribal", POL: "Political", ACC: "Accidents", NAT: "Natural hazards", HLT: "Health" };
+const SECTOR_LABEL: Record<string, string> = { AOG: "Non-State Armed Group (NSAG)", SF: "Security Forces", CRM: "Criminal", COM: "Communal / Tribal", POL: "Political", ACC: "Accidents", NAT: "Natural hazards", HLT: "Health" };
 function IncidentCodebookSection() {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<IncidentCodingStatus | null>(null);
