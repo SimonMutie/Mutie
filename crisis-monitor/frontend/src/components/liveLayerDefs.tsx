@@ -573,6 +573,16 @@ export const LAYER_DEFS: LayerDef[] = [
       }));
     },
   },
+  // Risk picture: states shaded by the past week's incidents, hatched where an escalation is flagged, incidents by
+  // actor group and roads by travel risk, as the daily digests draw them. Drawn by riskMap.tsx, not as points.
+  {
+    key: "risk-picture",
+    label: "Risk Picture (7 days)",
+    group: "Threats & Intel",
+    color: "#dc2626",
+    icon: AlertTriangle,
+    fetcher: async () => [],
+  },
   // Watch zones: standing warning markers over Africa and Middle East theatres (an Afrilens editorial rating, as
   // The reference platform keeps its conflict zones), each listing the reports and escalation incidents that fall in it.
   {
