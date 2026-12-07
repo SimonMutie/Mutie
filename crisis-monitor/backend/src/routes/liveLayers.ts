@@ -12,7 +12,7 @@ import { REAL_SHIPPING_LANES } from "../data/maritimeLanes";
 import { COUNTRY_CENTROIDS as GDELT_SOURCE_COUNTRY_CENTROIDS } from "../connectors/gdelt";
 import { queryBulkEvents, TONE_OVERRIDE_THRESHOLD, type BulkEventPoint } from "../connectors/gdeltBulk";
 import { buildRiskPicture } from "../lib/riskPicture";
-import { getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, searchIncidents, coverageCheck, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
+import { getEscalationMarkers, getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, searchIncidents, coverageCheck, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
 import { isGeocodeContradictedBySlug } from "../lib/gdeltGeoSanity";
 import { countryName, resolveCountryCode } from "../lib/africaGeo";
 import { roadRoute, type RoadRoute, type RouteMode } from "../lib/routing";
@@ -491,7 +491,8 @@ liveLayersRouter.get("/conflict-escalation", async (c) => {
   return cachedJson(
     c.req.raw,
     async () => {
-      const incidents = await getMapIncidents(c.env);
+      // Triangles for the first 24 hours only; then the incident is a pin on the risk picture.
+      const incidents = await getEscalationMarkers(c.env);
       return { type: "FeatureCollection", features: incidents.map(incidentToFeature), fetchedAt: new Date().toISOString() };
     },
     30
