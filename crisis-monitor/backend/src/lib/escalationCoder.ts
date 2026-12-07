@@ -507,8 +507,21 @@ export function verifyCoding(raw: RawCoding, article: ArticleForCoding, now = ne
     // A Telegram post's title ends with its channel's name ("… (Telegram: Tikvah-Ethiopia)"): the publisher, never
     // the place, so it is left out here. Otherwise an Amharic post on an Israeli strike in Lebanon was put in Ethiopia.
     const headline = (article.title ?? "").replace(/\s*\(Telegram:[^)]*\)\s*$/, "");
-    const titleCountry = locateText(headline)?.countryCode ?? null;
+    const titleLoc = locateText(headline);
+    const titleCountry = titleLoc?.countryCode ?? null;
     const titleNorm = normalizeForMatch(headline);
+    // A headline that names a town or region of another country, while the event's own place is not in it, wins
+    // outright, whatever the body says: the body was then not this story (a site's sidebar, another article on the
+    // page). "RSF drone strikes … in Wad al-Mahi, Blue Nile state" read from a Gambian outlet was filed under Gambia.
+    if (
+      titleLoc && titleCountry && titleCountry !== countryCode && (titleLoc.precision === "place" || titleLoc.precision === "region") &&
+      !textNamesCountry(titleNorm, countryCode) && !(place && titleNorm.includes(normalizeForMatch(place)))
+    ) {
+      notes.push(`Country corrected from ${countryName(countryCode)} to ${countryName(titleCountry)}: the headline places it in ${titleLoc.label}, ${countryName(titleCountry)}.`);
+      countryCode = titleCountry;
+      place = titleLoc.precision === "place" ? titleLoc.label : null;
+      admin1 = titleLoc.precision === "region" ? titleLoc.label : null;
+    }
     // Only when the body itself does not place the event in the stated country: the paragraphs decide, the headline
     // is a fallback.
     const bodyGrounds = textNamesCountry(normText, countryCode) || (!!place && !!lookupKnownPlace(countryCode, place));
