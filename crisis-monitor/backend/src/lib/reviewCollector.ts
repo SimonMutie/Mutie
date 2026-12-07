@@ -600,7 +600,9 @@ export function sameRowIncident(a: ReviewRow, b: ReviewRow): boolean {
   const pa = [a.precise_location, a.suburb, a.city].map(placeKey).filter(Boolean);
   const pb = new Set([b.precise_location, b.suburb, b.city].map(placeKey).filter(Boolean));
   if (pa.some((p) => pb.has(p))) return true;
-  if (a.latitude != null && a.longitude != null && b.latitude != null && b.longitude != null && (a.city || a.suburb) && (b.city || b.suburb)) return distanceKm(a.latitude, a.longitude, b.latitude, b.longitude) <= 8;
+  // Two differently named places are two incidents, however close (7 Dec 2026: never fold different locations).
+  if (pa.length && pb.size) return false;
+  if (a.latitude != null && a.longitude != null && b.latitude != null && b.longitude != null && !pa.length && !pb.size) return distanceKm(a.latitude, a.longitude, b.latitude, b.longitude) <= 2;
   return false;
 }
 
