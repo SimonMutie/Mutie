@@ -9,6 +9,7 @@ import { evaluate, parseBooleanQuery, type ParsedQuery } from "../booleanQuery";
 import { detectNonEnglish, translateToEnglish } from "../lib/translate";
 import { isCandidateText, candidatePriority } from "../lib/escalationKeywords";
 import { titleIsRelevant } from "../lib/titleGate";
+import { loadAiSettings } from "../lib/aiSettings";
 
 /**
  * Crawls the ~260 African country/pan-African/institutional homepages in
@@ -165,6 +166,8 @@ export class AfricaWireActor implements DurableObject {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // The admin's extra words and the keywords analysts taught (Training) reach the headline gate here too.
+    await loadAiSettings(this.env).catch(() => undefined);
 
     if (url.pathname === "/process-source") {
       const index = Number(url.searchParams.get("index"));
