@@ -5,6 +5,8 @@ import { z } from "zod";
 import { all, first, run, batchRun, nowIso } from "../db";
 import { newId } from "../ids";
 import { requireAuth, requireAdmin, type AuthedVariables } from "../middleware";
+import { teach } from "../lib/training";
+import { teacher } from "./training";
 import type { Env } from "../bindings";
 import { ensureStagingTable, stageIncidents } from "../incidentStaging";
 import { ensureTaxonomyTable, runScript, validTaxonomyBody } from "../lib/stagingScript";
@@ -68,8 +70,9 @@ const patchSchema = z.object({
 incidentStagingRouter.patch("/:id", async (c) => {
   const parsed = patchSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
-  const cur = await first<{ row_json: string; status: string }>(c.env.DB, `SELECT row_json, status FROM incident_staging WHERE id = ?`, [c.req.param("id")]);
+  const cur = await first<{ row_json: string; status: string; source_title: string | null; quote: string | null }>(c.env.DB, `SELECT row_json, status, source_title, quote FROM incident_staging WHERE id = ?`, [c.req.param("id")]);
   if (!cur) return c.json({ error: "Not found" }, 404);
+  await learnFromReview(c.env, c.req.param("id"), cur, parsed.data, c.get("userId"), c.get("role")).catch((err) => console.error("[training] learning from the review failed", err));
   const pushed = cur.status === "pushed";
   if (pushed && parsed.data.status) return c.json({ error: "Already pushed to the database" }, 409);
   const merged = parsed.data.row ? { ...JSON.parse(cur.row_json), ...parsed.data.row } : JSON.parse(cur.row_json);
@@ -102,11 +105,58 @@ incidentStagingRouter.patch("/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+/**
+ * Training (lib/training.ts): what an analyst's decision in the review teaches. A rejection teaches that the item is
+ * not an incident; a corrected place (with its point) teaches where that place is; a changed category, actor or tactic
+ * becomes a worked example. Approving as it stands teaches nothing new (it is in the dataset).
+ */
+async function learnFromReview(
+  env: Env,
+  id: string,
+  cur: { row_json: string; status: string; source_title: string | null; quote: string | null },
+  change: { status?: string; row?: Record<string, unknown> },
+  userId: string,
+  role: string
+): Promise<void> {
+  const before = JSON.parse(cur.row_json) as Record<string, unknown>;
+  const who = await teacher(env, userId, role);
+  if (!who) return;
+  const country = typeof before.country === "string" ? before.country : null;
+  const subject = (cur.source_title || String(before.details ?? "")).trim();
+  const base = { origin: "correction" as const, authorId: who.id, authorName: who.name, ref: `staging:${id}` };
+  if (change.status === "rejected" && subject.length >= 8) await teach(env, { ...base, kind: "not_incident", country, subject: subject.slice(0, 400), note: "Rejected in the daily review" });
+  const d = change.row;
+  if (!d) return;
+  const after = { ...before, ...d };
+  const lat = Number(after.latitude), lon = Number(after.longitude);
+  const placeName = String(after.precise_location ?? after.city ?? "").trim();
+  const moved = (d.latitude !== undefined || d.longitude !== undefined || d.city !== undefined || d.precise_location !== undefined) && (lat !== Number(before.latitude) || lon !== Number(before.longitude));
+  if (moved && placeName.length >= 2 && Number.isFinite(lat) && Number.isFinite(lon))
+    await teach(env, { ...base, kind: "place", country: String(after.country ?? country ?? "") || null, subject: placeName, detail: { lat, lon, label: placeName, admin1: typeof after.province === "string" ? after.province : undefined }, note: "Corrected in the daily review" });
+  const recoded = ["sector", "actor", "tactic", "operation"].some((k) => d[k] !== undefined && d[k] !== before[k]);
+  if ((recoded || moved || d.date !== undefined) && subject.length >= 8)
+    await teach(env, {
+      ...base,
+      kind: "example",
+      country: String(after.country ?? country ?? "") || null,
+      subject: subject.slice(0, 400),
+      detail: { place: placeName || undefined, country: after.country, note: [after.sector && `sector ${after.sector}`, after.actor && `actor ${after.actor}`, after.tactic && `tactic ${after.tactic}`, d.date !== undefined && `dated ${after.date}`].filter(Boolean).join("; ") },
+      note: "Corrected in the daily review",
+    });
+}
+
 const idsSchema = z.object({ ids: z.array(z.string()).min(1).max(5000), status: z.enum(["pending", "approved", "rejected"]) });
 incidentStagingRouter.post("/set-status", async (c) => {
   const parsed = idsSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
   const { ids, status } = parsed.data;
+  // Training: rows rejected in bulk teach what is not an incident (the first 200).
+  if (status === "rejected") {
+    for (const id of ids.slice(0, 200)) {
+      const cur = await first<{ row_json: string; status: string; source_title: string | null; quote: string | null }>(c.env.DB, `SELECT row_json, status, source_title, quote FROM incident_staging WHERE id = ?`, [id]);
+      if (cur && cur.status !== "rejected") await learnFromReview(c.env, id, cur, { status }, c.get("userId"), c.get("role")).catch(() => undefined);
+    }
+  }
   await batchRun(
     c.env.DB,
     ids.map((id) => ({ sql: `UPDATE incident_staging SET status = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ? AND status != 'pushed'`, params: [status, nowIso(), c.get("userId"), id] }))
