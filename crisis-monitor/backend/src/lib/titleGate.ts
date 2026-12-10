@@ -155,7 +155,7 @@ let extraFor = "";
 let extraRe: RegExp | null = null;
 /** The admin's own extra words (Settings → AI reading), one per line or comma-separated; each matched as a stem. */
 function extraWords(): RegExp | null {
-  const raw = aiSettingsNow().extraKeywords ?? "";
+  const raw = `${aiSettingsNow().extraKeywords ?? ""}\n${aiSettingsNow().taughtKeywords ?? ""}`;
   if (raw === extraFor) return extraRe;
   extraFor = raw;
   const words = raw
