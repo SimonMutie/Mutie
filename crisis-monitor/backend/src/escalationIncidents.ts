@@ -13,6 +13,7 @@ import { normalizeForMatch, readArticle } from "./lib/articleReader";
 import { codeArticle, verifyCoding, verifySituation, type VerifiedSituation, synthesizeIncident, fallbackSynthesis, headlineSynthesis, type ArticleForCoding, type VerifiedIndicator, type VerifiedReport, type IncidentSynthesis, type SynthesisSource } from "./lib/escalationCoder";
 import { resolvePlace, type GeocodeBudget } from "./lib/geocoder";
 import { aiLocate, pointMismatch, reconcileCountry } from "./lib/locationAudit";
+import { flushLessonUses, lessonsForArticle, taughtPlace, taughtSourceRating } from "./lib/training";
 import { isFreshEvent } from "./lib/freshness";
 import { defaultAdvice } from "./lib/incidentAdvice";
 import { restrictedCountries, restrictionFor, type RestrictionReport } from "./lib/commsRestrictions";
@@ -122,6 +123,21 @@ async function placeChecked(
   budget: GeocodeBudget
 ): Promise<{ q: typeof q; loc: Awaited<ReturnType<typeof resolvePlace>>; notes: string[]; aiDate: string | null; aiUsed: boolean }> {
   const notes: string[] = [];
+  // A place analysts taught (Training) comes before every gazetteer: a corrected place stays corrected.
+  for (const name of [q.place, q.admin1]) {
+    const t = await taughtPlace(env, name, q.countryCode).catch(() => null);
+    if (t) {
+      const country = t.country ?? q.countryCode;
+      notes.push(`Placed at ${t.label} as taught by an analyst.`);
+      return {
+        q: { ...q, countryCode: country, place: name === q.place ? t.label : q.place, admin1: t.admin1 ?? q.admin1, modelLat: t.lat, modelLon: t.lon },
+        loc: { lat: t.lat, lon: t.lon, precision: "place", label: t.label, method: "curated" },
+        notes,
+        aiDate: null,
+        aiUsed: false,
+      };
+    }
+  }
   const rc = reconcileCountry(q, text);
   let cur = rc.changed ? { ...q, countryCode: rc.countryCode, modelLat: null, modelLon: null } : q;
   if (rc.changed && rc.why) notes.push(`Filed under ${countryName(rc.countryCode)}: ${rc.why}.`);
@@ -843,7 +859,15 @@ async function processCandidate(env: Env, c: Candidate, geocodeBudget: GeocodeBu
       return;
     }
 
-    const coded = await codeArticle(env, article);
+    // A source analysts muted (Training) is not read; the lessons that bear on this article go to the coder.
+    if ((await taughtSourceRating(env, article.domain).catch(() => null)) === "muted") {
+      stats.rejected++;
+      await dropFirstPass();
+      await finish("rejected", { reason: "not_security_related", note: "Source muted by an analyst (Training).", title: article.title, textBasis: article.textBasis, publishedAt: article.publishedAt });
+      return;
+    }
+    const lessons = await lessonsForArticle(env, article).catch(() => "");
+    const coded = await codeArticle(env, article, new Date(), lessons);
     if (!coded) {
       stats.errors++;
       stats.modelFailures++;
@@ -1869,6 +1893,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await restoreMovedIncidentsOnce(env).catch((err) => console.error("[escalation] restoring moved incidents failed", err));
     await restoreRemovedAxumOnce(env).catch((err) => console.error("[escalation] restoring removed incidents failed", err));
     aiLocateBudget = AI_LOCATE_PER_TICK;
+    await flushLessonUses(env).catch(() => undefined);
     await auditLocations(env).catch((err) => console.error("[escalation] location audit failed", err));
     await relabelNsagOnce(env).catch((err) => console.error("[escalation] NSAG relabel failed", err));
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
