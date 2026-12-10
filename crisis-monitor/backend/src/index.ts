@@ -1,3 +1,4 @@
+import { trainingRouter } from "./routes/training";
 import { collectStrategicAnalyses } from "./lib/strategicAnalysis";
 import { runCountryAssessments } from "./lib/countryAssessment";
 import { runCountrySpotlights } from "./lib/countrySpotlight";
@@ -183,6 +184,7 @@ app.route("/api/notifications", notificationsRouter);
 app.route("/api/digests", digestsRouter);
 app.route("/api/public/digests", publicDigestsRouter);
 app.route("/api/source-register", sourceRegisterRouter);
+app.route("/api/training", trainingRouter);
 app.route("/api/broadcasts", broadcastsRouter);
 app.route("/api/contacts", contactsRouter);
 app.route("/api/election-watch/ke", electionWatchRouter);
