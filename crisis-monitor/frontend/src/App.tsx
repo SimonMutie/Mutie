@@ -29,6 +29,7 @@ const QueryEditor = lazyView(() => import("./components/QueryEditor"));
 const AdminPanel = lazyView(() => import("./components/AdminPanel"));
 const BroadcastAlerts = lazyView(() => import("./components/BroadcastAlerts"));
 const SourcesRegister = lazyView(() => import("./components/SourcesRegister"));
+const TrainingPage = lazyView(() => import("./components/TrainingPage"));
 const SettingsPanel = lazyView(() => import("./components/SettingsPanel"));
 const IncidentsDashboard = lazyView(() => import("./components/IncidentsDashboard"));
 const DueDiligenceView = lazyView(() => import("./components/DueDiligenceView"));
@@ -60,7 +61,7 @@ type BootState = "checking" | "bootstrap" | "login" | "authed";
  *  its queries are listed and toggled in the Monitor tool on the map, and a
  *  query's dashboard / editor are the three object-or-"new-query" views
  *  here, reached from that tool and returning to it. */
-type View = { queryId: string } | "admin" | "sources" | "broadcast" | "settings" | "new-query" | { editQueryId: string } | "incidents" | "live-osint" | "due-diligence" | "duty-of-care" | { spotlight: SpotlightScope };
+type View = { queryId: string } | "admin" | "sources" | "training" | "broadcast" | "settings" | "new-query" | { editQueryId: string } | "incidents" | "live-osint" | "due-diligence" | "duty-of-care" | { spotlight: SpotlightScope };
 
 /** Minimal, single-purpose routing: this app is otherwise entirely
  *  state-driven (no URLs for any authenticated view), but a "share for live
@@ -359,7 +360,7 @@ export default function App() {
       <TopBar
         connected={connected}
         user={user}
-        view={view === "admin" || view === "sources" || view === "broadcast" || view === "settings" || view === "incidents" || view === "live-osint" || view === "due-diligence" || view === "duty-of-care" ? view : spotlightScope ? "spotlight" : "monitoring"}
+        view={view === "admin" || view === "sources" || view === "training" || view === "broadcast" || view === "settings" || view === "incidents" || view === "live-osint" || view === "due-diligence" || view === "duty-of-care" ? view : spotlightScope ? "spotlight" : "monitoring"}
         spotlightScope={spotlightScope}
         ddKind={ddKind}
         onOpenDueDiligence={(k) => {
@@ -417,6 +418,7 @@ export default function App() {
         {view === "admin" && <AdminPanel user={user} onBack={() => setView("live-osint")} />}
 
         {view === "sources" && user.role === "admin" && <SourcesRegister onBack={() => setView("live-osint")} />}
+        {view === "training" && <TrainingPage user={user} onBack={() => setView("live-osint")} />}
 
         {view === "broadcast" && user.role === "admin" && <BroadcastAlerts key={broadcastDraft ? broadcastDraft.subject : "blank"} draft={broadcastDraft} onBack={() => { setBroadcastDraft(null); setView("live-osint"); }} />}
 
