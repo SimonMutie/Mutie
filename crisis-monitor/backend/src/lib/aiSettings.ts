@@ -27,6 +27,8 @@ export interface AiSettings {
   anthropicKey: string | null;
   /** Extra headline words that let an article through the headline gate (lib/titleGate.ts), one per line. */
   extraKeywords: string;
+  /** Keywords analysts taught on the Training page (lib/training.ts), one per line; read with the settings. */
+  taughtKeywords?: string;
   updatedAt: string | null;
 }
 
@@ -118,7 +120,14 @@ export async function loadAiSettings(env: Env, force = false): Promise<AiSetting
   try {
     await ensureTables(env);
     const row = await env.DB.prepare(`SELECT * FROM ai_settings WHERE id = 'default'`).first<Row>();
-    cached = { at: Date.now(), settings: fromRow(row) };
+    let taught = "";
+    try {
+      const k = await env.DB.prepare(`SELECT subject FROM training_lessons WHERE kind = 'keyword' AND active = 1 LIMIT 500`).all<{ subject: string }>();
+      taught = (k.results ?? []).map((r) => r.subject).join("\n");
+    } catch {
+      // no training table yet
+    }
+    cached = { at: Date.now(), settings: { ...fromRow(row), taughtKeywords: taught } };
   } catch (err) {
     console.error("[ai-settings] could not read:", err);
     cached = { at: Date.now(), settings: cached?.settings ?? { ...DEFAULT_AI_SETTINGS } };
