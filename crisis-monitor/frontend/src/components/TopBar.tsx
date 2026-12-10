@@ -10,8 +10,8 @@ import type { SpotlightScope } from "../spotlightRegions";
 interface Props {
   connected: boolean;
   user: AuthUser;
-  view: "monitoring" | "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "spotlight" | "duty-of-care";
-  onNavigate: (view: "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "duty-of-care") => void;
+  view: "monitoring" | "admin" | "sources" | "training" | "training" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "spotlight" | "duty-of-care";
+  onNavigate: (view: "admin" | "sources" | "training" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "duty-of-care") => void;
   /** The Regional Spotlight region on screen, or null when another section is open. */
   spotlightScope: SpotlightScope | null;
   /** The kind of due diligence on screen, and how to open one. */
@@ -153,8 +153,8 @@ function AccountMenu({
   onLogout,
 }: {
   user: AuthUser;
-  view: "monitoring" | "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "spotlight" | "duty-of-care";
-  onNavigate: (view: "admin" | "sources" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "duty-of-care") => void;
+  view: "monitoring" | "admin" | "sources" | "training" | "training" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "spotlight" | "duty-of-care";
+  onNavigate: (view: "admin" | "sources" | "training" | "broadcast" | "settings" | "incidents" | "live-osint" | "due-diligence" | "duty-of-care") => void;
   onLogout: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -177,7 +177,7 @@ function AccountMenu({
     };
   }, [open]);
 
-  function go(target: "admin" | "sources" | "broadcast" | "settings") {
+  function go(target: "admin" | "sources" | "training" | "broadcast" | "settings") {
     onNavigate(target);
     setOpen(false);
   }
@@ -235,6 +235,11 @@ function AccountMenu({
           {user.role === "admin" && (
             <button role="menuitem" onClick={() => go("sources")} style={menuItemStyle(view === "sources")}>
               Sources
+            </button>
+          )}
+          {(user.role === "admin" || (!user.client_id && !user.read_only)) && (
+            <button role="menuitem" onClick={() => go("training")} style={menuItemStyle(view === "training")}>
+              Training
             </button>
           )}
           <button role="menuitem" onClick={() => go("settings")} style={menuItemStyle(view === "settings")}>
