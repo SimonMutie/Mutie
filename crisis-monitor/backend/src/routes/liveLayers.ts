@@ -12,6 +12,8 @@ import { REAL_SHIPPING_LANES } from "../data/maritimeLanes";
 import { COUNTRY_CENTROIDS as GDELT_SOURCE_COUNTRY_CENTROIDS } from "../connectors/gdelt";
 import { queryBulkEvents, TONE_OVERRIDE_THRESHOLD, type BulkEventPoint } from "../connectors/gdeltBulk";
 import { buildRiskPicture } from "../lib/riskPicture";
+import { teach } from "../lib/training";
+import { teacher } from "./training";
 import { getEscalationMarkers, getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, searchIncidents, coverageCheck, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
 import { isGeocodeContradictedBySlug } from "../lib/gdeltGeoSanity";
 import { countryName, resolveCountryCode } from "../lib/africaGeo";
@@ -664,7 +666,14 @@ liveLayersRouter.get("/conflict-escalation/audit", async (c) => {
 
 /** Admin: take an incident off the map (wrongly placed, out of date). */
 liveLayersRouter.post("/conflict-escalation/incidents/:id/dismiss", requireAdmin, async (c) => {
-  const ok = await dismissIncident(c.env, c.req.param("id") ?? "");
+  const id = c.req.param("id") ?? "";
+  const inc = await getIncident(c.env, id);
+  const ok = await dismissIncident(c.env, id);
+  // Training: a removed incident teaches what is not one (lib/training.ts).
+  if (ok && inc?.headline) {
+    const who = await teacher(c.env, c.get("userId"), c.get("role"));
+    await teach(c.env, { kind: "not_incident", country: inc.countryCode, subject: inc.headline, note: "Removed from the map", origin: "correction", authorId: who?.id ?? c.get("userId"), authorName: who?.name ?? null, ref: `incident:${id}` }).catch(() => null);
+  }
   return ok ? c.json({ ok: true }) : c.json({ error: "Incident not found or already removed." }, 404);
 });
 
@@ -696,7 +705,16 @@ liveLayersRouter.put("/conflict-escalation/incidents/:id/location", requireAdmin
     }
   }
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return c.json({ error: "Give a place, or a latitude and longitude." }, 400);
+  const before = await getIncident(c.env, id);
   const moved = await relocateIncident(c.env, id, { lat, lon, label, userId: c.get("userId") });
+  // Training: a move teaches where the place is, for every later report that names it (lib/training.ts).
+  if (moved) {
+    const who = await teacher(c.env, c.get("userId"), c.get("role"));
+    // The name it was wrongly placed under ("Al Jawf" of "Al Jawf, Libya") and any name given for the new spot.
+    const names = [...new Set([label, before?.locationLabel?.split(",")[0]?.trim()].filter((n): n is string => !!n && n.trim().length >= 2))];
+    for (const name of names.slice(0, 2))
+      await teach(c.env, { kind: "place", country: moved.countryCode, subject: name, detail: { lat, lon, label: label ?? name }, note: "Taught by moving an incident", origin: "correction", authorId: who?.id ?? c.get("userId"), authorName: who?.name ?? null, ref: `incident:${id}` }).catch(() => null);
+  }
   return moved ? c.json(moved) : c.json({ error: "Incident not found" }, 404);
 });
 
