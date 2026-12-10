@@ -276,11 +276,12 @@ export function buildCoderUserMessage(a: ArticleForCoding, now: Date): string {
   );
 }
 
-export async function codeArticle(env: Env, article: ArticleForCoding, now = new Date()): Promise<{ raw: RawCoding; provider: string; model: string } | null> {
+export async function codeArticle(env: Env, article: ArticleForCoding, now = new Date(), lessons = ""): Promise<{ raw: RawCoding; provider: string; model: string } | null> {
   const result = await callStructured<RawCoding>(env, {
     role: "coder",
     feature: "articles",
-    system: CODER_SYSTEM,
+    // What analysts have taught (lib/training.ts) follows the codebook, so it can correct it where it applies.
+    system: lessons ? `${CODER_SYSTEM}\n\n${lessons}` : CODER_SYSTEM,
     user: buildCoderUserMessage(article, now),
     schema: CODING_SCHEMA as unknown as Record<string, unknown>,
     toolName: "record_article_coding",
