@@ -2616,6 +2616,19 @@ export const api = {
   /** Duty of Care (Vigilens): any call under /api/duty-of-care (backend routes/dutyOfCare.ts). See components/duty/api.ts. */
   dutyOfCare: <T,>(path: string, init?: RequestInit) => req<T>(`/api/duty-of-care${path}`, init),
   addVehicle: (v: { name: string; color: string; speedLimitKmh?: number | null }) => req<{ vehicle: Vehicle; token: string }>("/api/tracking/vehicles", { method: "POST", body: JSON.stringify(v) }),
+  getLessons: (q: { kind?: string; country?: string; q?: string } = {}) =>
+    req<{ lessons: Lesson[]; kinds: { kind: string; label: string; help: string }[]; categories: { code: string; label: string }[] }>(`/api/training?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString()}`),
+  teachLesson: (l: { kind: string; country?: string | null; subject: string; note?: string | null; detail?: Record<string, unknown> }) => req<Lesson>("/api/training", { method: "POST", body: JSON.stringify(l) }),
+  setLessonActive: (id: string, active: boolean) => req<{ ok: true }>(`/api/training/${id}`, { method: "PATCH", body: JSON.stringify({ active }) }),
+  deleteLesson: (id: string) => req<{ ok: true }>(`/api/training/${id}`, { method: "DELETE" }),
+  /** The labelled dataset (JSON Lines) as text, for download. */
+  trainingDataset: async (since?: string): Promise<string> => {
+    const headers: Record<string, string> = {};
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+    const res = await fetch(`${API_URL}/api/training/dataset${since ? `?since=${since}` : ""}`, { headers });
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    return res.text();
+  },
   getRiskPicture: () => req<RiskPicture>("/api/live-layers/risk-picture"),
   getControlMaps: () => req<{ layers: ControlLayer[]; areas: ControlArea[] }>("/api/control-maps"),
   /** Starts a country's territorial control map: its factions and, where the platform has one, a state-by-state start. */
@@ -3540,4 +3553,20 @@ export interface RiskPicture {
   maxCount: number;
   basis: string;
   fetchedAt: string;
+}
+
+/** A lesson taught to the Lens (backend lib/training.ts). */
+export interface Lesson {
+  id: string;
+  kind: "place" | "rule" | "example" | "not_incident" | "keyword" | "source";
+  country: string | null;
+  subject: string;
+  detail: Record<string, unknown>;
+  note: string | null;
+  origin: "correction" | "manual";
+  authorId: string | null;
+  authorName: string | null;
+  active: boolean;
+  uses: number;
+  createdAt: string;
 }
