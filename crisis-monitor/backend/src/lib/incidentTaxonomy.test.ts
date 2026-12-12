@@ -128,3 +128,15 @@ describe("Swahili (12 Dec 2026)", () => {
     for (const h of ["Simba yaichapa Yanga mabao 2", "Utalii Zanzibar waongezeka"]) expect(taxonomyGate(h), h).toBe(false);
   });
 });
+
+describe("French (12 Dec 2026)", () => {
+  it("gets Sahel, Chad and Central African headlines of every kind read", () => {
+    for (const h of [
+      "Tillabéri : des HANI attaquent un poste de la garde nationale", "Burkina : une dizaine de terroristes neutralisés par les VDP", "Tchad : des coupeurs de route sèment la terreur sur l'axe Moundou-Doba",
+      "Mali : le FLA revendique une embuscade près de Kidal", "Centrafrique : trois éleveurs peuls tués à Bocaranga", "Niger : enlèvement de deux commerçants à Maradi",
+      "N'Djamena : un braquage dans le quartier Chagoua", "Ségou : un véhicule a sauté sur une mine", "Abéché : interpellation de cinq présumés trafiquants",
+      "Bangui : pirogue chavirée sur l'Oubangui, 7 noyés", "Mopti : inondations, des centaines de sinistrés", "Ouaddaï : conflit éleveurs-agriculteurs, 4 morts",
+    ]) expect(taxonomyGate(h), h).toBe(true);
+    for (const h of ["Arrêté ministériel portant nomination", "Festival : une manifestation culturelle à Bamako"]) expect(taxonomyGate(h), h).toBe(false);
+  });
+});
