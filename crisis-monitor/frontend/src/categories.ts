@@ -54,6 +54,18 @@ export const CATEGORY_GLYPH_PATHS: Record<string, string> = {
   hazard: "M12 3.6 C12 3.6 5.6 11.2 5.6 14.8 A6.4 6.4 0 0 0 18.4 14.8 C18.4 11.2 12 3.6 12 3.6 Z", // drop
 };
 
+/** The symbol for each category's pin head, the four actor shapes included (the same paths as the incident map's). */
+const ACTOR_GLYPHS: Record<string, string> = {
+  aog: "M12 6.5 L17 15.5 L7 15.5 Z",
+  criminal: "M12 6 L17.5 11 L12 16 L6.5 11 Z",
+  security: "M12 5.3 L16.5 7.3 V11.5 C16.5 15 14.2 16.9 12 17.8 C9.8 16.9 7.5 15 7.5 11.5 V7.3 Z",
+  intercommunal: "M8.5 6 A1.9 1.9 0 1 1 8.49 6 Z M15.5 6 A1.9 1.9 0 1 1 15.49 6 Z M5.2 16.6 L5.2 13 Q5.2 10.9 8.5 10.9 Q11.8 10.9 11.8 13 L11.8 16.6 Z M12.2 16.6 L12.2 13 Q12.2 10.9 15.5 10.9 Q18.8 10.9 18.8 13 L18.8 16.6 Z",
+};
+export const categoryGlyph = (code: CategoryCode | null | undefined): string | null => {
+  const g = code ? CATEGORY_BY_CODE[code]?.glyph : null;
+  return g ? ACTOR_GLYPHS[g] ?? CATEGORY_GLYPH_PATHS[g] ?? null : null;
+};
+
 /** The category's teardrop pin. `glyphD` comes from the incident map's shapes (glyphPath) for the four actor shapes. */
 export function categoryPinSvg(code: CategoryCode | null, width: number, glyphD: string | null, opacity = 1): string {
   const c = code ? CATEGORY_BY_CODE[code] : null;
