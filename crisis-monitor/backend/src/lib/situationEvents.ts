@@ -1,4 +1,5 @@
 import { priorityFor, type Priority, type TaxonomyCode } from "./incidentTaxonomy";
+import { INCIDENT_TYPE_BY_CODE } from "./incidentTypes";
 
 /**
  * Humanitarian and political events: what the escalation pipeline reads but does not count as armed conflict.
@@ -24,9 +25,10 @@ export const SITUATION_TYPES: { id: string; category: SituationCategory; taxonom
   { id: "rights_restriction", category: "political", taxonomy: "SEC", label: "Crackdown or shutdown", definition: "A media ban, party ban, mass arrest of opponents, or a state of emergency not tied to armed violence." },
   { id: "diplomatic_rupture", category: "political", taxonomy: "POL", label: "Diplomatic rupture or sanctions", definition: "Ambassadors expelled or recalled, relations cut, a border closed, or sanctions imposed." },
   { id: "peace_process", category: "political", taxonomy: "POL", label: "Peace talks or deal", definition: "Peace talks opened or collapsed, or a ceasefire or peace deal signed." },
-  { id: "violent_crime", category: "security", taxonomy: "CRI", label: "Violent crime", definition: "A murder, shooting, armed robbery, highway robbery, carjacking, gang or cult killing, mob justice or lynching, ritual killing, or a body found, by criminals or unknown attackers rather than an organised armed group." },
+  { id: "violent_crime", category: "security", taxonomy: "CRI", label: "Violent crime", definition: "A murder, shooting, assault or stabbing, mugging or street robbery, armed robbery, highway robbery, carjacking, gang or cult killing, mob justice or lynching, ritual killing, or a body found, by criminals or unknown attackers rather than an organised armed group." },
+  { id: "property_crime", category: "security", taxonomy: "CRI", label: "Burglary, theft or looting", definition: "A burglary or break-in, a theft (vehicles, livestock, cables, fuel, goods), pickpocketing or snatching, or looting of shops, markets, warehouses or aid, by criminals, with a place and a date." },
   { id: "organised_crime", category: "security", taxonomy: "CRI", label: "Trafficking or organised crime", definition: "A seizure or bust of drugs, arms, gold, fuel or wildlife, a trafficking or smuggling ring broken up or found, illegal mining violence, poaching, cattle rustling by criminals." },
-  { id: "kidnapping", category: "security", taxonomy: "KID", label: "Kidnapping or missing persons", definition: "A kidnapping or abduction for ransom or by unknown people, hostages released or rescued, or people reported missing in suspicious circumstances." },
+  { id: "kidnapping", category: "security", taxonomy: "CRI", label: "Kidnapping or missing persons", definition: "A kidnapping or abduction for ransom or by unknown people, hostages released or rescued, or people reported missing in suspicious circumstances." },
   { id: "maritime", category: "security", taxonomy: "MAR", label: "Maritime incident", definition: "Piracy or armed robbery at sea, a vessel boarded, hijacked or seized, a suspicious vessel, a migrant boat in distress, illegal fishing caught." },
   { id: "border", category: "security", taxonomy: "BOR", label: "Border incident", definition: "A border incursion or shooting by border forces, a border closure or blockade, a refugee or migrant influx, migrants found dead or missing, a mass deportation." },
   { id: "accident", category: "hazard", taxonomy: "ACC", label: "Accident", definition: "A road, rail, air or boat accident (crash, derailment, capsizing, drowning) with people killed, injured or missing." },
@@ -79,6 +81,7 @@ export interface SituationRow {
   quote: string;
   confidence: string;
   taxonomy?: TaxonomyCode | null;
+  incidentType?: string | null;
 }
 
 export interface SituationEvent {
@@ -89,6 +92,9 @@ export interface SituationEvent {
   severity: SituationSeverity;
   /** Taxonomy category code and its colour-coded label; priority P1-P4 (lib/incidentTaxonomy.ts). */
   taxonomy: TaxonomyCode | null;
+  /** Incident type within NSAG, State Security Forces or Criminal (lib/incidentTypes.ts), or null. */
+  incidentType: string | null;
+  incidentTypeLabel: string | null;
   priority: Priority;
   countryCode: string;
   countryName: string;
@@ -142,6 +148,8 @@ export function groupSituationRows(rows: SituationRow[]): SituationEvent[] {
         category: lead.category,
         severity: situationSeverity(lead.type, deaths, affected),
         taxonomy: lead.taxonomy ?? SITUATION_BY_ID[lead.type]?.taxonomy ?? null,
+        incidentType: lead.incidentType ?? null,
+        incidentTypeLabel: (lead.incidentType && INCIDENT_TYPE_BY_CODE[lead.incidentType]?.label) || null,
         priority: priorityFor(lead.taxonomy ?? SITUATION_BY_ID[lead.type]?.taxonomy ?? null, deaths, affected, { confidence: lead.confidence, text: lead.summary }),
         countryCode: lead.countryCode,
         countryName: lead.countryName,
