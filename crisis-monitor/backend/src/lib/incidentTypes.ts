@@ -1,7 +1,7 @@
 import type { TaxonomyCode } from "./incidentTaxonomy";
 
 /**
- * The Afrilens master incident taxonomy, version 1.0 (December 2026): eight primary categories, each split into
+ * The Afrilens master incident taxonomy, version 1.1 (December 2026): nine primary categories, each split into
  * numbered subcategories with their incident types. Every incident gets exactly one primary category and one
  * subcategory, plus any secondary categories it also touches.
  *
@@ -10,14 +10,15 @@ import type { TaxonomyCode } from "./incidentTaxonomy";
  * happened". An armed group looting a shop is NSAG-13, a criminal robbing one is CRM-03, police arresting a suspect is
  * STF-07: never two records for one event.
  *
- * The eight categories match the codebook's eight sectors (lib/incidentCodebookData.ts): NSAG = AOG, STF = SF,
- * CRM = CRM, ICV = COM, POL = POL, HLT = HLT, ACC = ACC, NAT = NAT. The collection vocabulary (incidentTaxonomy.ts)
+ * Eight of the nine match the codebook's sectors (lib/incidentCodebookData.ts): NSAG = AOG, STF = SF, CRM = CRM,
+ * ICV = COM, POL = POL, HLT = HLT, ACC = ACC, NAT = NAT. PRO (protests and demonstrations over non-political
+ * grievances, added 12 December 2026) has no codebook sector yet. The collection vocabulary (incidentTaxonomy.ts)
  * keeps its finer search groups; each maps onto one of the eight (MASTER_OF_LEGACY).
  *
  * Terms follow incidentTaxonomy.ts (word-start stems, "$" whole word, Arabic anywhere). They only help guess a
  * subcategory when the coder gives none; the coder's own reading comes first.
  */
-export type MasterCode = "NSAG" | "STF" | "CRM" | "ICV" | "POL" | "HLT" | "ACC" | "NAT";
+export type MasterCode = "NSAG" | "STF" | "CRM" | "ICV" | "POL" | "PRO" | "HLT" | "ACC" | "NAT";
 
 export interface MasterCategory {
   code: MasterCode;
@@ -39,7 +40,9 @@ export const MASTER_CATEGORIES: MasterCategory[] = [
   { code: "ICV", label: "Tribal / Intercommunal Violence", sector: "COM", sectorName: "Communal / Tribal",
     definition: "Violence, threats and armed confrontation between ethnic, tribal, clan, communal, pastoralist or other identity-based communities: clan and tribal clashes, farmer-herder conflict, cattle raiding, land and water disputes, community militias and self-defence groups, revenge attacks, local peace and reconciliation." },
   { code: "POL", label: "Political Violence and Unrest", sector: "POL", sectorName: "Political & Civil Unrest",
-    definition: "Violence, intimidation, threats, incitement and unrest by or against political parties, leaders, candidates, supporters and movements: election violence, attacks on politicians, journalists and activists, political riots and violent protests, coups and coup attempts. Needs an explicit threat, incitement, coercion or link to violence; ordinary political criticism is not political violence." },
+    definition: "Violence, intimidation, threats, incitement and unrest by or against political parties, leaders, candidates, supporters and movements: election violence, attacks on politicians, journalists and activists, political demonstrations and riots (against an election result, the government or its leadership, by party supporters), coups and coup attempts. Needs an explicit threat, incitement, coercion or link to violence; ordinary political criticism is not political violence." },
+  { code: "PRO", label: "Protests and Demonstrations", sector: "PRO", sectorName: "Protests & Demonstrations",
+    definition: "Demonstrations, rallies, marches, sit-ins, strikes, blockades and other collective public action over grievances that are not primarily political (not party activity, an election or a struggle for power): labour and wages, prices and cost of living, public services (water, power, health, transport), education, local community issues, the environment, business, religion or culture, humanitarian conditions. Peaceful and disruptive protests, and violence arising directly from the protest." },
   { code: "HLT", label: "Health and Disease Outbreaks", sector: "HLT", sectorName: "Health",
     definition: "Disease outbreaks, epidemics and public health emergencies: cholera, measles, mpox, Ebola, Marburg, meningitis and other outbreaks, mass poisoning, malnutrition crises, medicine shortages, attacks on or damage to health care where health is the main story." },
   { code: "ACC", label: "Accidents and Unintentional Incidents", sector: "ACC", sectorName: "Accidents & Man-made Hazards",
@@ -184,6 +187,30 @@ export const SUBCATEGORIES: Subcategory[] = [
   { code: "POL-26", label: "Political violence against communities", types: "Collective attacks, forced displacement and collective punishment motivated by political affiliation", terms: ["collective attacks", "forced displacement and collective punishment motivated by political affiliation"] },
   { code: "POL-27", label: "Political threats through media", types: "Publicly communicated threats and incitement through speeches, publications or online platforms", terms: ["publicly communicated threats and incitement through speeches", "publications or online platforms"] },
   { code: "POL-28", label: "Political peace and de-escalation", types: "Political ceasefires, mediation, reconciliation, agreements to stop political violence", terms: ["political ceasefires", "mediation", "reconciliation", "agreements to stop political violence"] },
+  { code: "PRO-01", label: "Peaceful demonstrations", types: "Peaceful public demonstrations, marches, rallies and assemblies", terms: ["peaceful public demonstrations", "marches", "rallies and assemblies", "peaceful protest", "march", "rally", "demonstration", "manifestation pacifique", "marche", "maandamano ya amani", "مسيرة"] },
+  { code: "PRO-02", label: "Violent demonstrations", types: "Demonstrations involving physical violence, assaults or fighting", terms: ["demonstrations involving physical violence", "assaults or fighting", "violent protest", "violent demonstration", "protesters clashed", "manifestation violente", "maandamano ya vurugu"] },
+  { code: "PRO-03", label: "Riots and mob unrest", types: "Rioting, mob violence, crowd attacks and widespread disorder arising from non-political grievances", terms: ["rioting", "mob violence", "crowd attacks and widespread disorder arising from non-political grievances", "riot", "rioters", "émeute", "émeutes", "ghasia", "شغب"] },
+  { code: "PRO-04", label: "Labour and workers' protests", types: "Worker demonstrations, wage disputes, workplace grievances", terms: ["worker demonstrations", "wage disputes", "workplace grievances", "workers protest", "unpaid wages", "salary arrears", "union", "syndicat", "arriérés de salaire", "wafanyakazi", "mishahara"] },
+  { code: "PRO-05", label: "Strike-related demonstrations", types: "Public demonstrations associated with strikes, picketing and work stoppages", terms: ["public demonstrations associated with strikes", "picketing and work stoppages", "strike", "picket", "work stoppage", "grève", "greve", "huelga", "mgomo", "إضراب"] },
+  { code: "PRO-06", label: "Student and education protests", types: "Student demonstrations, school and university protests, education-sector grievances", terms: ["student demonstrations", "school and university protests", "education-sector grievances", "students protest", "student protest", "university", "school fees", "étudiants", "élèves", "wanafunzi", "طلاب"] },
+  { code: "PRO-07", label: "Economic and cost-of-living protests", types: "Demonstrations over prices, inflation, taxes, fuel costs and living conditions", terms: ["demonstrations over prices", "inflation", "taxes", "fuel costs and living conditions", "fuel prices", "cost of living", "price of bread", "vie chère", "prix du carburant", "gharama za maisha", "bei ya mafuta", "غلاء"] },
+  { code: "PRO-08", label: "Public service protests", types: "Protests over electricity, water, healthcare, sanitation, transport and other public services", terms: ["protests over electricity", "water", "healthcare", "sanitation", "transport and other public services", "water shortage", "power cuts", "electricity", "blackout", "service delivery", "coupures d'électricité", "pénurie d'eau", "maji", "umeme", "انقطاع الكهرباء"] },
+  { code: "PRO-09", label: "Community and local grievances", types: "Local disputes, community demands, land-use grievances and municipal complaints", terms: ["local disputes", "community demands", "land-use grievances and municipal complaints", "residents protest", "community protest", "land grievance", "riverains", "habitants", "wakazi"] },
+  { code: "PRO-10", label: "Environmental protests", types: "Demonstrations against pollution, deforestation, mining and environmental damage", terms: ["demonstrations against pollution", "deforestation", "mining and environmental damage", "pollution", "mining protest", "oil spill", "environment", "uchafuzi"] },
+  { code: "PRO-11", label: "Consumer and business protests", types: "Consumer boycotts, demonstrations against businesses, commercial grievances", terms: ["consumer boycotts", "demonstrations against businesses", "commercial grievances", "boycott", "traders protest", "market traders", "commerçants", "wafanyabiashara"] },
+  { code: "PRO-12", label: "Religious or cultural demonstrations", types: "Non-political public gatherings over religious or cultural concerns", terms: ["non-political public gatherings over religious or cultural concerns", "religious procession", "faithful protest", "fidèles", "waumini"] },
+  { code: "PRO-13", label: "Humanitarian and social issue protests", types: "Demonstrations concerning displacement, aid access, social conditions and humanitarian grievances", terms: ["demonstrations concerning displacement", "aid access", "social conditions and humanitarian grievances", "displaced protest", "idps protest", "refugees protest", "déplacés", "wakimbizi"] },
+  { code: "PRO-14", label: "Sit-ins and occupations", types: "Sit-ins, building occupations, road occupations and encampments", terms: ["sit-ins", "building occupations", "road occupations and encampments", "sit-in", "occupation", "occupied", "encampment", "sit-in", "kukaa"] },
+  { code: "PRO-15", label: "Road blockades and barricades", types: "Protest-related road closures, barricades and transport disruption", terms: ["protest-related road closures", "barricades and transport disruption", "roadblock", "barricade", "blocked the road", "burning tyres", "burning tires", "barricades", "routes bloquées", "pneus brûlés", "kufunga barabara"] },
+  { code: "PRO-16", label: "Protest suppression and dispersal", types: "Police or security-force dispersal, tear gas, arrests and use of force against demonstrators", terms: ["police or security-force dispersal", "tear gas", "arrests and use of force against demonstrators", "teargas", "dispersed", "water cannon", "gaz lacrymogène", "dispersé", "mabomu ya machozi", "الغاز المسيل"] },
+  { code: "PRO-17", label: "Arrests and detention of protesters", types: "Arrests, mass detention and detention-related incidents arising from protests", terms: ["arrests", "mass detention and detention-related incidents arising from protests", "protesters arrested", "demonstrators arrested", "manifestants arrêtés", "waandamanaji walikamatwa"] },
+  { code: "PRO-18", label: "Injuries and fatalities during protests", types: "Deaths, injuries, stampedes and other casualties connected to demonstrations", terms: ["deaths", "injuries", "stampedes and other casualties connected to demonstrations", "protester killed", "protesters killed", "injured during protest", "stampede", "manifestant tué", "bousculade"] },
+  { code: "PRO-19", label: "Attacks on protesters", types: "Assaults or attacks against demonstrators by counter-protesters, individuals or other groups", terms: ["assaults or attacks against demonstrators by counter-protesters", "individuals or other groups", "attacked protesters", "attack on protesters", "goons attacked", "manifestants attaqués"] },
+  { code: "PRO-20", label: "Counter-demonstrations", types: "Counter-protests, rival non-party demonstrations and confrontations between opposing groups", terms: ["counter-protests", "rival non-party demonstrations and confrontations between opposing groups", "counter-protest", "counter-demonstration", "contre-manifestation"] },
+  { code: "PRO-21", label: "Protest mobilisation and organisation", types: "Calls for demonstrations, mobilisation announcements, protest coordination", terms: ["calls for demonstrations", "mobilisation announcements", "protest coordination", "call for protest", "planned protest", "protest called", "appel à manifester", "ville morte", "sit-at-home", "stay-away"] },
+  { code: "PRO-22", label: "Protest cancellations and restrictions", types: "Cancelled demonstrations, denied permits and restrictions on non-political assemblies", terms: ["cancelled demonstrations", "denied permits and restrictions on non-political assemblies", "protest banned", "permit denied", "protest cancelled", "manifestation interdite"] },
+  { code: "PRO-23", label: "Protest negotiations and resolutions", types: "Negotiations, agreements, concessions and peaceful resolution of grievances", terms: ["negotiations", "agreements", "concessions and peaceful resolution of grievances", "negotiations with protesters", "demands met", "strike called off", "grève suspendue", "accord"] },
+  { code: "PRO-24", label: "Other protest activity", types: "Other non-political demonstrations and collective protest events", terms: [] },
   { code: "HLT-01", label: "Viral disease outbreaks", types: "Ebola, Marburg, COVID-19, viral haemorrhagic fevers, other viral outbreaks", terms: ["ebola", "marburg", "covid-19", "viral haemorrhagic fevers"] },
   { code: "HLT-02", label: "Respiratory disease outbreaks", types: "Influenza, respiratory syncytial virus, severe respiratory infections, pneumonia outbreaks", terms: ["influenza", "respiratory syncytial virus", "severe respiratory infections", "pneumonia outbreaks"] },
   { code: "HLT-03", label: "Bacterial disease outbreaks", types: "Cholera, meningitis, typhoid, tuberculosis clusters, bacterial infections", terms: ["cholera", "meningitis", "typhoid", "tuberculosis clusters", "bacterial infections"] },
@@ -262,14 +289,14 @@ const RENAMED: Record<string, string> = { "NSAG-ATK": "NSAG-01", "NSAG-SHO": "NS
 
 /** Each collection group's primary category. Humanitarian events (displacement, aid blocked) have none of their own. */
 export const MASTER_OF_LEGACY: Record<string, MasterCode | null> = {
-  CON: "NSAG", TER: "NSAG", SEC: "STF", BOR: "STF", CRI: "CRM", KID: "CRM", MAR: "CRM", COM: "ICV", POL: "POL", PRO: "POL",
+  CON: "NSAG", TER: "NSAG", SEC: "STF", BOR: "STF", CRI: "CRM", KID: "CRM", MAR: "CRM", COM: "ICV", POL: "POL", PRO: "PRO",
   HEA: "HLT", ACC: "ACC", INF: "ACC", DIS: "NAT", HUM: null,
 };
 /** The collection group a primary category (and subcategory) is stored under, for searches, priority and colours. */
 export function legacyOf(m: MasterCode, sub?: string | null): TaxonomyCode {
-  if (m === "POL") return sub === "POL-11" || sub === "POL-12" ? "PRO" : "POL";
+  if (m === "PRO") return "PRO";
   if (m === "CRM" && (sub === "CRM-07" || sub === "CRM-27")) return "KID";
-  return ({ NSAG: "CON", STF: "SEC", CRM: "CRI", ICV: "COM", HLT: "HEA", ACC: "ACC", NAT: "DIS" } as const)[m];
+  return ({ NSAG: "CON", STF: "SEC", CRM: "CRI", ICV: "COM", POL: "POL", HLT: "HEA", ACC: "ACC", NAT: "DIS" } as const)[m];
 }
 
 /** A valid primary category code, or null. Accepts any case, the codebook's sector codes and the collection groups. */
@@ -352,5 +379,6 @@ export const MASTER_RULES = `- One primary category per event; any others it tou
 - A crime committed as part of an NSAG's conflict activity stays NSAG. Political affiliation alone does not make an act political violence (party supporters committing an unrelated robbery are CRM); ethnic identity alone does not make it intercommunal.
 - A community self-defence group or community militia fighting another community, a retaliatory cattle raid, a land or water clash: ICV. A militia that has become an independent insurgent movement, or an organised armed group with no communal self-defence character: NSAG. Criminals stealing cattle for resale: CRM-04.
 - Political supporters attacking opponents, a politician calling for violence against a group, an attack on a journalist for political reasons, a coup attempt: POL. Police violently dispersing a political demonstration: STF-13 with POL as secondary.
+- Protests: a demonstration over non-political grievances (unpaid wages, university fees, water shortages, fuel prices, mining pollution, a road in poor repair) is PRO, including violence arising from it (protesters attacking a police station: PRO-02 or PRO-03). A demonstration against an election result or the government's leadership, rival parties' demonstrations, or a labour dispute that has become a party-organised mobilisation: POL. Police using force to disperse a non-political demonstration: STF-13 with PRO as secondary. Political supporters attacking protesters: POL (or STF when the forces did it).
 - Accidents are unintentional: an accidental factory blast is ACC-13; an intentional bombing is the perpetrator's category; an intentional vehicle attack is not a road accident. A flood destroying a village is NAT; a road crash caused by a flood is ACC with NAT secondary; cholera after floods is HLT with NAT secondary.
 - An allegation is not a fact: code what is reported, lower confidence when only alleged.`;
