@@ -91,6 +91,8 @@ const TELEGRAM_CHANNELS: Feed[] = [
   { handle: "sputnik_ethiopia", name: "Sputnik Ethiopia", lean: "Russian state media, Amharic", bloc: "russian", africa: true, lang: "am" },
   // Central African Republic (added 12 Dec 2026): the Russian-aligned channels that report CAR's security first, each a
   // party or a mouthpiece, so labelled as such and treated as single-source claims.
+  // Added 12 Dec 2026 (21-country directory): XLR Media, an aggregator the directory points to for Benin and the coast.
+  { handle: "xlrmedia", name: "XLR Media", lean: "Anonymous news aggregator, West Africa and the Sahel", bloc: "independent", africa: true },
   { handle: "officersunion", name: "Officers' Union for International Security (OUIS)", lean: "Wagner-linked security company in CAR, a party to the conflict it reports", bloc: "russian", africa: true, lang: "ru" },
   { handle: "africaninitiative", name: "African Initiative", lean: "Russian state-backed Africa news agency", bloc: "russian", africa: true, lang: "ru" },
   { handle: "rybar", name: "Rybar (Russian)", lean: "Russian military OSINT, Russian-language channel", bloc: "russian", lang: "ru" },
