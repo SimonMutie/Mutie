@@ -1,4 +1,5 @@
 import { asTaxonomyCode, classifyText, priorityFor, type Priority, type TaxonomyCode } from "./lib/incidentTaxonomy";
+import { INCIDENT_TYPE_BY_CODE } from "./lib/incidentTypes";
 import { all, first, run, nowIso } from "./db";
 import { isTerrorism } from "./lib/terrorism";
 import { gateText, titleIsRelevant } from "./lib/titleGate";
@@ -271,7 +272,8 @@ async function ensureTables(env: Env): Promise<void> {
   // Where an admin has moved an incident by hand (relocateIncident). Added to tables made before this existed;
   // the statement fails harmlessly when the column is already there.
   // Taxonomy categories (lib/incidentTaxonomy.ts), added December 2026: each report's primary and secondary codes.
-  for (const col of ["taxonomy TEXT", "taxonomy_secondary TEXT"]) {
+  // incident_type (lib/incidentTypes.ts), added 12 December 2026: what an NSAG, the security forces or criminals did.
+  for (const col of ["taxonomy TEXT", "taxonomy_secondary TEXT", "incident_type TEXT"]) {
     try {
       await env.DB.prepare(`ALTER TABLE escalation_reports ADD COLUMN ${col}`).run();
     } catch {
@@ -634,13 +636,13 @@ async function storeReports(env: Env, articleId: string, reports: VerifiedReport
       `INSERT INTO escalation_reports
         (id, article_id, incident_id, country_code, country_name, place, admin1, lat, lon, geo_precision, geo_method, geo_label,
          event_date, date_basis, actors, indicators, fatalities, trajectory, trajectory_reason, what_happened, significance, confidence, notes, excerpt, created_at,
-         taxonomy, taxonomy_secondary)
-       VALUES (?,?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         taxonomy, taxonomy_secondary, incident_type)
+       VALUES (?,?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         newId(), articleId, r.countryCode, r.countryName, r.place, r.admin1, loc.lat, loc.lon, loc.precision, loc.method, loc.label,
         r.eventDate, r.dateBasis, JSON.stringify(r.actors), JSON.stringify(r.indicators), r.fatalities, r.trajectory, r.trajectoryReason,
         r.whatHappened, r.significance, r.confidence, JSON.stringify(lateReportNotes(r, loc.label)), excerptAround(text, r.indicators), nowIso(),
-        r.taxonomy ?? null, JSON.stringify(r.taxonomySecondary ?? []),
+        r.taxonomy ?? null, JSON.stringify(r.taxonomySecondary ?? []), r.incidentType ?? null,
       ]
     );
   }
@@ -922,7 +924,7 @@ async function ensureSituationTable(env: Env): Promise<void> {
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_situation_events_date ON situation_events (event_date)`),
   ]);
   // Added December 2026: the taxonomy category and whether the date was stated or is the publication date.
-  for (const col of ["taxonomy TEXT", "date_basis TEXT"]) {
+  for (const col of ["taxonomy TEXT", "date_basis TEXT", "incident_type TEXT"]) {
     try {
       await env.DB.prepare(`ALTER TABLE situation_events ADD COLUMN ${col}`).run();
     } catch {
@@ -939,9 +941,9 @@ async function storeSituation(env: Env, c: Candidate, article: ArticleForCoding,
   v = { ...v, countryCode: checked.q.countryCode, countryName: countryName(checked.q.countryCode), place: checked.q.place, admin1: checked.q.admin1 };
   await run(
     env.DB,
-    `INSERT OR REPLACE INTO situation_events (id, article_id, url, domain, title, type, category, severity, country_code, country_name, place, lat, lon, precision, event_date, deaths, affected, summary, quote, confidence, created_at, taxonomy, date_basis)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [`sit:${c.id}`, c.id, c.url, c.domain, article.title, v.type, v.category, v.severity, v.countryCode, v.countryName, loc.precision === "country" ? null : loc.label, loc.lat, loc.lon, loc.precision, v.eventDate, v.deaths, v.affected, v.summary, v.quote, v.confidence, nowIso(), v.taxonomy, v.dateBasis]
+    `INSERT OR REPLACE INTO situation_events (id, article_id, url, domain, title, type, category, severity, country_code, country_name, place, lat, lon, precision, event_date, deaths, affected, summary, quote, confidence, created_at, taxonomy, date_basis, incident_type)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [`sit:${c.id}`, c.id, c.url, c.domain, article.title, v.type, v.category, v.severity, v.countryCode, v.countryName, loc.precision === "country" ? null : loc.label, loc.lat, loc.lon, loc.precision, v.eventDate, v.deaths, v.affected, v.summary, v.quote, v.confidence, nowIso(), v.taxonomy, v.dateBasis, v.incidentType ?? null]
   );
 }
 
@@ -959,6 +961,7 @@ export async function getSituationEvents(env: Env, days = 7): Promise<SituationE
       deaths: r.deaths == null ? null : Number(r.deaths), affected: r.affected == null ? null : Number(r.affected),
       summary: String(r.summary), quote: String(r.quote), confidence: String(r.confidence),
       taxonomy: asTaxonomyCode(r.taxonomy) ?? SITUATION_BY_ID[String(r.type)]?.taxonomy ?? null,
+      incidentType: (r.incident_type as string | null | undefined) ?? null,
     }))
   );
 }
@@ -993,6 +996,8 @@ export interface StoredReport {
   /** Taxonomy category codes (null for reports coded before categories existed). */
   taxonomy: TaxonomyCode | null;
   taxonomySecondary: TaxonomyCode[];
+  /** Incident type within NSAG, State Security Forces or Criminal (lib/incidentTypes.ts), or null. */
+  incidentType: string | null;
   // from the article row
   url: string;
   title: string | null;
@@ -1005,7 +1010,7 @@ interface ReportDbRow {
   id: string; article_id: string; incident_id: string | null; country_code: string; country_name: string; place: string | null; admin1: string | null;
   lat: number; lon: number; geo_precision: GeoPrecision; geo_method: string; geo_label: string | null; event_date: string; date_basis: string;
   actors: string; indicators: string; fatalities: number | null; trajectory: Trajectory; trajectory_reason: string | null; what_happened: string;
-  significance: string | null; confidence: Confidence; notes: string; excerpt: string | null; taxonomy?: string | null; taxonomy_secondary?: string | null;
+  significance: string | null; confidence: Confidence; notes: string; excerpt: string | null; taxonomy?: string | null; taxonomy_secondary?: string | null; incident_type?: string | null;
   url: string; title: string | null; domain: string; published_at: string | null; text_basis: string | null;
 }
 
@@ -1027,6 +1032,7 @@ function toStoredReport(r: ReportDbRow): StoredReport {
     excerpt: r.excerpt, url: r.url, title: r.title, domain: r.domain, publishedAt: r.published_at, textBasis: r.text_basis,
     taxonomy: asTaxonomyCode(r.taxonomy) ?? classifyText(r.what_happened).codes[0] ?? null,
     taxonomySecondary: parseJson<string[]>(r.taxonomy_secondary ?? null, []).map(asTaxonomyCode).filter((c): c is TaxonomyCode => !!c),
+    incidentType: r.incident_type ?? null,
   };
 }
 
@@ -1185,6 +1191,8 @@ export interface IncidentComputed {
   fatalitiesMax: number | null;
   /** The incident's categories: the commonest primary among its reports first, then the rest. */
   categories: TaxonomyCode[];
+  /** Incident types (lib/incidentTypes.ts) its reports give, the commonest first. */
+  incidentTypes: string[];
   location: { lat: number; lon: number; precision: GeoPrecision; label: string | null; admin1: string | null; method: string };
   firstEventDate: string;
   lastEventDate: string;
@@ -1306,12 +1314,21 @@ export function computeIncident(live: StoredReport[]): IncidentComputed {
     places: uniq(live.map((r) => r.geoLabel ?? r.place)),
     fatalitiesMax: fatalities.length ? Math.max(...fatalities) : null,
     categories: incidentCategories(live),
+    incidentTypes: incidentTypesOf(live),
     location: { lat: anchor.lat, lon: anchor.lon, precision: anchor.geoPrecision, label: anchor.geoLabel, admin1, method: anchor.geoMethod },
     firstEventDate: dates[0],
     lastEventDate: dates[dates.length - 1],
     contentHash: hashId(`${decision.level}|${live.map((r) => r.id).sort().join(",")}`),
     synthesisSources,
   };
+}
+
+/** An incident's types from its reports, the commonest first, only those of its main category. */
+export function incidentTypesOf(reports: { taxonomy?: TaxonomyCode | null; incidentType?: string | null }[]): string[] {
+  const main = incidentCategories(reports)[0];
+  const n = new Map<string, number>();
+  for (const r of reports) if (r.incidentType && r.taxonomy === main) n.set(r.incidentType, (n.get(r.incidentType) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).map(([c]) => c);
 }
 
 /** An incident's categories from its reports: primaries by how many reports give them, then secondaries. */
@@ -1640,6 +1657,7 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
       places: c.places,
       fatalitiesMax: c.fatalitiesMax,
       categories: c.categories,
+      incidentTypes: c.incidentTypes,
       geoMethod: c.location.method,
       reportCount: live.length,
     };
@@ -1957,6 +1975,9 @@ export interface IncidentView {
   /** Taxonomy categories (lib/incidentTaxonomy.ts), the main one first; and its priority, P1 (critical) to P4. */
   categories: TaxonomyCode[];
   category: TaxonomyCode | null;
+  /** What was done (lib/incidentTypes.ts), the commonest first; and the label of the first. */
+  incidentTypes: string[];
+  incidentType: string | null;
   priority: Priority;
   reportCount: number;
   firstEventDate: string | null;
@@ -1976,12 +1997,15 @@ interface IncidentDetailJson {
   places?: string[];
   fatalitiesMax?: number | null;
   categories?: TaxonomyCode[];
+  incidentTypes?: string[];
   geoMethod?: string;
   reportCount?: number;
 }
 
 function toIncidentView(r: IncidentDbRow): IncidentView {
   const d = parseJson<IncidentDetailJson>(r.detail, {});
+  // Older incidents may carry "TER" (folded into CON, Non-State Armed Group, in December 2026).
+  const categories = [...new Set((d.categories ?? []).map(asTaxonomyCode).filter((c): c is TaxonomyCode => !!c))];
   return {
     id: r.id,
     countryCode: r.country_code,
@@ -2019,9 +2043,11 @@ function toIncidentView(r: IncidentDbRow): IncidentView {
     actors: d.actors ?? [],
     places: d.places ?? [],
     fatalitiesMax: d.fatalitiesMax ?? null,
-    categories: d.categories ?? [],
-    category: d.categories?.[0] ?? null,
-    priority: priorityFor(d.categories?.[0] ?? null, d.fatalitiesMax ?? null, null, { text: r.headline ?? "" }),
+    categories,
+    category: categories[0] ?? null,
+    incidentTypes: d.incidentTypes ?? [],
+    incidentType: (d.incidentTypes?.[0] && INCIDENT_TYPE_BY_CODE[d.incidentTypes[0]]?.label) || null,
+    priority: priorityFor(categories[0] ?? null, d.fatalitiesMax ?? null, null, { text: r.headline ?? "" }),
     reportCount: d.reportCount ?? 0,
     firstEventDate: r.first_event_date,
     lastEventDate: r.last_event_date,
@@ -2572,8 +2598,8 @@ export async function splitStoredReportsOnce(env: Env): Promise<number> {
         await run(
           env.DB,
           `INSERT INTO escalation_reports (id, article_id, incident_id, country_code, country_name, place, admin1, lat, lon, geo_precision, geo_method, geo_label,
-             event_date, date_basis, actors, indicators, fatalities, trajectory, trajectory_reason, what_happened, significance, confidence, notes, excerpt, created_at, taxonomy, taxonomy_secondary)
-           SELECT ?, article_id, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, event_date, date_basis, actors, indicators, ?, trajectory, trajectory_reason, what_happened, significance, confidence, notes, excerpt, created_at, taxonomy, taxonomy_secondary
+             event_date, date_basis, actors, indicators, fatalities, trajectory, trajectory_reason, what_happened, significance, confidence, notes, excerpt, created_at, taxonomy, taxonomy_secondary, incident_type)
+           SELECT ?, article_id, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, event_date, date_basis, actors, indicators, ?, trajectory, trajectory_reason, what_happened, significance, confidence, notes, excerpt, created_at, taxonomy, taxonomy_secondary, incident_type
              FROM escalation_reports WHERE id = ?`,
           [newId(), p.countryCode, p.countryName, p.place, p.admin1, loc.lat, loc.lon, loc.precision, loc.method, loc.label, p.fatalities, r.id]
         );
