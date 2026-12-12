@@ -1,191 +1,302 @@
 import type { TaxonomyCode } from "./incidentTaxonomy";
 
 /**
- * Incident types inside the three actor categories (December 2026):
+ * The Afrilens master incident taxonomy, version 1.0 (December 2026): eight primary categories, each split into
+ * numbered subcategories with their incident types. Every incident gets exactly one primary category and one
+ * subcategory, plus any secondary categories it also touches.
  *
- *   CON  Non-State Armed Group (NSAG): everything done by rebels, insurgents, armed opposition and terrorist or
- *        jihadist groups, such as RSF, SPLA-IO, NAS, M23, ADF, al-Shabaab, ISWAP, JNIM, Fano, OLA, CPC and 3R.
- *   SEC  State Security Forces: everything done by the army, police, gendarmerie, intelligence, prison, border and
- *        coast guards, and the foreign forces, peacekeepers, private military companies and pro-government militias
- *        fighting on the state's side.
- *   CRI  Criminal: everything done by criminals, or by unknown people with no sign of a political or military aim.
+ * The primary category answers "who or what was responsible": a non-state armed group, the state's security forces,
+ * criminals, communities, political actors, or a disease, an accident or nature. The subcategory answers "what
+ * happened". An armed group looting a shop is NSAG-13, a criminal robbing one is CRM-03, police arresting a suspect is
+ * STF-07: never two records for one event.
  *
- * Who did it decides the category. What they did decides the type. Each type maps to an operation in the Afrilens
- * incident codebook, so a row in the daily review gets its operation as well as its sector.
+ * The eight categories match the codebook's eight sectors (lib/incidentCodebookData.ts): NSAG = AOG, STF = SF,
+ * CRM = CRM, ICV = COM, POL = POL, HLT = HLT, ACC = ACC, NAT = NAT. The collection vocabulary (incidentTaxonomy.ts)
+ * keeps its finer search groups; each maps onto one of the eight (MASTER_OF_LEGACY).
  *
- * Terms follow incidentTaxonomy.ts: a Latin-script term is a word-start stem, "$" means whole word only, Arabic
- * matches anywhere. They help guess a type when the coder gives none; the coder's own reading comes first.
+ * Terms follow incidentTaxonomy.ts (word-start stems, "$" whole word, Arabic anywhere). They only help guess a
+ * subcategory when the coder gives none; the coder's own reading comes first.
  */
-export interface IncidentType {
-  code: string;
-  category: "CON" | "SEC" | "CRI";
+export type MasterCode = "NSAG" | "STF" | "CRM" | "ICV" | "POL" | "HLT" | "ACC" | "NAT";
+
+export interface MasterCategory {
+  code: MasterCode;
   label: string;
-  /** What the coder is told the type covers. */
-  covers: string;
-  /** The codebook operation (lib/incidentCodebookData.ts) a review row gets. */
-  operation: string;
+  /** The codebook sector code it matches. */
+  sector: string;
+  /** The codebook sector name a review row gets. */
+  sectorName: string;
+  definition: string;
+}
+
+export const MASTER_CATEGORIES: MasterCategory[] = [
+  { code: "NSAG", label: "Non-State Armed Group", sector: "AOG", sectorName: "Non-State Armed Group (NSAG)",
+    definition: "Incidents by organised armed actors that are not official state security institutions: rebel and insurgent movements, terrorist and jihadist organisations, armed political movements, non-tribal militias, mercenary formations (RSF, SPLA-IO, NAS, M23, ADF, FDLR, al-Shabaab, ISWAP, Boko Haram, JNIM, IS-Sahel, Fano, OLA, CPC, 3R and the like)." },
+  { code: "STF", label: "State Security Forces", sector: "SF", sectorName: "Security Forces",
+    definition: "Incidents initiated by, involving or conducted by official state security institutions: army, air force, navy, police, gendarmerie, intelligence, border, presidential, special, prison and official paramilitary or auxiliary forces (SAF, SSPDF, FARDC, FACA, SNA, KDF, UPDF and the like), and attacks against state personnel." },
+  { code: "CRM", label: "Crime", sector: "CRM", sectorName: "Criminal",
+    definition: "Criminal incidents by individuals, gangs or criminal networks that are not primarily an armed-conflict operation, a state security operation, intercommunal conflict or a politically motivated act: homicide, assault, robbery, theft, burglary, kidnapping, sexual offences, trafficking, smuggling, fraud, corruption and the like." },
+  { code: "ICV", label: "Tribal / Intercommunal Violence", sector: "COM", sectorName: "Communal / Tribal",
+    definition: "Violence, threats and armed confrontation between ethnic, tribal, clan, communal, pastoralist or other identity-based communities: clan and tribal clashes, farmer-herder conflict, cattle raiding, land and water disputes, community militias and self-defence groups, revenge attacks, local peace and reconciliation." },
+  { code: "POL", label: "Political Violence and Unrest", sector: "POL", sectorName: "Political & Civil Unrest",
+    definition: "Violence, intimidation, threats, incitement and unrest by or against political parties, leaders, candidates, supporters and movements: election violence, attacks on politicians, journalists and activists, political riots and violent protests, coups and coup attempts. Needs an explicit threat, incitement, coercion or link to violence; ordinary political criticism is not political violence." },
+  { code: "HLT", label: "Health and Disease Outbreaks", sector: "HLT", sectorName: "Health",
+    definition: "Disease outbreaks, epidemics and public health emergencies: cholera, measles, mpox, Ebola, Marburg, meningitis and other outbreaks, mass poisoning, malnutrition crises, medicine shortages, attacks on or damage to health care where health is the main story." },
+  { code: "ACC", label: "Accidents and Unintentional Incidents", sector: "ACC", sectorName: "Accidents & Man-made Hazards",
+    definition: "Unintentional events causing death, injury, damage or disruption: road, rail, air and boat accidents, fires, explosions, building and mine collapses, industrial, electrical and drowning accidents, accidental ordnance blasts, infrastructure failures." },
+  { code: "NAT", label: "Natural Hazards and Disasters", sector: "NAT", sectorName: "Natural Hazards",
+    definition: "Naturally occurring hazards and their impact: floods, heavy rain, storms, cyclones, heat, drought, landslides, earthquakes, volcanoes, wildfires, dust storms, water scarcity, locusts and pests." },
+];
+export const MASTER_BY_CODE = Object.fromEntries(MASTER_CATEGORIES.map((c) => [c.code, c])) as Record<MasterCode, MasterCategory>;
+export const MASTER_CODES = MASTER_CATEGORIES.map((c) => c.code);
+
+export interface Subcategory {
+  /** "NSAG-07": its primary category, then its number. */
+  code: string;
+  label: string;
+  /** The incident types it covers, as the coder is told them. */
+  types: string;
+  /** The codebook operation (lib/incidentCodebookData.ts) a review row gets, where one fits. */
+  operation?: string;
   terms: string[];
 }
 
-export const INCIDENT_TYPES: IncidentType[] = [
-  /* ── Non-State Armed Group (NSAG) ───────────────────────────────────────────────────────────────────────── */
-  { code: "NSAG-ATK", category: "CON", label: "Armed attack", operation: "Armed Attack",
-    covers: "A raid or assault on a town, village, camp, base, post, convoy or vehicle, by fighters on the ground.",
-    terms: ["attacked", "raid", "stormed", "assault on", "attaque", "attaqué", "assaut", "ataque", "atacaram", "هجوم", "هاجم", "shambulio", "walishambulia", "walivamia"] },
-  { code: "NSAG-SHO", category: "CON", label: "Shooting", operation: "Direct Fire",
-    covers: "Fighters opening fire, shooting at people or vehicles, sniping or harassing fire, with no attempt to take the place.",
-    terms: ["opened fire", "shot at", "sniper", "harassing fire", "ont ouvert le feu", "tirs", "tiros", "disparos", "إطلاق نار", "أطلق النار", "walifyatua risasi", "milio ya risasi"] },
-  { code: "NSAG-CLA", category: "CON", label: "Clashes", operation: "Armed Engagement",
-    covers: "Fighting between the group and state forces, peacekeepers or another armed group, where the group attacked or no side is shown starting it.",
-    terms: ["clash", "fighting", "gun battle", "exchange of fire", "firefight", "skirmish", "affrontement", "combats", "accrochage", "confrontos", "combates", "enfrentamientos", "اشتباك", "معارك", "mapigano"] },
-  { code: "NSAG-AMB", category: "CON", label: "Ambush", operation: "Ambush",
-    covers: "A surprise attack on a moving patrol, convoy or vehicle from a prepared position.",
-    terms: ["ambush", "embuscade", "emboscada", "كمين", "kuvizia", "waliwavizia"] },
-  { code: "NSAG-ART", category: "CON", label: "Artillery / shelling", operation: "Indirect Fire",
-    covers: "Shelling, artillery, mortars, rockets or missiles fired at a place from a distance.",
-    terms: ["shelling", "shelled", "artillery", "mortar", "rocket", "missile", "bombard", "obus", "pilonnage", "bombardement", "roquette", "mortier", "bombardeamento", "قصف", "مدفعي", "صاروخ", "هاون", "makombora", "kombora"] },
-  { code: "NSAG-DRN", category: "CON", label: "Drone strike", operation: "Direct Fire",
-    covers: "An armed drone or loitering munition used by the group.",
-    terms: ["drone", "uav$", "kamikaze drone", "loitering munition", "frappe de drone", "drones", "مسيرة", "مسيّرة", "طائرة مسيرة", "ndege isiyo na rubani"] },
-  { code: "NSAG-IED", category: "CON", label: "IED / bombing", operation: "IED",
-    covers: "An improvised explosive device, roadside bomb, car bomb, suicide bombing, landmine or grenade set off or found.",
-    terms: ["ied$", "ieds$", "improvised explosive", "roadside bomb", "car bomb", "suicide bomb", "suicide attack", "vbied", "landmine", "grenade", "explosive device", "engin explosif", "mine artisanale", "kamikaze", "attentat", "engenho explosivo", "عبوة ناسفة", "مفخخة", "انتحاري", "bomu", "vilipuzi", "kilipuzi"] },
-  { code: "NSAG-CPX", category: "CON", label: "Complex attack", operation: "Complex Attack",
-    covers: "A coordinated attack combining several methods (explosives and gunmen, waves of fighters, attackers on several fronts at once).",
-    terms: ["complex attack", "coordinated attack", "attaque complexe", "attaque coordonnée", "هجوم منسق"] },
-  { code: "NSAG-KIL", category: "CON", label: "Targeted killing / execution", operation: "Targeted Killing",
-    covers: "A named or chosen person killed on purpose (a chief, official, soldier, informer), or captives executed.",
-    terms: ["assassinat", "assassinated", "beheaded", "executed", "targeted killing", "décapité", "exécuté", "exécutés", "اغتيال", "إعدام", "ذبح", "walimchinja"] },
-  { code: "NSAG-ABD", category: "CON", label: "Abduction", operation: "Abduction",
-    covers: "People taken by the group: hostages, mass abductions, forced recruitment.",
-    terms: ["abduct", "kidnap", "hostage", "forced recruitment", "enlèvement", "enlevé", "otage", "raptado", "sequestro", "اختطاف", "خطف", "رهائن", "utekaji", "walitekwa"] },
-  { code: "NSAG-TER", category: "CON", label: "Territorial control", operation: "Territorial Control",
-    covers: "A town, base, road or area taken, held, besieged or given up by the group.",
-    terms: ["captured", "seized control", "took control", "overran", "fell to", "siege", "besieged", "withdrew from", "pris le contrôle", "tombée aux mains", "siège", "tomaram", "سيطر", "سيطرة", "حصار", "انسحب", "waliteka mji"] },
-  { code: "NSAG-LOO", category: "CON", label: "Looting / arson", operation: "Looting & Economic Warfare",
-    covers: "Looting, burning of homes, villages, markets or crops, cattle seized, aid stolen, by the group.",
-    terms: ["looted", "looting", "torched", "burned", "set ablaze", "pillage", "pillé", "incendié", "pilhagem", "saque", "نهب", "أحرق", "حرق", "uporaji", "walichoma"] },
-  { code: "NSAG-SGBV", category: "CON", label: "Sexual violence", operation: "Sexual & Gender-Based Violence",
-    covers: "Rape and other sexual violence by members of the group.",
-    terms: ["rape", "raped", "sexual violence", "viol", "violences sexuelles", "violação", "اغتصاب", "ubakaji"] },
-  { code: "NSAG-INT", category: "CON", label: "Threats / extortion", operation: "Intimidation & Coercion",
-    covers: "Threats, ultimatums, illegal checkpoints and taxes, extortion, forced closures, by the group.",
-    terms: ["threat", "ultimatum", "extort", "illegal checkpoint", "zakat", "menace", "racket", "taxe illégale", "تهديد", "إتاوة", "vitisho"] },
-  { code: "NSAG-MAR", category: "CON", label: "Maritime / river attack", operation: "Maritime & Riverine Attack",
-    covers: "An attack on a boat, ship, port or river crossing by the group.",
-    terms: ["vessel attacked", "boat attacked", "red sea", "attaque de pirogue", "سفينة"] },
-  { code: "NSAG-MOV", category: "CON", label: "Movement / presence", operation: "Movement & Presence",
-    covers: "Fighters seen massing, moving or setting up in an area, with no attack yet.",
-    terms: ["spotted", "sighted", "massing", "mobilis", "mobiliz", "présence", "signalés", "تحشيد", "حشود", "wameonekana"] },
-
-  /* ── State Security Forces ──────────────────────────────────────────────────────────────────────────────── */
-  { code: "SF-ARR", category: "SEC", label: "Arrest / detention", operation: "Arrest & Detention",
-    covers: "People arrested, detained, rounded up or held by the police, army or intelligence services.",
-    terms: ["arrested", "detained", "rounded up", "in custody", "arrestation", "arrêté", "interpellé", "détenu", "detido", "presos", "detenidos", "اعتقال", "اعتقل", "احتجاز", "walikamatwa", "alikamatwa", "kukamatwa"] },
-  { code: "SF-SHO", category: "SEC", label: "Shooting", operation: "Direct Fire",
-    covers: "Police or soldiers shooting at people: suspects, crowds, protesters, vehicles, or anyone at a checkpoint.",
-    terms: ["police opened fire", "soldiers opened fire", "shot by police", "shot by soldiers", "live ammunition", "live bullets", "tirs à balles réelles", "ont tiré", "balas reais", "الرصاص الحي", "أطلقت النار", "risasi za moto", "alipigwa risasi na polisi"] },
-  { code: "SF-ATK", category: "SEC", label: "Attack / offensive", operation: "Ground Operation",
-    covers: "An attack, offensive or assault the forces start on an armed group's positions, a town or an area.",
-    terms: ["offensive", "launched an attack", "assault on", "counter-offensive", "counteroffensive", "contre-offensive", "offensive de l'armée", "ofensiva", "هجوم الجيش", "شن الجيش", "operesheni ya kijeshi"] },
-  { code: "SF-CLA", category: "SEC", label: "Clashes", operation: "Armed Engagement",
-    covers: "Fighting the forces started with an armed group or another force.",
-    terms: ["clash", "fighting", "gun battle", "exchange of fire", "firefight", "affrontement", "combats", "accrochage", "confrontos", "اشتباك", "mapigano"] },
-  { code: "SF-AIR", category: "SEC", label: "Airstrike", operation: "Direct Fire",
-    covers: "Bombing or strafing by military aircraft or helicopters.",
-    terms: ["airstrike", "air strike", "air raid", "warplane", "fighter jet", "gunship", "helicopter", "frappe aérienne", "aviation", "bombardement aérien", "ataque aéreo", "غارة", "غارات", "طيران", "mashambulio ya anga"] },
-  { code: "SF-DRN", category: "SEC", label: "Drone strike", operation: "Direct Fire",
-    covers: "A strike by a state or allied force's armed drone.",
-    terms: ["drone strike", "drone attack", "drone", "uav$", "bayraktar", "frappe de drone", "drones", "مسيرة", "مسيّرة", "ndege isiyo na rubani"] },
-  { code: "SF-ART", category: "SEC", label: "Artillery / shelling", operation: "Indirect Fire",
-    covers: "Shelling, artillery, mortars, rockets or missiles fired by the forces.",
-    terms: ["shelling", "shelled", "artillery", "mortar", "rocket", "missile", "pilonnage", "obus", "bombardement", "artillerie", "bombardeamento", "قصف", "مدفعي", "makombora"] },
-  { code: "SF-OPS", category: "SEC", label: "Security operation / raid", operation: "Security Operation",
-    covers: "A raid, sweep, cordon-and-search, patrol, crackdown or checkpoint operation, with or without arrests.",
-    terms: ["raid", "crackdown", "sweep", "cordon", "search operation", "security operation", "police operation", "ratissage", "opération de police", "bouclage", "operação policial", "مداهمة", "حملة أمنية", "msako", "operesheni ya polisi"] },
-  { code: "SF-SEZ", category: "SEC", label: "Seizure / recovery", operation: "Recovery & Seizure",
-    covers: "Weapons, drugs, contraband or stolen goods seized, or hostages and kidnapped people freed, by the forces.",
-    terms: ["seized", "recovered", "rescued", "freed hostages", "weapons cache", "saisie", "saisi", "libérés", "apreensão", "ضبط", "تحرير", "walikamata silaha", "waliokolewa"] },
-  { code: "SF-TER", category: "SEC", label: "Territorial control", operation: "Territorial Control",
-    covers: "A town, base or area retaken, secured or given up by the forces.",
-    terms: ["recaptured", "retook", "liberated", "regained control", "withdrew", "repris", "reprise de", "libéré", "retomaram", "استعاد", "تحرير", "انسحب"] },
-  { code: "SF-ABU", category: "SEC", label: "Abuse / excessive force", operation: "Use of Force & Misconduct",
-    covers: "Extrajudicial killings, torture, beatings, enforced disappearances, deaths in custody, sexual violence or looting by the forces.",
-    terms: ["extrajudicial", "summary execution", "torture", "beaten by police", "police brutality", "excessive force", "enforced disappearance", "died in custody", "death in custody", "exécutions sommaires", "bavure", "disparition forcée", "mort en détention", "execuções sumárias", "إعدام ميداني", "اختفاء قسري", "تعذيب", "ukatili wa polisi", "alifariki akiwa mahabusu"] },
-  { code: "SF-HAR", category: "SEC", label: "Intimidation / dispersal", operation: "Intimidation & Harassment",
-    covers: "Crowds dispersed with tear gas, water cannon or beatings, threats, demolitions or forced evictions by the forces.",
-    terms: ["tear gas", "teargas", "water cannon", "dispersed", "forced eviction", "demolition", "gaz lacrymogène", "dispersé", "gás lacrimogéneo", "الغاز المسيل", "تفريق", "mabomu ya machozi", "walitawanya"] },
-  { code: "SF-INT", category: "SEC", label: "Mutiny / intra-force clash", operation: "Intra- / Inter-Force Incident",
-    covers: "A mutiny, or forces fighting each other (rival units, soldiers against police, a guard turning on colleagues).",
-    terms: ["mutiny", "mutinous", "rival units", "friendly fire", "mutinerie", "mutins", "fogo amigo", "تمرد", "اشتباك بين"] },
-  { code: "SF-DEF", category: "SEC", label: "Defection / desertion", operation: "Defection & Desertion",
-    covers: "Soldiers or officers defecting to an armed group or deserting.",
-    terms: ["defected", "defection", "deserted", "desertion", "défection", "déserteurs", "انشقاق", "انشق"] },
-
-  /* ── Criminal ───────────────────────────────────────────────────────────────────────────────────────────── */
-  { code: "CRM-ROB", category: "CRI", label: "Armed robbery", operation: "Robbery – Firearm",
-    covers: "A robbery with guns: a bank, shop, home, bus, vehicle or person held up at gunpoint.",
-    terms: ["armed robbery", "armed robbers", "held up", "at gunpoint", "hold-up", "braquage", "braqueurs", "vol à main armée", "assalto à mão armada", "سطو مسلح", "wizi wa kutumia silaha", "majambazi"] },
-  { code: "CRM-MUG", category: "CRI", label: "Mugging / street robbery", operation: "Robbery – Other Weapon",
-    covers: "A person robbed in the street or on public transport, with a knife, panga, threats or force (mugging, snatching, phone or bag theft with violence).",
-    terms: ["mugg", "mugger", "snatch", "street robbery", "robbed", "robbery", "agression", "agressé", "vol avec violence", "assalto", "roubo", "atraco", "سرقة بالإكراه", "سلب", "unyang'anyi", "kuporwa", "panya road", "panya roads", "vibaka"] },
-  { code: "CRM-BAN", category: "CRI", label: "Banditry / highway robbery", operation: "Armed Banditry",
-    covers: "Armed bandits holding up roads or travellers, carjackings, raids on villages or herds for gain.",
-    terms: ["bandit", "highway robbery", "highway robbers", "carjack", "coupeurs de route", "bandits armés", "banditisme", "zaraguina", "قطاع الطرق", "nyang'anyi wa barabarani"] },
-  { code: "CRM-BUR", category: "CRI", label: "Burglary / break-in", operation: "Theft & Burglary",
-    covers: "A home, shop, office, church, school or warehouse broken into.",
-    terms: ["burglar", "break-in", "broke into", "housebreak", "cambriolage", "cambriolé", "effraction", "arrombamento", "assaltaram a casa", "سطو على منزل", "اقتحام منزل", "uvunjaji", "walivunja nyumba"] },
-  { code: "CRM-THF", category: "CRI", label: "Theft / stealing", operation: "Theft & Burglary",
-    covers: "Property, vehicles, livestock, cables, fuel or crops stolen without a hold-up (theft, pickpocketing, cattle rustling, vandalised infrastructure stripped).",
-    terms: ["theft", "stolen", "stole", "stealing", "pickpocket", "cattle rustl", "livestock theft", "cable theft", "vol de", "volé", "voleurs", "vol de bétail", "furto", "roubado", "robo de", "سرقة", "سرقات", "wizi", "wezi", "aliiba", "waliiba"] },
-  { code: "CRM-LOO", category: "CRI", label: "Looting", operation: "Theft & Burglary",
-    covers: "Shops, markets, warehouses, trucks or aid looted by criminals or crowds (outside a protest; looting at a protest is Protests and civil unrest).",
-    terms: ["looted", "looting", "looters", "pillage", "pillards", "pillé", "pilhagem", "saqueo", "نهب", "uporaji", "waliporwa"] },
-  { code: "CRM-ASL", category: "CRI", label: "Assault / stabbing", operation: "Assault / GBH",
-    covers: "A person attacked and injured: beaten, stabbed, hacked with a panga or machete, acid attack.",
-    terms: ["assault", "assaulted", "stabbed", "stabbing", "beaten", "hacked", "machete attack", "acid attack", "poignardé", "coups et blessures", "agressé à la machette", "esfaqueado", "agredido", "طعن", "اعتداء", "ضرب", "kudungwa kisu", "alikatwa mapanga", "kupigwa"] },
-  { code: "CRM-SHO", category: "CRI", label: "Shooting", operation: "Assault / GBH",
-    covers: "A criminal shooting: someone shot or shot at by gunmen with no political or military aim, killed or not.",
-    terms: ["shooting", "shot dead", "gunned down", "gunfire", "shot and wounded", "tué par balle", "abattu", "baleado", "tiroteo", "إطلاق نار", "قتل بالرصاص", "kupigwa risasi", "alipigwa risasi"] },
-  { code: "CRM-HOM", category: "CRI", label: "Murder / homicide", operation: "Homicide",
-    covers: "A person killed by any means other than shooting (strangled, hacked, poisoned, body found with wounds), including femicide and ritual killings.",
-    terms: ["murder", "murdered", "homicide", "killed", "body found", "bodies found", "femicide", "ritual killing", "meurtre", "assassiné", "corps sans vie", "homicídio", "assassinato", "asesinato", "جريمة قتل", "جثة", "mauaji", "aliuawa", "mwili"] },
-  { code: "CRM-MOB", category: "CRI", label: "Mob justice", operation: "Mob Justice",
-    covers: "A suspect beaten, burned or killed by a crowd.",
-    terms: ["mob justice", "jungle justice", "lynch", "set ablaze by", "justice populaire", "lynchage", "linchamento", "سحل", "haki ya umati", "kuchomwa moto"] },
-  { code: "CRM-SGBV", category: "CRI", label: "Sexual violence", operation: "Sexual & Gender-Based Violence",
-    covers: "Rape, defilement and other sexual violence by criminals or private individuals.",
-    terms: ["rape", "raped", "defile", "sexual assault", "viol", "violée", "violação", "violación", "اغتصاب", "ubakaji", "kubakwa", "unajisi"] },
-  { code: "CRM-KID", category: "CRI", label: "Kidnapping", operation: "Kidnapping",
-    covers: "A person kidnapped for ransom or by unknown people, or a kidnapping victim freed or found.",
-    terms: ["kidnap", "abduct", "ransom", "enlèvement", "enlevé", "rançon", "rapto", "sequestro", "secuestro", "اختطاف", "فدية", "utekaji", "atekwa", "walitekwa"] },
-  { code: "CRM-ARS", category: "CRI", label: "Arson / vandalism", operation: "Arson & Vandalism",
-    covers: "Property deliberately set on fire or destroyed by criminals or individuals.",
-    terms: ["arson", "torched", "set on fire", "vandal", "incendie criminel", "vandalisme", "fogo posto", "حريق متعمد", "uchomaji", "walichoma moto"] },
-  { code: "CRM-TRF", category: "CRI", label: "Trafficking / smuggling", operation: "Trafficking & Smuggling",
-    covers: "Trafficking or smuggling of drugs, arms, people, gold, fuel or wildlife; poaching; illegal mining.",
-    terms: ["trafficking", "smuggl", "drug seizure", "poach", "illegal mining", "galamsey", "trafic", "contrebande", "orpaillage", "tráfico", "contrabando", "تهريب", "اتجار", "ulanguzi", "ujangili", "dawa za kulevya"] },
-  { code: "CRM-EXT", category: "CRI", label: "Extortion / intimidation", operation: "Intimidation & Extortion",
-    covers: "Extortion, protection rackets, threats or intimidation by criminals.",
-    terms: ["extortion", "protection racket", "racket", "extorsion", "extorsão", "ابتزاز", "unyang'anyi", "vitisho"] },
-  { code: "CRM-FRD", category: "CRI", label: "Fraud / cybercrime", operation: "Fraud & Cybercrime",
-    covers: "Fraud, scams, counterfeiting or cybercrime with named victims or losses.",
-    terms: ["fraud", "scam", "counterfeit", "cybercrime", "escroquerie", "arnaque", "cybercriminalité", "fraude", "احتيال", "ulaghai", "utapeli"] },
-  { code: "CRM-GNG", category: "CRI", label: "Gang / cult violence", operation: "Gang & Cult Violence",
-    covers: "Fighting or killings between gangs, cults or criminal groups.",
-    terms: ["gang", "cult clash", "cultist", "kuluna", "gangs", "gangue", "pandilla", "عصابة", "عصابات", "magenge", "genge"] },
-  { code: "CRM-MAR", category: "CRI", label: "Piracy / maritime crime", operation: "Maritime Crime",
-    covers: "Piracy, armed robbery at sea, a vessel boarded or hijacked by criminals.",
-    terms: ["pirate", "piracy", "boarded", "hijacked vessel", "piraterie", "pirates", "pirataria", "قرصنة", "uharamia"] },
+export const SUBCATEGORIES: Subcategory[] = [
+  { code: "NSAG-01", label: "Armed attacks", types: "Armed attack, assault on settlement, attack on military installation, attack on police station, attack on government facility, ambush, raid, cross-border attack", operation: "Armed Attack", terms: ["armed attack", "assault on settlement", "attack on military installation", "attack on police station", "attack on government facility", "ambush", "raid", "cross-border attack", "attacked", "stormed", "assault on", "attaque", "attaqué", "assaut", "ataque", "atacaram", "هجوم", "هاجم", "shambulio", "walishambulia", "walivamia", "embuscade", "emboscada", "كمين", "kuvizia", "waliwavizia", "complex attack", "coordinated attack", "attaque complexe", "attaque coordonnée", "هجوم منسق"] },
+  { code: "NSAG-02", label: "Armed clashes", types: "Clashes with state forces, clashes with rival armed groups, clashes with militias, clashes with foreign forces, clashes with peacekeepers", operation: "Armed Engagement", terms: ["clashes with state forces", "clashes with rival armed groups", "clashes with militias", "clashes with foreign forces", "clashes with peacekeepers", "clash", "fighting", "gun battle", "exchange of fire", "firefight", "skirmish", "affrontement", "combats", "accrochage", "confrontos", "combates", "enfrentamientos", "اشتباك", "معارك", "mapigano"] },
+  { code: "NSAG-03", label: "Small arms fire", types: "Shooting, gunfire exchange, indiscriminate shooting, sniper attack, shooting incident", operation: "Direct Fire", terms: ["shooting", "gunfire exchange", "indiscriminate shooting", "sniper attack", "shooting incident", "opened fire", "shot at", "sniper", "harassing fire", "ont ouvert le feu", "tirs", "tiros", "disparos", "إطلاق نار", "أطلق النار", "walifyatua risasi", "milio ya risasi"] },
+  { code: "NSAG-04", label: "Explosive attacks", types: "IED attack, VBIED attack, suicide bombing, roadside bombing, explosive device detonation, mine explosion", operation: "IED", terms: ["ied attack", "vbied attack", "suicide bombing", "roadside bombing", "explosive device detonation", "mine explosion", "ied$", "ieds$", "improvised explosive", "roadside bomb", "car bomb", "suicide bomb", "suicide attack", "vbied", "landmine", "grenade", "explosive device", "engin explosif", "mine artisanale", "kamikaze", "attentat", "engenho explosivo", "عبوة ناسفة", "مفخخة", "انتحاري", "bomu", "vilipuzi", "kilipuzi"] },
+  { code: "NSAG-05", label: "Artillery and indirect fire", types: "Artillery strike, mortar attack, rocket attack, shelling, indirect fire", operation: "Indirect Fire", terms: ["artillery strike", "mortar attack", "rocket attack", "shelling", "indirect fire", "shelled", "artillery", "mortar", "rocket", "missile", "bombard", "obus", "pilonnage", "bombardement", "roquette", "mortier", "bombardeamento", "قصف", "مدفعي", "صاروخ", "هاون", "makombora", "kombora"] },
+  { code: "NSAG-06", label: "Aerial and drone attacks", types: "Drone strike, aerial bombardment, airstrike, attack using unmanned aircraft", operation: "Direct Fire", terms: ["drone strike", "aerial bombardment", "airstrike", "attack using unmanned aircraft", "drone", "uav$", "kamikaze drone", "loitering munition", "frappe de drone", "drones", "مسيرة", "مسيّرة", "طائرة مسيرة", "ndege isiyo na rubani"] },
+  { code: "NSAG-07", label: "Civilian-targeted violence", types: "Civilian killings, massacre, execution, targeted killing, indiscriminate attack, attack on IDP camps, attack on villages", operation: "Targeted Killing", terms: ["civilian killings", "massacre", "execution", "targeted killing", "indiscriminate attack", "attack on idp camps", "attack on villages", "assassinat", "assassinated", "beheaded", "executed", "décapité", "exécuté", "exécutés", "اغتيال", "إعدام", "ذبح", "walimchinja"] },
+  { code: "NSAG-08", label: "Abduction and kidnapping", types: "Kidnapping, hostage-taking, mass abduction, forced disappearance, abduction of aid workers", operation: "Abduction", terms: ["kidnapping", "hostage-taking", "mass abduction", "forced disappearance", "abduction of aid workers", "abduct", "kidnap", "hostage", "forced recruitment", "enlèvement", "enlevé", "otage", "raptado", "sequestro", "اختطاف", "خطف", "رهائن", "utekaji", "walitekwa"] },
+  { code: "NSAG-09", label: "Sexual and gender-based violence", types: "Rape, sexual assault, conflict-related sexual violence, forced marriage, sexual slavery", operation: "Sexual & Gender-Based Violence", terms: ["rape", "sexual assault", "conflict-related sexual violence", "forced marriage", "sexual slavery", "raped", "sexual violence", "viol", "violences sexuelles", "violação", "اغتصاب", "ubakaji"] },
+  { code: "NSAG-10", label: "Torture and ill-treatment", types: "Torture, mutilation, cruel treatment, unlawful punishment, abuse of detainees", terms: ["torture", "mutilation", "cruel treatment", "unlawful punishment", "abuse of detainees"] },
+  { code: "NSAG-11", label: "Recruitment and mobilisation", types: "Forced recruitment, child recruitment, coercive mobilisation, recruitment campaigns", operation: "Movement & Presence", terms: ["forced recruitment", "child recruitment", "coercive mobilisation", "recruitment campaigns", "spotted", "sighted", "massing", "mobilis", "mobiliz", "présence", "signalés", "تحشيد", "حشود", "wameonekana"] },
+  { code: "NSAG-12", label: "Property destruction", types: "Burning of houses, destruction of villages, destruction of infrastructure, destruction of schools, destruction of hospitals", terms: ["burning of houses", "destruction of villages", "destruction of infrastructure", "destruction of schools", "destruction of hospitals"] },
+  { code: "NSAG-13", label: "Looting and pillaging", types: "Looting, pillaging, theft of humanitarian supplies, looting of public facilities, seizure of private property", operation: "Looting & Economic Warfare", terms: ["looting", "pillaging", "theft of humanitarian supplies", "looting of public facilities", "seizure of private property", "looted", "torched", "burned", "set ablaze", "pillage", "pillé", "incendié", "pilhagem", "saque", "نهب", "أحرق", "حرق", "uporaji", "walichoma"] },
+  { code: "NSAG-14", label: "Territorial activity", types: "Seizure of territory, occupation of settlements, takeover of military bases, withdrawal, territorial expansion", operation: "Territorial Control", terms: ["seizure of territory", "occupation of settlements", "takeover of military bases", "withdrawal", "territorial expansion", "captured", "seized control", "took control", "overran", "fell to", "siege", "besieged", "withdrew from", "pris le contrôle", "tombée aux mains", "siège", "tomaram", "سيطر", "سيطرة", "حصار", "انسحب", "waliteka mji"] },
+  { code: "NSAG-15", label: "Checkpoints and movement restrictions", types: "Illegal checkpoints, roadblocks, restriction of civilian movement, blockade, forced closure of roads", terms: ["illegal checkpoints", "roadblocks", "restriction of civilian movement", "blockade", "forced closure of roads"] },
+  { code: "NSAG-16", label: "Threats and intimidation", types: "Threats against civilians, intimidation, coercion, forced payments, extortion, death threats", operation: "Intimidation & Coercion", terms: ["threats against civilians", "intimidation", "coercion", "forced payments", "extortion", "death threats", "threat", "ultimatum", "extort", "illegal checkpoint", "zakat", "menace", "racket", "taxe illégale", "تهديد", "إتاوة", "vitisho"] },
+  { code: "NSAG-17", label: "Humanitarian targeting", types: "Attack on aid workers, attack on humanitarian convoys, attack on health facilities, obstruction of humanitarian assistance", terms: ["attack on aid workers", "attack on humanitarian convoys", "attack on health facilities", "obstruction of humanitarian assistance"] },
+  { code: "NSAG-18", label: "Infrastructure attacks", types: "Attacks on power infrastructure, telecommunications, water systems, bridges, transport infrastructure", terms: ["attacks on power infrastructure", "telecommunications", "water systems", "bridges", "transport infrastructure"] },
+  { code: "NSAG-19", label: "Maritime / riverine incidents", types: "Attacks on vessels, armed river raids, piracy where attributable to an NSAG", operation: "Maritime & Riverine Attack", terms: ["attacks on vessels", "armed river raids", "piracy", "vessel attacked", "boat attacked", "red sea", "attaque de pirogue", "سفينة"] },
+  { code: "NSAG-20", label: "Organisational developments", types: "Formation of groups, leadership changes, factional splits, mergers, defections, alliances, dissolution", terms: ["formation of groups", "leadership changes", "factional splits", "mergers", "defections", "alliances", "dissolution"] },
+  { code: "NSAG-21", label: "Public statements and threats", types: "Claims of responsibility, threats of attacks, declarations, ultimatums, public communiqués", terms: ["claims of responsibility", "threats of attacks", "declarations", "ultimatums", "public communiqués"] },
+  { code: "NSAG-22", label: "Financing and logistics", types: "Forced taxation, illicit financing, arms trafficking, recruitment financing, resource exploitation", terms: ["forced taxation", "illicit financing", "arms trafficking", "recruitment financing", "resource exploitation"] },
+  { code: "NSAG-23", label: "Surrenders and defections", types: "Individual surrender, group surrender, defection, disarmament, demobilisation", terms: ["individual surrender", "group surrender", "defection", "disarmament", "demobilisation"] },
+  { code: "NSAG-24", label: "Peace and negotiation activity", types: "Ceasefire declaration, peace negotiations, participation in peace agreements, violation of ceasefire", terms: ["ceasefire declaration", "peace negotiations", "participation in peace agreements", "violation of ceasefire"] },
+  { code: "STF-01", label: "Military operations", types: "Military offensive, military operation, ground operation, counterinsurgency operation", operation: "Territorial Control", terms: ["military offensive", "military operation", "ground operation", "counterinsurgency operation", "recaptured", "retook", "liberated", "regained control", "withdrew", "repris", "reprise de", "libéré", "retomaram", "استعاد", "تحرير", "انسحب"] },
+  { code: "STF-02", label: "Armed attacks", types: "Attack on NSAG positions, attack on armed groups, security-force initiated attack", operation: "Ground Operation", terms: ["attack on nsag positions", "attack on armed groups", "security-force initiated attack", "offensive", "launched an attack", "assault on", "counter-offensive", "counteroffensive", "contre-offensive", "offensive de l'armée", "ofensiva", "هجوم الجيش", "شن الجيش", "operesheni ya kijeshi"] },
+  { code: "STF-03", label: "Armed clashes", types: "Clashes with NSAGs, clashes with militias, clashes with rival state forces, clashes with foreign forces", operation: "Armed Engagement", terms: ["clashes with nsags", "clashes with militias", "clashes with rival state forces", "clashes with foreign forces", "clash", "fighting", "gun battle", "exchange of fire", "firefight", "affrontement", "combats", "accrochage", "confrontos", "اشتباك", "mapigano"] },
+  { code: "STF-04", label: "Small arms fire", types: "Shooting, gunfire, warning shots, exchange of fire", operation: "Direct Fire", terms: ["shooting", "gunfire", "warning shots", "exchange of fire", "police opened fire", "soldiers opened fire", "shot by police", "shot by soldiers", "live ammunition", "live bullets", "tirs à balles réelles", "ont tiré", "balas reais", "الرصاص الحي", "أطلقت النار", "risasi za moto", "alipigwa risasi na polisi"] },
+  { code: "STF-05", label: "Artillery and indirect fire", types: "Artillery strikes, mortar fire, rocket fire, shelling", operation: "Indirect Fire", terms: ["artillery strikes", "mortar fire", "rocket fire", "shelling", "shelled", "artillery", "mortar", "rocket", "missile", "pilonnage", "obus", "bombardement", "artillerie", "bombardeamento", "قصف", "مدفعي", "makombora"] },
+  { code: "STF-06", label: "Air and drone operations", types: "Drone strikes, airstrikes, aerial bombardment", operation: "Direct Fire", terms: ["drone strikes", "airstrikes", "aerial bombardment", "airstrike", "air strike", "air raid", "warplane", "fighter jet", "gunship", "helicopter", "frappe aérienne", "aviation", "bombardement aérien", "ataque aéreo", "غارة", "غارات", "طيران", "mashambulio ya anga", "drone strike", "drone attack", "drone", "uav$", "bayraktar", "frappe de drone", "drones", "مسيرة", "مسيّرة", "ndege isiyo na rubani"] },
+  { code: "STF-07", label: "Arrests and detention", types: "Arrest, mass arrest, preventive detention, detention of opposition members, detention of suspected criminals", operation: "Arrest & Detention", terms: ["arrest", "mass arrest", "preventive detention", "detention of opposition members", "detention of suspected criminals", "arrested", "detained", "rounded up", "in custody", "arrestation", "arrêté", "interpellé", "détenu", "detido", "presos", "detenidos", "اعتقال", "اعتقل", "احتجاز", "walikamatwa", "alikamatwa", "kukamatwa"] },
+  { code: "STF-08", label: "Search and seizure", types: "House searches, raids, seizure of property, confiscation of weapons", operation: "Security Operation", terms: ["house searches", "raids", "seizure of property", "confiscation of weapons", "raid", "crackdown", "sweep", "cordon", "search operation", "security operation", "police operation", "ratissage", "opération de police", "bouclage", "operação policial", "مداهمة", "حملة أمنية", "msako", "operesheni ya polisi", "seized", "recovered", "rescued", "freed hostages", "weapons cache", "saisie", "saisi", "libérés", "apreensão", "ضبط", "تحرير", "walikamata silaha", "waliokolewa"] },
+  { code: "STF-09", label: "Use of force", types: "Shooting of civilians, excessive force, crowd dispersal, lethal force, beating, physical assault", terms: ["shooting of civilians", "excessive force", "crowd dispersal", "lethal force", "beating", "physical assault"] },
+  { code: "STF-10", label: "Extrajudicial violence", types: "Extrajudicial killing, execution, disappearance, torture, custodial death", operation: "Use of Force & Misconduct", terms: ["extrajudicial killing", "execution", "disappearance", "torture", "custodial death", "extrajudicial", "summary execution", "beaten by police", "police brutality", "excessive force", "enforced disappearance", "died in custody", "death in custody", "exécutions sommaires", "bavure", "disparition forcée", "mort en détention", "execuções sumárias", "إعدام ميداني", "اختفاء قسري", "تعذيب", "ukatili wa polisi", "alifariki akiwa mahabusu"] },
+  { code: "STF-11", label: "Civilian protection", types: "Rescue operations, civilian evacuation, protection deployment, prevention of attacks", terms: ["rescue operations", "civilian evacuation", "protection deployment", "prevention of attacks"] },
+  { code: "STF-12", label: "Checkpoints and movement control", types: "Security checkpoints, road closures, curfews, movement restrictions", terms: ["security checkpoints", "road closures", "curfews", "movement restrictions"] },
+  { code: "STF-13", label: "Public order operations", types: "Riot control, protest dispersal, crowd control, public-order intervention", operation: "Intimidation & Harassment", terms: ["riot control", "protest dispersal", "crowd control", "public-order intervention", "tear gas", "teargas", "water cannon", "dispersed", "forced eviction", "demolition", "gaz lacrymogène", "dispersé", "gás lacrimogéneo", "الغاز المسيل", "تفريق", "mabomu ya machozi", "walitawanya"] },
+  { code: "STF-14", label: "Border operations", types: "Border patrol, interception, border clashes, illegal crossing enforcement", terms: ["border patrol", "interception", "border clashes", "illegal crossing enforcement"] },
+  { code: "STF-15", label: "Detention facility incidents", types: "Prison violence, prison escape, detainee abuse, prison riot", terms: ["prison violence", "prison escape", "detainee abuse", "prison riot"] },
+  { code: "STF-16", label: "Humanitarian security", types: "Security escort, protection of aid convoys, humanitarian access restrictions", terms: ["security escort", "protection of aid convoys", "humanitarian access restrictions"] },
+  { code: "STF-17", label: "Security-force misconduct", types: "Corruption, extortion, unlawful searches, unlawful detention, abuse of authority", terms: ["corruption", "extortion", "unlawful searches", "unlawful detention", "abuse of authority"] },
+  { code: "STF-18", label: "Attacks against state personnel", types: "Attack on police, attack on military personnel, attack on intelligence personnel", terms: ["attack on police", "attack on military personnel", "attack on intelligence personnel"] },
+  { code: "STF-19", label: "Internal security developments", types: "Mutiny, desertion, insubordination, factional dispute, internal armed confrontation", operation: "Intra- / Inter-Force Incident", terms: ["mutiny", "desertion", "insubordination", "factional dispute", "internal armed confrontation", "mutinous", "rival units", "friendly fire", "mutinerie", "mutins", "fogo amigo", "تمرد", "اشتباك بين", "defected", "defection", "deserted", "défection", "déserteurs", "انشقاق", "انشق"] },
+  { code: "STF-20", label: "Security-sector developments", types: "Deployment, withdrawal, reinforcement, restructuring, leadership changes", terms: ["deployment", "withdrawal", "reinforcement", "restructuring", "leadership changes"] },
+  { code: "STF-21", label: "Official announcements", types: "Security alerts, operation announcements, threat declarations, public statements", terms: ["security alerts", "operation announcements", "threat declarations", "public statements"] },
+  { code: "STF-22", label: "Peace and security operations", types: "Ceasefire enforcement, peacekeeping support, disarmament and demobilisation", terms: ["ceasefire enforcement", "peacekeeping support", "disarmament and demobilisation"] },
+  { code: "CRM-01", label: "Homicide", types: "Murder, manslaughter, attempted murder, suspicious death, unlawful killing", operation: "Homicide", terms: ["murder", "manslaughter", "attempted murder", "suspicious death", "unlawful killing", "murdered", "homicide", "killed", "body found", "bodies found", "femicide", "ritual killing", "meurtre", "assassiné", "corps sans vie", "homicídio", "assassinato", "asesinato", "جريمة قتل", "جثة", "mauaji", "aliuawa", "mwili"] },
+  { code: "CRM-02", label: "Assault and physical violence", types: "Assault, aggravated assault, battery, beating, stabbing, physical attack", operation: "Assault / GBH", terms: ["assault", "aggravated assault", "battery", "beating", "stabbing", "physical attack", "assaulted", "stabbed", "beaten", "hacked", "machete attack", "acid attack", "poignardé", "coups et blessures", "agressé à la machette", "esfaqueado", "agredido", "طعن", "اعتداء", "ضرب", "kudungwa kisu", "alikatwa mapanga", "kupigwa", "shooting", "shot dead", "gunned down", "gunfire", "shot and wounded", "tué par balle", "abattu", "baleado", "tiroteo", "إطلاق نار", "قتل بالرصاص", "kupigwa risasi", "alipigwa risasi", "mob justice", "jungle justice", "lynch", "set ablaze by", "justice populaire", "lynchage", "linchamento", "سحل", "haki ya umati", "kuchomwa moto"] },
+  { code: "CRM-03", label: "Robbery", types: "Armed robbery, street robbery, business robbery, residential robbery, vehicle robbery", operation: "Robbery – Firearm", terms: ["armed robbery", "street robbery", "business robbery", "residential robbery", "vehicle robbery", "armed robbers", "held up", "at gunpoint", "hold-up", "braquage", "braqueurs", "vol à main armée", "assalto à mão armada", "سطو مسلح", "wizi wa kutumia silaha", "majambazi", "mugg", "mugger", "snatch", "robbed", "robbery", "agression", "agressé", "vol avec violence", "assalto", "roubo", "atraco", "سرقة بالإكراه", "سلب", "unyang'anyi", "kuporwa", "panya road", "panya roads", "vibaka"] },
+  { code: "CRM-04", label: "Theft", types: "Petty theft, pickpocketing, shoplifting, livestock theft, vehicle theft, bicycle theft", operation: "Theft & Burglary", terms: ["petty theft", "pickpocketing", "shoplifting", "livestock theft", "vehicle theft", "bicycle theft", "theft", "stolen", "stole", "stealing", "pickpocket", "cattle rustl", "cable theft", "vol de", "volé", "voleurs", "vol de bétail", "furto", "roubado", "robo de", "سرقة", "سرقات", "wizi", "wezi", "aliiba", "waliiba", "looted", "looting", "looters", "pillage", "pillards", "pillé", "pilhagem", "saqueo", "نهب", "uporaji", "waliporwa"] },
+  { code: "CRM-05", label: "Burglary and housebreaking", types: "Residential burglary, commercial burglary, forced entry, break-in", operation: "Theft & Burglary", terms: ["residential burglary", "commercial burglary", "forced entry", "break-in", "burglar", "broke into", "housebreak", "cambriolage", "cambriolé", "effraction", "arrombamento", "assaltaram a casa", "سطو على منزل", "اقتحام منزل", "uvunjaji", "walivunja nyumba"] },
+  { code: "CRM-06", label: "Property damage", types: "Vandalism, arson, deliberate destruction of property, criminal damage", terms: ["vandalism", "arson", "deliberate destruction of property", "criminal damage"] },
+  { code: "CRM-07", label: "Kidnapping and abduction", types: "Kidnapping for ransom, criminal abduction, hostage-taking, unlawful confinement", operation: "Kidnapping", terms: ["kidnapping for ransom", "criminal abduction", "hostage-taking", "unlawful confinement", "kidnap", "abduct", "ransom", "enlèvement", "enlevé", "rançon", "rapto", "sequestro", "secuestro", "اختطاف", "فدية", "utekaji", "atekwa", "walitekwa"] },
+  { code: "CRM-08", label: "Sexual offences", types: "Rape, sexual assault, sexual exploitation, indecent assault, sexual harassment where criminalised", operation: "Sexual & Gender-Based Violence", terms: ["rape", "sexual assault", "sexual exploitation", "indecent assault", "sexual harassment", "raped", "defile", "viol", "violée", "violação", "violación", "اغتصاب", "ubakaji", "kubakwa", "unajisi"] },
+  { code: "CRM-09", label: "Domestic and family violence", types: "Domestic assault, intimate partner violence, family-related violence, child abuse", terms: ["domestic assault", "intimate partner violence", "family-related violence", "child abuse"] },
+  { code: "CRM-10", label: "Human trafficking", types: "Trafficking for sexual exploitation, forced labour, child trafficking, trafficking networks", terms: ["trafficking for sexual exploitation", "forced labour", "child trafficking", "trafficking networks"] },
+  { code: "CRM-11", label: "Drug-related crime", types: "Drug trafficking, drug distribution, possession, production, drug-related violence", terms: ["drug trafficking", "drug distribution", "possession", "production", "drug-related violence"] },
+  { code: "CRM-12", label: "Weapons-related crime", types: "Illegal possession, illegal trafficking, unlawful firearm discharge, weapons smuggling", terms: ["illegal possession", "illegal trafficking", "unlawful firearm discharge", "weapons smuggling"] },
+  { code: "CRM-13", label: "Organised crime", types: "Criminal gang activity, organised theft, criminal networks, racketeering", operation: "Gang & Cult Violence", terms: ["criminal gang activity", "organised theft", "criminal networks", "racketeering", "gang", "cult clash", "cultist", "kuluna", "gangs", "gangue", "pandilla", "عصابة", "عصابات", "magenge", "genge"] },
+  { code: "CRM-14", label: "Extortion and blackmail", types: "Extortion, protection rackets, blackmail, coercive payments", operation: "Intimidation & Extortion", terms: ["extortion", "protection rackets", "blackmail", "coercive payments", "protection racket", "racket", "extorsion", "extorsão", "ابتزاز", "unyang'anyi", "vitisho"] },
+  { code: "CRM-15", label: "Fraud and financial crime", types: "Financial fraud, forgery, embezzlement, scams, identity theft", operation: "Fraud & Cybercrime", terms: ["financial fraud", "forgery", "embezzlement", "scams", "identity theft", "fraud", "scam", "counterfeit", "cybercrime", "escroquerie", "arnaque", "cybercriminalité", "fraude", "احتيال", "ulaghai", "utapeli"] },
+  { code: "CRM-16", label: "Cybercrime", types: "Hacking, cyber fraud, online extortion, identity theft, digital financial crime", terms: ["hacking", "cyber fraud", "online extortion", "identity theft", "digital financial crime"] },
+  { code: "CRM-17", label: "Human smuggling", types: "Migrant smuggling, illegal border facilitation, trafficking-related facilitation", terms: ["migrant smuggling", "illegal border facilitation", "trafficking-related facilitation"] },
+  { code: "CRM-18", label: "Illegal trade and smuggling", types: "Fuel smuggling, mineral smuggling, goods smuggling, contraband trade", operation: "Trafficking & Smuggling", terms: ["fuel smuggling", "mineral smuggling", "goods smuggling", "contraband trade", "trafficking", "smuggl", "drug seizure", "poach", "illegal mining", "galamsey", "trafic", "contrebande", "orpaillage", "tráfico", "contrabando", "تهريب", "اتجار", "ulanguzi", "ujangili", "dawa za kulevya"] },
+  { code: "CRM-19", label: "Wildlife and environmental crime", types: "Poaching, illegal logging, wildlife trafficking, illegal fishing, environmental offences", terms: ["poaching", "illegal logging", "wildlife trafficking", "illegal fishing", "environmental offences"] },
+  { code: "CRM-20", label: "Corruption", types: "Bribery, abuse of office, corruption, procurement fraud, illicit enrichment", terms: ["bribery", "abuse of office", "corruption", "procurement fraud", "illicit enrichment"] },
+  { code: "CRM-21", label: "Public disorder and nuisance crime", types: "Vandalism, criminal intimidation, unlawful public disturbances", terms: ["vandalism", "criminal intimidation", "unlawful public disturbances"] },
+  { code: "CRM-22", label: "Arson", types: "Deliberate house burning, commercial arson, vehicle arson, infrastructure arson", operation: "Arson & Vandalism", terms: ["deliberate house burning", "commercial arson", "vehicle arson", "infrastructure arson", "arson", "torched", "set on fire", "vandal", "incendie criminel", "vandalisme", "fogo posto", "حريق متعمد", "uchomaji", "walichoma moto"] },
+  { code: "CRM-23", label: "Robbery and attacks on transport", types: "Bus robbery, truck hijacking, vehicle hijacking, cargo theft", operation: "Armed Banditry", terms: ["bus robbery", "truck hijacking", "vehicle hijacking", "cargo theft", "bandit", "highway robbery", "highway robbers", "carjack", "coupeurs de route", "bandits armés", "banditisme", "zaraguina", "قطاع الطرق", "nyang'anyi wa barabarani", "pirate", "piracy", "boarded", "hijacked vessel", "piraterie", "pirates", "pirataria", "قرصنة", "uharamia"] },
+  { code: "CRM-24", label: "Criminal intimidation", types: "Threats, stalking, harassment, coercion, unlawful intimidation", terms: ["threats", "stalking", "harassment", "coercion", "unlawful intimidation"] },
+  { code: "CRM-25", label: "Prison and custodial crime", types: "Prison assault, contraband smuggling, inmate-on-inmate violence", terms: ["prison assault", "contraband smuggling", "inmate-on-inmate violence"] },
+  { code: "CRM-26", label: "Financial and resource crimes", types: "Illegal mining, illegal resource extraction, mineral fraud, illegal taxation by criminal networks", terms: ["illegal mining", "illegal resource extraction", "mineral fraud", "illegal taxation by criminal networks"] },
+  { code: "CRM-27", label: "Child-related crime", types: "Child abduction, child exploitation, child labour offences, child trafficking", terms: ["child abduction", "child exploitation", "child labour offences", "child trafficking"] },
+  { code: "CRM-28", label: "Other criminal incidents", types: "Criminal incidents that do not fit the existing categories", terms: [] },
+  { code: "ICV-01", label: "Intercommunal clashes", types: "Clashes between ethnic communities, tribal clashes, clan clashes, communal fighting", terms: ["clashes between ethnic communities", "tribal clashes", "clan clashes", "communal fighting"] },
+  { code: "ICV-02", label: "Farmer-herder conflict", types: "Farmer-herder clashes, livestock-related confrontations, crop destruction disputes", terms: ["farmer-herder clashes", "livestock-related confrontations", "crop destruction disputes"] },
+  { code: "ICV-03", label: "Cattle and livestock conflict", types: "Cattle raiding, livestock theft, retaliatory cattle raids, livestock-related killings", terms: ["cattle raiding", "livestock theft", "retaliatory cattle raids", "livestock-related killings"] },
+  { code: "ICV-04", label: "Land disputes", types: "Land ownership disputes, land occupation disputes, boundary disputes, communal land conflicts", terms: ["land ownership disputes", "land occupation disputes", "boundary disputes", "communal land conflicts"] },
+  { code: "ICV-05", label: "Water and resource disputes", types: "Water-point clashes, grazing disputes, access to natural resources, resource competition", terms: ["water-point clashes", "grazing disputes", "access to natural resources", "resource competition"] },
+  { code: "ICV-06", label: "Community militia activity", types: "Community militia attacks, militia mobilisation, self-defence group clashes", terms: ["community militia attacks", "militia mobilisation", "self-defence group clashes"] },
+  { code: "ICV-07", label: "Communal armed attacks", types: "Attacks on villages, raids on settlements, armed incursions into communities", terms: ["attacks on villages", "raids on settlements", "armed incursions into communities"] },
+  { code: "ICV-08", label: "Retaliatory violence", types: "Revenge attacks, retaliatory killings, reprisal raids, cycles of communal violence", terms: ["revenge attacks", "retaliatory killings", "reprisal raids", "cycles of communal violence"] },
+  { code: "ICV-09", label: "Ethnic and clan-based killings", types: "Targeted killings, mass killings, selective violence based on group identity", terms: ["targeted killings", "mass killings", "selective violence based on group identity"] },
+  { code: "ICV-10", label: "Communal displacement", types: "Forced displacement, population flight, evacuation resulting from communal violence", terms: ["forced displacement", "population flight", "evacuation resulting from communal violence"] },
+  { code: "ICV-11", label: "Destruction of property", types: "Burning of houses, destruction of crops, destruction of livestock shelters, property destruction", terms: ["burning of houses", "destruction of crops", "destruction of livestock shelters", "property destruction"] },
+  { code: "ICV-12", label: "Communal intimidation", types: "Threats against communities, intimidation, collective punishment, coercion", terms: ["threats against communities", "intimidation", "collective punishment", "coercion"] },
+  { code: "ICV-13", label: "Traditional authority disputes", types: "Clashes over traditional leadership, succession disputes, disputes involving customary authorities", terms: ["clashes over traditional leadership", "succession disputes", "disputes involving customary authorities"] },
+  { code: "ICV-14", label: "Religious and communal clashes", types: "Clashes involving religious communities where communal identity is central", terms: ["clashes involving religious communities"] },
+  { code: "ICV-15", label: "Cross-community abductions", types: "Abductions, kidnappings and hostage-taking linked to communal disputes", terms: ["abductions", "kidnappings and hostage-taking linked to communal disputes"] },
+  { code: "ICV-16", label: "Sexual violence in communal conflict", types: "Rape, sexual assault, gender-based violence connected to communal conflict", terms: ["rape", "sexual assault", "gender-based violence connected to communal conflict"] },
+  { code: "ICV-17", label: "Community mobilisation", types: "Armed mobilisation, community self-defence mobilisation, retaliatory mobilisation", terms: ["armed mobilisation", "community self-defence mobilisation", "retaliatory mobilisation"] },
+  { code: "ICV-18", label: "Peace and reconciliation", types: "Community peace agreements, mediation, reconciliation, local ceasefires", terms: ["community peace agreements", "mediation", "reconciliation", "local ceasefires"] },
+  { code: "ICV-19", label: "Communal threats and incitement", types: "Threats against communities, calls for collective violence, identity-based intimidation", terms: ["threats against communities", "calls for collective violence", "identity-based intimidation"] },
+  { code: "ICV-20", label: "Other communal disputes", types: "Communal tensions and disputes not captured elsewhere", terms: [] },
+  { code: "POL-01", label: "Political clashes", types: "Clashes between rival political parties, rival political supporters, political factions", terms: ["clashes between rival political parties", "rival political supporters", "political factions"] },
+  { code: "POL-02", label: "Violence during political meetings", types: "Attacks during rallies, campaign meetings, party meetings, political conventions", terms: ["attacks during rallies", "campaign meetings", "party meetings", "political conventions"] },
+  { code: "POL-03", label: "Electoral violence", types: "Election-related killings, attacks on candidates, voter intimidation, election violence", terms: ["election-related killings", "attacks on candidates", "voter intimidation", "election violence"] },
+  { code: "POL-04", label: "Attacks on political figures", types: "Assassination, attempted assassination, physical assault, kidnapping of politicians", terms: ["assassination", "attempted assassination", "physical assault", "kidnapping of politicians"] },
+  { code: "POL-05", label: "Attacks on political supporters", types: "Attacks on party members, supporters, campaign workers and political organisers", terms: ["attacks on party members", "supporters", "campaign workers and political organisers"] },
+  { code: "POL-06", label: "Political intimidation", types: "Threats against political opponents, intimidation of voters, coercion of political supporters", terms: ["threats against political opponents", "intimidation of voters", "coercion of political supporters"] },
+  { code: "POL-07", label: "Political incitement", types: "Calls for violence, incitement against political opponents, incitement against communities, incitement against ethnic or religious groups", terms: ["calls for violence", "incitement against political opponents", "incitement against communities", "incitement against ethnic or religious groups"] },
+  { code: "POL-08", label: "Politically motivated killings", types: "Murder of politicians, political activists, party members and political opponents", terms: ["murder of politicians", "political activists", "party members and political opponents"] },
+  { code: "POL-09", label: "Political abductions", types: "Kidnapping of political figures, abduction of activists, detention for political coercion", terms: ["kidnapping of political figures", "abduction of activists", "detention for political coercion"] },
+  { code: "POL-10", label: "Suppression of political activity", types: "Disruption of political meetings, unlawful restriction of campaigning, intimidation of opposition", terms: ["disruption of political meetings", "unlawful restriction of campaigning", "intimidation of opposition"] },
+  { code: "POL-11", label: "Political demonstrations", types: "Violent protests, clashes during demonstrations, attacks on protesters, protest-related violence", terms: ["violent protests", "clashes during demonstrations", "attacks on protesters", "protest-related violence"] },
+  { code: "POL-12", label: "Riots and political unrest", types: "Political riots, political mob violence, destruction during political unrest", terms: ["political riots", "political mob violence", "destruction during political unrest"] },
+  { code: "POL-13", label: "Attacks on political institutions", types: "Attacks on party offices, parliament, electoral offices, campaign offices", terms: ["attacks on party offices", "parliament", "electoral offices", "campaign offices"] },
+  { code: "POL-14", label: "Attacks on media and journalists", types: "Politically motivated attacks on journalists, media intimidation, threats against reporters", terms: ["politically motivated attacks on journalists", "media intimidation", "threats against reporters"] },
+  { code: "POL-15", label: "Political property destruction", types: "Burning of party offices, destruction of campaign materials, vandalism of political facilities", terms: ["burning of party offices", "destruction of campaign materials", "vandalism of political facilities"] },
+  { code: "POL-16", label: "Political mobilisation and militia activity", types: "Party-linked militia mobilisation, politically affiliated goon activity, organised intimidation", terms: ["party-linked militia mobilisation", "politically affiliated goon activity", "organised intimidation"] },
+  { code: "POL-17", label: "Politically motivated arson", types: "Burning of homes, offices or businesses due to political affiliation", terms: ["burning of homes", "offices or businesses due to political affiliation"] },
+  { code: "POL-18", label: "Political repression", types: "Crackdowns on opposition, politically motivated arrests, suppression of political dissent", terms: ["crackdowns on opposition", "politically motivated arrests", "suppression of political dissent"] },
+  { code: "POL-19", label: "Government-opposition confrontations", types: "Clashes between government supporters and opposition groups, confrontations involving political movements", terms: ["clashes between government supporters and opposition groups", "confrontations involving political movements"] },
+  { code: "POL-20", label: "Political communal incitement", types: "Calls to attack ethnic, religious or regional communities for political purposes", terms: ["calls to attack ethnic", "religious or regional communities for political purposes"] },
+  { code: "POL-21", label: "Political threats and ultimatums", types: "Public threats, threats of violent action, threats against electoral processes", terms: ["public threats", "threats of violent action", "threats against electoral processes"] },
+  { code: "POL-22", label: "Political assassinations and plots", types: "Reported assassination plots, attempted attacks and politically motivated conspiracies", terms: ["reported assassination plots", "attempted attacks and politically motivated conspiracies"] },
+  { code: "POL-23", label: "Political instability", types: "Coup attempts, unconstitutional seizures of power, mutinies linked to political struggles", terms: ["coup attempts", "unconstitutional seizures of power", "mutinies linked to political struggles"] },
+  { code: "POL-24", label: "Political violence against civil society", types: "Attacks against human rights defenders, civil society leaders and activists", terms: ["attacks against human rights defenders", "civil society leaders and activists"] },
+  { code: "POL-25", label: "Political violence against public officials", types: "Attacks against election officials, local administrators and public representatives", terms: ["attacks against election officials", "local administrators and public representatives"] },
+  { code: "POL-26", label: "Political violence against communities", types: "Collective attacks, forced displacement and collective punishment motivated by political affiliation", terms: ["collective attacks", "forced displacement and collective punishment motivated by political affiliation"] },
+  { code: "POL-27", label: "Political threats through media", types: "Publicly communicated threats and incitement through speeches, publications or online platforms", terms: ["publicly communicated threats and incitement through speeches", "publications or online platforms"] },
+  { code: "POL-28", label: "Political peace and de-escalation", types: "Political ceasefires, mediation, reconciliation, agreements to stop political violence", terms: ["political ceasefires", "mediation", "reconciliation", "agreements to stop political violence"] },
+  { code: "HLT-01", label: "Viral disease outbreaks", types: "Ebola, Marburg, COVID-19, viral haemorrhagic fevers, other viral outbreaks", terms: ["ebola", "marburg", "covid-19", "viral haemorrhagic fevers"] },
+  { code: "HLT-02", label: "Respiratory disease outbreaks", types: "Influenza, respiratory syncytial virus, severe respiratory infections, pneumonia outbreaks", terms: ["influenza", "respiratory syncytial virus", "severe respiratory infections", "pneumonia outbreaks"] },
+  { code: "HLT-03", label: "Bacterial disease outbreaks", types: "Cholera, meningitis, typhoid, tuberculosis clusters, bacterial infections", terms: ["cholera", "meningitis", "typhoid", "tuberculosis clusters", "bacterial infections"] },
+  { code: "HLT-04", label: "Parasitic disease outbreaks", types: "Malaria, sleeping sickness, leishmaniasis, parasitic infections", terms: ["malaria", "sleeping sickness", "leishmaniasis", "parasitic infections"] },
+  { code: "HLT-05", label: "Waterborne diseases", types: "Cholera, dysentery, diarrhoeal disease outbreaks, contaminated water-related illnesses", terms: ["cholera", "dysentery", "diarrhoeal disease outbreaks", "contaminated water-related illnesses"] },
+  { code: "HLT-06", label: "Foodborne disease outbreaks", types: "Food poisoning, contaminated food outbreaks, salmonella outbreaks", terms: ["food poisoning", "contaminated food outbreaks", "salmonella outbreaks"] },
+  { code: "HLT-07", label: "Vaccine-preventable diseases", types: "Measles, polio, diphtheria, pertussis, yellow fever", terms: ["measles", "polio", "diphtheria", "pertussis", "yellow fever"] },
+  { code: "HLT-08", label: "Zoonotic disease outbreaks", types: "Anthrax, rabies, avian influenza, animal-to-human disease transmission", terms: ["anthrax", "rabies", "avian influenza", "animal-to-human disease transmission"] },
+  { code: "HLT-09", label: "Vector-borne diseases", types: "Malaria, dengue, yellow fever, other mosquito- and insect-borne diseases", terms: ["malaria", "dengue", "yellow fever"] },
+  { code: "HLT-10", label: "Maternal and neonatal health emergencies", types: "Maternal mortality events, neonatal health emergencies, obstetric emergencies", terms: ["maternal mortality events", "neonatal health emergencies", "obstetric emergencies"] },
+  { code: "HLT-11", label: "Healthcare facility incidents", types: "Hospital outbreaks, hospital closures, healthcare system disruptions", terms: ["hospital outbreaks", "hospital closures", "healthcare system disruptions"] },
+  { code: "HLT-12", label: "Healthcare worker incidents", types: "Attacks on health workers, health worker infections, healthcare worker fatalities", terms: ["attacks on health workers", "health worker infections", "healthcare worker fatalities"] },
+  { code: "HLT-13", label: "Health infrastructure damage", types: "Hospital destruction, clinic attacks, medical supply disruptions", terms: ["hospital destruction", "clinic attacks", "medical supply disruptions"] },
+  { code: "HLT-14", label: "Mass casualty medical emergencies", types: "Mass poisoning, mass illness, unexplained illness clusters", terms: ["mass poisoning", "mass illness", "unexplained illness clusters"] },
+  { code: "HLT-15", label: "Environmental health emergencies", types: "Toxic contamination, chemical exposure, water contamination, air pollution emergencies", terms: ["toxic contamination", "chemical exposure", "water contamination", "air pollution emergencies"] },
+  { code: "HLT-16", label: "Pharmaceutical emergencies", types: "Medicine shortages, counterfeit medicines, contaminated medicines", terms: ["medicine shortages", "counterfeit medicines", "contaminated medicines"] },
+  { code: "HLT-17", label: "Public health emergencies", types: "Declared public health emergency, epidemic declaration, quarantine measures", terms: ["declared public health emergency", "epidemic declaration", "quarantine measures"] },
+  { code: "HLT-18", label: "Disease surveillance alerts", types: "Suspected outbreak, confirmed outbreak, rising disease cases, unusual mortality", terms: ["suspected outbreak", "confirmed outbreak", "rising disease cases", "unusual mortality"] },
+  { code: "HLT-19", label: "Nutritional emergencies", types: "Severe acute malnutrition, widespread malnutrition, nutritional crisis", terms: ["severe acute malnutrition", "widespread malnutrition", "nutritional crisis"] },
+  { code: "HLT-20", label: "Other health emergencies", types: "Other major health incidents not covered above", terms: [] },
+  { code: "ACC-01", label: "Road traffic accidents", types: "Vehicle collision, car crash, motorcycle accident, bus crash, truck accident", terms: ["vehicle collision", "car crash", "motorcycle accident", "bus crash", "truck accident"] },
+  { code: "ACC-02", label: "Pedestrian accidents", types: "Pedestrian struck by vehicle, pedestrian collision, road crossing accident", terms: ["pedestrian struck by vehicle", "pedestrian collision", "road crossing accident"] },
+  { code: "ACC-03", label: "Public transport accidents", types: "Bus accident, taxi accident, minibus accident, public transport collision", terms: ["bus accident", "taxi accident", "minibus accident", "public transport collision"] },
+  { code: "ACC-04", label: "Heavy vehicle accidents", types: "Truck crash, fuel tanker accident, cargo vehicle accident", terms: ["truck crash", "fuel tanker accident", "cargo vehicle accident"] },
+  { code: "ACC-05", label: "Aviation accidents", types: "Aircraft crash, helicopter crash, emergency landing, aviation accident", terms: ["aircraft crash", "helicopter crash", "emergency landing", "aviation accident"] },
+  { code: "ACC-06", label: "Maritime and water transport accidents", types: "Boat capsizing, ship collision, ferry accident, drowning following vessel accident", terms: ["boat capsizing", "ship collision", "ferry accident", "drowning following vessel accident"] },
+  { code: "ACC-07", label: "Railway accidents", types: "Train collision, derailment, railway crossing accident", terms: ["train collision", "derailment", "railway crossing accident"] },
+  { code: "ACC-08", label: "Industrial accidents", types: "Factory accident, machinery accident, industrial explosion, workplace accident", terms: ["factory accident", "machinery accident", "industrial explosion", "workplace accident"] },
+  { code: "ACC-09", label: "Mining accidents", types: "Mine collapse, mining shaft accident, quarry accident, mining equipment accident", terms: ["mine collapse", "mining shaft accident", "quarry accident", "mining equipment accident"] },
+  { code: "ACC-10", label: "Construction accidents", types: "Building collapse during construction, scaffolding collapse, crane accident", terms: ["building collapse during construction", "scaffolding collapse", "crane accident"] },
+  { code: "ACC-11", label: "Structural failures", types: "Building collapse, bridge collapse, roof collapse, dam failure", terms: ["building collapse", "bridge collapse", "roof collapse", "dam failure"] },
+  { code: "ACC-12", label: "Fires", types: "Residential fire, commercial fire, industrial fire, market fire, forest fire where accidental", terms: ["residential fire", "commercial fire", "industrial fire", "market fire", "forest fire"] },
+  { code: "ACC-13", label: "Explosions", types: "Gas explosion, industrial explosion, fuel explosion, accidental blast", terms: ["gas explosion", "industrial explosion", "fuel explosion", "accidental blast"] },
+  { code: "ACC-14", label: "Electrical accidents", types: "Electrocution, electrical fire, power-line accidents, transformer explosions", terms: ["electrocution", "electrical fire", "power-line accidents", "transformer explosions"] },
+  { code: "ACC-15", label: "Drowning accidents", types: "Accidental drowning, swimming accident, river drowning", terms: ["accidental drowning", "swimming accident", "river drowning"] },
+  { code: "ACC-16", label: "Poisoning accidents", types: "Accidental poisoning, chemical exposure, carbon monoxide poisoning", terms: ["accidental poisoning", "chemical exposure", "carbon monoxide poisoning"] },
+  { code: "ACC-17", label: "Workplace accidents", types: "Occupational injury, machinery injury, falls, fatal workplace accidents", terms: ["occupational injury", "machinery injury", "falls", "fatal workplace accidents"] },
+  { code: "ACC-18", label: "Domestic accidents", types: "Household fires, domestic falls, accidental injuries", terms: ["household fires", "domestic falls", "accidental injuries"] },
+  { code: "ACC-19", label: "Recreational accidents", types: "Sports injuries, outdoor activity accidents, amusement accidents", terms: ["sports injuries", "outdoor activity accidents", "amusement accidents"] },
+  { code: "ACC-20", label: "Animal-related accidents", types: "Animal attacks, livestock-related accidents, wildlife encounters causing injury", terms: ["animal attacks", "livestock-related accidents", "wildlife encounters causing injury"] },
+  { code: "ACC-21", label: "Explosive ordnance accidents", types: "Accidental detonation of unexploded ordnance, accidental mine explosion", terms: ["accidental detonation of unexploded ordnance", "accidental mine explosion"] },
+  { code: "ACC-22", label: "Public infrastructure accidents", types: "Road infrastructure failures, public utility accidents, transport infrastructure failures", terms: ["road infrastructure failures", "public utility accidents", "transport infrastructure failures"] },
+  { code: "ACC-23", label: "Other accidental incidents", types: "Unintentional incidents not classified elsewhere", terms: [] },
+  { code: "NAT-01", label: "Flooding", types: "Flash floods, river flooding, urban flooding, coastal flooding, widespread inundation", terms: ["flash floods", "river flooding", "urban flooding", "coastal flooding", "widespread inundation"] },
+  { code: "NAT-02", label: "Heavy rainfall", types: "Extreme rainfall, prolonged rainfall, exceptional precipitation", terms: ["extreme rainfall", "prolonged rainfall", "exceptional precipitation"] },
+  { code: "NAT-03", label: "Storms", types: "Severe storms, thunderstorms, tropical storms, windstorms", terms: ["severe storms", "thunderstorms", "tropical storms", "windstorms"] },
+  { code: "NAT-04", label: "Cyclones", types: "Tropical cyclones, hurricanes, typhoons", terms: ["tropical cyclones", "hurricanes", "typhoons"] },
+  { code: "NAT-05", label: "Extreme heat", types: "Heatwaves, extreme temperatures, prolonged heat events", terms: ["heatwaves", "extreme temperatures", "prolonged heat events"] },
+  { code: "NAT-06", label: "Extreme cold", types: "Cold waves, freezing conditions, extreme cold events", terms: ["cold waves", "freezing conditions", "extreme cold events"] },
+  { code: "NAT-07", label: "Drought", types: "Meteorological drought, agricultural drought, hydrological drought", terms: ["meteorological drought", "agricultural drought", "hydrological drought"] },
+  { code: "NAT-08", label: "Landslides", types: "Landslides, mudslides, slope failures, debris flows", terms: ["landslides", "mudslides", "slope failures", "debris flows"] },
+  { code: "NAT-09", label: "Geological events", types: "Earthquakes, volcanic eruptions, ground subsidence", terms: ["earthquakes", "volcanic eruptions", "ground subsidence"] },
+  { code: "NAT-10", label: "Tsunamis", types: "Tsunami warnings and tsunami events", terms: ["tsunami warnings and tsunami events"] },
+  { code: "NAT-11", label: "Wildfires", types: "Natural wildfires, uncontrolled vegetation fires", terms: ["natural wildfires", "uncontrolled vegetation fires"] },
+  { code: "NAT-12", label: "Dust and sandstorms", types: "Dust storms, sandstorms, severe dust events", terms: ["dust storms", "sandstorms", "severe dust events"] },
+  { code: "NAT-13", label: "Water scarcity", types: "Severe water shortages, drying water sources, hydrological stress", terms: ["severe water shortages", "drying water sources", "hydrological stress"] },
+  { code: "NAT-14", label: "Environmental degradation", types: "Severe erosion, desertification, land degradation", terms: ["severe erosion", "desertification", "land degradation"] },
+  { code: "NAT-15", label: "Agricultural and ecological hazards", types: "Crop destruction caused by natural hazards, pest outbreaks, locust invasions", terms: ["crop destruction caused by natural hazards", "pest outbreaks", "locust invasions"] },
+  { code: "NAT-16", label: "Biological natural hazards", types: "Natural animal disease epidemics, major pest infestations affecting communities", terms: ["natural animal disease epidemics", "major pest infestations affecting communities"] },
+  { code: "NAT-17", label: "Other natural hazards", types: "Other major naturally occurring environmental hazards", terms: [] },
 ];
 
-export const INCIDENT_TYPE_BY_CODE: Record<string, IncidentType> = Object.fromEntries(INCIDENT_TYPES.map((t) => [t.code, t]));
-export const INCIDENT_TYPE_CODES = INCIDENT_TYPES.map((t) => t.code);
-export const typesFor = (category: TaxonomyCode | null | undefined) => INCIDENT_TYPES.filter((t) => t.category === category);
+export const SUBCATEGORY_BY_CODE: Record<string, Subcategory> = Object.fromEntries(SUBCATEGORIES.map((s) => [s.code, s]));
+export const SUBCATEGORY_CODES = SUBCATEGORIES.map((s) => s.code);
+/** The primary category a subcategory belongs to. */
+export const masterOfSub = (code: string | null | undefined): MasterCode | null => {
+  const m = (code ?? "").split("-")[0] as MasterCode;
+  return code && SUBCATEGORY_BY_CODE[code] && MASTER_BY_CODE[m] ? m : null;
+};
+export const subsOf = (m: MasterCode | null | undefined) => SUBCATEGORIES.filter((s) => masterOfSub(s.code) === m);
+
+/** Incident types used on 12 December 2026 before the master taxonomy, read as their subcategory. */
+const RENAMED: Record<string, string> = { "NSAG-ATK": "NSAG-01", "NSAG-SHO": "NSAG-03", "NSAG-CLA": "NSAG-02", "NSAG-AMB": "NSAG-01", "NSAG-ART": "NSAG-05", "NSAG-DRN": "NSAG-06", "NSAG-IED": "NSAG-04", "NSAG-CPX": "NSAG-01", "NSAG-KIL": "NSAG-07", "NSAG-ABD": "NSAG-08", "NSAG-TER": "NSAG-14", "NSAG-LOO": "NSAG-13", "NSAG-SGBV": "NSAG-09", "NSAG-INT": "NSAG-16", "NSAG-MAR": "NSAG-19", "NSAG-MOV": "NSAG-11", "SF-ARR": "STF-07", "SF-SHO": "STF-04", "SF-ATK": "STF-02", "SF-CLA": "STF-03", "SF-AIR": "STF-06", "SF-DRN": "STF-06", "SF-ART": "STF-05", "SF-OPS": "STF-08", "SF-SEZ": "STF-08", "SF-TER": "STF-01", "SF-ABU": "STF-10", "SF-HAR": "STF-13", "SF-INT": "STF-19", "SF-DEF": "STF-19", "CRM-ROB": "CRM-03", "CRM-MUG": "CRM-03", "CRM-BAN": "CRM-23", "CRM-BUR": "CRM-05", "CRM-THF": "CRM-04", "CRM-LOO": "CRM-04", "CRM-ASL": "CRM-02", "CRM-SHO": "CRM-02", "CRM-HOM": "CRM-01", "CRM-MOB": "CRM-02", "CRM-SGBV": "CRM-08", "CRM-KID": "CRM-07", "CRM-ARS": "CRM-22", "CRM-TRF": "CRM-18", "CRM-EXT": "CRM-14", "CRM-FRD": "CRM-15", "CRM-GNG": "CRM-13", "CRM-MAR": "CRM-23" };
+
+/* ── The collection vocabulary's groups (incidentTaxonomy.ts) and the eight ──────────────────────────────── */
+
+/** Each collection group's primary category. Humanitarian events (displacement, aid blocked) have none of their own. */
+export const MASTER_OF_LEGACY: Record<string, MasterCode | null> = {
+  CON: "NSAG", TER: "NSAG", SEC: "STF", BOR: "STF", CRI: "CRM", KID: "CRM", MAR: "CRM", COM: "ICV", POL: "POL", PRO: "POL",
+  HEA: "HLT", ACC: "ACC", INF: "ACC", DIS: "NAT", HUM: null,
+};
+/** The collection group a primary category (and subcategory) is stored under, for searches, priority and colours. */
+export function legacyOf(m: MasterCode, sub?: string | null): TaxonomyCode {
+  if (m === "POL") return sub === "POL-11" || sub === "POL-12" ? "PRO" : "POL";
+  if (m === "CRM" && (sub === "CRM-07" || sub === "CRM-27")) return "KID";
+  return ({ NSAG: "CON", STF: "SEC", CRM: "CRI", ICV: "COM", HLT: "HEA", ACC: "ACC", NAT: "DIS" } as const)[m];
+}
+
+/** A valid primary category code, or null. Accepts any case, the codebook's sector codes and the collection groups. */
+export function asMasterCode(v: unknown): MasterCode | null {
+  const s = typeof v === "string" ? v.trim().toUpperCase() : "";
+  if ((MASTER_CODES as string[]).includes(s)) return s as MasterCode;
+  const bySector = MASTER_CATEGORIES.find((c) => c.sector === s);
+  if (bySector) return bySector.code;
+  return s in MASTER_OF_LEGACY ? MASTER_OF_LEGACY[s] : null;
+}
+
+/** An incident's primary category: from its subcategory, else its collection group. */
+export function masterOf(legacy: string | null | undefined, sub: string | null | undefined): MasterCode | null {
+  return masterOfSub(normaliseSub(sub)) ?? (legacy ? MASTER_OF_LEGACY[legacy.toUpperCase()] ?? null : null);
+}
+
+const normaliseSub = (v: unknown): string | null => {
+  const s = typeof v === "string" ? v.trim().toUpperCase() : "";
+  return SUBCATEGORY_BY_CODE[s] ? s : RENAMED[s] ?? null;
+};
+
+/* ── Guessing and checking subcategories ─────────────────────────────────────────────────────────────────── */
 
 const isLatin = (w: string) => /[a-z]/i.test(w);
 const escape = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[ -]/g, "[\\s-]*").replace(/['’]/g, "['’]?");
-function termRe(words: string[]): RegExp {
+function termRe(words: string[]): RegExp | null {
+  if (!words.length) return null;
   const parts = words.map((w) => {
     const whole = w.endsWith("$");
     const body = escape(whole ? w.slice(0, -1) : w);
@@ -193,35 +304,53 @@ function termRe(words: string[]): RegExp {
   });
   return new RegExp(parts.join("|"), "giu");
 }
-const TYPE_RE: Record<string, RegExp> = Object.fromEntries(INCIDENT_TYPES.map((t) => [t.code, termRe(t.terms)]));
+const SUB_RE: Record<string, RegExp | null> = Object.fromEntries(SUBCATEGORIES.map((s) => [s.code, termRe(s.terms)]));
 
-/** A type code that belongs to the category, or null. Accepts any case. */
-export function asIncidentType(v: unknown, category: TaxonomyCode | null | undefined): string | null {
-  const s = typeof v === "string" ? v.trim().toUpperCase() : "";
-  const t = INCIDENT_TYPE_BY_CODE[s];
-  return t && (!category || t.category === category) ? t.code : null;
+/** A subcategory code that belongs to the category (any case; older type codes are read as theirs), or null. */
+export function asSubcategory(v: unknown, master: MasterCode | null | undefined): string | null {
+  const s = normaliseSub(v);
+  return s && (!master || masterOfSub(s) === master) ? s : null;
 }
 
-/** The category's type whose words the text uses most, or null when none of them appears. */
-export function guessIncidentType(text: string | null | undefined, category: TaxonomyCode | null | undefined): string | null {
+/** The category's subcategory whose words the text uses most; its catch-all ("other") when none appears. */
+export function guessSubcategory(text: string | null | undefined, master: MasterCode | null | undefined): string | null {
+  if (!master) return null;
   const t = (text ?? "").slice(0, 4000);
   let best: { code: string; n: number } | null = null;
-  for (const type of typesFor(category)) {
-    const n = t.match(new RegExp(TYPE_RE[type.code].source, "giu"))?.length ?? 0;
-    if (n && (!best || n > best.n)) best = { code: type.code, n };
+  for (const s of subsOf(master)) {
+    const re = SUB_RE[s.code];
+    const n = re ? t.match(new RegExp(re.source, "giu"))?.length ?? 0 : 0;
+    if (n && (!best || n > best.n)) best = { code: s.code, n };
   }
   return best?.code ?? null;
 }
 
-/** The type the coder gave when it fits the category, else the best guess from the text. */
-export function incidentTypeFor(given: unknown, category: TaxonomyCode | null | undefined, text: string | null | undefined): string | null {
-  return asIncidentType(given, category) ?? guessIncidentType(text, category);
+/** The subcategory the coder gave when it fits the category, else the best guess from the text. */
+export function subcategoryFor(given: unknown, master: MasterCode | null | undefined, text: string | null | undefined): string | null {
+  return asSubcategory(given, master) ?? guessSubcategory(text, master);
 }
 
-/** The types as the coder is told them, grouped under their category. */
-export function incidentTypePromptText(): string {
-  const head: Record<string, string> = { CON: "Non-State Armed Group (NSAG)", SEC: "State Security Forces", CRI: "Criminal" };
-  return (["CON", "SEC", "CRI"] as const)
-    .map((c) => `${c} ${head[c]}:\n${typesFor(c).map((t) => `   - ${t.code} ${t.label}: ${t.covers}`).join("\n")}`)
-    .join("\n");
+/** "NSAG-06 Aerial and drone attacks" style label, or null. */
+export const subcategoryLabel = (code: string | null | undefined) => {
+  const s = normaliseSub(code);
+  return s ? SUBCATEGORY_BY_CODE[s].label : null;
+};
+
+/* ── What the coder is told ──────────────────────────────────────────────────────────────────────────────── */
+
+/** The categories with their definitions and the subcategories by code and name (their full incident-type lists are
+ *  left out: they would make every article's prompt four times longer for little gain in accuracy). */
+export function masterTaxonomyPromptText(): string {
+  return MASTER_CATEGORIES.map((c) => `${c.code} ${c.label}: ${c.definition}\n   ${subsOf(c.code).map((s) => `${s.code} ${s.label}`).join("; ")}`).join("\n");
 }
+
+/** The rules for choosing the primary category, from the taxonomy's cross-category rules. */
+export const MASTER_RULES = `- One primary category per event; any others it touches go in secondary_categories. Never split one event into several records by category.
+- WHO did it decides the primary category, WHAT happened decides the subcategory. An NSAG looting shops is NSAG-13; criminals robbing a shop is CRM-03; police arresting a suspected criminal is STF-07, not Crime.
+- Fighting between an armed group and state forces: NSAG if the group attacked or no side is shown starting it; STF if the forces launched the attack, offensive or operation. An attack on police or soldiers by another actor is that actor's category (STF-18 only when the attacker is unknown).
+- Unknown gunmen: CRM, unless the article links them to an armed group or the act is military in kind (an attack on a base, an IED, shelling, a drone strike, a town seized), then NSAG.
+- A crime committed as part of an NSAG's conflict activity stays NSAG. Political affiliation alone does not make an act political violence (party supporters committing an unrelated robbery are CRM); ethnic identity alone does not make it intercommunal.
+- A community self-defence group or community militia fighting another community, a retaliatory cattle raid, a land or water clash: ICV. A militia that has become an independent insurgent movement, or an organised armed group with no communal self-defence character: NSAG. Criminals stealing cattle for resale: CRM-04.
+- Political supporters attacking opponents, a politician calling for violence against a group, an attack on a journalist for political reasons, a coup attempt: POL. Police violently dispersing a political demonstration: STF-13 with POL as secondary.
+- Accidents are unintentional: an accidental factory blast is ACC-13; an intentional bombing is the perpetrator's category; an intentional vehicle attack is not a road accident. A flood destroying a village is NAT; a road crash caused by a flood is ACC with NAT secondary; cholera after floods is HLT with NAT secondary.
+- An allegation is not a fact: code what is reported, lower confidence when only alleged.`;
