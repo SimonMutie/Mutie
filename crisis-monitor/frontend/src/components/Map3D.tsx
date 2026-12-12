@@ -529,19 +529,15 @@ export default function Map3D({ points, fitKey, paths, territoryChanges, activeC
       map.addSource("lens-points", { type: "geojson", data: toGeoJsonPoints(pointsRef.current) });
       map.addLayer({
         id: "lens-points-circle",
-        type: "circle",
+        // Reference points that are not incidents (vessels, satellites, facilities, outages): small squares, never dots.
+        type: "symbol",
         source: "lens-points",
-        // Conflict Escalation points get the dedicated warning-icon layer
-        // below instead — excluded here so a country isn't marked with both
-        // a plain dot AND the triangle icon stacked on top of each other.
         filter: ["all", ["!", ["has", "escalationLevel"]], ["!", ["has", "aircraft"]], ["!", ["has", "category"]], ["!=", ["get", "layerKey"], "My Incidents"]],
-        paint: {
-          "circle-color": ["get", "color"],
-          // The same dot as the flat map's (mapSymbols.ts).
-          "circle-radius": ["+", 3, ["*", ["get", "size"], 14]],
-          "circle-opacity": DOT.fillOpacity,
-          "circle-stroke-width": DOT.strokeWidth,
-          "circle-stroke-color": DOT.stroke,
+        layout: {
+          "icon-image": ["concat", "sq-", ["get", "color"]],
+          "icon-size": 0.5,
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
         },
       });
 
@@ -588,6 +584,17 @@ export default function Map3D({ points, fitKey, paths, territoryChanges, activeC
             if (!map.hasImage(e.id)) map.addImage(e.id, c.getContext("2d")!.getImageData(0, 0, 32, 32), { pixelRatio: 1 });
           };
           img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(planeSvg(e.id.slice("plane-".length), 32))}`;
+          return;
+        }
+        if (e.id.startsWith("sq-") && !map.hasImage(e.id)) {
+          const c = document.createElement("canvas");
+          c.width = c.height = 14;
+          const g = c.getContext("2d")!;
+          g.fillStyle = "rgba(8,12,22,0.8)";
+          g.fillRect(0, 0, 14, 14);
+          g.fillStyle = e.id.slice(3);
+          g.fillRect(2, 2, 10, 10);
+          map.addImage(e.id, g.getImageData(0, 0, 14, 14), { pixelRatio: 2 });
           return;
         }
         if (!(e.id.startsWith("incident-pin-") || e.id.startsWith("cat-pin-")) || map.hasImage(e.id)) return;
