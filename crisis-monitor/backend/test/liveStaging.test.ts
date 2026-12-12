@@ -74,6 +74,7 @@ describe("escalation triangles", () => {
     const d1 = fakeD1();
     const env = { DB: d1.DB } as unknown as Env;
     await triangleIncidentIds(env); // makes the tables
+    d1.db.prepare(`INSERT INTO escalation_articles (id, url, domain, title, text_basis, status, origin, processed_at) VALUES ('a', 'https://x.example', 'x.example', 't', 'full_text', 'coded', 'test', ?)`).run(new Date().toISOString());
     const now = Date.now();
     const iso = (h: number) => new Date(now - h * 3600_000).toISOString();
     const inc = d1.db.prepare(`INSERT INTO escalation_incidents (id, country_code, country_name, lat, lon, geo_precision, level, status, headline, created_at, updated_at) VALUES (?, 'SD', 'Sudan', 13, 25, 'place', 'elevated', 'active', 'h', ?, ?)`);
