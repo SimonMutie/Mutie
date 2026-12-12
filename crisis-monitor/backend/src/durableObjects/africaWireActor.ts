@@ -9,6 +9,10 @@ import { evaluate, parseBooleanQuery, type ParsedQuery } from "../booleanQuery";
 import { detectNonEnglish, translateToEnglish } from "../lib/translate";
 import { isCandidateText, candidatePriority } from "../lib/escalationKeywords";
 import { titleIsRelevant } from "../lib/titleGate";
+import { triageHeadlines } from "../lib/headlineTriage";
+
+/** Headlines screened by the AI per request for candidates (sixty to a call). */
+const TRIAGE_PER_CALL = 600;
 import { loadAiSettings } from "../lib/aiSettings";
 
 /**
@@ -262,14 +266,22 @@ export class AfricaWireActor implements DurableObject {
     const cutoff = Date.now() - maxAgeHours * 3_600_000;
     const itemEntries = await this.state.storage.list<WireItem[]>({ prefix: "items:" });
     const out: EscalationCandidate[] = [];
+    // Headlines the keyword filter turns away go to the AI's own screening (lib/headlineTriage.ts), once each.
+    const triage = (await this.state.storage.get<Record<string, { y: boolean; at: number }>>("headline-triage")) ?? {};
+    const unjudged: { id: string; title: string; description: string; item: WireItem }[] = [];
     for (const items of itemEntries.values()) {
       for (const it of items) {
         if (!it.link || !/^https?:\/\//i.test(it.link)) continue;
         const published = Date.parse(it.published);
         if (!Number.isFinite(published) || published < cutoff) continue;
         const text = `${it.title} ${it.description} ${it.riskTextEn ?? ""}`;
-        // The same headline gate the pipeline applies (lib/titleGate.ts): every language the Lens reads.
-        if (!isCandidateText(text) && !titleIsRelevant(text)) continue;
+        // The same headline gate the pipeline applies (lib/titleGate.ts): every language the Lens reads. What it turns
+        // away goes to the AI's screening, and what the AI keeps is read like the rest.
+        if (!isCandidateText(text) && !titleIsRelevant(text)) {
+          const t = triage[it.id];
+          if (!t) unjudged.push({ id: it.id, title: it.title, description: it.description, item: it });
+          if (!t?.y) continue;
+        }
         out.push({
           id: it.id,
           title: it.title,
@@ -283,8 +295,22 @@ export class AfricaWireActor implements DurableObject {
         });
       }
     }
+    if (unjudged.length && (this.env.HEADLINE_TRIAGE ?? "true") !== "false") {
+      const newest = unjudged.sort((a, b) => Date.parse(b.item.published) - Date.parse(a.item.published)).slice(0, TRIAGE_PER_CALL);
+      const { yes, judged } = await triageHeadlines(this.env, newest).catch(() => ({ yes: new Set<string>(), judged: new Set<string>() }));
+      const now = Date.now();
+      for (const id of judged) triage[id] = { y: yes.has(id), at: now };
+      for (const u of newest) {
+        if (!yes.has(u.id)) continue;
+        const it = u.item;
+        out.push({ id: it.id, title: it.title, description: it.description, textEn: it.riskTextEn ?? null, link: it.link, published: it.published, domain: it.domain, sourceCountry: it.country, priority: 0 });
+      }
+      // Kept for three days, the longest an item is a candidate.
+      for (const [id, v] of Object.entries(triage)) if (now - v.at > 3 * 86_400_000) delete triage[id];
+      await this.state.storage.put("headline-triage", triage);
+    }
     out.sort((a, b) => b.priority - a.priority || Date.parse(b.published) - Date.parse(a.published));
-    return out.slice(0, 600);
+    return out.slice(0, 1500);
   }
 
   private async processSource(index: number): Promise<void> {
