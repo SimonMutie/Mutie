@@ -6,6 +6,7 @@ import { api, type RiskPicture } from "../api";
 import { firstDataLayer } from "./globeExtras";
 import { FloatingPanel } from "./FloatingPanel";
 import { pinSvg } from "./actorTheme";
+import { CATEGORY_BY_CODE, asCategory, type CategoryCode } from "../categories";
 import { glyphPath, type IconGlyph } from "./IncidentsMap";
 
 /**
@@ -66,6 +67,18 @@ const GROUP_SHAPE: Record<string, IconGlyph> = {
   Militia: "militia",
   Other: "other",
 };
+/** A pin's look from its master category (categories.ts): the category's colour and symbol (a jihadist group's attack
+ *  keeps its burst within NSAG). Pins without a category keep their actor group's. */
+type RiskFeature = RiskPicture["incidents"]["features"][number];
+function styled(f: RiskFeature): RiskFeature {
+  const cat = asCategory(String(f.properties.category ?? ""));
+  if (!cat) return f;
+  const c = CATEGORY_BY_CODE[cat];
+  return { ...f, properties: { ...f.properties, color: c.color, shape: String(f.properties.categoryShape ?? "") || c.glyph, group: c.label } };
+}
+/** What the legend's toggles hide: the category's label (or the actor group's, for pins without one). */
+const groupOf = (f: RiskFeature) => String(f.properties.group);
+
 const pinId = (shape: string, color: string) => `lens-pin-${shape}-${color.replace("#", "")}`;
 function pinImage(shape: string, color: string): Promise<HTMLImageElement> {
   const img = new Image(48, 64);
@@ -111,14 +124,14 @@ export function GlobeRiskLayers({ map, data, hiddenGroups, avoid = [] }: { map: 
     if (!data) return null;
     return {
       areas: { ...data.areas, features: data.areas.features.map((f) => ({ ...f, properties: { ...f.properties, fill: rampFor(Number(f.properties.share) || 0) } })) },
-      incidents: { ...data.incidents, features: data.incidents.features.filter((f) => !hiddenGroups.includes(String(f.properties.group))).filter(clear(avoid)).map((f) => ({ ...f, properties: { ...f.properties, pin: pinId(String(f.properties.shape ?? "other"), String(f.properties.color)) } })) },
+      incidents: { ...data.incidents, features: data.incidents.features.map(styled).filter((f) => !hiddenGroups.includes(groupOf(f))).filter(clear(avoid)).map((f) => ({ ...f, properties: { ...f.properties, pin: pinId(String(f.properties.shape ?? "other"), String(f.properties.color)) } })) },
     };
   }, [data, hiddenGroups, avoid]);
   const [pinsReady, setPinsReady] = useState(0);
   // The pin images, made once per shape and colour present.
   useEffect(() => {
     if (!map || !data) return;
-    const want = new Map(data.incidents.features.map((f) => [pinId(String(f.properties.shape ?? "other"), String(f.properties.color)), f.properties]));
+    const want = new Map(data.incidents.features.map(styled).map((f) => [pinId(String(f.properties.shape ?? "other"), String(f.properties.color)), f.properties]));
     let added = 0;
     Promise.all(
       [...want].filter(([id]) => !map.hasImage(id)).map(async ([id, p]) => {
@@ -216,7 +229,7 @@ export function FlatRiskLayers({ data, hiddenGroups, avoid = [] }: { data: RiskP
       />
       <GeoJSON
         key={`i:${key}`}
-        data={{ ...data.incidents, features: data.incidents.features.filter((f) => !hiddenGroups.includes(String(f.properties.group))).filter(clear(avoid)) } as never}
+        data={{ ...data.incidents, features: data.incidents.features.map(styled).filter((f) => !hiddenGroups.includes(groupOf(f))).filter(clear(avoid)) } as never}
         pointToLayer={(f, latlng) => {
           const p = f.properties as Record<string, unknown>;
           return L.marker(latlng, { icon: pinIcon(String(p.shape ?? "other"), String(p.color), Number(p.deaths) >= 10), opacity: Number(p.age) > 3 ? 0.7 : 1, keyboard: false });
@@ -245,19 +258,19 @@ export function RiskLegend({ data, hiddenGroups, onToggleGroup }: { data: RiskPi
         </button>
         {open && (
           <div style={{ padding: "0 10px 10px" }}>
-            <div style={head}>INCIDENTS BY ACTOR (as in your database)</div>
-            {data.groups.map((g) => {
-              const off = hiddenGroups.includes(g.group);
+            <div style={head}>INCIDENTS BY CATEGORY</div>
+            {(data.categories?.length ? data.categories.map((c) => ({ key: CATEGORY_BY_CODE[c.code as CategoryCode]?.label ?? c.label, color: CATEGORY_BY_CODE[c.code as CategoryCode]?.color ?? "#64748b", glyph: (CATEGORY_BY_CODE[c.code as CategoryCode]?.glyph ?? "other") as IconGlyph, count: c.count })) : data.groups.map((g) => ({ key: g.group, color: g.color, glyph: GROUP_SHAPE[g.group] ?? "other", count: g.count }))).map((g) => {
+              const off = hiddenGroups.includes(g.key);
               return (
-                <button key={g.group} onClick={() => onToggleGroup(g.group)} title={off ? "Show" : "Hide"} style={{ display: "flex", alignItems: "center", gap: 7, width: "100%", background: "none", border: "none", color: "inherit", padding: "2px 0", cursor: "pointer", opacity: off ? 0.4 : 1, fontFamily: "inherit", fontSize: 11.5 }}>
-                  <span style={{ width: 14, display: "inline-flex", justifyContent: "center" }} dangerouslySetInnerHTML={{ __html: pinSvg(g.color, 13, { glyphD: glyphPath(GROUP_SHAPE[g.group] ?? "other") }) }} />
-                  <span style={{ flex: 1, textAlign: "left", textDecoration: off ? "line-through" : "none" }}>{g.group}</span>
+                <button key={g.key} onClick={() => onToggleGroup(g.key)} title={off ? "Show" : "Hide"} style={{ display: "flex", alignItems: "center", gap: 7, width: "100%", background: "none", border: "none", color: "inherit", padding: "2px 0", cursor: "pointer", opacity: off ? 0.4 : 1, fontFamily: "inherit", fontSize: 11 }}>
+                  <span style={{ width: 14, display: "inline-flex", justifyContent: "center" }} dangerouslySetInnerHTML={{ __html: pinSvg(g.color, 12, { glyphD: glyphPath(g.glyph) }) }} />
+                  <span style={{ flex: 1, textAlign: "left", textDecoration: off ? "line-through" : "none" }}>{g.key}</span>
                   <span style={{ opacity: 0.7 }}>{g.count}</span>
                 </button>
               );
             })}
             <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "2px 0", fontSize: 11 }}>
-              <span style={{ width: 14, display: "inline-flex", justifyContent: "center" }} dangerouslySetInnerHTML={{ __html: pinSvg("#dc2626", 13, { glyphD: glyphPath("terrorist") }) }} />
+              <span style={{ width: 14, display: "inline-flex", justifyContent: "center" }} dangerouslySetInnerHTML={{ __html: pinSvg("#dc2626", 12, { glyphD: glyphPath("terrorist") }) }} />
               <span style={{ opacity: 0.85 }}>NSAG – Jihadist / Extremist (within NSAG)</span>
             </div>
             <div style={{ opacity: 0.6, fontSize: 10.5, margin: "2px 0 0" }}>Hover a pin for details; click it for the source.</div>
