@@ -1,5 +1,5 @@
 import type { Env } from "../bindings";
-import { INCIDENT_TYPE_BY_CODE } from "./incidentTypes";
+import { MASTER_CATEGORIES, asMasterCode, masterOf, subcategoryLabel, type MasterCode } from "./incidentTypes";
 import { INCIDENT_DAY_SQL } from "./incidentDaySql";
 import { AFRICA_GEO_COUNTRIES, isInOrNearCountry, lookupKnownPlace, resolveCountryCode } from "./africaGeo";
 import { provinceAt } from "./conflictZones";
@@ -42,6 +42,18 @@ const ACTOR_RULES: [RegExp, ActorGroup][] = [
   [/\b(security forces?|police|military|army|soldiers?|state forces?|sspdf|spla\b|nss|kdf|fardc|saf\b|upd?f|troops|gendarm\w*|navy|air force)\b/i, "Security Forces"],
   [/\b(militia|self-?defen[cs]e|vigilante|civil defen[cs]e|home guards?)\b/i, "Militia"],
 ];
+const GROUP_MASTER: Record<ActorGroup, MasterCode | null> = {
+  "Non-State Armed Group (NSAG)": "NSAG", "Security Forces": "STF", Criminal: "CRM", Tribal: "ICV", Militia: "ICV", Other: null,
+};
+/** A row's master category: as given, else from its codebook sector (code or name), else from its actor group. */
+export function rowCategory(r: { category?: MasterCode | null; sector_code?: string | null; sector?: string | null; actor?: string | null; interest_group?: string | null }): MasterCode | null {
+  if (r.category) return r.category;
+  const bySector = (r.sector_code && asMasterCode(r.sector_code)) || MASTER_CATEGORIES.find((c) => c.sectorName.toLowerCase() === (r.sector ?? "").trim().toLowerCase())?.code;
+  if (bySector) return bySector;
+  if (/\b(political|election|party supporters|opposition supporters)\b/i.test(`${r.sector ?? ""} ${r.interest_group ?? ""}`)) return "POL";
+  return GROUP_MASTER[actorGroup(r)];
+}
+
 export function actorGroup(r: { sector_code?: string | null; actor?: string | null; sector?: string | null; interest_group?: string | null }): ActorGroup {
   const s = r.sector_code ? SECTOR_GROUP[r.sector_code] : undefined;
   if (s) return s;
@@ -58,6 +70,8 @@ export interface PictureIncident {
   place: string;
   country: string;
   actor: ActorGroup;
+  /** Master taxonomy primary category (lib/incidentTypes.ts): the marker's colour and symbol. */
+  category: MasterCode | null;
   tactic: string;
   details: string;
   deaths: number;
@@ -135,6 +149,8 @@ interface Row {
   incidentId?: string | null;
   sector: string | null;
   sector_code?: string | null;
+  /** Master taxonomy primary category (lib/incidentTypes.ts), when the source gives it. */
+  category?: MasterCode | null;
   actor: string | null;
   interest_group: string | null;
   tactic: string | null;
@@ -231,12 +247,13 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
   };
   let monitorCount = 0;
   const hasArticles = await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'escalation_articles'").first().catch(() => null);
+  const hasMaster = await env.DB.prepare("SELECT 1 FROM pragma_table_info('escalation_reports') WHERE name = 'master_category'").first().catch(() => null);
   try {
     const r = await env.DB.prepare(
-      `SELECT incident_id, event_date, place, admin1, country_name, lat, lon, actors, indicators, fatalities, what_happened,
+      `SELECT incident_id, event_date, place, admin1, country_name, lat, lon, actors, indicators, fatalities, what_happened, ${hasMaster ? "master_category, taxonomy, incident_type" : "NULL AS master_category, NULL AS taxonomy, NULL AS incident_type"},
               ${hasArticles ? "(SELECT url FROM escalation_articles a WHERE a.id = escalation_reports.article_id)" : "NULL"} AS url
          FROM escalation_reports WHERE country_code IN (${codes.map(lit).join(",")}) AND substr(event_date,1,10) BETWEEN ? AND ? LIMIT 5000`
-    ).bind(from, day).all<{ incident_id: string | null; event_date: string; place: string | null; admin1: string | null; country_name: string; lat: number; lon: number; actors: string; indicators: string; fatalities: number | null; what_happened: string; url: string | null }>();
+    ).bind(from, day).all<{ incident_id: string | null; event_date: string; place: string | null; admin1: string | null; country_name: string; lat: number; lon: number; actors: string; indicators: string; fatalities: number | null; what_happened: string; master_category: string | null; taxonomy: string | null; incident_type: string | null; url: string | null }>();
     const seen = new Set<string>();
     for (const e of r.results ?? []) {
       const d = e.event_date.slice(0, 10);
@@ -250,7 +267,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
       const ind = indicators.map((i) => i.id).find((id) => INDICATOR_TACTIC[id]) ?? indicators[0]?.id ?? "";
       rows.push({
         d, country: e.country_name, province: e.admin1, county: null, city: null, precise_location: e.place, latitude: e.lat, longitude: e.lon,
-        sector: null, sector_code: null, actor: actors.join(", ") || null, interest_group: null, tactic: INDICATOR_TACTIC[ind] ?? (ind ? ind.replace(/_/g, " ") : null),
+        sector: null, sector_code: null, category: asMasterCode(e.master_category) ?? masterOf(e.taxonomy, e.incident_type), actor: actors.join(", ") || null, interest_group: null, tactic: subcategoryLabel(e.incident_type) ?? INDICATOR_TACTIC[ind] ?? (ind ? ind.replace(/_/g, " ") : null),
         details: e.what_happened, deaths: e.fatalities ?? 0, kidnapped: 0, reviewed: 0, origin: 2, url: e.url, incidentId: e.incident_id,
       });
       monitorCount++;
@@ -265,15 +282,16 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
       `SELECT * FROM situation_events
         WHERE country_code IN (${codes.map(lit).join(",")}) AND event_date BETWEEN ? AND ? AND precision != 'country'
           AND type IN ('violent_crime', 'property_crime', 'organised_crime', 'kidnapping', 'protest_or_unrest', 'maritime', 'border', 'rights_restriction') LIMIT 3000`
-    ).bind(from, day).all<{ event_date: string; place: string | null; country_name: string; lat: number; lon: number; type: string; taxonomy: string | null; incident_type?: string | null; deaths: number | null; summary: string; url: string }>();
+    ).bind(from, day).all<{ event_date: string; place: string | null; country_name: string; lat: number; lon: number; type: string; taxonomy: string | null; incident_type?: string | null; master_category?: string | null; deaths: number | null; summary: string; url: string }>();
     for (const e of r.results ?? []) {
       const d = e.event_date.slice(0, 10);
       if (rows.some((x) => near(x, e.lat, e.lon, d, e.place))) continue;
-      const sector = e.taxonomy === "SEC" ? "Security Forces" : e.taxonomy === "CON" ? "Non-State Armed Group (NSAG)" : e.type === "protest_or_unrest" ? "Political unrest" : "Criminal";
-      const typed = e.incident_type ? INCIDENT_TYPE_BY_CODE[e.incident_type]?.label : null;
+      const m = asMasterCode(e.master_category) ?? masterOf(e.taxonomy, e.incident_type ?? null);
+      const sector = m === "STF" ? "Security Forces" : m === "NSAG" ? "Non-State Armed Group (NSAG)" : m === "ICV" ? "Tribal" : m === "POL" ? "Political unrest" : "Criminal";
+      const typed = subcategoryLabel(e.incident_type);
       rows.push({
         d, country: e.country_name, province: null, county: null, city: e.place, precise_location: e.place, latitude: e.lat, longitude: e.lon,
-        sector, sector_code: e.taxonomy === "SEC" ? "SF" : e.taxonomy === "CON" ? "AOG" : e.type === "protest_or_unrest" ? null : "CRM", actor: null, interest_group: null,
+        sector, category: m, sector_code: m === "STF" ? "SF" : m === "NSAG" ? "AOG" : m === "ICV" ? "COM" : m === "POL" ? "POL" : "CRM", actor: null, interest_group: null,
         tactic: typed ?? (e.type === "kidnapping" ? "Kidnapping" : e.type === "protest_or_unrest" ? "Protest / unrest" : e.type === "maritime" ? "Maritime incident" : e.type === "border" ? "Border incident" : e.type === "property_crime" ? "Burglary, theft or looting" : "Violent crime"),
         details: e.summary, deaths: e.deaths ?? 0, kidnapped: 0, reviewed: 0, origin: 4, url: e.url,
       });
@@ -450,7 +468,7 @@ export function summarise(scope: string, day: string, rows: Row[], escalations: 
     .map((r) => ({
       lat: r.latitude!, lon: r.longitude!,
       place: [clean(r.precise_location) || clean(r.city), placeOf(r)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "),
-      country: clean(r.country), actor: actorGroup(r), actorName: clean(r.actor).slice(0, 80) || undefined, url: /^https?:\/\//.test(String(r.url ?? "")) ? String(r.url) : null, incidentId: r.incidentId ?? null, tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 260), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
+      country: clean(r.country), actor: actorGroup(r), category: rowCategory(r), actorName: clean(r.actor).slice(0, 80) || undefined, url: /^https?:\/\//.test(String(r.url ?? "")) ? String(r.url) : null, incidentId: r.incidentId ?? null, tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 260), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
       age: ageOf(r.d), day: r.d,
     }));
 
