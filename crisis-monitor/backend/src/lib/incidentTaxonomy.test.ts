@@ -116,3 +116,15 @@ describe("the 21-country directory (12 Dec 2026)", () => {
     for (const h of ["Bawku: curfew extended after renewed shooting", "Mashurugwi gang attacks miners in Kwekwe", "Clashes between Radaa and 444 Brigade in Tripoli", "Les microbes sèment la terreur à Abobo", "Ataque da FLEC em Cabinda", "Cash-in-transit heist on the N1"]) expect(taxonomyGate(h), h).toBe(true);
   });
 });
+
+describe("Swahili (12 Dec 2026)", () => {
+  it("gets Swahili incident headlines of every kind read", () => {
+    for (const h of [
+      "Majambazi wavamia duka la simu Kariakoo", "Mwanamke akatwa mapanga Geita", "Watu watatu wanashikiliwa na polisi kwa tuhuma za mauaji",
+      "Kivuko chazama Ziwa Victoria", "Mafuriko yaathiri kaya 200 Rufiji", "Mlipuko wa kipindupindu Kigoma", "Wafanyabiashara Kariakoo waanza mgomo",
+      "Mgogoro wa wakulima na wafugaji Kilosa", "Wafuasi wa CHADEMA watawanywa kwa mabomu ya machozi", "Mwanaharakati atekwa na watu wasiojulikana",
+      "Taharuki Mbagala baada ya milio ya risasi", "Moto mkubwa wateketeza soko la Karume",
+    ]) expect(taxonomyGate(h), h).toBe(true);
+    for (const h of ["Simba yaichapa Yanga mabao 2", "Utalii Zanzibar waongezeka"]) expect(taxonomyGate(h), h).toBe(false);
+  });
+});
