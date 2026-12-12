@@ -1,7 +1,7 @@
 /**
  * The Africa-wide security incident taxonomy (Afrilens master collection library, December 2026): fourteen primary
- * categories (the armed ones by who did it: Non-State Armed Group, State Security Forces, Criminal; their incident
- * types are in incidentTypes.ts), each with its keywords in English, French, Arabic, Portuguese, Spanish and Swahili, the indirect
+ * categories (the armed ones by who did it: Non-State Armed Group, State Security Forces, Criminal; each maps onto
+ * one of the eight master categories in incidentTypes.ts), each with its keywords in English, French, Arabic, Portuguese, Spanish and Swahili, the indirect
  * phrases that describe an incident without naming it, early-warning language, regional and country terms, and the
  * news-search streams the crawl runs for every African country.
  *
@@ -19,8 +19,6 @@
  * match anywhere (their prefixes attach to the word). These are search vocabulary, not proof that an incident
  * happened or that a group was responsible: the coder decides from the full article.
  */
-
-import { incidentTypePromptText } from "./incidentTypes";
 
 export type TaxonomyCode = "CON" | "CRI" | "SEC" | "PRO" | "COM" | "POL" | "DIS" | "ACC" | "HEA" | "MAR" | "BOR" | "KID" | "HUM" | "INF";
 
@@ -651,7 +649,7 @@ export function priorityFor(code: TaxonomyCode | null, deaths: number | null, af
 /* ── Prompt text for the coder ──────────────────────────────────────────────────────────────────────────────── */
 
 export function taxonomyPromptText(): string {
-  return TAXONOMY.map((c) => `- ${c.code} ${c.label}: ${c.covers}`).join("\n") + `\n\nINCIDENT TYPES (incident_type) for the three actor categories:\n${incidentTypePromptText()}`;
+  return TAXONOMY.map((c) => `- ${c.code} ${c.label}: ${c.covers}`).join("\n");
 }
 
 /** A valid code, or null. */
