@@ -1,5 +1,5 @@
 import { asTaxonomyCode, classifyText, priorityFor, type Priority, type TaxonomyCode } from "./lib/incidentTaxonomy";
-import { MASTER_BY_CODE, asMasterCode, masterOf, subcategoryLabel, type MasterCode } from "./lib/incidentTypes";
+import { MASTER_BY_CODE, asMasterCode, enforceCategoryRules, guessSubcategory, legacyOf, masterOf, subcategoryLabel, type MasterCode } from "./lib/incidentTypes";
 import { all, first, run, nowIso } from "./db";
 import { isTerrorism } from "./lib/terrorism";
 import { gateText, titleIsRelevant } from "./lib/titleGate";
@@ -1928,6 +1928,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await flushLessonUses(env).catch(() => undefined);
     await auditLocations(env).catch((err) => console.error("[escalation] location audit failed", err));
     await relabelNsagOnce(env).catch((err) => console.error("[escalation] NSAG relabel failed", err));
+    await recategoriseOnce(env).catch((err) => console.error("[escalation] recategorise failed", err));
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
     await restoreTsoronaOnce(env).catch((err) => console.error("[escalation] restoring the Tsorona incident failed", err));
     await separateIrobOnce(env).catch((err) => console.error("[escalation] separating the Irob incident failed", err));
@@ -2763,6 +2764,90 @@ async function relabelNsagOnce(env: Env): Promise<void> {
     // no incident database here
   }
   await setState(env, key, "1");
+}
+
+/**
+ * Once (12 Dec 2026): the last 30 days recoded under the accuracy rules (lib/incidentTypes.ts enforceCategoryRules).
+ * Arrests and dispersals filed as protests or political events become State Security Forces events; health records
+ * that are response efforts, not outbreaks, are removed; the same for rows waiting in the daily review.
+ */
+export async function recategoriseOnce(env: Env): Promise<{ events: number; removed: number; reports: number; staged: number }> {
+  const key = "recategorise_2026_12_12";
+  const out = { events: 0, removed: 0, reports: 0, staged: 0 };
+  await ensureTables(env);
+  if ((await getState(env, key)) === "1") return out;
+  const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+  try {
+    await ensureSituationTable(env);
+    const rows = await all<{ id: string; type: string; taxonomy: string | null; master_category: string | null; incident_type: string | null; summary: string; deaths: number | null; affected: number | null }>(
+      env.DB,
+      `SELECT id, type, taxonomy, master_category, incident_type, summary, deaths, affected FROM situation_events WHERE event_date >= ?`,
+      [since]
+    );
+    for (const r of rows) {
+      const m = asMasterCode(r.master_category) ?? masterOf(r.taxonomy ?? SITUATION_BY_ID[r.type]?.taxonomy ?? null, r.incident_type);
+      if (!m) continue;
+      const ruled = enforceCategoryRules(m, r.incident_type ?? guessSubcategory(r.summary, m), r.summary, { deaths: r.deaths, affected: r.affected });
+      if (!ruled) {
+        await run(env.DB, `DELETE FROM situation_events WHERE id = ?`, [r.id]);
+        out.removed++;
+      } else if (ruled.master !== m || ruled.sub !== r.incident_type) {
+        const type = ruled.master === "STF" && r.type === "protest_or_unrest" ? "arrest_or_crackdown" : r.type;
+        await run(env.DB, `UPDATE situation_events SET master_category = ?, incident_type = ?, taxonomy = ?, type = ? WHERE id = ?`, [ruled.master, ruled.sub, legacyOf(ruled.master, ruled.sub), type, r.id]);
+        out.events++;
+      }
+    }
+  } catch (err) {
+    console.error("[recategorise] situation events", err);
+  }
+  try {
+    const reps = await all<{ id: string; master_category: string | null; incident_type: string | null; what_happened: string; fatalities: number | null }>(
+      env.DB,
+      `SELECT id, master_category, incident_type, what_happened, fatalities FROM escalation_reports WHERE event_date >= ? AND master_category IN ('PRO', 'POL')`,
+      [since]
+    );
+    for (const r of reps) {
+      const m = asMasterCode(r.master_category)!;
+      const ruled = enforceCategoryRules(m, r.incident_type, r.what_happened, { deaths: r.fatalities });
+      if (ruled && (ruled.master !== m || ruled.sub !== r.incident_type)) {
+        await run(env.DB, `UPDATE escalation_reports SET master_category = ?, incident_type = ?, taxonomy = ? WHERE id = ?`, [ruled.master, ruled.sub, legacyOf(ruled.master, ruled.sub), r.id]);
+        out.reports++;
+      }
+    }
+  } catch (err) {
+    console.error("[recategorise] reports", err);
+  }
+  try {
+    const staged = await all<{ id: string; row_json: string }>(env.DB, `SELECT id, row_json FROM incident_staging WHERE status = 'pending'`);
+    const bySector: Record<string, MasterCode> = { "Protests & Demonstrations": "PRO", "Political & Civil Unrest": "POL", Health: "HLT" };
+    for (const s of staged) {
+      let row: Record<string, unknown>;
+      try {
+        row = JSON.parse(s.row_json);
+      } catch {
+        continue;
+      }
+      const m = bySector[String(row.sector ?? "")];
+      if (!m) continue;
+      const text = String(row.details ?? "");
+      const ruled = enforceCategoryRules(m, guessSubcategory(text, m), text);
+      if (!ruled) {
+        await run(env.DB, `UPDATE incident_staging SET status = 'rejected' WHERE id = ?`, [s.id]);
+        out.staged++;
+      } else if (ruled.master === "STF") {
+        row.sector = MASTER_BY_CODE.STF.sectorName;
+        row.operation = ruled.sub === "STF-13" ? "Intimidation & Harassment" : "Arrest & Detention";
+        row.tactic = subcategoryLabel(ruled.sub);
+        await run(env.DB, `UPDATE incident_staging SET row_json = ? WHERE id = ?`, [JSON.stringify(row), s.id]);
+        out.staged++;
+      }
+    }
+  } catch {
+    // no review table here
+  }
+  await setState(env, key, "1");
+  console.log("[recategorise]", JSON.stringify(out));
+  return out;
 }
 
 export async function dismissIncident(env: Env, id: string): Promise<boolean> {
