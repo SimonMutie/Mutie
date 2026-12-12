@@ -1,7 +1,7 @@
 import { SITUATION_BY_ID, SITUATION_REASONS, SITUATION_TYPE_IDS, situationPromptText, situationSeverity, type SituationCategory } from "./situationEvents";
 import type { Env } from "../bindings";
 import { TAXONOMY_CODES, asTaxonomyCode, classifyText, taxonomyPromptText, type TaxonomyCode } from "./incidentTaxonomy";
-import { MASTER_CODES, MASTER_RULES, SUBCATEGORY_CODES, asMasterCode, legacyOf, masterOf, masterTaxonomyPromptText, subcategoryFor, type MasterCode } from "./incidentTypes";
+import { MASTER_CODES, MASTER_RULES, SUBCATEGORY_CODES, asMasterCode, enforceCategoryRules, legacyOf, masterOf, masterTaxonomyPromptText, subcategoryFor, type MasterCode } from "./incidentTypes";
 import { callStructured } from "./llm";
 import { normalizeForMatch, quoteAppearsIn } from "./articleReader";
 import { AFRICA_GEO_COUNTRIES, countryName, locateText, lookupKnownPlace, normalizeName, resolveCountryCode } from "./africaGeo";
@@ -461,6 +461,9 @@ export function verifySituation(raw: RawCoding, article: ArticleForCoding, now =
   let confidence: Confidence = CONFIDENCES.includes(ev.confidence as Confidence) ? (ev.confidence as Confidence) : "low";
   if (article.textBasis !== "full_text" && confidence === "high") confidence = "medium";
   const finite = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  // Arrests are STF, health is outbreaks only (enforceCategoryRules): a health report that is a response effort is dropped.
+  const categories = situationTaxonomy(ev, def.taxonomy, { deaths, affected });
+  if (!categories) return null;
   return {
     type: def.id,
     category: def.category,
@@ -473,7 +476,7 @@ export function verifySituation(raw: RawCoding, article: ArticleForCoding, now =
     modelLon: finite(ev.lon),
     eventDate: day.toISOString().slice(0, 10),
     dateBasis,
-    ...situationTaxonomy(ev, def.taxonomy),
+    ...categories,
     deaths,
     affected,
     summary: withFiveWs(rawSummary, { place: cleanSentence(ev.place, 120), admin1: cleanSentence(ev.admin1, 120), country: countryName(code), date: day.toISOString().slice(0, 10), who: [] })!,
@@ -483,10 +486,13 @@ export function verifySituation(raw: RawCoding, article: ArticleForCoding, now =
 }
 
 /** A non-armed event's categories: the coder's primary category and subcategory, else its type's own group. */
-function situationTaxonomy(ev: RawSituationEvent, fallback: TaxonomyCode): { taxonomy: TaxonomyCode; masterCategory: MasterCode | null; incidentType: string | null } {
-  const masterCategory = asMasterCode(ev.category) ?? masterOf(fallback, null);
-  if (!masterCategory) return { taxonomy: fallback, masterCategory: null, incidentType: null };
-  const incidentType = subcategoryFor(ev.subcategory, masterCategory, `${ev.summary ?? ""} ${ev.quote ?? ""}`);
+function situationTaxonomy(ev: RawSituationEvent, fallback: TaxonomyCode, numbers: { deaths: number | null; affected: number | null }): { taxonomy: TaxonomyCode; masterCategory: MasterCode | null; incidentType: string | null } | null {
+  const coded = asMasterCode(ev.category) ?? masterOf(fallback, null);
+  if (!coded) return { taxonomy: fallback, masterCategory: null, incidentType: null };
+  const text = `${ev.summary ?? ""} ${ev.quote ?? ""}`;
+  const ruled = enforceCategoryRules(coded, subcategoryFor(ev.subcategory, coded, text), text, numbers);
+  if (!ruled) return null;
+  const { master: masterCategory, sub: incidentType } = ruled;
   return { taxonomy: masterOf(fallback, null) === masterCategory ? fallback : legacyOf(masterCategory, incidentType), masterCategory, incidentType };
 }
 
@@ -515,10 +521,14 @@ export function withFiveWs(text: string | null, k: { place: string | null; admin
 /** The event's categories as coded, or, when the model gave none, the category its words point to (CON if none). */
 function eventTaxonomy(ev: RawCodedEvent, whatHappened: string): { taxonomy: TaxonomyCode; taxonomySecondary: TaxonomyCode[]; masterCategory: MasterCode; incidentType: string | null } {
   const guessed = classifyText(whatHappened).codes.map((c) => masterOf(c, null)).find((m): m is MasterCode => !!m);
-  const masterCategory = asMasterCode(ev.category) ?? guessed ?? "NSAG";
-  const incidentType = subcategoryFor(ev.subcategory, masterCategory, whatHappened);
+  const coded = asMasterCode(ev.category) ?? guessed ?? "NSAG";
+  // Arrests are STF; a retired subcategory becomes its replacement (enforceCategoryRules). Armed events are never
+  // dropped here, so a health coding that fails the outbreak test falls back to the coder's own reading.
+  const ruled = enforceCategoryRules(coded, subcategoryFor(ev.subcategory, coded, whatHappened), whatHappened, { deaths: ev.fatalities ?? null }) ?? { master: coded, sub: null, secondary: null };
+  const masterCategory = ruled.master;
+  const incidentType = ruled.sub;
   const taxonomy = legacyOf(masterCategory, incidentType);
-  const secondary = [...new Set((ev.secondary_categories ?? []).map(asMasterCode).filter((m): m is MasterCode => !!m && m !== masterCategory).map((m) => legacyOf(m)))].slice(0, 4);
+  const secondary = [...new Set([...(ev.secondary_categories ?? []).map(asMasterCode), ruled.secondary].filter((m): m is MasterCode => !!m && m !== masterCategory).map((m) => legacyOf(m)))].slice(0, 4);
   return { taxonomy, taxonomySecondary: secondary.filter((c) => c !== taxonomy), masterCategory, incidentType };
 }
 
