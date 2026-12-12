@@ -19,7 +19,9 @@ import { decodeHtmlEntities } from "./telegram";
 
 const FETCH_TIMEOUT_MS = 9000;
 const MAX_HTML_BYTES = 1_500_000;
-export const MAX_BODY_CHARS = 12_000;
+/** The whole article is read (12 Dec 2026: raised from 12,000 so a long report or bulletin is not cut off before its
+ *  later incidents). */
+export const MAX_BODY_CHARS = 40_000;
 export const MIN_BODY_CHARS = 350;
 
 export interface ReadArticle {
