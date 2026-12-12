@@ -51,12 +51,11 @@ export interface RiskPicture {
   fetchedAt: string;
 }
 
-/** The incident database's pin shape for an incident (frontend actorTheme.ts): a jihadist group's attack has its own. */
-const JIHADIST = /\b(al-?shabaa?b|boko haram|iswap|jnim|isis|isil|daesh|islamic state|is-sahel|isgs|aqim|al-?qaeda|ansar\w*|jihadis\w*|terroris\w*|extremis\w*|islamists?|lakurawa|mahmuda|adf)\b/i;
+/** The incident database's pin shape for an incident (frontend actorTheme.ts), by actor group. */
 function pinShape(i: { actor: ActorGroup; actorName?: string; details: string; tactic: string }): string {
   switch (i.actor) {
     case "Non-State Armed Group (NSAG)":
-      return JIHADIST.test(`${i.actorName ?? ""} ${i.tactic}`) || /terrorist|suicide|ied/i.test(i.tactic) ? "terrorist" : "aog";
+      return "aog"; // one NSAG category: jihadist groups are drawn like every other armed group
     case "Security Forces":
       return "security";
     case "Criminal":
@@ -126,7 +125,7 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
     triangles.some((t) => Math.hypot((t.lat - i.lat) * 110.6, (t.lon - i.lon) * 111.3 * Math.cos((i.lat * Math.PI) / 180)) <= 5);
   const incidents: Feature[] = picture.incidents.filter((i) => !(i.incidentId && ids.has(i.incidentId)) && !underTriangle(i)).map((i) => ({
     type: "Feature",
-    properties: { place: i.place, country: i.country, group: i.actor, category: i.category, categoryShape: i.category === "NSAG" && pinShape(i) === "terrorist" ? "terrorist" : null, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, day: i.day ?? null, url: i.url ?? null, reviewed: i.reviewed },
+    properties: { place: i.place, country: i.country, group: i.actor, category: i.category, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, day: i.day ?? null, url: i.url ?? null, reviewed: i.reviewed },
     geometry: { type: "Point", coordinates: [i.lon, i.lat] },
   }));
 
