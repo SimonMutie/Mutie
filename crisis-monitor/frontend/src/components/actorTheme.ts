@@ -1,7 +1,7 @@
 /** The incident actor colour theme, shared by every map (Live OSINT flat map and globe, Trends & Patterns,
  *  incident search, dashboard map widgets). Kept free of heavy imports so a dashboard widget can use it
  *  without pulling in the whole map code. */
-export type ActorShape = "aog" | "criminal" | "security" | "terrorist" | "militia" | "intercommunal" | "political" | "health" | "accident" | "hazard" | "other";
+export type ActorShape = "aog" | "criminal" | "security" | "terrorist" | "militia" | "intercommunal" | "political" | "protest" | "health" | "accident" | "hazard" | "other";
 export interface ActorCategory {
   color: string;
   label: string;
@@ -16,7 +16,7 @@ export const ACTOR_THEME = { aog: "#dc2626", crime: "#2563eb", security: "#16653
 export const ACTOR_CATEGORIES: { pattern: RegExp; color: string; label: string; shape: ActorShape }[] = [
   // Named armed-opposition groups and insurgents first: "SPLA-IO" must not fall to the state army ("SPLA") below.
   { pattern: /\b(aog|armed opposition|non-?state armed|nsag|spla-?\s?io|splm-?\s?io|sspdf-?\s?io|white army|nas\b|national salvation front|rebels?|insurgen\w*|separatists?|m23|rsf|rapid support|adf|allied democratic|lra|fdlr|ambazonia\w*|amba boys|ipob|esn|polisario|tplf|fano|olf|ola|shifta|opposition (?:forces?|fighters?|group))\b/i, color: ACTOR_THEME.aog, label: "Non-State Armed Group (NSAG)", shape: "aog" },
-  { pattern: /\b(al-?shabaa?b|boko haram|iswap|jnim|isis|isil|daesh|islamic state|aqim|al-?qaeda|ansar\w*|jihadis\w*|terroris\w*|extremis\w*|islamists?)\b/i, color: ACTOR_THEME.aog, label: "NSAG – Jihadist / Extremist", shape: "terrorist" },
+  { pattern: /\b(al-?shabaa?b|boko haram|iswap|jnim|isis|isil|daesh|islamic state|aqim|al-?qaeda|ansar\w*|jihadis\w*|terroris\w*|extremis\w*|islamists?)\b/i, color: ACTOR_THEME.aog, label: "Non-State Armed Group (NSAG)", shape: "aog" },
   { pattern: /\b(tribal|tribe|tribes|clan|clans|clan-?based|intercommunal|inter-?communal|communal|inter-?ethnic|ethnic\w*|farmer-?herder|pastoralist.?(farmer)?|cattle (?:rustl\w*|rais\w*|keepers?|camps?)|armed youth|youth groups?|community (?:members?|youth)|murle|nuer|dinka|mundari|toposa|jie|lou nuer|bor dinka|fulani|herders?|misseriya|rizeigat|pokot|turkana|borana|samburu|nyangatom)\b/i, color: ACTOR_THEME.tribal, label: "Tribal", shape: "intercommunal" },
   { pattern: /\b(criminal\w*|crime|gang\w*|organi[sz]ed crime|bandit\w*|robber\w*|thie(?:f|ves)|highway|carjack\w*|kidnap\w*|smuggl\w*|traffick\w*|unknown gunmen|armed men|gunmen)\b/i, color: ACTOR_THEME.crime, label: "Criminal", shape: "criminal" },
   { pattern: /\b(security forces?|police|military|army|state forces?|law enforcement|sspdf|splm?-?a\b|spla|nss|national security|nps|npssf|ssnps|upd?f|kdf|fardc|saf|sudan armed forces|nigerian army|soldiers?|troops?|gendarmerie|presidential guard|amisom|atmis|monusco|minusca|unmiss|peacekeep\w*|wildlife rangers?|rangers?|government forces?|joint (?:task )?force|gok)\b/i, color: ACTOR_THEME.security, label: "Security Forces", shape: "security" },
@@ -32,8 +32,9 @@ export const BY_SECTOR_CODE: Record<string, ActorCategory> = {
   CRM: { color: ACTOR_THEME.crime, label: "Criminal", shape: "criminal" },
   SF: { color: ACTOR_THEME.security, label: "Security Forces", shape: "security" },
   COM: { color: ACTOR_THEME.tribal, label: "Tribal", shape: "intercommunal" },
-  // The rest of the master taxonomy's eight categories (categories.ts), each with its own colour and symbol.
+  // The rest of the master taxonomy's nine categories (categories.ts), each with its own colour and symbol.
   POL: { color: "#9333ea", label: "Political Violence and Unrest", shape: "political" },
+  PRO: { color: "#db2777", label: "Protests and Demonstrations", shape: "protest" },
   HLT: { color: "#0d9488", label: "Health and Disease Outbreaks", shape: "health" },
   ACC: { color: "#ea580c", label: "Accidents", shape: "accident" },
   NAT: { color: "#0284c7", label: "Natural Hazards and Disasters", shape: "hazard" },
@@ -41,13 +42,10 @@ export const BY_SECTOR_CODE: Record<string, ActorCategory> = {
 
 export function classifyIncident(r: { actor?: string | null; interest_group?: string | null; sector?: string | null; operation?: string | null; target?: string | null; sector_code?: string | null } | null | undefined): ActorCategory {
   if (!r) return OTHER_CATEGORY;
-  // A coded incident takes its colour from its codebook sector (whoever started it); terrorist groups keep their own shape.
+  // A coded incident takes its colour and symbol from its codebook sector (whoever started it). NSAG is one category:
+  // jihadist and terrorist groups are drawn like every other armed group.
   const bySector = r.sector_code ? BY_SECTOR_CODE[r.sector_code] : undefined;
   if (bySector) {
-    if (r.sector_code === "AOG") {
-      const named = classifyActor(r.actor);
-      if (named.shape === "terrorist") return named;
-    }
     return bySector;
   }
   for (const v of [r.actor, r.interest_group, r.sector, r.operation, r.target]) {
