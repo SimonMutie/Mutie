@@ -1529,7 +1529,9 @@ export interface EscalationIncident {
   /** Incident taxonomy categories (taxonomy.ts), the main one first, and priority P1 (critical) to P4. */
   categories?: string[];
   category?: string | null;
-  /** What was done within its category (NSAG, State Security Forces, Criminal): "Drone strike", "Arrest / detention", "Mugging / street robbery"… */
+  /** Master taxonomy (categories.ts): primary category code and label, and the subcategory's name ("Aerial and drone attacks"). */
+  masterCategory?: string | null;
+  masterLabel?: string | null;
   incidentType?: string | null;
   priority?: "P1" | "P2" | "P3" | "P4";
   /** An admin placed this incident by hand; the reporting no longer moves it. */
@@ -1757,7 +1759,9 @@ export interface SituationEvent {
   severity: 1 | 2 | 3;
   /** Incident taxonomy code (taxonomy.ts) and priority P1 (critical) to P4. */
   taxonomy?: string | null;
-  /** What was done within its category, e.g. "Burglary / break-in". */
+  /** Master taxonomy (categories.ts): primary category and the subcategory's name, e.g. "Burglary and housebreaking". */
+  masterCategory?: string | null;
+  masterLabel?: string | null;
   incidentTypeLabel?: string | null;
   priority?: "P1" | "P2" | "P3" | "P4";
   countryCode: string;
@@ -3554,6 +3558,8 @@ export interface RiskPicture {
   areas: { type: "FeatureCollection"; features: RiskFeature[] };
   incidents: { type: "FeatureCollection"; features: RiskFeature[] };
   groups: { group: string; color: string; count: number }[];
+  /** The week's incidents by master category (categories.ts). */
+  categories?: { code: string; label: string; count: number }[];
   maxCount: number;
   basis: string;
   fetchedAt: string;
