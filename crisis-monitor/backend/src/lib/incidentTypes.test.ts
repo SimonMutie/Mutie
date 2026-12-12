@@ -5,12 +5,12 @@ import {
 } from "./incidentTypes";
 
 describe("master incident taxonomy", () => {
-  it("has the eight primary categories with their numbered subcategories, matching the codebook's sectors", () => {
-    expect(MASTER_CATEGORIES.map((c) => c.code)).toEqual(["NSAG", "STF", "CRM", "ICV", "POL", "HLT", "ACC", "NAT"]);
+  it("has the nine primary categories with their numbered subcategories, eight of them codebook sectors", () => {
+    expect(MASTER_CATEGORIES.map((c) => c.code)).toEqual(["NSAG", "STF", "CRM", "ICV", "POL", "PRO", "HLT", "ACC", "NAT"]);
     const count = (m: string) => SUBCATEGORIES.filter((s) => s.code.startsWith(`${m}-`)).length;
-    expect([count("NSAG"), count("STF"), count("CRM"), count("ICV"), count("POL"), count("HLT"), count("ACC"), count("NAT")]).toEqual([24, 22, 28, 20, 28, 20, 23, 17]);
+    expect([count("NSAG"), count("STF"), count("CRM"), count("ICV"), count("POL"), count("PRO"), count("HLT"), count("ACC"), count("NAT")]).toEqual([24, 22, 28, 20, 28, 24, 20, 23, 17]);
     expect(new Set(SUBCATEGORIES.map((s) => s.code)).size).toBe(SUBCATEGORIES.length);
-    for (const c of MASTER_CATEGORIES) expect(INCIDENT_CODEBOOK.sectors.map((s) => s.code), c.code).toContain(c.sector);
+    for (const c of MASTER_CATEGORIES.filter((x) => x.code !== "PRO")) expect(INCIDENT_CODEBOOK.sectors.map((s) => s.code), c.code).toContain(c.sector);
     for (const s of SUBCATEGORIES.filter((x) => x.operation)) {
       const sector = MASTER_CATEGORIES.find((c) => s.code.startsWith(`${c.code}-`))!.sector;
       expect(INCIDENT_CODEBOOK.operations.filter((o) => o.sector === sector).map((o) => o.name), s.code).toContain(s.operation);
@@ -27,7 +27,9 @@ describe("master incident taxonomy", () => {
     expect(asSubcategory("STF-07", "NSAG")).toBeNull();
     expect(masterOf("CRI", null)).toBe("CRM");
     expect(masterOf("CON", "STF-06")).toBe("STF");
-    expect(legacyOf("POL", "POL-12")).toBe("PRO");
+    expect(legacyOf("POL", "POL-12")).toBe("POL");
+    expect(asMasterCode("PRO")).toBe("PRO");
+    expect(masterOf("PRO", null)).toBe("PRO");
     expect(legacyOf("NAT")).toBe("DIS");
     expect(subcategoryLabel("NSAG-06")).toBe("Aerial and drone attacks");
   });
@@ -41,6 +43,8 @@ describe("master incident taxonomy", () => {
     expect(guessSubcategory("Cholera outbreak in Kasai", "HLT")).toBe("HLT-03");
     expect(guessSubcategory("Bus crash kills 14", "ACC")).toBe("ACC-01");
     expect(guessSubcategory("Flash floods sweep Beira", "NAT")).toBe("NAT-01");
+    expect(guessSubcategory("Teachers strike over unpaid wages in Kinshasa", "PRO")).toBe("PRO-04");
+    expect(guessSubcategory("Residents block the road with burning tyres", "PRO")).toBe("PRO-15");
     expect(subcategoryFor("STF-07", "NSAG", "Clashes with state forces near Bambari")).toBe("NSAG-02");
   });
 
@@ -49,6 +53,7 @@ describe("master incident taxonomy", () => {
     expect(t).toContain("NSAG Non-State Armed Group");
     expect(t).toContain("POL-07 Political incitement;");
     expect(t).toContain("NAT-17 Other natural hazards");
-    expect(t.length).toBeLessThan(9000);
+    expect(t).toContain("PRO-15 Road blockades and barricades");
+    expect(t.length).toBeLessThan(11000);
   });
 });
