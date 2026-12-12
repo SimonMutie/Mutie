@@ -120,7 +120,7 @@ export async function fetchFireView(view: FireView): Promise<{ collection: LiveL
   return { collection: await api.getFireHistoryRange(view.from, view.to), cells: true };
 }
 
-export const LAYER_DEFS: LayerDef[] = [
+const ALL_LAYER_DEFS: LayerDef[] = [
   { key: "earthquakes", label: "Earthquakes", group: "Natural Hazards", color: "#ff5d5d", icon: Activity, fetcher: async () => fromGateway("#ff5d5d", "Earthquakes")(await api.getLiveEarthquakes()) },
   // Both real rows below share NASA EONET's own event feed, split by the
   // category EONET itself already assigns each event (see the backend's
@@ -758,6 +758,40 @@ export const LAYER_DEFS: LayerDef[] = [
     },
   },
 ];
+
+/**
+ * What the map draws (12 Dec 2026): only incidents the AI has read and coded into the nine categories, each as its
+ * category's teardrop pin. The raw feeds below are not drawn: their items go to the AI (news and Telegram reports are
+ * read in full by the escalation pipeline) and appear on the map once coded, so nothing shows twice or uncoded.
+ */
+const UNCODED_LAYERS = new Set(["standing-hotspots", "global-incidents", "live-alert-pins", "conflict-events", "ucdp-conflict-events", "telegram-posts", "osint-alerts"]);
+/** Natural-hazard feeds whose events are natural hazards by definition: drawn as NAT pins. */
+const NATURAL_HAZARD_LAYERS = new Set(["earthquakes", "active-fires", "severe-weather"]);
+
+export const LAYER_DEFS: LayerDef[] = ALL_LAYER_DEFS.filter((d) => !UNCODED_LAYERS.has(d.key)).map((d) =>
+  NATURAL_HAZARD_LAYERS.has(d.key)
+    ? { ...d, color: CATEGORY_BY_CODE.NAT.color, fetcher: async () => (await d.fetcher()).map((p) => ({ ...p, category: "NAT" as const, color: CATEGORY_BY_CODE.NAT.color })) }
+    : d
+);
+
+/** Two pins of the same category on the same day within 5 km, not at two differently named places, are one incident:
+ *  the one with more to say is kept. */
+export function dropDuplicatePins<T extends GlobePoint>(points: T[]): T[] {
+  const kept: T[] = [];
+  const name = (t: string) => t.toLowerCase().split(/[:,—–-]/)[0].replace(/[^a-z\u00c0-\u024f\u0600-\u06ff]+/g, "");
+  const day = (t: string | null) => (t ?? "").slice(0, 10);
+  const km = (a: GlobePoint, b: GlobePoint) => Math.hypot((a.lat - b.lat) * 110.6, (a.lng - b.lng) * 111.3 * Math.cos((a.lat * Math.PI) / 180));
+  for (const p of [...points].sort((a, b) => (b.subtitle?.length ?? 0) - (a.subtitle?.length ?? 0))) {
+    if (!p.category) {
+      kept.push(p);
+      continue;
+    }
+    const dup = kept.some((k) => k.category === p.category && day(k.time) === day(p.time) && km(k, p) <= 5 && (!name(k.title) || !name(p.title) || name(k.title) === name(p.title)));
+    if (!dup) kept.push(p);
+  }
+  return kept;
+}
+
 
 /** Shared between the "My Incidents" layer's own poll and the Incidents
  *  tool's live search results, so a filtered search shows exactly the same
