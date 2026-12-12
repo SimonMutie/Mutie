@@ -175,7 +175,7 @@ const CODING_SCHEMA = {
         people_affected: { type: ["number", "null"], description: "People displaced, affected, infected or protesting, as the article states. Null if none stated." },
         people_affected_quote: { type: ["string", "null"], description: "Verbatim text giving that figure." },
         quote: { type: "string", description: "Verbatim text from the article (6-40 words) that establishes the event." },
-        summary: { type: "string", description: "1-2 sentences in English: what happened, where, when, with what numbers." },
+        summary: { type: "string", description: "2-3 sentences in English answering the 5 Ws and H: who did what to whom, where (place, district, region), when (date), why (motive or cause as reported, else 'motive not reported') and how (method or weapon), with the numbers." },
         confidence: { type: "string", enum: ["high", "medium", "low"] },
       },
     },
@@ -218,7 +218,7 @@ const CODING_SCHEMA = {
           fatalities_quote: { type: ["string", "null"], description: "Verbatim text from the article giving that figure. Null if fatalities is null." },
           trajectory: { type: "string", enum: ["escalation", "continuation", "de-escalation", "unclear"] },
           trajectory_reason: { type: ["string", "null"], description: "One sentence, grounded in the article, saying why (e.g. 'first strike on the city since the 2022 truce')." },
-          what_happened: { type: "string", description: "2-3 sentences in English: who did what to whom, where, when, with what result and what numbers. Attribute contested claims to whoever makes them." },
+          what_happened: { type: "string", description: "2-3 sentences in English answering the 5 Ws and H: who did what to whom, where (place, district, region), when (date), why (motive or cause as reported, else 'motive not reported') and how (method or weapon), with the result and numbers. Attribute contested claims to whoever makes them." },
           significance: { type: ["string", "null"], description: "1-2 sentences in English on why this matters, using only context the article itself provides." },
           confidence: { type: "string", enum: ["high", "medium", "low"], description: "high: the article reports the event directly with specifics. medium: specifics are partial or second-hand. low: vague, unverified claim, or a single party's unsupported allegation." },
         },
@@ -260,7 +260,7 @@ RULES
 
 7a. Take place, date and actors from the BODY of the article, the paragraphs that report the event, never from the headline alone. Headlines compress and mislead; if the body contradicts the headline, the body wins.
 
-8. what_happened must answer, in one or two sentences, all of: WHO (the named attacker and the named target or victims), WHAT (the event and its toll), WHERE (the place, district and region), WHEN (the date) and HOW (the weapon or method: drone strike, airstrike, shelling, ambush, IED, gunmen on motorbikes, arson…). Leave out only what the article does not say, never invent it. significance must be specific to this article. Never write a generic sentence that could describe any conflict. Write them in English whatever the article's language.
+8. what_happened (and a situation_event's summary) must answer all of the 5 Ws and H: WHO (the named perpetrator and the named target or victims), WHAT (the event and its toll), WHERE (the place, district and region), WHEN (the date), WHY (the motive, cause or trigger the article gives, attributed to whoever states it: a land dispute, a robbery, retaliation, a protest over fuel prices…) and HOW (the weapon or method: drone strike, airstrike, shelling, ambush, IED, gunmen on motorbikes, machete, arson…). If the article gives no motive or cause, say "motive not reported". Leave out only what the article does not say, never invent it. significance must be specific to this article. Never write a generic sentence that could describe any conflict. Write them in English whatever the article's language.
 
 9. If the text is cut off, paywalled, or only a teaser, code only what is actually there and lower confidence accordingly; if there is not enough to code, reject as unreadable.
 
@@ -435,8 +435,8 @@ export function verifySituation(raw: RawCoding, article: ArticleForCoding, now =
   const normText = normalizeForMatch(`${article.title}\n${article.text}`);
   if (!textNamesCountry(normText, code) && !(ev.place && lookupKnownPlace(code, ev.place))) return null;
   if (!quoteAppearsIn(ev.quote, normText)) return null;
-  const summary = cleanSentence(ev.summary, 500);
-  if (!summary) return null;
+  const rawSummary = cleanSentence(ev.summary, 500);
+  if (!rawSummary) return null;
   // The date, as for armed events: taken when words in the text give it or it is within two days of publication,
   // else the publication date; an incident more than a week old, by either date, is not news.
   const published = article.publishedAt ? new Date(article.publishedAt) : null;
@@ -476,7 +476,7 @@ export function verifySituation(raw: RawCoding, article: ArticleForCoding, now =
     ...situationTaxonomy(ev, def.taxonomy),
     deaths,
     affected,
-    summary,
+    summary: withFiveWs(rawSummary, { place: cleanSentence(ev.place, 120), admin1: cleanSentence(ev.admin1, 120), country: countryName(code), date: day.toISOString().slice(0, 10), who: [] })!,
     quote: cleanSentence(ev.quote, 320)!,
     confidence,
   };
@@ -488,6 +488,28 @@ function situationTaxonomy(ev: RawSituationEvent, fallback: TaxonomyCode): { tax
   if (!masterCategory) return { taxonomy: fallback, masterCategory: null, incidentType: null };
   const incidentType = subcategoryFor(ev.subcategory, masterCategory, `${ev.summary ?? ""} ${ev.quote ?? ""}`);
   return { taxonomy: masterOf(fallback, null) === masterCategory ? fallback : legacyOf(masterCategory, incidentType), masterCategory, incidentType };
+}
+
+/**
+ * Every incident's details answer the 5 Ws and H (rule 8). The model is told to; this makes sure WHERE and WHEN, which
+ * the platform knows for certain once it has checked them, are always in the text, and that WHO is when the article
+ * names the actors. WHY and HOW come from the article only, never added here.
+ */
+export function withFiveWs(text: string | null, k: { place: string | null; admin1: string | null; country: string; date: string; who: string[] }): string | null {
+  if (!text) return text;
+  const low = text.toLowerCase();
+  const add: string[] = [];
+  const where = [k.place, k.admin1, k.country].filter((x): x is string => !!x && !low.includes(x.toLowerCase()));
+  if (where.length === [k.place, k.admin1, k.country].filter(Boolean).length) add.push(`Where: ${[k.place, k.admin1, k.country].filter(Boolean).join(", ")}.`);
+  const d = new Date(`${k.date}T12:00:00Z`);
+  const dayWords = [k.date, d.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" }), d.toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" })];
+  if (!dayWords.some((w) => low.includes(w.toLowerCase())) && !/\b(?:yesterday|today|last night|this morning|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i.test(text)) {
+    add.push(`When: ${d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}.`);
+  }
+  const who = k.who.filter(Boolean);
+  if (who.length && !who.some((w) => low.includes(w.toLowerCase().slice(0, 12)))) add.push(`Who: ${who.slice(0, 4).join(", ")}.`);
+  if (!/\b(?:motive|because|over (?:a|the)|after (?:a|the)|in retaliation|retaliat|dispute|demand|protest(?:ing|ed)? (?:over|against)|reportedly|believed to|suspected|allegedly|cause)\b/i.test(text)) add.push("Why: motive not reported.");
+  return add.length ? `${text} ${add.join(" ")}`.slice(0, 900) : text;
 }
 
 /** The event's categories as coded, or, when the model gave none, the category its words point to (CON if none). */
@@ -682,7 +704,8 @@ export function verifyCoding(raw: RawCoding, article: ArticleForCoding, now = ne
       fatalities = null;
     }
 
-    const whatHappened = cleanSentence(ev.what_happened, 700);
+    // (A headline matched by rules is only a lead for the AI, not an incident's details: left as it is.)
+    const whatHappened = article.textBasis === "headline" ? cleanSentence(ev.what_happened, 700) : withFiveWs(cleanSentence(ev.what_happened, 700), { place, admin1, country: countryName(countryCode), date: eventDay.toISOString().slice(0, 10), who: ev.actors ?? [] });
     if (!whatHappened) {
       dropReasons.push("no event description");
       continue;
