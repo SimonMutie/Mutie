@@ -11,7 +11,7 @@ import { SITUATION_BY_ID, groupSituationRows, type SituationEvent, type Situatio
 import { hashId, fetchWireArticleItems, fetchTelegramPostItems, TELEGRAM_OUTLET } from "./lib/osintFeed";
 import { candidatePriority, isCandidateText } from "./lib/escalationKeywords";
 import { normalizeForMatch, readArticle } from "./lib/articleReader";
-import { codeArticle, verifyCoding, verifySituation, type VerifiedSituation, synthesizeIncident, fallbackSynthesis, headlineSynthesis, type ArticleForCoding, type VerifiedIndicator, type VerifiedReport, type IncidentSynthesis, type SynthesisSource } from "./lib/escalationCoder";
+import { codeArticle, verifyCoding, verifySituations, type VerifiedSituation, synthesizeIncident, fallbackSynthesis, headlineSynthesis, type ArticleForCoding, type VerifiedIndicator, type VerifiedReport, type IncidentSynthesis, type SynthesisSource } from "./lib/escalationCoder";
 import { resolvePlace, type GeocodeBudget } from "./lib/geocoder";
 import { aiLocate, pointMismatch, reconcileCountry } from "./lib/locationAudit";
 import { flushLessonUses, lessonsForArticle, taughtPlace, taughtSourceRating } from "./lib/training";
@@ -890,14 +890,15 @@ async function processCandidate(env: Env, c: Candidate, geocodeBudget: GeocodeBu
       stats.rejected++;
       await dropFirstPass();
       // Not armed conflict, but it may still be a humanitarian or political event worth showing (lib/situationEvents.ts).
-      const situation = verifySituation(coded.raw, article);
-      if (situation) await storeSituation(env, c, article, situation, geocodeBudget).catch((err) => console.error("[situation] could not store", err));
+      await storeSituations(env, c, article, verifySituations(coded.raw, article), geocodeBudget);
       await finish("rejected", { reason: outcome.rejectionReason, note: outcome.rejectionNote, model: coded.model, title: article.title, textBasis: article.textBasis, publishedAt: article.publishedAt });
       return;
     }
 
     await dropFirstPass();
     await storeReports(env, c.id, outcome.reports, article.text, geocodeBudget, { title: article.title, publishedAt: article.publishedAt });
+    // The non-armed incidents the same article reports (a crime, an arrest, an accident next to the armed events).
+    await storeSituations(env, c, article, verifySituations(coded.raw, article), geocodeBudget);
     stats.reports += outcome.reports.length;
     stats.coded++;
     await finish("coded", { reports: outcome.reports.length, model: coded.model, title: article.title, textBasis: article.textBasis, publishedAt: article.publishedAt });
@@ -934,7 +935,14 @@ async function ensureSituationTable(env: Env): Promise<void> {
   situationReady = true;
 }
 
-async function storeSituation(env: Env, c: Candidate, article: ArticleForCoding, v: VerifiedSituation, budget: GeocodeBudget): Promise<void> {
+/** Every non-armed incident an article reports, each its own record (the first keeps the article's old id). */
+async function storeSituations(env: Env, c: Candidate, article: ArticleForCoding, list: VerifiedSituation[], budget: GeocodeBudget): Promise<void> {
+  for (let k = 0; k < list.length; k++) {
+    await storeSituation(env, c, article, list[k], budget, k).catch((err) => console.error("[situation] could not store", err));
+  }
+}
+
+async function storeSituation(env: Env, c: Candidate, article: ArticleForCoding, v: VerifiedSituation, budget: GeocodeBudget, k = 0): Promise<void> {
   await ensureSituationTable(env);
   const checked = await placeChecked(env, { countryCode: v.countryCode, place: v.place, admin1: v.admin1, modelLat: v.modelLat, modelLon: v.modelLon }, `${article.title}\n${article.text}`, { title: article.title, publishedAt: article.publishedAt }, budget);
   const loc = checked.loc;
@@ -943,7 +951,7 @@ async function storeSituation(env: Env, c: Candidate, article: ArticleForCoding,
     env.DB,
     `INSERT OR REPLACE INTO situation_events (id, article_id, url, domain, title, type, category, severity, country_code, country_name, place, lat, lon, precision, event_date, deaths, affected, summary, quote, confidence, created_at, taxonomy, date_basis, incident_type, master_category)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [`sit:${c.id}`, c.id, c.url, c.domain, article.title, v.type, v.category, v.severity, v.countryCode, v.countryName, loc.precision === "country" ? null : loc.label, loc.lat, loc.lon, loc.precision, v.eventDate, v.deaths, v.affected, v.summary, v.quote, v.confidence, nowIso(), v.taxonomy, v.dateBasis, v.incidentType ?? null, v.masterCategory ?? null]
+    [k === 0 ? `sit:${c.id}` : `sit:${c.id}:${k}`, c.id, c.url, c.domain, article.title, v.type, v.category, v.severity, v.countryCode, v.countryName, loc.precision === "country" ? null : loc.label, loc.lat, loc.lon, loc.precision, v.eventDate, v.deaths, v.affected, v.summary, v.quote, v.confidence, nowIso(), v.taxonomy, v.dateBasis, v.incidentType ?? null, v.masterCategory ?? null]
   );
 }
 
