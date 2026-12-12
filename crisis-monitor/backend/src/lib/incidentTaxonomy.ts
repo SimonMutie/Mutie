@@ -70,6 +70,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
       "jihadiste", "terroriste", "terroristes", "groupe terroriste", "hommes armés non identifiés", "revendiqué", "complot déjoué", "eiis", "état islamique", "gsim", "aqmi",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "attaque jihadiste", "attaque djihadiste", "attaques terroristes", "assaillants", "hommes armés", "individus armés", "individus armés non identifiés", "hani$", "groupes armés terroristes", "gat$", "terroristes présumés", "présumés jihadistes", "présumés djihadistes", "djihadistes présumés", "jihadistes", "combattants", "insurgés", "miliciens", "milices armées", "katiba", "jnim$", "gsim$", "eigs$", "état islamique au sahel", "état islamique en afrique de l'ouest", "eis$", "issp$", "boko haram", "iswap", "daech", "daesh", "al-qaïda", "ansarul islam", "front de libération de l'azawad", "fla$", "csp-dpa", "coordination des mouvements de l'azawad", "rebelles touareg", "fact$", "ccmsr", "rebelles tchadiens", "poste militaire attaqué", "camp militaire attaqué", "attaque contre la position", "attaque de la base", "base militaire attaquée", "position de l'armée", "embuscade tendue", "tombés dans une embuscade", "engins explosifs", "eei$", "explosion d'une mine", "a sauté sur une mine", "sauté sur un engin", "attentat suicide", "roquettes", "drone kamikaze", "frappes de drones", "bombardements", "se sont emparés", "sous blocus", "blocus", "assiégée", "incendié", "incendiés", "villages incendiés", "ont incendié", "pillé", "pillés", "exécutés", "égorgé", "égorgés", "décapité", "décapités", "massacre", "massacres", "tuerie", "tueries", "tués", "tuées", "civils tués", "victimes civiles", "convoi attaqué", "convoi de ravitaillement", "recrutement forcé", "enfants soldats", "prélèvement de la zakat", "imposent la zakat",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "groupe armé non étatique", "groupes armés non étatiques", "présumés terroristes", "éléments terroristes", "éléments armés", "bandes armées", "groupes rebelles", "mouvement rebelle", "mouvements rebelles", "coalition rebelle", "rébellion", "insurrection", "insurgés islamistes", "islamistes armés", "jihadistes présumés", "combattants jihadistes", "milice armée", "miliciens armés", "seigneur de guerre", "attaque meurtrière", "attaques meurtrières", "attaque sanglante", "attaque simultanée", "attaques simultanées", "attaque complexe", "raid", "incursion armée", "incursion terroriste", "assaut contre", "attaque de village", "village attaqué", "localité attaquée", "attaque du camp", "camp attaqué", "poste attaqué", "attaque d'un convoi", "convoi militaire attaqué", "embuscade meurtrière", "pris en embuscade", "engins explosifs improvisés", "explosion d'un engin", "explosion d'engin", "mine antipersonnel", "engin piégé", "véhicule piégé", "voiture piégée", "moto piégée", "ceinture d'explosifs", "double attentat", "attentat à la bombe", "explosion meurtrière", "obus de mortier", "tirs d'obus", "tirs de roquettes", "bombardements aériens", "drone armé", "drones armés", "frappe de drone meurtrière", "bombardé", "pilonné", "pilonnés", "chute de la ville", "contrôle de la localité", "retrait de l'armée", "ville tombée", "sous contrôle des rebelles", "sous contrôle jihadiste", "assiégé", "assiégés", "blocus jihadiste", "blocus terroriste", "fermeture des routes par", "maisons incendiées", "greniers incendiés", "boutiques incendiées", "cases incendiées", "bétail emporté", "bœufs emportés", "enlèvement de bétail", "exécutions sommaires de civils", "exécutés sommairement", "décapitation", "massacre de civils", "tuerie de masse", "fosse commune", "charnier", "dizaines de morts", "bilan lourd", "bilan provisoire", "villageois tués", "fidèles tués", "chrétiens tués", "musulmans tués", "imam tué", "chef de village tué", "chef coutumier tué", "conseiller municipal tué", "enseignant tué", "élèves enlevés", "femmes enlevées", "recrutement d'enfants", "enfants associés", "violences sexuelles liées au conflit", "esclaves sexuelles", "mariage forcé", "prêche", "prêches forcés", "impôt islamique", "zakat forcée", "interdiction de circuler", "engins explosifs posés", "déminage", "adf$", "m23$", "afc$", "alliance fleuve congo", "codeco$", "twirwaneho", "nyatura", "fdlr$", "maï-maï", "mai-mai", "raia mutomboki", "wazalendo", "red-tabara", "fln$", "mfdc$", "polisario", "aqmi$", "al-mourabitoune", "iswap$",
+      // Headline verbs in the present, as French headlines use them.
+      "tuent", "abattent", "attaquent", "massacrent", "égorgent", "exécutent", "incendient", "pillent", "enlèvent", "sèment la terreur", "sème la terreur", "terrorisent", "prennent le contrôle", "s'emparent", "assiègent", "bombardent", "pilonnent", "frappent",
     ],
     ar: [
       "اشتباكات", "اشتباك", "معارك", "معركة", "قتال", "نزاع مسلح", "قصف", "غارة", "غارات", "غارة جوية", "مسيرة", "مسيّرة", "طائرة مسيرة", "صاروخ", "صواريخ", "مدفعية", "حصار",
@@ -122,6 +126,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
       "justice populaire", "lynchage", "corps sans vie", "retrouvé mort", "tué par balle", "abattu", "poignardé", "viol",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "braquages", "braqué", "voleurs de bétail", "cambrioleurs", "agressée", "poignardée", "tué à l'arme blanche", "coups de couteau", "coups de machette", "meurtres", "assassinée", "abattus", "retrouvée morte", "cadavre", "zaraguinas", "zaraguina", "grand banditisme", "enlèvement contre rançon", "kidnappeurs", "trafiquants", "stupéfiants", "saisie de drogue", "chanvre indien", "tramadol", "orpailleurs", "vindicte populaire", "lynché", "violée", "viols", "escroquerie", "cybercriminalité", "incendie criminel", "racket", "extorsion", "délinquants", "délinquance", "gangs", "microbes", "bébés noirs",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "malfrats", "malfaiteurs", "voyous", "truands", "bandits", "bandits de grand chemin", "vol à l'arraché", "arrachage", "vol de sac", "pickpocket", "vol de motos", "vols de motos", "vol de voiture", "vol de véhicule", "vol de bœufs", "vols de bétail", "voleurs de bœufs", "vol de câbles", "vol de carburant", "cambriolés", "effraction", "attaque à main armée", "braquée", "braquage d'une banque", "braquage d'un bus", "attaque d'un bus", "attaque d'un car", "rançonnés", "rançonnage", "escrocs", "arnaque", "arnaqueurs", "brouteurs", "feymen", "faux billets", "fausse monnaie", "cyberescroquerie", "agressions", "agresseurs", "agression à la machette", "coupe-coupe", "arme blanche", "armes blanches", "coups et blessures", "tabassé", "passé à tabac", "brûlé vif", "brûlés vifs", "immolé", "meurtrier", "homicide volontaire", "tué par balles", "abattue", "règlement de comptes", "balle perdue", "crime passionnel", "drame conjugal", "féminicide", "infanticide", "parricide", "crime rituel", "crimes rituels", "sorcellerie", "accusé de sorcellerie", "découverte macabre", "corps calciné", "retrouvé pendu", "violées", "viol collectif", "pédophilie", "abus sexuels", "attentat à la pudeur", "enlèvement d'enfant", "traite des personnes", "trafic d'enfants", "trafic de migrants", "passeurs", "trafiquants de drogue", "cocaïne", "cannabis", "chanvre", "kush", "saisie de cocaïne", "détention illégale d'armes", "armes de fabrication artisanale", "fusil de chasse", "kalachnikov", "contrebande de carburant", "trafic d'or", "exploitation illégale", "braconnage", "braconniers", "trafic d'ivoire", "coupe illégale de bois", "incendie volontaire", "dahalos", "kulunas", "gnambros", "coupeurs de routes", "bandes rivales", "guerre des gangs", "bagarre rangée", "rixe", "rixes", "échauffourées", "bastonnades",
+      // Headline verbs in the present, as French headlines use them.
+      "tue$", "abat", "braquent", "braque", "agressent", "agresse", "lynchent", "poignarde", "poignardent", "dépouillent", "dépouille", "rançonnent", "volent", "dévalisent", "dévalise", "cambriolent", "égorge", "assassine", "assassinent", "violent une", "viole une",
     ],
     ar: ["جريمة قتل", "جريمة", "قتل", "سطو مسلح", "سرقة", "عصابة", "عصابات", "تهريب", "اتجار بالبشر", "مخدرات", "سلب", "نهب", "طعن", "اغتصاب", "جثة"],
     pt: ["homicídio", "assassinato", "assassinado", "assalto à mão armada", "assalto", "roubo", "gangues", "tráfico de droga", "tráfico humano", "contrabando", "linchamento", "baleado", "esfaqueado", "corpo encontrado", "violação"],
@@ -163,6 +171,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
       "neutralisé", "neutralisés", "garde républicaine",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "fds$", "forces de défense et de sécurité", "forces armées", "militaires", "soldats", "fama$", "faca$", "armée nationale tchadienne", "armée tchadienne", "armée malienne", "armée burkinabè", "armée burkinabé", "armée nigérienne", "forces armées nigériennes", "forces armées centrafricaines", "vdp$", "volontaires pour la défense de la patrie", "bir$", "bataillon d'intervention rapide", "brigade d'intervention rapide", "gendarmes", "garde nationale", "police nationale", "policiers", "forces de l'ordre", "opération de ratissage", "terroristes neutralisés", "ont neutralisé", "aviation militaire", "vecteurs aériens", "drones de l'armée", "arrestation", "interpellés", "interpellation", "garde à vue", "mandat de dépôt", "déféré au parquet", "détenu", "détenus", "enlevé par des hommes en uniforme", "gaz lacrymogènes", "couvre-feu", "état d'urgence", "mutins", "désertion", "africa corps", "wagner", "instructeurs russes", "minusca", "casques bleus", "force multinationale mixte", "mnjtf",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "forces de défense", "forces de sécurité", "éléments de la police", "agents de police", "agents de l'ordre", "fardc$", "garde présidentielle", "police militaire", "pnc$", "police nationale congolaise", "fpi$", "fdsi$", "fanci$", "forces spéciales", "unité d'intervention", "brigade anti-criminalité", "bac$", "brigade anti-gang", "opération coup de poing", "opération de sécurisation", "descente de police", "rafle", "rafles", "coup de filet", "démantèlement", "démantelé", "démanteler", "réseau démantelé", "neutralisation", "abattu par la police", "abattus par l'armée", "bavure militaire", "tirs des forces de l'ordre", "tirs de sommation", "balles réelles", "matraque", "bastonnade", "brutalités policières", "violences policières", "torture", "torturé", "sévices", "mauvais traitements", "détention arbitraire", "détention illégale", "enlevé par des agents", "exécution extrajudiciaire", "décès en détention", "évadés", "mutinerie à la prison", "prison centrale", "maison d'arrêt", "gardé à vue", "placé en garde à vue", "écroué", "incarcéré", "déféré", "présentés à la presse", "présumés terroristes arrêtés", "appréhendé", "appréhendés", "mis aux arrêts", "aux arrêts", "alpagué", "cueilli par la police", "état de siège", "zone rouge", "zone militaire", "restriction de circulation", "interdiction de circulation des motos", "interdiction des motos", "barrage de police", "barrages routiers", "contrôles routiers", "frappes de l'armée", "frappes aériennes de l'armée", "aviation de l'armée", "hélicoptère de combat", "avions de chasse", "drones turcs", "bayraktar",
+      // Headline verbs in the present, as French headlines use them.
+      "interpellent", "arrêtent", "neutralisent", "dispersent", "répriment", "tirent sur", "ouvrent le feu", "abattent un",
     ],
     ar: ["عملية عسكرية", "قوات الأمن", "الشرطة", "اعتقالات", "اعتقال", "اعتقل", "حملة أمنية", "مداهمة", "إطلاق النار", "الرصاص الحي", "الغاز المسيل للدموع", "قمع", "إعدام ميداني", "اختفاء قسري"],
     pt: ["operação militar", "operação policial", "detidos", "detenções", "gás lacrimogéneo", "balas reais", "repressão", "execuções sumárias", "desaparecimento forçado", "fuga da cadeia"],
@@ -194,6 +206,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     fr: ["manifestants", "émeute", "émeutes", "protestation", "grève", "grève générale", "ville morte", "villes mortes", "barricades", "pneus brûlés", "pillage", "saccagé", "incendié", "marche",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "marche de protestation", "sit-in", "grévistes", "journée ville morte", "émeutiers", "routes barricadées", "jets de pierres", "heurts", "soulèvement", "révolte", "contestation", "mouvement d'humeur", "débrayage", "enseignants en grève", "élèves en grève", "étudiants en grève", "pénurie de carburant", "vie chère",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "manifestation interdite", "manifestation dispersée", "manifestation réprimée", "manifestation pacifique", "marche pacifique", "marche de colère", "grève illimitée", "grève de la faim", "préavis de grève", "arrêt de travail", "opération ville morte", "journée sans", "casseurs", "pillages", "barrages de fortune", "routes bloquées", "axe bloqué", "pneus enflammés", "échauffourées", "affrontements avec la police", "mouvement de protestation", "motos-taxis en grève", "conducteurs de motos-taxis", "zémidjans", "benskineurs", "taxis-motos", "transporteurs en grève", "commerçants en grève", "élèves dans la rue", "étudiants en colère", "pénurie d'eau", "coupures d'eau", "délestages", "coupures d'électricité", "hausse du prix du carburant", "pénurie de gaz",
+      // Headline verbs in the present, as French headlines use them.
+      "manifestent", "marchent contre", "descendent dans la rue", "bloquent les routes", "paralysent", "débrayent",
     ],
     ar: ["احتجاج", "احتجاجات", "مظاهرات", "مظاهرة", "متظاهرين", "أعمال شغب", "شغب", "إضراب", "عصيان مدني", "اعتصام"],
     pt: ["manifestação", "manifestações", "manifestantes", "protestos", "motins", "distúrbios", "greve", "pilhagem", "barricadas", "pneus queimados"],
@@ -227,6 +243,8 @@ export const TAXONOMY: TaxonomyCategory[] = [
     fr: ["conflit communautaire", "affrontements intercommunautaires", "violences intercommunautaires", "conflit ethnique", "violences ethniques", "conflit foncier", "éleveurs", "agriculteurs et éleveurs", "conflit agropastoral", "représailles", "chefferie", "massacre", "tuerie",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "conflit intercommunautaire", "conflits intercommunautaires", "affrontements entre communautés", "conflit agriculteurs-éleveurs", "conflit éleveurs-agriculteurs", "conflit agriculteurs éleveurs", "éleveurs peuls", "transhumants", "transhumance", "litige foncier", "conflit de chefferie", "milice d'autodéfense", "groupe d'autodéfense", "dozos", "dan na ambassagou", "koglweogo", "conflit entre villages", "razzia", "affrontements tribaux", "conflit tribal",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "tensions intercommunautaires", "conflit interethnique", "affrontements interethniques", "conflit entre éleveurs et agriculteurs", "conflits agropastoraux", "éleveurs et agriculteurs", "éleveurs transhumants", "éleveurs nomades", "dégâts champêtres", "champs dévastés", "conflits fonciers", "litiges fonciers", "conflit domanial", "conflit de terres", "conflit de limites", "succession à la chefferie", "crise de chefferie", "expédition punitive", "vendetta", "milices d'autodéfense", "groupes d'autodéfense", "chasseurs traditionnels", "dozo", "donsos", "rugaga", "comité de vigilance", "comités de vigilance", "vigilants", "razzias", "vol de bétail entre", "villages rivaux", "clans rivaux", "affrontements entre clans", "communautés rivales", "mbororos", "massalit", "zaghawa", "hema", "lendu", "bayanzi",
     ],
     ar: ["اشتباكات قبلية", "نزاع قبلي", "قبلية", "صراع قبلي", "عنف طائفي", "طائفي", "اقتتال قبلي", "ثأر", "نزاع على الأرض", "الرعاة", "المزارعين"],
     pt: ["violência comunitária", "conflitos étnicos", "conflito étnico", "confrontos entre comunidades", "conflito de terras", "pastores", "represálias", "massacre"],
@@ -260,6 +278,8 @@ export const TAXONOMY: TaxonomyCategory[] = [
     fr: ["violence politique", "assassinat politique", "tentative d'assassinat", "tentative de coup d'état", "coup d'état", "putsch", "mutinerie", "junte", "violences électorales", "violences post-électorales", "opposants arrêtés", "journaliste tué", "journaliste enlevé",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "violences politiques", "militants du parti", "leader de l'opposition", "manifestation de l'opposition", "dissolution des partis", "suspension des partis", "enlèvement d'un opposant", "journaliste arrêté", "activiste enlevé", "défenseur des droits", "menaces de mort", "discours de haine", "incitation à la violence", "appel à la violence",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "violence électorale", "contentieux électoral", "fraude électorale", "proclamation des résultats", "contestation des résultats", "opposants", "opposant", "chef de file de l'opposition", "meeting interdit", "meeting dispersé", "siège du parti", "siège du parti incendié", "permanence du parti", "militants arrêtés", "militants enlevés", "suspension des activités des partis", "coup d'etat", "tentative de putsch", "putschistes", "militaires au pouvoir", "transition militaire", "atteinte à la sûreté de l'état", "sûreté de l'état", "haute trahison", "journaliste agressé", "média suspendu", "médias suspendus", "défenseur des droits de l'homme", "propos haineux", "incitation à la haine", "appel au meurtre", "appels à la violence", "fnd c", "fndc$", "forces vives", "imbonerakure", "milice du parti", "jeunesse du parti",
     ],
     ar: ["اغتيال", "محاولة اغتيال", "انقلاب", "محاولة انقلاب", "تمرد عسكري", "عنف سياسي", "عنف انتخابي", "اعتقال معارضين", "صحفي"],
     pt: ["violência política", "assassinato político", "tentativa de golpe", "golpe de estado", "golpe militar", "violência eleitoral", "violência pós-eleitoral", "jornalista morto"],
@@ -292,6 +312,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     fr: ["inondation", "inondations", "crue", "pluies diluviennes", "pluies torrentielles", "cyclone", "tempête", "sécheresse", "glissement de terrain", "éboulement", "séisme", "tremblement de terre", "éruption volcanique", "incendie de forêt", "feux de brousse", "sinistrés", "emportés par les eaux",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "fortes pluies", "crues", "maisons effondrées", "vents violents", "invasion acridienne", "criquets pèlerins",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "inondé", "inondés", "pluie diluvienne", "débordement du fleuve", "montée des eaux", "habitations détruites", "cases effondrées", "sans-abri", "éboulements", "glissements de terrain", "coulée de boue", "vent violent", "déficit pluviométrique", "criquets", "chenilles légionnaires", "feu de brousse",
+      // Headline verbs in the present, as French headlines use them.
+      "inondent", "emportent des maisons", "engloutit", "submergent",
     ],
     ar: ["فيضانات", "فيضان", "سيول", "أمطار غزيرة", "إعصار", "عاصفة", "جفاف", "انهيار أرضي", "انزلاق", "زلزال", "هزة أرضية", "حرائق", "حريق غابات", "انهيار سد"],
     pt: ["inundação", "inundações", "cheias", "chuvas torrenciais", "ciclone", "tempestade", "seca", "deslizamento de terra", "sismo", "terramoto", "incêndio florestal", "desalojados"],
@@ -326,6 +350,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     fr: ["accident de la route", "accident de la circulation", "collision", "accident de bus", "déraillement", "crash d'avion", "accident d'avion", "naufrage", "chavire", "chaviré", "noyade", "noyés", "explosion d'usine", "effondrement", "éboulement d'une mine", "incendie", "incendie du marché", "bousculade", "électrocuté",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "accident routier", "camion-citerne", "explosion", "marché incendié", "immeuble effondré", "site d'orpaillage effondré", "chavirement", "pirogue chavirée", "crash", "électrocution", "foudroyé", "calcinés",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "accident grave", "accident mortel", "grave accident", "collision frontale", "choc frontal", "renversé par", "percuté", "percutée", "fauché", "fauchée", "dérapage", "sortie de route", "perte de contrôle", "explosion de citerne", "déflagration", "violent incendie", "marché en feu", "dépôt en feu", "maison en feu", "effondrement d'un immeuble", "bâtiment effondré", "école effondrée", "pont effondré", "éboulement minier", "puits minier", "site minier", "creuseurs", "orpailleurs piégés", "noyades", "noyé", "noyée", "naufragés", "électrocutés", "foudroyés", "asphyxie", "intoxication au gaz", "blessés graves", "morts sur le coup",
+      // Headline verbs in the present, as French headlines use them.
+      "chavirent", "se renverse", "se renversent", "s'effondre", "s'effondrent", "s'écrase", "prend feu", "prennent feu", "se noie", "se noient", "percute", "percutent", "fauche", "collision mortelle", "collisions mortelles", "drame de la route", "hécatombe sur la route", "violente collision",
     ],
     ar: ["حادث مروري", "حادث سير", "تصادم", "انقلاب حافلة", "تحطم طائرة", "غرق قارب", "غرق مركب", "غرق", "انهيار مبنى", "انهيار منجم", "انفجار", "حريق", "تدافع"],
     pt: ["acidente de viação", "acidente rodoviário", "colisão", "descarrilamento", "queda de avião", "naufrágio", "afogamento", "desabamento", "incêndio", "explosão", "debandada"],
@@ -359,6 +387,8 @@ export const TAXONOMY: TaxonomyCategory[] = [
     fr: ["épidémie", "flambée", "choléra", "ebola", "fièvre jaune", "rougeole", "méningite", "variole simienne", "mpox", "fièvre de lassa", "intoxication alimentaire", "empoisonnement", "malnutrition", "famine", "urgence sanitaire", "cas suspects", "cas confirmés", "maladie inconnue", "grève des médecins",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "dengue", "variole du singe", "hépatite e", "diphtérie",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "épidémies", "flambée épidémique", "foyer épidémique", "cas positifs", "nouveaux cas", "létalité", "fièvre hémorragique", "marburg", "lassa", "peste pulmonaire", "anthrax", "poliomyélite", "coqueluche", "grippe aviaire", "empoisonnés", "alcool frelaté", "eau contaminée", "mal mystérieux", "décès mystérieux",
     ],
     ar: ["تفشي", "وباء", "كوليرا", "إيبولا", "حمى", "الحصبة", "التهاب السحايا", "تسمم", "سوء التغذية", "مجاعة", "حالات إصابة", "أزمة صحية", "طوارئ صحية"],
     pt: ["surto", "epidemia", "cólera", "ébola", "sarampo", "meningite", "febre amarela", "intoxicação", "envenenamento", "desnutrição", "fome", "emergência sanitária", "casos suspeitos"],
@@ -387,7 +417,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
       "unidentified vessel", "skiff", "ukmto", "illegal fishing", "iuu fishing", "maritime smuggling", "naval confrontation", "territorial waters", "coast guard", "migrant boat",
       "boat carrying migrants", "migrants drowned", "shipwreck off", "maritime incident",
     ],
-    fr: ["piraterie", "pirates", "navire détourné", "détournement de navire", "marins enlevés", "pêche illégale", "garde-côtes", "embarcation de migrants", "pirogue", "naufrage de migrants"],
+    fr: ["piraterie", "pirates", "navire détourné", "détournement de navire", "marins enlevés", "pêche illégale", "garde-côtes", "embarcation de migrants", "pirogue", "naufrage de migrants",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "navire attaqué", "pêche illicite", "pirogue de migrants",
+    ],
     ar: ["قرصنة", "قراصنة", "اختطاف سفينة", "سفينة", "زورق", "خفر السواحل", "قارب مهاجرين", "صيد غير قانوني"],
     pt: ["pirataria", "piratas", "navio sequestrado", "tripulação raptada", "pesca ilegal", "guarda costeira"],
     es: ["piratería", "piratas", "buque secuestrado", "pesca ilegal", "guardacostas", "cayuco"],
@@ -417,6 +450,8 @@ export const TAXONOMY: TaxonomyCategory[] = [
     fr: ["incursion", "violation de la frontière", "frontière fermée", "fermeture de la frontière", "afflux de réfugiés", "migrants morts", "migrants disparus", "expulsés", "refoulés", "poste frontière attaqué",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "poste frontalier", "migrants", "passeurs", "franchissement illégal",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "poste frontière", "incursions", "migration irrégulière", "contrebande transfrontalière",
     ],
     ar: ["توغل", "الحدود", "إغلاق الحدود", "عبور الحدود", "لاجئين", "تدفق اللاجئين", "مهاجرين", "ترحيل"],
     pt: ["incursão", "fronteira encerrada", "encerramento da fronteira", "refugiados", "migrantes mortos", "deportados"],
@@ -448,6 +483,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     fr: ["enlèvement", "enlèvements", "enlevé", "enlevés", "kidnappé", "kidnappés", "kidnapping", "otage", "otages", "prise d'otages", "rançon", "libérés", "disparu", "disparus", "porté disparu",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "enlevée", "enlevées", "rapt", "séquestré", "portés disparus", "libération des otages",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "rapts", "kidnappings", "kidnappée", "prise d'otage", "pris en otage", "séquestration", "séquestrée", "portée disparue", "libéré par ses ravisseurs", "ravisseurs", "demande de rançon", "contre rançon", "enlèvement d'enfants", "enlèvement d'un élève", "enlèvement d'élèves",
+      // Headline verbs in the present, as French headlines use them.
+      "enlève", "kidnappent", "kidnappe", "séquestrent", "prennent en otage",
     ],
     ar: ["اختطاف", "خطف", "مختطفين", "رهائن", "رهينة", "فدية", "مفقود", "مفقودين", "اختفاء"],
     pt: ["rapto", "raptados", "raptado", "sequestro", "sequestrados", "reféns", "resgate", "desaparecido", "desaparecidos"],
@@ -479,6 +518,8 @@ export const TAXONOMY: TaxonomyCategory[] = [
     fr: ["déplacés", "déplacement massif", "déplacés internes", "réfugiés", "camp de déplacés", "camp de réfugiés", "ont fui", "fuient", "exode", "crise humanitaire", "accès humanitaire", "travailleurs humanitaires", "convoi humanitaire", "pillage de l'aide",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "pdi$", "afflux de réfugiés", "personnes déplacées", "convoi humanitaire attaqué", "humanitaires enlevés",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "demandeurs d'asile", "sinistrés", "sans-abri", "site de déplacés", "exode massif", "populations en fuite", "villages vidés", "urgence humanitaire", "agents humanitaires", "entraves humanitaires",
     ],
     ar: ["نزوح", "نازحين", "النازحين", "لاجئين", "مخيم", "فروا", "أزمة إنسانية", "المساعدات الإنسانية", "قافلة مساعدات", "عمال الإغاثة"],
     pt: ["deslocados", "deslocação", "refugiados", "campo de deslocados", "fugiram", "crise humanitária", "ajuda humanitária", "trabalhadores humanitários"],
@@ -511,6 +552,8 @@ export const TAXONOMY: TaxonomyCategory[] = [
     fr: ["sabotage", "délestage", "coupure d'électricité", "panne générale", "black-out", "coupure d'internet", "internet coupé", "réseaux sociaux bloqués", "câble sous-marin", "cyberattaque", "piratage", "pénurie de carburant", "aéroport fermé", "vols suspendus",
       // Comprehensive French (12 Dec 2026): the Sahel, Chad and Central Africa.
       "réseaux sociaux suspendus", "délestages",
+      // Francophone Africa, local variants included (12 Dec 2026).
+      "coupure de l'internet", "internet suspendu", "restriction d'internet", "coupures de courant", "pénurie d'eau", "rupture d'approvisionnement", "piratage informatique",
     ],
     ar: ["تخريب", "انقطاع الكهرباء", "انقطاع التيار", "انقطاع الإنترنت", "قطع الإنترنت", "هجوم سيبراني", "اختراق", "أزمة وقود", "شح الوقود", "إغلاق المطار", "تعليق الرحلات", "خط أنابيب"],
     pt: ["sabotagem", "apagão", "corte de energia", "corte de internet", "ataque informático", "ciberataque", "escassez de combustível", "aeroporto encerrado"],
@@ -570,6 +613,8 @@ export const EARLY_WARNING: string[] = [
   "taharuki", "hali ya taharuki", "hofu imetanda", "sintofahamu", "hali ya hatari", "amri ya kutotoka nje", "ulinzi umeimarishwa", "ulinzi mkali", "askari wameongezwa", "wakazi wakimbia", "wakazi wamekimbia", "milio ya risasi imesikika", "tishio", "kitisho", "vitisho vya kuuawa", "kutishiwa maisha",
   // French early warning (12 Dec 2026).
   "tension vive", "climat de peur", "psychose", "panique", "population en fuite", "fuient leurs villages", "menace terroriste", "alerte sécuritaire", "renforcement du dispositif sécuritaire", "dispositif sécuritaire renforcé", "situation sécuritaire", "dégradation de la situation sécuritaire", "tirs entendus", "coups de feu entendus", "détonations", "mouvements suspects", "présence d'hommes armés", "présence des terroristes", "signalés", "ultimatum lancé", "appel à manifester", "appel à la grève", "préavis de grève",
+  // Francophone early warning (12 Dec 2026).
+  "insécurité grandissante", "recrudescence de l'insécurité", "regain de violence", "regain de tension", "montée de l'insécurité", "tension palpable", "climat tendu", "la peur s'installe", "les populations fuient", "menace jihadiste", "menace terroriste", "alerte maximale", "vigilance accrue", "renforts militaires", "déploiement de troupes", "mouvements de troupes", "bruits de bottes", "tirs nourris", "tirs sporadiques", "coups de feu", "détonations entendues", "explosion entendue", "rumeurs d'attaque", "messages de menace", "lettres de menace", "appel au soulèvement", "appel à la désobéissance", "mot d'ordre de grève", "journée de mobilisation",
 ];
 
 /**
@@ -612,32 +657,42 @@ export const COUNTRY_TERMS: Record<string, string[]> = {
   ET: ["ethnic clashes", "militia violence", "fano", "regional armed conflict", "shene", "command post"],
   SO: ["clan clashes", "al-shabaab attack", "inter-clan conflict", "ma'awisley", "macawisley"],
   SD: ["tribal clashes", "militia violence", "armed clashes", "rapid support forces", "janjaweed"],
-  CD: ["rebel attacks", "militia activity", "community massacre", "armed group clashes", "m23", "adf$", "codeco", "wazalendo", "mai-mai", "mai mai"],
+  CD: ["rebel attacks", "militia activity", "community massacre", "armed group clashes", "m23", "adf$", "codeco", "wazalendo", "mai-mai", "mai mai", "fardc$", "pnc$", "m23$", "afc$", "alliance fleuve congo", "codeco$", "twirwaneho", "nyatura", "fdlr$", "maï-maï", "raia mutomboki", "réservistes", "creuseurs", "creuseurs artisanaux", "kuluna", "kulunas", "miliciens", "hommes armés", "coupeurs de route", "bombes", "obus"],
   MZ: ["insurgent attacks", "cabo delgado violence", "militant activity", "al-shabaab"],
   CF: [
     "anti-balaka", "antibalaka", "ex-séléka", "ex-seleka", "séléka", "seleka", "retour, réclamation et réhabilitation", "3r$", "du 3r$", "le 3r$", "les 3r$", "rebelles du 3r", "groupe 3r", "de l'upc$", "rebelles de l'upc", "du mpc$", "de la cpc$", "rebelles de la cpc", "sidiki", "upc$", "unité pour la paix en centrafrique", "ali darassa",
     "mpc$", "fprc$", "cpc$", "coalition des patriotes pour le changement", "azande ani kpi gbe", "aakg", "zaraguinas", "zaraguina", "coupeurs de route", "faca$", "forces armées centrafricaines",
     "minusca", "casques bleus", "wagner", "africa corps", "instructeurs russes", "lra$", "armée de résistance du seigneur", "transhumance", "transhumants", "peuls armés", "éléments armés",
-    "porteurs d'armes", "exactions", "mbororo", "kpengba", "tiri$", "turugu", "a-turugu", "gbanda", "bîa$", "ville morte", "bambouti", "milice zandé", "milice zande", "wagner", "officers' union", "ouis$", "requins$", "bêafrîka", "ködörösêse", "bira$", "kpale", "zo kue", "aturugu", "a-turugu", "asurusu", "hommes armés",
-  ],
-  CM: ["separatist violence", "anglophone crisis", "lockdown", "ghost town", "amba", "ambazonia", "amba boys", "mnjtf", "coupeurs de route", "'yan bindiga", "garkuwa da mutane", "sécessionnistes", "séparatistes", "boko haram", "noso$", "extrême-nord", "villes mortes", "enlèvements", "bir$", "bataillon d'intervention rapide"],
-  ML: ["jihadist attacks", "armed group activity", "community defence militia", "bandit attacks", "fama$", "jnim", "fla$", "africa corps", "eigs$", "jnim$", "gsim$", "jama'at nusrat al-islam", "état islamique au sahel", "csp-dpa", "katiba macina", "dan na ambassagou", "dozos", "hommes armés non identifiés", "hani$", "blocus", "wagner", "frappes de drones", "terroristes neutralisés"],
-  BF: ["jihadist attacks", "vdp$", "koglweogo", "armed group activity", "issp$", "volontaires pour la défense de la patrie", "fds$", "bir$", "bataillon d'intervention rapide", "jnim$", "gsim$", "ansarul islam", "eigs$", "hani$", "blocus", "convoi de ravitaillement", "dozos", "terroristes neutralisés"],
-  NE: ["jihadist attacks", "bandit attacks", "lakurawa", "community defence", "eigs$", "issp$", "'yan bindiga", "garkuwa da mutane", "'yan ta'adda", "fds$", "jnim$", "boko haram", "iswap", "bandits armés", "coupeurs de route", "garde nationale", "forces armées nigériennes", "position de l'armée", "terroristes neutralisés"],
+    "porteurs d'armes", "exactions", "mbororo", "kpengba", "tiri$", "turugu", "a-turugu", "gbanda", "bîa$", "ville morte", "bambouti", "milice zandé", "milice zande", "wagner", "officers' union", "ouis$", "requins$", "bêafrîka", "ködörösêse", "bira$", "kpale", "zo kue", "aturugu", "a-turugu", "asurusu", "hommes armés","requins"],
+  CM: ["separatist violence", "anglophone crisis", "lockdown", "ghost town", "amba", "ambazonia", "amba boys", "mnjtf", "coupeurs de route", "'yan bindiga", "garkuwa da mutane", "sécessionnistes", "séparatistes", "boko haram", "noso$", "extrême-nord", "villes mortes", "enlèvements", "bir$", "bataillon d'intervention rapide", "benskineurs", "benskin", "moto-taximen", "ambaboys", "prise d'otages", "feymen"],
+  ML: ["jihadist attacks", "armed group activity", "community defence militia", "bandit attacks", "fama$", "jnim", "fla$", "africa corps", "eigs$", "jnim$", "gsim$", "jama'at nusrat al-islam", "état islamique au sahel", "csp-dpa", "katiba macina", "dan na ambassagou", "dozos", "hommes armés non identifiés", "hani$", "blocus", "wagner", "frappes de drones", "terroristes neutralisés", "donsos", "terroristes"],
+  BF: ["jihadist attacks", "vdp$", "koglweogo", "armed group activity", "issp$", "volontaires pour la défense de la patrie", "fds$", "bir$", "bataillon d'intervention rapide", "jnim$", "gsim$", "ansarul islam", "eigs$", "hani$", "blocus", "convoi de ravitaillement", "dozos", "terroristes neutralisés", "rugaga"],
+  NE: ["jihadist attacks", "bandit attacks", "lakurawa", "community defence", "eigs$", "issp$", "'yan bindiga", "garkuwa da mutane", "'yan ta'adda", "fds$", "jnim$", "boko haram", "iswap", "bandits armés", "coupeurs de route", "garde nationale", "forces armées nigériennes", "position de l'armée", "terroristes neutralisés", "hani$", "garde nationale du niger"],
   LY: ["radaa", "rada'a", "stability support apparatus", "444 brigade", "haftar", "tareq ben ziyad", "ghnewa", "جهاز الردع", "جهاز دعم الاستقرار"],
   EG: ["wilayat sinai", "sinai province", "sinai tribal union", "hasm$", "ولاية سيناء", "اتحاد قبائل سيناء"],
-  TD: ["mnjtf", "transhumance", "conflit éleveurs", "conflit agriculteurs éleveurs", "'yan bindiga", "'yan ta'adda", "fact$", "ccmsr", "rebelles tchadiens", "armée nationale tchadienne", "lac tchad", "îles du lac", "massalit", "zaghawa", "ouaddaï", "tibesti", "miski", "kouri bougoudi", "orpailleurs", "coupeurs de route", "zaraguinas", "forces de soutien rapide", "réfugiés soudanais", "conflit éleveurs-agriculteurs", "conflit agriculteurs-éleveurs", "boko haram", "milices arabes", "قطاع الطرق", "المتمردين"],
-  BJ: ["parc w", "pendjari", "jnim$"],
-  TG: ["jnim$"],
+  TD: ["mnjtf", "transhumance", "conflit éleveurs", "conflit agriculteurs éleveurs", "'yan bindiga", "'yan ta'adda", "fact$", "ccmsr", "rebelles tchadiens", "armée nationale tchadienne", "lac tchad", "îles du lac", "massalit", "zaghawa", "ouaddaï", "tibesti", "miski", "kouri bougoudi", "orpailleurs", "coupeurs de route", "zaraguinas", "forces de soutien rapide", "réfugiés soudanais", "conflit éleveurs-agriculteurs", "conflit agriculteurs-éleveurs", "boko haram", "milices arabes", "قطاع الطرق", "المتمردين", "djandjawid", "janjawid", "éleveurs transhumants", "clandomen"],
+  BJ: ["parc w", "pendjari", "jnim$", "zémidjans", "parc pendjari"],
+  TG: ["jnim$", "attaque terroriste", "savanes", "zémidjans", "kekeno"],
   GH: ["bawku", "galamsey", "sakawa", "chieftaincy clash"],
   ZW: ["mashurugwi", "makorokoza", "machete gang"],
   AO: ["flec$", "garimpeiros"],
   LR: ["kush$", "zogos", "ritualistic killing"],
-  CI: ["microbes", "brouteurs"],
-  GA: ["crime rituel", "crimes rituels"],
-  CG: ["bébés noirs", "ninjas nsiloulou", "bitumba", "basoda"],
+  CI: ["microbes", "brouteurs", "enfants en conflit avec la loi", "gnambros", "coupeurs de route", "dozos", "fanci$", "fdsi$", "forces armées de côte d'ivoire", "jihadistes", "attaque terroriste"],
+  GA: ["crime rituel", "crimes rituels", "prélèvement d'organes", "organes humains"],
+  CG: ["bébés noirs", "ninjas nsiloulou", "bitumba", "basoda", "kulunas", "ninjas", "nsiloulou"],
   GQ: ["guinea ecuatorial detenidos"],
   NA: ["skietery", "moord$", "rooftog"],
+  SN: ["mfdc$", "casamance", "agresseurs", "chauffards", "émigration clandestine", "pirogues de migrants", "barça ou barsakh", "pastef", "sonko", "forces de défense et de sécurité"],
+  GN: ["fndc$", "forces vives", "axe hamdallaye-bambeto", "axe le prince", "bérets rouges", "forces spéciales", "junte", "doumbouya", "manifestations"],
+  MG: ["dahalos", "vindicte populaire", "vol de zébus", "zébus", "malaso", "kidnapping", "gendarmerie nationale"],
+  BI: ["imbonerakure", "red-tabara", "fnl$", "cnl$", "snr$"],
+  RW: ["fdlr$", "rdf$"],
+  DJ: ["frud$", "frud-armé"],
+  KM: ["kwassa", "kwassa-kwassa", "mayotte"],
+  MR: ["passeurs", "pirogues"],
+  DZ: ["harraga", "harragas", "terroristes neutralisés", "casemates", "contrebandiers"],
+  MA: ["harraga", "harragas", "polisario", "cellule terroriste", "bcij$"],
+  TN: ["harraga", "harragas", "migrants subsahariens", "garde nationale", "cellule terroriste"],
 };
 
 /* ── Matching ───────────────────────────────────────────────────────────────────────────────────────────────── */
