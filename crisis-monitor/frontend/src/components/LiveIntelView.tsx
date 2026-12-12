@@ -186,8 +186,9 @@ import { activeCountryFeatures, countryPathStyle, countryShadingKey, loadWorldCo
 import { waveFeatures } from "./conflictWaves";
 import { animateWaveCanvases, waveCanvasHtml, type WaveLevel } from "./waveArt";
 import "./ConflictWaves.css";
-import { circleMarker, divIcon } from "leaflet";
+import { divIcon, marker } from "leaflet";
 import { CATEGORY_BY_CODE, categoryPinSvg, type CategoryCode } from "../categories";
+import { dropDuplicatePins } from "./liveLayerDefs";
 import { glyphPath, type IconGlyph } from "./IncidentsMap";
 import { dotRadius, DOT, warningIconUrl, WARNING_SIZE, type EscalationLevel } from "./mapSymbols";
 import type { FeatureCollection } from "geojson";
@@ -210,6 +211,17 @@ import { GlobeMaritimeRisk, MaritimeRiskLegend, RISK_LAYER_LABEL, toggleMaritime
 import type { GisFeature } from "./gis/exporters";
 import type { PrintView } from "./gis/printMap";
 import { legsOf, fmtBearing, fmtKm as fmtGisKm } from "./gis/gisMath";
+
+/** A reference point's small square (not an incident), made once per colour. */
+const squareIcons = new Map<string, ReturnType<typeof divIcon>>();
+function squareIcon(color: string) {
+  let icon = squareIcons.get(color);
+  if (!icon) {
+    icon = divIcon({ html: `<div style="width:7px;height:7px;background:${color};border:1px solid rgba(8,12,22,.8);box-sizing:border-box"></div>`, className: "incident-marker-icon", iconSize: [7, 7], iconAnchor: [3.5, 3.5], tooltipAnchor: [0, -4] });
+    squareIcons.set(color, icon);
+  }
+  return icon;
+}
 
 /** A category's small teardrop pin for the flat map, made once per category (categories.ts). */
 const categoryPinIcons = new Map<string, ReturnType<typeof divIcon>>();
@@ -2105,8 +2117,10 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const period = usePeriod();
   const mapPoints = useMemo(
     () =>
-      [...points, ...toolPoints, ...listeningLayerPoints, ...monitorLayerPoints, ...afrIntelPoints].filter(
-        (p) => p.layerKey !== "Watch Zones" && (!period || !TIMED_LAYERS.has(p.layerKey) || inPeriod(period, p.time))
+      dropDuplicatePins(
+        [...points, ...toolPoints, ...listeningLayerPoints, ...monitorLayerPoints, ...afrIntelPoints].filter(
+          (p) => p.layerKey !== "Watch Zones" && (!period || !TIMED_LAYERS.has(p.layerKey) || inPeriod(period, p.time))
+        )
       ),
     [points, toolPoints, listeningLayerPoints, monitorLayerPoints, afrIntelPoints, period]
   );
@@ -3389,12 +3403,11 @@ function FlatMap({
             </LeafletTooltip>
           </Marker>
         ) : (
-        <CircleMarker
+        <Marker
           key={`${p.layerKey}:${p.id}`}
-          center={[p.lat, p.lng]}
-          // The same dot as on the 3D globe (mapSymbols.ts).
-          radius={dotRadius(p.size)}
-          pathOptions={{ color: DOT.stroke, fillColor: p.color, fillOpacity: DOT.fillOpacity, weight: DOT.strokeWidth }}
+          position={[p.lat, p.lng]}
+          // Reference points that are not incidents (vessels, satellites, facilities, outages): a small square, never a dot.
+          icon={squareIcon(p.color)}
         >
           <LeafletTooltip direction="top">
             <div style={{ fontFamily: "monospace", fontSize: 12 }}>
@@ -3405,7 +3418,7 @@ function FlatMap({
               {p.subtitle}
             </div>
           </LeafletTooltip>
-        </CircleMarker>
+        </Marker>
         )
       )}
       {aircraftTrack && aircraftTrack.length >= 2 && (
@@ -3500,7 +3513,7 @@ function FlatDataset({ dataset }: { dataset: MapTilerDataset }) {
       key={dataset.color}
       data={fc}
       style={{ color: dataset.color, weight: 1.6, fillColor: dataset.color, fillOpacity: 0.22 }}
-      pointToLayer={(_f, latlng) => circleMarker(latlng, { radius: 4.5, color: "rgba(0,0,0,0.45)", weight: 1, fillColor: dataset.color, fillOpacity: 0.95 })}
+      pointToLayer={(_f, latlng) => marker(latlng, { icon: squareIcon(dataset.color) })}
       onEachFeature={(f, layer) => {
         const p = (f.properties ?? {}) as Record<string, unknown>;
         const name = p.name ?? p.Name ?? p.title ?? p.label;
