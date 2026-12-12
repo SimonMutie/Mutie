@@ -1,12 +1,12 @@
 /**
- * The master incident taxonomy's eight primary categories as every map draws them: a small teardrop pin in the
+ * The master incident taxonomy's nine primary categories as every map draws them: a small teardrop pin in the
  * category's colour with its symbol in the head. Kept in step with the backend's lib/incidentTypes.ts, which codes
  * every incident into one of them, and with the codebook's eight sectors (AOG, SF, CRM, COM, POL, HLT, ACC, NAT).
  */
 import { pinSvg } from "./components/actorTheme";
 
-export type CategoryCode = "NSAG" | "STF" | "CRM" | "ICV" | "POL" | "HLT" | "ACC" | "NAT";
-export type CategoryGlyph = "aog" | "security" | "criminal" | "intercommunal" | "political" | "health" | "accident" | "hazard" | "terrorist" | "other";
+export type CategoryCode = "NSAG" | "STF" | "CRM" | "ICV" | "POL" | "PRO" | "HLT" | "ACC" | "NAT";
+export type CategoryGlyph = "aog" | "security" | "criminal" | "intercommunal" | "political" | "protest" | "health" | "accident" | "hazard" | "terrorist" | "other";
 
 export interface CategoryStyle {
   code: CategoryCode;
@@ -24,6 +24,7 @@ export const CATEGORIES: CategoryStyle[] = [
   { code: "CRM", label: "Crime", short: "Crime", color: "#2563eb", glyph: "criminal", sector: "CRM" },
   { code: "ICV", label: "Tribal / Intercommunal Violence", short: "Intercommunal", color: "#eab308", glyph: "intercommunal", sector: "COM" },
   { code: "POL", label: "Political Violence and Unrest", short: "Political", color: "#9333ea", glyph: "political", sector: "POL" },
+  { code: "PRO", label: "Protests and Demonstrations", short: "Protests", color: "#db2777", glyph: "protest", sector: "PRO" },
   { code: "HLT", label: "Health and Disease Outbreaks", short: "Health", color: "#0d9488", glyph: "health", sector: "HLT" },
   { code: "ACC", label: "Accidents", short: "Accidents", color: "#ea580c", glyph: "accident", sector: "ACC" },
   { code: "NAT", label: "Natural Hazards and Disasters", short: "Natural hazards", color: "#0284c7", glyph: "hazard", sector: "NAT" },
@@ -33,7 +34,7 @@ export const CATEGORY_BY_CODE = Object.fromEntries(CATEGORIES.map((c) => [c.code
 
 /** The collection groups the backend also keeps (taxonomy.ts), each under its primary category. */
 const OF_LEGACY: Record<string, CategoryCode | undefined> = {
-  CON: "NSAG", TER: "NSAG", SEC: "STF", BOR: "STF", CRI: "CRM", KID: "CRM", MAR: "CRM", COM: "ICV", POL: "POL", PRO: "POL", HEA: "HLT", ACC: "ACC", INF: "ACC", DIS: "NAT",
+  CON: "NSAG", TER: "NSAG", SEC: "STF", BOR: "STF", CRI: "CRM", KID: "CRM", MAR: "CRM", COM: "ICV", POL: "POL", PRO: "PRO", HEA: "HLT", ACC: "ACC", INF: "ACC", DIS: "NAT",
 };
 
 /** A category code from a master code, a codebook sector code or a collection group; null when none fits. */
@@ -47,6 +48,7 @@ export function asCategory(v: string | null | undefined): CategoryCode | null {
 /** Symbols for the head of the pin, in a 0-24 box (the same box as the incident map's actor shapes). */
 export const CATEGORY_GLYPH_PATHS: Record<string, string> = {
   political: "M7 4 L8.8 4 L8.8 20 L7 20 Z M8.8 5 L18 5 L15.5 8.75 L18 12.5 L8.8 12.5 Z", // flag
+  protest: "M3.5 9.6 H7.3 L15.6 4.6 V19.4 L7.3 14.4 H3.5 Z M17.4 8.4 L20.4 6.6 V8.6 L17.4 10.4 Z M17.4 11.1 H20.8 V12.9 H17.4 Z M17.4 13.6 L20.4 15.4 V17.4 L17.4 15.6 Z", // megaphone
   health: "M9.6 4.6 H14.4 V9.6 H19.4 V14.4 H14.4 V19.4 H9.6 V14.4 H4.6 V9.6 H9.6 Z", // medical cross
   accident: "M10.2 4 H13.8 L13.2 14.4 H10.8 Z M12 16 A2 2 0 1 1 11.99 16 Z", // exclamation mark
   hazard: "M12 3.6 C12 3.6 5.6 11.2 5.6 14.8 A6.4 6.4 0 0 0 18.4 14.8 C18.4 11.2 12 3.6 12 3.6 Z", // drop
