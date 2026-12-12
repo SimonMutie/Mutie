@@ -1,5 +1,6 @@
 import { all, first, run, nowIso } from "./db";
 import { newId } from "./ids";
+import { INCIDENT_TYPE_BY_CODE } from "./lib/incidentTypes";
 import type { Env } from "./bindings";
 
 /**
@@ -9,8 +10,9 @@ import type { Env } from "./bindings";
  * person has checked it (routes/incidentStaging.ts), so unreviewed machine output never mixes into the data.
  *
  * Only fields the reporting actually supports are filled (date, place, coordinates, actor, tactic, details,
- * a fatality count in the details). Everything else in the spreadsheet — casualty breakdowns, kidnapping
- * columns, sector, operation — is left blank for the analyst, not guessed.
+ * a fatality count in the details), plus the sector and operation the coder gave (who did it: NSAG, Security
+ * Forces or Criminal; what they did: lib/incidentTypes.ts). Everything else in the spreadsheet — casualty
+ * breakdowns, kidnapping columns — is left blank for the analyst, not guessed.
  */
 
 export interface StagedRow {
@@ -283,6 +285,9 @@ export function mergeIncidentRows(base: AnyRow, add: AnyRow): AnyRow {
   return out;
 }
 
+/** An incident type (lib/incidentTypes.ts) → the codebook operation it falls under. */
+const operationOf = (code: string | null | undefined) => (code && INCIDENT_TYPE_BY_CODE[code]?.operation) || null;
+
 /** The incident taxonomy's category (lib/incidentTaxonomy.ts) → the codebook's sector name. */
 const SECTOR_OF_TAXONOMY: Record<string, string> = {
   CON: "Non-State Armed Group (NSAG)", TER: "Non-State Armed Group (NSAG)", SEC: "Security Forces", CRI: "Criminal", KID: "Criminal", COM: "Communal / Tribal",
@@ -331,30 +336,32 @@ export async function stageLiveCollection(env: Env): Promise<number> {
   };
   const known = (key: string) => keys.has(key);
 
-  let reports: (ReportRow & { taxonomy: string | null; text_basis: string | null })[] = [];
-  try {
-    reports = await all(
-      env.DB,
-      `SELECT r.id, r.article_id, r.country_name, r.place, r.admin1, r.lat, r.lon, r.geo_precision, r.event_date, r.actors, r.indicators,
-              r.fatalities, r.what_happened, r.confidence, r.excerpt, r.created_at, r.taxonomy, a.url, a.title, a.domain, a.text_basis
+  let reports: (ReportRow & { taxonomy: string | null; incident_type?: string | null; text_basis: string | null })[] = [];
+  // incident_type came in on 12 December 2026; a table made before it (or a test's) is read without it.
+  const reportSql = (typed: boolean) =>
+    `SELECT r.id, r.article_id, r.country_name, r.place, r.admin1, r.lat, r.lon, r.geo_precision, r.event_date, r.actors, r.indicators,
+              r.fatalities, r.what_happened, r.confidence, r.excerpt, r.created_at, r.taxonomy${typed ? ", r.incident_type" : ""}, a.url, a.title, a.domain, a.text_basis
          FROM escalation_reports r LEFT JOIN escalation_articles a ON a.id = r.article_id
-        WHERE r.created_at >= ? AND COALESCE(a.text_basis, '') != 'headline' ORDER BY r.created_at LIMIT 800`,
-      [since]
-    );
-  } catch {
-    reports = [];
+        WHERE r.created_at >= ? AND COALESCE(a.text_basis, '') != 'headline' ORDER BY r.created_at LIMIT 800`;
+  for (const typed of [true, false]) {
+    try {
+      reports = await all(env.DB, reportSql(typed), [since]);
+      break;
+    } catch {
+      reports = [];
+    }
   }
   for (const r of reports) {
     const key = `${r.article_id}|${(r.place ?? "").toLowerCase()}|${r.event_date}`;
     if (known(key)) continue;
-    insert(key, { ...reportToStagedRow(r), sector: (r.taxonomy && SECTOR_OF_TAXONOMY[r.taxonomy]) || null }, r.url, r.title, r.domain, r.confidence, r.geo_precision, r.excerpt);
+    insert(key, { ...reportToStagedRow(r), sector: (r.taxonomy && SECTOR_OF_TAXONOMY[r.taxonomy]) || null, operation: operationOf(r.incident_type) }, r.url, r.title, r.domain, r.confidence, r.geo_precision, r.excerpt);
   }
 
-  let events: { id: string; url: string; domain: string; title: string; type: string; taxonomy: string | null; country_name: string; place: string | null; lat: number; lon: number; precision: string; event_date: string; deaths: number | null; summary: string; quote: string; confidence: string }[] = [];
+  let events: { id: string; url: string; domain: string; title: string; type: string; taxonomy: string | null; incident_type?: string | null; country_name: string; place: string | null; lat: number; lon: number; precision: string; event_date: string; deaths: number | null; summary: string; quote: string; confidence: string }[] = [];
   try {
     events = await all(
       env.DB,
-      `SELECT id, url, domain, title, type, taxonomy, country_name, place, lat, lon, precision, event_date, deaths, summary, quote, confidence FROM situation_events
+      `SELECT *, id, url, domain, title, type, taxonomy, country_name, place, lat, lon, precision, event_date, deaths, summary, quote, confidence FROM situation_events
         WHERE created_at >= ? AND type NOT IN ('election', 'government_change', 'diplomatic_rupture', 'peace_process') ORDER BY created_at LIMIT 800`,
       [since]
     );
@@ -368,7 +375,7 @@ export async function stageLiveCollection(env: Env): Promise<number> {
     const row: StagedRow = {
       date: e.event_date, time: null, country: e.country_name, province: null, county: null, district: null, city: e.place, suburb: null,
       precise_location: located ? e.place : null, latitude: Math.round(e.lat * 1e5) / 1e5, longitude: Math.round(e.lon * 1e5) / 1e5,
-      sector: (e.taxonomy && SECTOR_OF_TAXONOMY[e.taxonomy]) || null, actor: null, operation: null, tactic: e.type.replace(/_/g, " "), severity: null,
+      sector: (e.taxonomy && SECTOR_OF_TAXONOMY[e.taxonomy]) || null, actor: null, operation: operationOf(e.incident_type), tactic: (e.incident_type && INCIDENT_TYPE_BY_CODE[e.incident_type]?.label) || e.type.replace(/_/g, " "), severity: null,
       details: [e.summary, e.deaths ? `Reported deaths: ${e.deaths}.` : ""].filter(Boolean).join(" "), target: null, interest_group: null, actual_main_victim: null,
       intended_primary_target: null, civilian_death_child: null, civilian_death_female: null, civilian_death_male: null, civilian_death_unknown: e.deaths ?? null,
       civilian_injury_female: null, civilian_injury_male: null, civilian_injury_unknown: null, kidnappings_ngo: null,
