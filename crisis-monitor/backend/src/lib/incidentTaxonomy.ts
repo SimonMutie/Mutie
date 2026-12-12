@@ -527,7 +527,7 @@ export const COUNTRY_TERMS: Record<string, string[]> = {
   ],
   TZ: ["panya road", "panya roads", "watu wasiojulikana", "unknown people", "abducted activist", "jeshi la polisi tanzania", "cuf$", "chadema", "kibiti", "rufiji", "mkuranga", "ngorongoro eviction", "loliondo"],
   NG: ["banditry", "cult clash", "communal clash", "farmer-herder", "sit-at-home", "unknown gunmen", "ipob", "esn$", "lakurawa", "ansaru", "yan sakai"],
-  ZA: ["xenophobic attack", "service-delivery protest", "taxi violence", "community unrest", "cit heist", "cash-in-transit"],
+  ZA: ["xenophobic attack", "service-delivery protest", "taxi violence", "community unrest", "cit heist", "cash-in-transit", "izinkabi", "zama zama", "extortion gang", "operation dudula"],
   ET: ["ethnic clashes", "militia violence", "fano", "regional armed conflict", "shene", "command post"],
   SO: ["clan clashes", "al-shabaab attack", "inter-clan conflict", "ma'awisley", "macawisley"],
   SD: ["tribal clashes", "militia violence", "armed clashes", "rapid support forces", "janjaweed"],
@@ -539,10 +539,23 @@ export const COUNTRY_TERMS: Record<string, string[]> = {
     "minusca", "casques bleus", "wagner", "africa corps", "instructeurs russes", "lra$", "armée de résistance du seigneur", "transhumance", "transhumants", "peuls armés", "éléments armés",
     "porteurs d'armes", "exactions", "mbororo", "kpengba", "tiri$", "turugu", "a-turugu", "gbanda", "bîa$", "ville morte", "bambouti", "milice zandé", "milice zande", "wagner", "officers' union", "ouis$", "requins$", "bêafrîka", "ködörösêse", "bira$", "kpale", "zo kue", "aturugu", "a-turugu", "asurusu",
   ],
-  CM: ["separatist violence", "anglophone crisis", "lockdown", "ghost town", "amba", "ambazonia", "amba boys"],
-  ML: ["jihadist attacks", "armed group activity", "community defence militia", "bandit attacks", "fama$", "jnim"],
-  BF: ["jihadist attacks", "vdp$", "koglweogo", "armed group activity"],
-  NE: ["jihadist attacks", "bandit attacks", "lakurawa", "community defence"],
+  CM: ["separatist violence", "anglophone crisis", "lockdown", "ghost town", "amba", "ambazonia", "amba boys", "mnjtf", "coupeurs de route"],
+  ML: ["jihadist attacks", "armed group activity", "community defence militia", "bandit attacks", "fama$", "jnim", "fla$", "africa corps", "eigs$"],
+  BF: ["jihadist attacks", "vdp$", "koglweogo", "armed group activity", "issp$"],
+  NE: ["jihadist attacks", "bandit attacks", "lakurawa", "community defence", "eigs$", "issp$"],
+  LY: ["radaa", "rada'a", "stability support apparatus", "444 brigade", "haftar", "tareq ben ziyad", "ghnewa", "جهاز الردع", "جهاز دعم الاستقرار"],
+  EG: ["wilayat sinai", "sinai province", "sinai tribal union", "hasm$", "ولاية سيناء", "اتحاد قبائل سيناء"],
+  TD: ["mnjtf", "transhumance", "conflit éleveurs", "conflit agriculteurs éleveurs"],
+  BJ: ["parc w", "pendjari", "jnim$"],
+  TG: ["jnim$"],
+  GH: ["bawku", "galamsey", "sakawa", "chieftaincy clash"],
+  ZW: ["mashurugwi", "makorokoza", "machete gang"],
+  AO: ["flec$", "garimpeiros"],
+  LR: ["kush$", "zogos", "ritualistic killing"],
+  CI: ["microbes", "brouteurs"],
+  GA: ["crime rituel", "crimes rituels"],
+  CG: ["bébés noirs", "ninjas nsiloulou"],
+  GQ: ["guinea ecuatorial detenidos"],
 };
 
 /* ── Matching ───────────────────────────────────────────────────────────────────────────────────────────────── */
@@ -826,7 +839,7 @@ export function taxonomyStreams(): StreamSearch[] {
  * Countries searched region by region as well as nationally: local news names the region or town, not the country
  * ("Majambazi wavamia Mbeya"). Each region gets a Swahili and an English search, refreshed with the other searches.
  */
-export const REGION_STREAMS: Record<string, { country: string; regions: string[]; sw?: string; fr?: string; en: string }> = {
+export const REGION_STREAMS: Record<string, { country: string; regions: string[]; sw?: string; fr?: string; pt?: string; es?: string; ar?: string; regionsAr?: string[]; en: string }> = {
   CF: {
     country: "Central African Republic",
     // Bangui, the 20 prefectures, and the towns where CAR's violence is reported.
@@ -879,6 +892,92 @@ export const REGION_STREAMS: Record<string, { country: string; regions: string[]
     sw: 'mauaji OR majambazi OR uhalifu OR "jeshi la polisi" OR ajali OR "utekaji nyara" OR mapigano OR vurugu OR maandamano OR mafuriko OR moto OR "panya road"',
     en: 'killed OR police OR attack OR robbery OR crash OR protest OR clashes OR kidnapped OR abducted OR floods OR fire',
   },
+  // Added 12 Dec 2026 (21-country directory): the hotspot regions and towns of the Sahel, Lake Chad, Cameroon, the
+  // coastal states' northern borders, South Africa, Angola, Equatorial Guinea, Libya and Egypt.
+  CM: {
+    country: "Cameroon",
+    regions: ["Extrême-Nord", "Far North", "Mayo-Sava", "Mayo-Tsanaga", "Logone-et-Chari", "Mayo-Danay", "Kolofata", "Mora", "Fotokol", "Kousseri", "Mokolo", "Tourou", "Amchidé", "Nord-Ouest", "Sud-Ouest", "Bamenda", "Buea", "Kumba", "Ndop", "Kumbo", "Mamfe", "Batibo", "Ngaoundéré", "Garoua", "Meiganga", "Touboro"],
+    fr: "attaque OR terroristes OR jihadistes OR \"hommes armés\" OR tués OR enlèvement OR affrontements OR militaires OR \"engin explosif\" OR séparatistes OR \"coupeurs de route\"",
+    en: "attack OR separatists OR Amba OR \"Boko Haram\" OR killed OR kidnapped OR IED OR soldiers",
+  },
+  BF: {
+    country: "Burkina Faso",
+    regions: ["Djibo", "Dori", "Arbinda", "Gorom-Gorom", "Sebba", "Fada N'Gourma", "Diapaga", "Pama", "Kantchari", "Kaya", "Barsalogho", "Kongoussi", "Ouahigouya", "Titao", "Solenzo", "Nouna", "Tougan", "Dédougou", "Bobo-Dioulasso", "Gaoua", "Koupéla", "Ouagadougou"],
+    fr: "attaque OR terroristes OR jihadistes OR \"hommes armés\" OR tués OR enlèvement OR affrontements OR militaires OR \"engin explosif\" OR VDP OR FDS OR blocus",
+    en: "attack OR militants OR jihadists OR killed OR kidnapped OR soldiers OR clashes OR VDP OR JNIM",
+  },
+  ML: {
+    country: "Mali",
+    regions: ["Gao", "Ménaka", "Kidal", "Tombouctou", "Mopti", "Ségou", "Douentza", "Bandiagara", "Ansongo", "Tessit", "Léré", "Niono", "Nampala", "Boni", "Hombori", "Djenné", "Nioro du Sahel", "Kayes", "Diéma", "Bourem", "Tinzaouaten", "Sikasso", "Koutiala"],
+    fr: "attaque OR terroristes OR jihadistes OR \"hommes armés\" OR tués OR enlèvement OR affrontements OR militaires OR \"engin explosif\" OR FAMa OR JNIM OR drone OR blocus",
+    en: "attack OR militants OR jihadists OR killed OR kidnapped OR soldiers OR clashes OR JNIM OR \"Africa Corps\" OR drone",
+  },
+  NE: {
+    country: "Niger",
+    regions: ["Tillabéri", "Tahoua", "Diffa", "Maradi", "Agadez", "Dosso", "Zinder", "Ouallam", "Téra", "Torodi", "Makalondi", "Banibangou", "Abala", "Bosso", "Bankilaré", "Tassara", "Tillia", "Ayorou", "Filingué", "Arlit"],
+    fr: "attaque OR terroristes OR jihadistes OR \"hommes armés\" OR tués OR enlèvement OR affrontements OR militaires OR \"engin explosif\" OR FDS OR bandits OR EIGS",
+    en: "attack OR militants OR jihadists OR killed OR kidnapped OR soldiers OR clashes OR bandits",
+  },
+  BJ: {
+    country: "Benin",
+    regions: ["Alibori", "Atacora", "Borgou", "Donga", "Karimama", "Malanville", "Banikoara", "Tanguiéta", "Matéri", "Kérou", "Kandi", "Pendjari", "Parc W"],
+    fr: "attaque OR terroristes OR jihadistes OR \"hommes armés\" OR tués OR enlèvement OR affrontements OR militaires OR \"engin explosif\" OR braquage",
+    en: "attack OR militants OR jihadists OR killed OR kidnapped OR soldiers OR clashes",
+  },
+  TG: {
+    country: "Togo",
+    regions: ["Savanes", "Kpendjal", "Tône", "Dapaong", "Mandouri", "Tandjouaré", "Cinkassé", "Oti", "Mango"],
+    fr: "attaque OR terroristes OR jihadistes OR \"hommes armés\" OR tués OR enlèvement OR affrontements OR militaires OR \"engin explosif\"",
+    en: "attack OR militants OR jihadists OR killed OR kidnapped OR soldiers OR clashes",
+  },
+  CI: {
+    country: "Côte d'Ivoire",
+    regions: ["Savanes", "Bounkani", "Tchologo", "Bagoué", "Zanzan", "Bouna", "Kong", "Téhini", "Tengréla", "Ferkessédougou", "Korhogo", "Abobo", "Yopougon"],
+    fr: "attaque OR jihadistes OR braquage OR \"coupeurs de route\" OR microbes OR tués OR agression OR enlèvement",
+    en: "attack OR killed OR robbery OR police",
+  },
+  TD: {
+    country: "Chad",
+    regions: ["Lac", "Bol", "Baga Sola", "Ngouboua", "Kaiga", "Ouaddaï", "Abéché", "Adré", "Sila", "Goz Beïda", "Wadi Fira", "Tibesti", "Borkou", "Ennedi", "Logone Oriental", "Moyen-Chari", "Mandoul", "Salamat"],
+    fr: "attaque OR \"Boko Haram\" OR rebelles OR tués OR affrontements OR \"éleveurs\" OR enlèvement OR réfugiés OR militaires",
+    en: "attack OR \"Boko Haram\" OR rebels OR killed OR clashes OR refugees",
+  },
+  GH: {
+    country: "Ghana",
+    regions: ["Bawku", "Upper East", "Upper West", "Northern Region", "Bolgatanga", "Tamale", "Yendi", "Bunkpurugu", "Nkwanta", "Alavanyo", "Chereponi", "Walewale", "Kumasi", "Accra", "Obuasi", "Tarkwa"],
+    en: "shooting OR clashes OR killed OR curfew OR robbery OR galamsey OR \"chieftaincy\" OR police",
+  },
+  ZA: {
+    country: "South Africa",
+    regions: ["Gauteng", "KwaZulu-Natal", "Western Cape", "Eastern Cape", "Limpopo", "Mpumalanga", "North West", "Free State", "Northern Cape", "Cape Flats", "Khayelitsha", "Umlazi", "Inanda", "Diepsloot", "Soweto", "Mthatha", "Rustenburg", "Nyanga"],
+    en: "shooting OR \"shot dead\" OR murder OR hijacking OR \"cash-in-transit\" OR extortion OR protest OR \"taxi violence\" OR police",
+  },
+  AO: {
+    country: "Angola",
+    regions: ["Luanda", "Cabinda", "Lunda Norte", "Lunda Sul", "Benguela", "Huíla", "Uíge", "Zaire", "Moxico", "Cuando Cubango", "Malanje", "Huambo"],
+    pt: "polícia OR baleado OR tiroteio OR assalto OR mortos OR manifestação OR garimpeiros OR detidos OR FLEC",
+    en: "police OR killed OR protest OR attack",
+  },
+  GQ: {
+    country: "Equatorial Guinea",
+    regions: ["Malabo", "Bata", "Annobón", "Ebebiyín", "Mongomo"],
+    es: "detenidos OR policía OR militares OR tiroteo OR golpe OR muertos",
+    en: "arrested OR police OR military OR coup",
+  },
+  LY: {
+    country: "Libya",
+    regions: ["Tripoli", "Benghazi", "Misrata", "Zawiya", "Sabha", "Sirte", "Derna", "Kufra", "Zuwara", "Gharyan", "Tarhuna", "Ubari", "Murzuq", "Ajdabiya", "Tobruk", "Ras Jedir"],
+    regionsAr: ["طرابلس", "بنغازي", "مصراتة", "الزاوية", "سبها", "سرت", "درنة", "الكفرة", "زوارة", "غريان", "ترهونة", "أوباري", "مرزق", "أجدابيا", "طبرق", "رأس جدير"],
+    ar: "اشتباكات OR مسلحين OR قتلى OR اختطاف OR هجوم OR مهاجرين OR اغتيال",
+    en: "clashes OR militia OR \"armed group\" OR killed OR kidnapped OR migrants",
+  },
+  EG: {
+    country: "Egypt",
+    regions: ["North Sinai", "Arish", "Rafah", "Sheikh Zuweid", "Bir al-Abd", "South Sinai", "Cairo", "Alexandria", "Giza", "Minya", "Assiut", "Sohag", "Aswan", "Suez", "Ismailia", "Matrouh"],
+    regionsAr: ["شمال سيناء", "العريش", "رفح", "الشيخ زويد", "بئر العبد", "جنوب سيناء", "القاهرة", "الإسكندرية", "الجيزة", "المنيا", "أسيوط", "سوهاج", "أسوان", "السويس", "الإسماعيلية", "مطروح"],
+    ar: "هجوم OR اشتباكات OR قتلى OR اعتقال OR تفجير OR مقتل OR مشاجرة",
+    en: "attack OR killed OR arrested OR clashes OR militants OR protest",
+  },
 };
 
 /** Every region search (see REGION_STREAMS). */
@@ -894,6 +993,20 @@ export function regionStreams(): StreamSearch[] {
       if (r.fr) {
         const query = `${/[\s']/.test(region) || region.includes("-") ? `"${region}"` : region} (${r.fr})`;
         out.push({ country: code, lang: "fr", stream: `region:${region}`, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=fr&cc=FR` });
+      }
+      if (r.pt) {
+        const query = `${place} (${r.pt})`;
+        out.push({ country: code, lang: "pt", stream: `region:${region}`, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=pt&cc=PT` });
+      }
+      if (r.es) {
+        const query = `${place} (${r.es})`;
+        out.push({ country: code, lang: "es", stream: `region:${region}`, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=es&cc=ES` });
+      }
+      // Arabic news names the place in Arabic: the region's Arabic name, given in the same order.
+      const arName = r.regionsAr?.[r.regions.indexOf(region)];
+      if (r.ar && arName) {
+        const query = `${/\s/.test(arName) ? `"${arName}"` : arName} (${r.ar})`;
+        out.push({ country: code, lang: "ar", stream: `region:${region}`, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=ar&cc=SA` });
       }
       const query = `${place} ${r.country} (${r.en})`;
       out.push({ country: code, lang: "en", stream: `region:${region}`, query, url: `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&setlang=en&cc=US` });
