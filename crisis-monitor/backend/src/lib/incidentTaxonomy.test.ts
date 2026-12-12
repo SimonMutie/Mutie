@@ -140,3 +140,15 @@ describe("French (12 Dec 2026)", () => {
     for (const h of ["Arrêté ministériel portant nomination", "Festival : une manifestation culturelle à Bamako"]) expect(taxonomyGate(h), h).toBe(false);
   });
 });
+
+describe("francophone Africa, local variants (12 Dec 2026)", () => {
+  it("reads local ways of naming incidents across French-speaking Africa", () => {
+    for (const h of [
+      "Abobo : des microbes sèment la panique", "Kinshasa : des kulunas arrêtés à Matete", "Madagascar : les dahalos emportent 200 zébus", "Beni : les ADF tuent 12 civils",
+      "Dakar : un agresseur lynché à Pikine", "Conakry : heurts sur l'axe Hamdallaye-Bambeto", "Burundi : des Imbonerakure accusés de bastonnades", "Brazzaville : les bébés noirs frappent encore",
+      "Libreville : crime rituel à Owendo", "Lomé : collision mortelle entre un camion et un zémidjan", "Douala : les benskineurs en grève", "Ndjamena : les clandomen dans la rue",
+      "Bujumbura : opération coup de poing contre les malfrats", "Bamako : un gbaka se renverse, cinq morts", "Kisangani : naufrage d'une baleinière sur le fleuve",
+    ]) expect(taxonomyGate(h), h).toBe(true);
+    for (const h of ["Football : les Lions remportent la CAN", "Concert de Fally Ipupa à Paris"]) expect(taxonomyGate(h), h).toBe(false);
+  });
+});
