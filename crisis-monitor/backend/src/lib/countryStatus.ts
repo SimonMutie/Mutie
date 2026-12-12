@@ -1,4 +1,6 @@
 import type { Env } from "../bindings";
+import { classifyText } from "./incidentTaxonomy";
+import { asMasterCode, masterOf, type MasterCode } from "./incidentTypes";
 import { isTerrorism } from "./terrorism";
 import { getHybridEvents, hybridKind, type HybridKind } from "./hybridWarfare";
 import { dataStatus, getAssessments, type CountryAssessment } from "./countryAssessment";
@@ -202,7 +204,10 @@ export async function getCountryStatus(env: Env, now = new Date()): Promise<Coun
 async function terrorCounts(env: Env, since: string): Promise<Map<string, number>> {
   const rows = await env.DB.prepare(
     `SELECT country_code AS code, json_extract(detail, '$.actors') AS actors,
-            (SELECT json_group_array(json_extract(value, '$.id')) FROM json_each(detail, '$.indicators')) AS ind
+            (SELECT json_group_array(json_extract(value, '$.id')) FROM json_each(detail, '$.indicators')) AS ind,
+            json_extract(detail, '$.masterCategory') AS mc, json_extract(detail, '$.categories[0]') AS c0, json_extract(detail, '$.incidentTypes[0]') AS t0,
+            (SELECT COUNT(*) FROM json_each(detail, '$.sources') WHERE COALESCE(json_extract(value, '$.textBasis'), '') != 'headline') AS read_n,
+            (SELECT COUNT(*) FROM json_each(detail, '$.sources')) AS src_n
        FROM escalation_incidents WHERE status != 'dismissed' AND headline IS NOT NULL AND ${WHEN} > ?`
   )
     .bind(since)
@@ -241,9 +246,22 @@ export interface IncidentHistoryPoint {
   hybrid?: HybridKind | null;
   deaths: number | null;
   headline: string;
+  /** Master taxonomy primary category (lib/incidentTypes.ts): the pin's colour and symbol. */
+  category?: MasterCode | null;
   /** For reports from the feeds: the article. */
   link?: string | null;
   source?: string | null;
+}
+
+const HYBRID_CATEGORY: Record<string, MasterCode> = { sabotage: "NSAG", jamming: "STF", drones: "STF", cyber: "CRM", influence: "POL", cables: "ACC" };
+
+/** The category a headline's words point to, when the incident carries none. */
+function textCategory(text: string): MasterCode | null {
+  for (const code of classifyText(text).codes) {
+    const m = masterOf(code, null);
+    if (m) return m;
+  }
+  return null;
 }
 
 /** Every located escalation incident since `since` (not only the ones still active), newest first. */
@@ -257,10 +275,11 @@ export async function getIncidentHistory(env: Env, since: string, limit = 30000)
       ORDER BY ${WHEN} DESC LIMIT ?`
   )
     .bind(since, limit)
-    .all<{ id: string; cc: string; country: string; place: string | null; lat: number; lon: number; date: string; level: IncidentHistoryPoint["level"]; headline: string; summary: string | null; actors: string | null; deaths: number | null; ind: string | null }>()
+    .all<{ id: string; cc: string; country: string; place: string | null; lat: number; lon: number; date: string; level: IncidentHistoryPoint["level"]; headline: string; summary: string | null; actors: string | null; deaths: number | null; ind: string | null; mc: string | null; c0: string | null; t0: string | null; read_n: number | null; src_n: number | null }>()
     .then((r) => r.results ?? [])
     .catch(() => []);
-  const incidents: IncidentHistoryPoint[] = rows.map((r) => ({
+  // Only incidents the AI has read an article for, each in one of the nine categories.
+  const incidents: IncidentHistoryPoint[] = rows.filter((r) => !Number(r.src_n ?? 0) || Number(r.read_n ?? 0) > 0).map((r) => ({
     id: r.id,
     cc: r.cc,
     country: r.country,
@@ -273,10 +292,12 @@ export async function getIncidentHistory(env: Env, since: string, limit = 30000)
     hybrid: hybridKind(`${r.headline}. ${r.summary ?? ""}`),
     deaths: r.deaths == null ? null : Number(r.deaths),
     headline: r.headline,
-  }));
+    // An escalation incident is an armed event by construction (the codebook's): NSAG when nothing else is known.
+    category: asMasterCode(r.mc) ?? masterOf(r.c0, r.t0) ?? textCategory(`${r.headline}. ${r.summary ?? ""}`) ?? "NSAG",
+  })).filter((p) => !!p.category);
   // Located hybrid-warfare reports saved from the feeds.
   const hybrid = await getHybridEvents(env, since).catch(() => []);
-  const fromFeeds: IncidentHistoryPoint[] = hybrid.map((h) => ({
+  const fromFeeds: IncidentHistoryPoint[] = hybrid.map((h): IncidentHistoryPoint => ({
     id: `hybrid:${h.id}`,
     cc: "",
     country: "",
@@ -291,6 +312,9 @@ export async function getIncidentHistory(env: Env, since: string, limit = 30000)
     headline: h.title,
     link: h.link,
     source: h.source,
-  }));
+    // Hybrid warfare by kind when its words name no category: sabotage by armed groups, jamming and drone incursions
+    // by state forces, cyberattacks as crime, influence operations as political, cable damage as an accident.
+    category: textCategory(h.title) ?? HYBRID_CATEGORY[h.kind] ?? null,
+  })).filter((p) => !!p.category);
   return [...incidents, ...fromFeeds].sort((a, b) => b.date.localeCompare(a.date));
 }
