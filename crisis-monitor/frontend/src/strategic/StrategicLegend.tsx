@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { FloatingPanel } from "../components/FloatingPanel";
 import { STATUS_STYLE, TREND_STYLE } from "./CountryStatusLayer";
-import { CIRCLE_STYLE, KINDS } from "./IncidentCircles";
+import { CATEGORIES, categoryGlyph, categoryPinSvg } from "../categories";
 import { inPeriod, useCountryStatus, useIncidentHistory, usePeriod, useStrategic } from "./store";
 
 /**
@@ -55,13 +55,13 @@ export function StrategicLegend() {
       {on.circles && (
         <>
           {head(`INCIDENTS ${period ? "IN THE PERIOD" : "SINCE JAN 2025"}`)}
-          {KINDS.map((k) => (
-            <div key={k} style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 2 }}>
-              <span style={{ width: 12, height: 12, borderRadius: "50%", background: CIRCLE_STYLE[k].fill, opacity: CIRCLE_STYLE[k].opacity + 0.15, border: `1.5px solid ${CIRCLE_STYLE[k].stroke}` }} />
-              <span>{CIRCLE_STYLE[k].label}</span>
+          {CATEGORIES.map((c) => (
+            <div key={c.code} style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 2 }}>
+              <span style={{ width: 12, display: "inline-flex", justifyContent: "center" }} dangerouslySetInnerHTML={{ __html: categoryPinSvg(c.code, 11, categoryGlyph(c.code)) }} />
+              <span>{c.label}</span>
             </div>
           ))}
-          <div style={{ color: "#8fa3bf", fontSize: 10.5 }}>Circles grow with the number of incidents; click one to zoom in.</div>
+          <div style={{ color: "#8fa3bf", fontSize: 10.5 }}>A number beside a pin is how many incidents it stands for; click it to zoom in.</div>
         </>
       )}
       <div style={{ marginTop: 7, paddingTop: 6, borderTop: "1px solid rgba(255,255,255,0.1)", color: "#8fa3bf", fontSize: 10.5 }}>
