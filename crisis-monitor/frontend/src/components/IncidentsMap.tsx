@@ -2856,8 +2856,8 @@ function MapLegend({
     iconMode === "actor"
       ? [
           ...ACTOR_CATEGORIES.map((c) => ({ color: c.color, label: c.label, shape: c.shape as IconGlyph })),
-          // The master taxonomy's non-actor categories (political, health, accidents, natural hazards), by codebook sector.
-          ...["POL", "HLT", "ACC", "NAT"].map((k) => ({ color: BY_SECTOR_CODE[k].color, label: BY_SECTOR_CODE[k].label, shape: BY_SECTOR_CODE[k].shape as IconGlyph })),
+          // The master taxonomy's other categories (political, protests, health, accidents, natural hazards), by sector.
+          ...["POL", "PRO", "HLT", "ACC", "NAT"].map((k) => ({ color: BY_SECTOR_CODE[k].color, label: BY_SECTOR_CODE[k].label, shape: BY_SECTOR_CODE[k].shape as IconGlyph })),
           { color: OTHER_CATEGORY.color, label: OTHER_CATEGORY.label, shape: OTHER_CATEGORY.shape as IconGlyph }]
       : [...TACTIC_CATEGORIES.map((c) => ({ color: "#475569", label: c.label, shape: c.glyph as IconGlyph })), { color: "#475569", label: OTHER_TACTIC.label, shape: OTHER_TACTIC.glyph as IconGlyph }];
   // One row per category label (several patterns can share a label), the ones with incidents first.
