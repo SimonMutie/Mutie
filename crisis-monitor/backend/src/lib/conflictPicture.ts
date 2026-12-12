@@ -1,6 +1,7 @@
 import type { Env } from "../bindings";
+import { SITUATION_BY_ID } from "./situationEvents";
 import { classifyText } from "./incidentTaxonomy";
-import { MASTER_CATEGORIES, asMasterCode, masterOf, subcategoryLabel, type MasterCode } from "./incidentTypes";
+import { MASTER_BY_CODE, MASTER_CATEGORIES, asMasterCode, masterOf, subcategoryLabel, type MasterCode } from "./incidentTypes";
 import { INCIDENT_DAY_SQL } from "./incidentDaySql";
 import { AFRICA_GEO_COUNTRIES, isInOrNearCountry, lookupKnownPlace, resolveCountryCode } from "./africaGeo";
 import { provinceAt } from "./conflictZones";
@@ -293,18 +294,18 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     const r = await env.DB.prepare(
       `SELECT * FROM situation_events
         WHERE country_code IN (${codes.map(lit).join(",")}) AND event_date BETWEEN ? AND ? AND precision != 'country'
-          AND type IN ('violent_crime', 'property_crime', 'organised_crime', 'kidnapping', 'protest_or_unrest', 'maritime', 'border', 'rights_restriction') LIMIT 3000`
+          AND type IN ('violent_crime', 'property_crime', 'organised_crime', 'kidnapping', 'protest_or_unrest', 'arrest_or_crackdown', 'maritime', 'border', 'rights_restriction', 'disease_outbreak', 'health_emergency', 'accident', 'fire_or_collapse', 'disaster') LIMIT 3000`
     ).bind(from, day).all<{ event_date: string; place: string | null; country_name: string; lat: number; lon: number; type: string; taxonomy: string | null; incident_type?: string | null; master_category?: string | null; deaths: number | null; summary: string; url: string }>();
     for (const e of r.results ?? []) {
       const d = e.event_date.slice(0, 10);
       if (rows.some((x) => near(x, e.lat, e.lon, d, e.place))) continue;
       const m = asMasterCode(e.master_category) ?? masterOf(e.taxonomy, e.incident_type ?? null);
-      const sector = m === "STF" ? "Security Forces" : m === "NSAG" ? "Non-State Armed Group (NSAG)" : m === "ICV" ? "Tribal" : m === "POL" ? "Political unrest" : m === "PRO" ? "Protests" : "Criminal";
+      const sector = m === "STF" ? "Security Forces" : m === "NSAG" ? "Non-State Armed Group (NSAG)" : m === "ICV" ? "Tribal" : m === "POL" ? "Political unrest" : m === "PRO" ? "Protests" : m === "CRM" || !m ? "Criminal" : MASTER_BY_CODE[m].sectorName;
       const typed = subcategoryLabel(e.incident_type);
       rows.push({
         d, country: e.country_name, province: null, county: null, city: e.place, precise_location: e.place, latitude: e.lat, longitude: e.lon,
-        sector, category: m, sector_code: m === "STF" ? "SF" : m === "NSAG" ? "AOG" : m === "ICV" ? "COM" : m === "POL" ? "POL" : m === "PRO" ? null : "CRM", actor: null, interest_group: null,
-        tactic: typed ?? (e.type === "kidnapping" ? "Kidnapping" : e.type === "protest_or_unrest" ? "Protest / unrest" : e.type === "maritime" ? "Maritime incident" : e.type === "border" ? "Border incident" : e.type === "property_crime" ? "Burglary, theft or looting" : "Violent crime"),
+        sector, category: m, sector_code: m && m !== "PRO" ? MASTER_BY_CODE[m].sector : m === "PRO" ? null : "CRM", actor: null, interest_group: null,
+        tactic: typed ?? (e.type === "kidnapping" ? "Kidnapping" : e.type === "protest_or_unrest" ? "Protest / unrest" : e.type === "maritime" ? "Maritime incident" : e.type === "border" ? "Border incident" : e.type === "property_crime" ? "Burglary, theft or looting" : SITUATION_BY_ID[e.type]?.label ?? "Violent crime"),
         details: e.summary, deaths: e.deaths ?? 0, kidnapped: 0, reviewed: 0, origin: 4, url: e.url,
       });
       monitorCount++;
