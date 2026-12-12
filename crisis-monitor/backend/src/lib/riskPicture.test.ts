@@ -6,8 +6,8 @@ vi.mock("./conflictPicture", async (orig) => {
     ...real,
     conflictPicture: vi.fn(async () => ({
       incidents: [
-        { lat: 4.85, lon: 31.6, place: "Juba", country: "SS", actor: "Security Forces", tactic: "Armed clash", details: "Clash", deaths: 3, reviewed: true, age: 1 },
-        { lat: 4.86, lon: 31.58, place: "Juba", country: "SS", actor: "Militia", tactic: "Attack", details: "Attack", deaths: 0, reviewed: false, age: 2 },
+        { lat: 4.85, lon: 31.6, place: "Juba", country: "SS", actor: "Security Forces", category: "STF", tactic: "Armed clash", details: "Clash", deaths: 3, reviewed: true, age: 1 },
+        { lat: 4.86, lon: 31.58, place: "Juba", country: "SS", actor: "Militia", category: "ICV", tactic: "Attack", details: "Attack", deaths: 0, reviewed: false, age: 2 },
       ],
       escalations: [{ lat: 4.85, lon: 31.6, level: "critical", headline: "Fighting in Juba" }],
       lastWeekPoints: [],
