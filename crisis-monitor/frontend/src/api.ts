@@ -1403,6 +1403,8 @@ export interface IncidentHistoryPoint {
   hybrid?: "sabotage" | "jamming" | "cyber" | "influence" | "drones" | "cables" | null;
   deaths: number | null;
   headline: string;
+  /** Master taxonomy primary category (categories.ts): the pin's colour and symbol. */
+  category?: string | null;
   /** For reports saved from the feeds: the article and its source. */
   link?: string | null;
   source?: string | null;
