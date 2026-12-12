@@ -67,3 +67,24 @@ describe("Swahili subcategories", () => {
     expect(guessSubcategory("Wafanyabiashara waanza mgomo", "PRO")).toBe("PRO-05");
   });
 });
+
+describe("accuracy rules (12 Dec 2026)", () => {
+  it("files arrests and dispersals as State Security Forces, never as protests or political events", async () => {
+    const { enforceCategoryRules, SUBCATEGORY_CODES } = await import("./incidentTypes");
+    expect(SUBCATEGORY_CODES).not.toContain("PRO-17");
+    expect(enforceCategoryRules("PRO", null, "Police arrested 25 traders in Kariakoo after a protest over taxes")).toMatchObject({ master: "STF", sub: "STF-07", secondary: "PRO" });
+    expect(enforceCategoryRules("POL", "POL-18", "Opposition leader detained by police in Arusha")).toMatchObject({ master: "STF", sub: "STF-07" });
+    expect(enforceCategoryRules("PRO", "PRO-16", "Police fired tear gas to disperse students")).toMatchObject({ master: "STF", sub: "STF-13" });
+    expect(enforceCategoryRules("PRO", null, "Watu 20 wamekamatwa na polisi Mbeya")).toMatchObject({ master: "STF" });
+    // The protest itself stays a protest, even when arrests follow.
+    expect(enforceCategoryRules("PRO", "PRO-03", "Rioters torched shops and blocked roads; 12 were arrested")).toMatchObject({ master: "PRO", sub: "PRO-03" });
+  });
+  it("keeps health to outbreaks and drops response efforts", async () => {
+    const { enforceCategoryRules } = await import("./incidentTypes");
+    expect(enforceCategoryRules("HLT", "HLT-03", "Cholera outbreak: 40 new cases and 3 deaths in Kasai", { deaths: 3 })).toMatchObject({ master: "HLT" });
+    expect(enforceCategoryRules("HLT", "HLT-07", "Ministry launches measles vaccination campaign for 2 million children")).toBeNull();
+    expect(enforceCategoryRules("HLT", "HLT-17", "Government declares public health emergency and plans response")).toBeNull();
+    expect(enforceCategoryRules("HLT", null, "WHO delivers cholera kits and trains health workers in Tete")).toBeNull();
+    expect(enforceCategoryRules("HLT", "HLT-14", "Dozens hospitalised after drinking toxic alcohol in Kiambu, 6 dead", { deaths: 6 })).toMatchObject({ master: "HLT" });
+  });
+});
