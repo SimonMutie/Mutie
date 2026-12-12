@@ -44,7 +44,7 @@ export const MASTER_CATEGORIES: MasterCategory[] = [
   { code: "PRO", label: "Protests and Demonstrations", sector: "PRO", sectorName: "Protests & Demonstrations",
     definition: "Demonstrations, rallies, marches, sit-ins, strikes, blockades and other collective public action over grievances that are not primarily political (not party activity, an election or a struggle for power): labour and wages, prices and cost of living, public services (water, power, health, transport), education, local community issues, the environment, business, religion or culture, humanitarian conditions. Peaceful and disruptive protests, and violence arising directly from the protest." },
   { code: "HLT", label: "Health and Disease Outbreaks", sector: "HLT", sectorName: "Health",
-    definition: "Disease outbreaks, epidemics and public health emergencies: cholera, measles, mpox, Ebola, Marburg, meningitis and other outbreaks, mass poisoning, malnutrition crises, medicine shortages, attacks on or damage to health care where health is the main story." },
+    definition: "Disease outbreaks only: new or spreading cases and deaths of cholera, measles, mpox, Ebola, Marburg, meningitis, anthrax and other diseases, a suspected or confirmed outbreak, a cluster of unexplained illness or deaths, mass poisoning. NOT response efforts (vaccination campaigns, aid or medicine deliveries, funding, preparedness, training, awareness, statements, declarations, plans, meetings), not health-system problems (a health workers' strike is PRO, a shortage is not an incident) and not attacks on clinics or health workers (the attacker's category)." },
   { code: "ACC", label: "Accidents and Unintentional Incidents", sector: "ACC", sectorName: "Accidents & Man-made Hazards",
     definition: "Unintentional events causing death, injury, damage or disruption: road, rail, air and boat accidents, fires, explosions, building and mine collapses, industrial, electrical and drowning accidents, accidental ordnance blasts, infrastructure failures." },
   { code: "NAT", label: "Natural Hazards and Disasters", sector: "NAT", sectorName: "Natural Hazards",
@@ -391,7 +391,19 @@ const SWAHILI: Record<string, string[]> = {
 for (const s of SUBCATEGORIES) for (const t of SWAHILI[s.code] ?? []) if (!s.terms.includes(t)) s.terms.push(t);
 
 export const SUBCATEGORY_BY_CODE: Record<string, Subcategory> = Object.fromEntries(SUBCATEGORIES.map((s) => [s.code, s]));
-export const SUBCATEGORY_CODES = SUBCATEGORIES.map((s) => s.code);
+/**
+ * Subcategories the coder may no longer choose (12 Dec 2026), and what each becomes:
+ *  - arrests and the dispersal of a protest or a political gathering are State Security Forces events (the protest or
+ *    political context goes in secondary_categories), never PRO or POL;
+ *  - health is outbreaks only: response efforts, health-system problems and the rest are not health incidents (null:
+ *    not recorded as HLT at all).
+ */
+export const RETIRED_SUBCATEGORIES: Record<string, string | null> = {
+  "PRO-16": "STF-13", "PRO-17": "STF-07", "POL-18": "STF-07",
+  "HLT-10": null, "HLT-11": null, "HLT-12": null, "HLT-13": null, "HLT-15": null, "HLT-16": null, "HLT-17": null, "HLT-19": null, "HLT-20": null,
+};
+/** The codes the coder chooses from. */
+export const SUBCATEGORY_CODES = SUBCATEGORIES.map((s) => s.code).filter((c) => !(c in RETIRED_SUBCATEGORIES));
 /** The primary category a subcategory belongs to. */
 export const masterOfSub = (code: string | null | undefined): MasterCode | null => {
   const m = (code ?? "").split("-")[0] as MasterCode;
@@ -485,7 +497,7 @@ export const subcategoryLabel = (code: string | null | undefined) => {
 /** The categories with their definitions and the subcategories by code and name (their full incident-type lists are
  *  left out: they would make every article's prompt four times longer for little gain in accuracy). */
 export function masterTaxonomyPromptText(): string {
-  return MASTER_CATEGORIES.map((c) => `${c.code} ${c.label}: ${c.definition}\n   ${subsOf(c.code).map((s) => `${s.code} ${s.label}`).join("; ")}`).join("\n");
+  return MASTER_CATEGORIES.map((c) => `${c.code} ${c.label}: ${c.definition}\n   ${subsOf(c.code).filter((s) => !(s.code in RETIRED_SUBCATEGORIES)).map((s) => `${s.code} ${s.label}`).join("; ")}`).join("\n");
 }
 
 /** The rules for choosing the primary category, from the taxonomy's cross-category rules. */
@@ -496,6 +508,53 @@ export const MASTER_RULES = `- One primary category per event; any others it tou
 - A crime committed as part of an NSAG's conflict activity stays NSAG. Political affiliation alone does not make an act political violence (party supporters committing an unrelated robbery are CRM); ethnic identity alone does not make it intercommunal.
 - A community self-defence group or community militia fighting another community, a retaliatory cattle raid, a land or water clash: ICV. A militia that has become an independent insurgent movement, or an organised armed group with no communal self-defence character: NSAG. Criminals stealing cattle for resale: CRM-04.
 - Political supporters attacking opponents, a politician calling for violence against a group, an attack on a journalist for political reasons, a coup attempt: POL. Police violently dispersing a political demonstration: STF-13 with POL as secondary.
+- ARRESTS ARE ALWAYS STF. Any arrest, detention, round-up, abduction by state agents, or dispersal (tear gas, beatings, live fire) by police, soldiers or other state forces is STF (STF-07 arrest and detention, STF-13 public order, STF-09 use of force, STF-10 extrajudicial violence), even when the people arrested are protesters, opposition politicians, activists, journalists or criminal suspects; the protest, political or crime context goes in secondary_categories. Only the protest itself (marching, striking, blocking roads, rioting) is PRO or POL.
+- HEALTH IS OUTBREAKS ONLY. HLT is for new or spreading cases or deaths of a disease, a suspected or confirmed outbreak, a cluster of unexplained illness or deaths, or mass poisoning. Vaccination campaigns, medicine or aid deliveries, funding, preparedness, training, awareness drives, statements, declarations, plans and meetings are response efforts, not incidents: reject them. A health workers' strike is PRO; an attack on a clinic is the attacker's category.
 - Protests: a demonstration over non-political grievances (unpaid wages, university fees, water shortages, fuel prices, mining pollution, a road in poor repair) is PRO, including violence arising from it (protesters attacking a police station: PRO-02 or PRO-03). A demonstration against an election result or the government's leadership, rival parties' demonstrations, or a labour dispute that has become a party-organised mobilisation: POL. Police using force to disperse a non-political demonstration: STF-13 with PRO as secondary. Political supporters attacking protesters: POL (or STF when the forces did it).
 - Accidents are unintentional: an accidental factory blast is ACC-13; an intentional bombing is the perpetrator's category; an intentional vehicle attack is not a road accident. A flood destroying a village is NAT; a road crash caused by a flood is ACC with NAT secondary; cholera after floods is HLT with NAT secondary.
 - An allegation is not a fact: code what is reported, lower confidence when only alleged.`;
+
+/* ── Accuracy rules applied to every coding (12 Dec 2026) ──────────────────────────────────────────────────────── */
+
+const ARREST_RE = /\b(?:arrest(?:s|ed|ing)?|detain(?:s|ed|ing)?|detention|in custody|rounded up|taken into custody|apprehended|tear ?gas(?:sed)?|dispersed|interpell\w*|arrêt\w*|détenu\w*|detid\w*|pres[oa]s|walikamatwa|wamekamatwa|wakamatwa|akamatwa|wanashikiliwa|anashikiliwa|mbaroni|mabomu ya machozi|walitawanywa)\b|اعتقال|اعتقل|احتجاز/i;
+/** Subcategories that only describe the state's response to a protest or political activity, or nothing in particular. */
+const RESPONSE_ONLY = new Set(["PRO-16", "PRO-17", "PRO-21", "PRO-22", "PRO-24", "POL-06", "POL-10", "POL-18"]);
+/** What protesters themselves did: when a report says it, the protest is the event and the arrests are its sequel. */
+const PROTEST_ACTION_RE = /\b(?:rioted|rioting|clashed|stormed|burn(?:ed|t|ing)|torched|looted|loot(?:ing)?|blocked|barricad\w*|marched|took to the streets|went on strike|downed tools|staged|set fire|pelted|threw stones|vandali[sz]ed|ont manifesté|ont marché|ont bloqué|waliandamana|walifunga barabara|walichoma|walipora)\b/i;
+const DISPERSAL_RE = /\b(?:tear ?gas|dispers\w*|water cannon|rubber bullets|gaz lacrymog\w*|mabomu ya machozi|walitawanywa)\b/i;
+
+const OUTBREAK_RE = /\b(?:outbreak|epidemic|cases?|infect\w*|died|deaths?|dead|killed|fatalit\w*|suspected|confirmed|spread\w*|cluster|admitted|hospitali[sz]ed|ill|sick|poison\w*|flambée|épidémie|cas (?:suspects|confirmés)|décès|morts?|surto|casos|óbitos|mlipuko|wagonjwa|vifo|wamefariki|maambukizi)\b|تفشي|إصابات|وفيات/i;
+const RESPONSE_RE = /\b(?:vaccinat\w*|immuni[sz]ation campaign|campaign|launch\w*|donat\w*|deliver\w*|ship(?:s|ped|ment)|train(?:s|ed|ing)|awareness|prepared\w*|readiness|response plan|fund\w*|appeal|strategy|plan(?:s|ned)?|meeting|workshop|summit|pledge\w*|distribut\w*|supplies|equipment|commission\w*|inaugurat\w*|renovat\w*|vaccins?|vacina\w*|chanjo|kampeni)\b/i;
+const OUTBREAK_NUMBERS_RE = /\b\d[\d,]*\s*(?:new\s+)?(?:cases?|deaths?|people|patients|infections|cas|morts|casos|wagonjwa|vifo)\b/i;
+
+/** True when a health report is an outbreak (cases, deaths, spread), not a response effort. */
+export function isOutbreakReport(text: string, deaths: number | null, affected: number | null): boolean {
+  if (!OUTBREAK_RE.test(text)) return false;
+  const numbers = (deaths ?? 0) > 0 || (affected ?? 0) > 0 || OUTBREAK_NUMBERS_RE.test(text);
+  return numbers || !RESPONSE_RE.test(text);
+}
+
+/**
+ * The final category and subcategory of an event, after the rules the coder must follow are enforced:
+ *  - an arrest, detention or dispersal is STF, whatever the coder called it, when the protest or political part of the
+ *    report is only the reason for the arrest (the original category becomes secondary);
+ *  - a retired subcategory becomes what replaced it;
+ *  - a health report that is not an outbreak is dropped (null).
+ */
+export function enforceCategoryRules(
+  master: MasterCode,
+  sub: string | null,
+  text: string,
+  numbers: { deaths?: number | null; affected?: number | null } = {}
+): { master: MasterCode; sub: string | null; secondary: MasterCode | null } | null {
+  const retired = sub && sub in RETIRED_SUBCATEGORIES ? RETIRED_SUBCATEGORIES[sub] : undefined;
+  if (master === "HLT") {
+    if (retired === null) return null;
+    if (!isOutbreakReport(text, numbers.deaths ?? null, numbers.affected ?? null)) return null;
+  }
+  if ((master === "PRO" || master === "POL") && ARREST_RE.test(text) && (!sub || RESPONSE_ONLY.has(sub) || !PROTEST_ACTION_RE.test(text))) {
+    return { master: "STF", sub: DISPERSAL_RE.test(text) && !/\b(?:arrest|detain|custody|walikamatwa|wamekamatwa|اعتقال)/i.test(text) ? "STF-13" : "STF-07", secondary: master };
+  }
+  if (retired) return { master: masterOfSub(retired)!, sub: retired, secondary: master === masterOfSub(retired) ? null : master };
+  return { master, sub, secondary: null };
+}
