@@ -67,14 +67,14 @@ const GROUP_SHAPE: Record<string, IconGlyph> = {
   Militia: "militia",
   Other: "other",
 };
-/** A pin's look from its master category (categories.ts): the category's colour and symbol (a jihadist group's attack
- *  keeps its burst within NSAG). Pins without a category keep their actor group's. */
+/** A pin's look from its master category (categories.ts): the category's colour and symbol. Pins without a category
+ *  keep their actor group's. */
 type RiskFeature = RiskPicture["incidents"]["features"][number];
 function styled(f: RiskFeature): RiskFeature {
   const cat = asCategory(String(f.properties.category ?? ""));
   if (!cat) return f;
   const c = CATEGORY_BY_CODE[cat];
-  return { ...f, properties: { ...f.properties, color: c.color, shape: String(f.properties.categoryShape ?? "") || c.glyph, group: c.label } };
+  return { ...f, properties: { ...f.properties, color: c.color, shape: c.glyph, group: c.label } };
 }
 /** What the legend's toggles hide: the category's label (or the actor group's, for pins without one). */
 const groupOf = (f: RiskFeature) => String(f.properties.group);
@@ -269,11 +269,6 @@ export function RiskLegend({ data, hiddenGroups, onToggleGroup }: { data: RiskPi
                 </button>
               );
             })}
-            <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "2px 0", fontSize: 11 }}>
-              <span style={{ width: 14, display: "inline-flex", justifyContent: "center" }} dangerouslySetInnerHTML={{ __html: pinSvg("#dc2626", 12, { glyphD: glyphPath("terrorist") }) }} />
-              <span style={{ opacity: 0.85 }}>NSAG – Jihadist / Extremist (within NSAG)</span>
-            </div>
-            <div style={{ opacity: 0.6, fontSize: 10.5, margin: "2px 0 0" }}>Hover a pin for details; click it for the source.</div>
             <div style={head}>INCIDENTS PER AREA</div>
             <div style={{ display: "flex", height: 9, borderRadius: 3, overflow: "hidden" }}>
               {AREA_RAMP.map((c) => (
