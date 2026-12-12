@@ -550,7 +550,7 @@ export const COUNTRY_TERMS: Record<string, string[]> = {
     "anti-balaka", "antibalaka", "ex-séléka", "ex-seleka", "séléka", "seleka", "retour, réclamation et réhabilitation", "3r$", "du 3r$", "le 3r$", "les 3r$", "rebelles du 3r", "groupe 3r", "de l'upc$", "rebelles de l'upc", "du mpc$", "de la cpc$", "rebelles de la cpc", "sidiki", "upc$", "unité pour la paix en centrafrique", "ali darassa",
     "mpc$", "fprc$", "cpc$", "coalition des patriotes pour le changement", "azande ani kpi gbe", "aakg", "zaraguinas", "zaraguina", "coupeurs de route", "faca$", "forces armées centrafricaines",
     "minusca", "casques bleus", "wagner", "africa corps", "instructeurs russes", "lra$", "armée de résistance du seigneur", "transhumance", "transhumants", "peuls armés", "éléments armés",
-    "porteurs d'armes", "exactions", "mbororo", "bêafrîka", "ködörösêse", "bira$", "kpale", "zo kue", "aturugu", "a-turugu", "asurusu",
+    "porteurs d'armes", "exactions", "mbororo", "kpengba", "tiri$", "turugu", "a-turugu", "gbanda", "bîa$", "ville morte", "bambouti", "milice zandé", "milice zande", "wagner", "officers' union", "ouis$", "requins$", "bêafrîka", "ködörösêse", "bira$", "kpale", "zo kue", "aturugu", "a-turugu", "asurusu",
   ],
   CM: ["separatist violence", "anglophone crisis", "lockdown", "ghost town", "amba", "ambazonia", "amba boys"],
   ML: ["jihadist attacks", "armed group activity", "community defence militia", "bandit attacks", "fama$", "jnim"],
