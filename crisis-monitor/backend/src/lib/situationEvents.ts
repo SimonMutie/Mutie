@@ -14,12 +14,13 @@ export type SituationCategory = "humanitarian" | "political" | "security" | "haz
 /** Each type's category on the map, and its code in the incident taxonomy (lib/incidentTaxonomy.ts). */
 export const SITUATION_TYPES: { id: string; category: SituationCategory; taxonomy: TaxonomyCode; label: string; definition: string }[] = [
   { id: "displacement", category: "humanitarian", taxonomy: "HUM", label: "Displacement", definition: "People newly forced from their homes or crossing a border as refugees, with a figure or a named place." },
-  { id: "disease_outbreak", category: "humanitarian", taxonomy: "HEA", label: "Disease outbreak", definition: "A declared or spreading outbreak (cholera, measles, mpox, Ebola, Marburg, dengue and so on) with cases or deaths reported." },
-  { id: "health_emergency", category: "humanitarian", taxonomy: "HEA", label: "Health emergency", definition: "Mass poisoning, toxic alcohol, contaminated water, unexplained deaths, a hospital overwhelmed or attacked, a health-system strike or medicine shortage with patients affected." },
-  { id: "food_crisis", category: "humanitarian", taxonomy: "HEA", label: "Hunger or famine", definition: "Famine declared, or famine or emergency hunger conditions reported for a named area." },
+  { id: "disease_outbreak", category: "humanitarian", taxonomy: "HEA", label: "Disease outbreak", definition: "A declared, suspected or spreading outbreak (cholera, measles, mpox, Ebola, Marburg, dengue, anthrax and so on) with new cases or deaths reported. Not vaccination campaigns, aid deliveries, funding, preparedness or statements." },
+  { id: "health_emergency", category: "humanitarian", taxonomy: "HEA", label: "Health emergency", definition: "A cluster of unexplained illness or deaths, mass poisoning, toxic alcohol or contaminated water making many people ill, with cases or deaths reported. Not response efforts, shortages, strikes or statements." },
+  { id: "food_crisis", category: "humanitarian", taxonomy: "HUM", label: "Hunger or famine", definition: "Famine declared, or famine or emergency hunger conditions reported for a named area." },
   { id: "disaster", category: "hazard", taxonomy: "DIS", label: "Flood, drought or disaster", definition: "A flood, landslide, drought, storm, earthquake, wildfire or similar disaster with people killed, affected or displaced, or homes, roads or bridges destroyed." },
   { id: "aid_access", category: "humanitarian", taxonomy: "HUM", label: "Aid blocked or suspended", definition: "Aid operations suspended, convoys blocked or looted, aid workers expelled, or crossings closed to relief." },
-  { id: "protest_or_unrest", category: "political", taxonomy: "PRO", label: "Protest or unrest", definition: "Mass protests, riots or strikes, or a security-force crackdown on them, with no organised armed group involved." },
+  { id: "protest_or_unrest", category: "political", taxonomy: "PRO", label: "Protest or unrest", definition: "Mass protests, marches, riots or strikes with no organised armed group involved. Not arrests or the dispersal of a protest by police or soldiers: that is arrest_or_crackdown." },
+  { id: "arrest_or_crackdown", category: "security", taxonomy: "SEC", label: "Arrests or crackdown", definition: "Arrests, detentions, round-ups or raids by police or other state forces, or a protest or gathering dispersed by them (tear gas, beatings, live fire), with no armed group involved: protesters, opposition members, activists, journalists or criminal suspects arrested." },
   { id: "election", category: "political", taxonomy: "POL", label: "Election", definition: "Voting, results, a disputed count, or a candidate barred or arrested, in a national or major regional election." },
   { id: "government_change", category: "political", taxonomy: "POL", label: "Change of government", definition: "A head of state or government resigns, is dismissed or replaced, a cabinet falls, or a transition is announced (not by force: that is a coup)." },
   { id: "rights_restriction", category: "political", taxonomy: "SEC", label: "Crackdown or shutdown", definition: "A media ban, party ban, mass arrest of opponents, or a state of emergency not tied to armed violence." },
@@ -51,7 +52,7 @@ export type SituationSeverity = 1 | 2 | 3;
 export function situationSeverity(type: string, deaths: number | null, affected: number | null): SituationSeverity {
   if ((deaths ?? 0) >= 25 || (affected ?? 0) >= 100_000 || type === "government_change") return 3;
   if ((deaths ?? 0) >= 1 || (affected ?? 0) >= 10_000) return 2;
-  if (["protest_or_unrest", "election", "rights_restriction", "disease_outbreak", "aid_access", "diplomatic_rupture", "peace_process", "kidnapping", "maritime", "infrastructure"].includes(type)) return 2;
+  if (["protest_or_unrest", "arrest_or_crackdown", "election", "rights_restriction", "disease_outbreak", "aid_access", "diplomatic_rupture", "peace_process", "kidnapping", "maritime", "infrastructure"].includes(type)) return 2;
   return 1;
 }
 
