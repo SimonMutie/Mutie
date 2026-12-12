@@ -4,6 +4,7 @@ import { Popup as GlPopup, type GeoJSONSource, type Map as MapLibreMap, type Map
 import type { IncidentHistoryPoint } from "../api";
 import { UNDER } from "../components/globeExtras";
 import { inPeriod, useIncidentHistory, usePeriod, useStrategic } from "./store";
+import { CATEGORIES, CATEGORY_BY_CODE, asCategory, categoryGlyph, categoryPinSvg, type CategoryCode } from "../categories";
 
 /**
  * Incident circles: the Lens's escalation incidents since January 2025 (active or not), grouped into circles that
@@ -62,35 +63,37 @@ export function useFlatIncidentCircles(map: LeafletMap | null) {
     if (!map || !shown) return;
     if (!map.getPane("lens-incident-circles")) map.createPane("lens-incident-circles").style.zIndex = "420";
     const group = L.layerGroup().addTo(map);
+    // Each category's incidents grouped on a 48-pixel grid: one teardrop pin per group (categories.ts), with the number
+    // of incidents beside it when there is more than one. Never a circle.
     const draw = () => {
       group.clearLayers();
-      const cell = 56;
+      const cell = 48;
       const size = map.getSize();
-      for (const kind of KINDS) {
-        const st = CIRCLE_STYLE[kind];
-        const cells = new Map<string, { n: number; x: number; y: number; lat: number; lng: number; one: IncidentHistoryPoint }>();
-        for (const p of shown.items) {
-          if (kindOf(p) !== kind) continue;
-          const pt = map.latLngToContainerPoint([p.lat, p.lon]);
-          if (pt.x < -cell || pt.y < -cell || pt.x > size.x + cell || pt.y > size.y + cell) continue;
-          const key = `${Math.floor(pt.x / cell)}:${Math.floor(pt.y / cell)}`;
-          const c = cells.get(key);
-          if (c) {
-            c.n++;
-            c.x += pt.x;
-            c.y += pt.y;
-          } else cells.set(key, { n: 1, x: pt.x, y: pt.y, lat: p.lat, lng: p.lon, one: p });
-        }
-        for (const c of cells.values()) {
-          const ll = c.n === 1 ? L.latLng(c.lat, c.lng) : map.containerPointToLatLng([c.x / c.n, c.y / c.n]);
-          const r = radiusFor(c.n);
-          const html = `<div style="width:${r * 2}px;height:${r * 2}px;border-radius:50%;background:${st.fill};opacity:${st.opacity};border:1.5px solid ${st.stroke};display:flex;align-items:center;justify-content:center;font:700 11px Inter,system-ui,sans-serif;color:#0b1220">${c.n > 1 ? c.n : ""}</div>`;
-          const m = L.marker(ll, { pane: "lens-incident-circles", icon: L.divIcon({ className: "", html, iconSize: [r * 2, r * 2], iconAnchor: [r, r] }) });
-          if (c.n === 1) m.bindPopup(popupHtml(c.one), { maxWidth: 320 });
-          else m.on("click", () => map.setView(ll, Math.min(map.getZoom() + 2, 12)));
-          m.bindTooltip(c.n === 1 ? esc(c.one.headline) : `${c.n} ${st.label.toLowerCase()}`, { direction: "top" });
-          group.addLayer(m);
-        }
+      const cells = new Map<string, { n: number; x: number; y: number; lat: number; lng: number; one: IncidentHistoryPoint; cat: CategoryCode }>();
+      for (const p of shown.items) {
+        const cat = asCategory(p.category ?? null);
+        if (!cat) continue;
+        const pt = map.latLngToContainerPoint([p.lat, p.lon]);
+        if (pt.x < -cell || pt.y < -cell || pt.x > size.x + cell || pt.y > size.y + cell) continue;
+        const key = `${cat}:${Math.floor(pt.x / cell)}:${Math.floor(pt.y / cell)}`;
+        const c = cells.get(key);
+        if (c) {
+          c.n++;
+          c.x += pt.x;
+          c.y += pt.y;
+        } else cells.set(key, { n: 1, x: pt.x, y: pt.y, lat: p.lat, lng: p.lon, one: p, cat });
+      }
+      for (const c of cells.values()) {
+        const ll = c.n === 1 ? L.latLng(c.lat, c.lng) : map.containerPointToLatLng([c.x / c.n, c.y / c.n]);
+        const w = c.n === 1 ? 12 : 15;
+        const h = Math.round(w * (32 / 24));
+        const badge = c.n > 1 ? `<span style="position:absolute;left:${w - 2}px;top:-2px;background:#0b1220;color:#fff;font:700 9.5px/1 system-ui;padding:2px 3px;border-radius:3px;border:1px solid ${CATEGORY_BY_CODE[c.cat].color}">${c.n}</span>` : "";
+        const html = `<div style="position:relative;width:${w}px;height:${h}px">${categoryPinSvg(c.cat, w, categoryGlyph(c.cat))}${badge}</div>`;
+        const m = L.marker(ll, { pane: "lens-incident-circles", icon: L.divIcon({ className: "", html, iconSize: [w, h], iconAnchor: [w / 2, h - 1] }) });
+        if (c.n === 1) m.bindPopup(popupHtml(c.one), { maxWidth: 320 });
+        else m.on("click", () => map.setView(ll, Math.min(map.getZoom() + 2, 12)));
+        m.bindTooltip(c.n === 1 ? esc(c.one.headline) : `${c.n} ${CATEGORY_BY_CODE[c.cat].label} incidents`, { direction: "top" });
+        group.addLayer(m);
       }
     };
     draw();
@@ -119,32 +122,31 @@ export function GlobeIncidentCircles({ map }: { map: MapLibreMap | null }) {
   useEffect(() => {
     if (!map) return;
     const apply = () => {
-      for (const kind of KINDS) {
-        const id = `lens-strat-ic-${kind}`;
+      for (const cat of CATEGORIES.map((c) => c.code)) {
+        const id = `lens-strat-ic-${cat}`;
         const data: GeoJSON.FeatureCollection = {
           type: "FeatureCollection",
-          features: (shown?.items ?? []).filter((p) => kindOf(p) === kind).map((p) => ({ type: "Feature", properties: { id: p.id }, geometry: { type: "Point", coordinates: [p.lon, p.lat] } })),
+          features: (shown?.items ?? []).filter((p) => asCategory(p.category ?? null) === cat).map((p) => ({ type: "Feature", properties: { id: p.id }, geometry: { type: "Point", coordinates: [p.lon, p.lat] } })),
         };
         const src = map.getSource(id) as GeoJSONSource | undefined;
         if (src) {
           src.setData(data);
           continue;
         }
-        const st = CIRCLE_STYLE[kind];
         const before = beforeCircles(map);
-        map.addSource(id, { type: "geojson", data, cluster: true, clusterRadius: 42, clusterMaxZoom: 10 });
+        map.addSource(id, { type: "geojson", data, cluster: true, clusterRadius: 36, clusterMaxZoom: 10 });
+        // The category's teardrop pin for an incident and for a group of them (the number beside it); never a circle.
         map.addLayer(
           {
             id: `${id}-c`,
-            type: "circle",
+            type: "symbol",
             source: id,
-            paint: {
-              "circle-radius": ["case", ["has", "point_count"], ["min", 48, ["+", 7, ["*", 4.2, ["sqrt", ["get", "point_count"]]]]], 6],
-              "circle-color": st.fill,
-              "circle-opacity": st.opacity,
-              "circle-stroke-color": st.stroke,
-              "circle-stroke-width": 1.5,
-              "circle-stroke-opacity": 0.95,
+            layout: {
+              "icon-image": `cat-pin-${cat}`,
+              "icon-anchor": "bottom",
+              "icon-size": ["case", ["has", "point_count"], 0.62, 0.5],
+              "icon-allow-overlap": true,
+              "icon-ignore-placement": true,
             },
           },
           before
@@ -155,8 +157,8 @@ export function GlobeIncidentCircles({ map }: { map: MapLibreMap | null }) {
             type: "symbol",
             source: id,
             filter: ["has", "point_count"],
-            layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11, "text-font": ["Noto Sans Bold", "Open Sans Bold"], "text-allow-overlap": true },
-            paint: { "text-color": "#0b1220" },
+            layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 10, "text-font": ["Noto Sans Bold", "Open Sans Bold"], "text-allow-overlap": true, "text-anchor": "left", "text-offset": [0.7, -1.4] },
+            paint: { "text-color": "#ffffff", "text-halo-color": "#0b1220", "text-halo-width": 1.6 },
           },
           before
         );
