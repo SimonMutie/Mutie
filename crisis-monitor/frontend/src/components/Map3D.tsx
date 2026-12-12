@@ -1,4 +1,6 @@
 import { AIRCRAFT_LAYER_KEYS, planeSvg } from "./planeIcon";
+import { CATEGORY_BY_CODE, asCategory, categoryPinSvg } from "../categories";
+import { glyphPath, type IconGlyph } from "./IncidentsMap";
 import { EscalationMap } from "./EscalationMap";
 import { viewerIsAdmin } from "../viewer";
 import type { FeatureCollection } from "geojson";
@@ -72,6 +74,8 @@ export interface Map3DPoint {
   subtitle: string;
   time: string | null;
   url: string | null;
+  /** An incident's master category (categories.ts): drawn as that category's teardrop pin. */
+  category?: string;
   /** Uploaded incidents only: who was involved and what happened. */
   actor?: string;
   details?: string;
@@ -236,6 +240,7 @@ function toGeoJsonPoints(points: Map3DPoint[]): GeoJSON.FeatureCollection {
         // Setting it unconditionally made every single layer's points (every
         // earthquake, every GDELT event, every aircraft...) sprout a
         // permanent floating title label across the whole map.
+        ...(p.category ? { category: p.category } : {}),
         ...(p.actor ? { actor: p.actor } : {}),
         ...(p.details ? { details: p.details } : {}),
         ...(p.escalationLevel ? { escalationLevel: p.escalationLevel } : {}),
@@ -529,7 +534,7 @@ export default function Map3D({ points, fitKey, paths, territoryChanges, activeC
         // Conflict Escalation points get the dedicated warning-icon layer
         // below instead — excluded here so a country isn't marked with both
         // a plain dot AND the triangle icon stacked on top of each other.
-        filter: ["all", ["!", ["has", "escalationLevel"]], ["!", ["has", "aircraft"]], ["!=", ["get", "layerKey"], "My Incidents"]],
+        filter: ["all", ["!", ["has", "escalationLevel"]], ["!", ["has", "aircraft"]], ["!", ["has", "category"]], ["!=", ["get", "layerKey"], "My Incidents"]],
         paint: {
           "circle-color": ["get", "color"],
           // The same dot as the flat map's (mapSymbols.ts).
@@ -546,9 +551,10 @@ export default function Map3D({ points, fitKey, paths, territoryChanges, activeC
         id: "lens-incident-pins",
         type: "symbol",
         source: "lens-points",
-        filter: ["==", ["get", "layerKey"], "My Incidents"],
+        // Every categorised incident too (categories.ts): the category's small pin with its symbol.
+        filter: ["all", ["!", ["has", "escalationLevel"]], ["any", ["==", ["get", "layerKey"], "My Incidents"], ["has", "category"]]],
         layout: {
-          "icon-image": ["concat", "incident-pin-", ["get", "color"]],
+          "icon-image": ["case", ["has", "category"], ["concat", "cat-pin-", ["get", "category"]], ["concat", "incident-pin-", ["get", "color"]]],
           "icon-anchor": "bottom",
           // 14 px, the same as the incident pins on the flat map.
           "icon-size": 0.5,
@@ -584,8 +590,11 @@ export default function Map3D({ points, fitKey, paths, territoryChanges, activeC
           img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(planeSvg(e.id.slice("plane-".length), 32))}`;
           return;
         }
-        if (!e.id.startsWith("incident-pin-") || map.hasImage(e.id)) return;
-        const svg = pinSvg(e.id.slice("incident-pin-".length), 28);
+        if (!(e.id.startsWith("incident-pin-") || e.id.startsWith("cat-pin-")) || map.hasImage(e.id)) return;
+        const cat = e.id.startsWith("cat-pin-") ? asCategory(e.id.slice("cat-pin-".length)) : null;
+        const svg = e.id.startsWith("cat-pin-")
+          ? categoryPinSvg(cat, 28, glyphPath((cat ? CATEGORY_BY_CODE[cat].glyph : "other") as IconGlyph))
+          : pinSvg(e.id.slice("incident-pin-".length), 28);
         const img = new Image();
         img.onload = () => {
           const c = document.createElement("canvas");
