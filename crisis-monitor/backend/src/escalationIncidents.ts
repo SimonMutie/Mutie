@@ -2169,7 +2169,9 @@ export async function triangleIncidents(env: Env, now = Date.now()): Promise<{ i
     env.DB,
     `SELECT i.id, COALESCE(i.manual_lat, i.lat) AS lat, COALESCE(i.manual_lon, i.lon) AS lon FROM escalation_incidents i
       WHERE i.status = 'active' AND i.level IN ('watch','elevated','critical') AND i.headline IS NOT NULL
-        AND ((i.keep_until IS NOT NULL AND i.keep_until > ?) OR (SELECT MAX(r.created_at) FROM escalation_reports r WHERE r.incident_id = i.id) >= ?)`,
+        AND ((i.keep_until IS NOT NULL AND i.keep_until > ?) OR (SELECT MAX(r.created_at) FROM escalation_reports r WHERE r.incident_id = i.id) >= ?)
+        -- read by the AI: at least one report from an article read in full (not a headline matched by rules)
+        AND EXISTS (SELECT 1 FROM escalation_reports r JOIN escalation_articles a ON a.id = r.article_id WHERE r.incident_id = i.id AND COALESCE(a.text_basis, '') != 'headline')`,
     [new Date(now).toISOString(), since]
   );
 }
@@ -2177,7 +2179,9 @@ export async function triangleIncidents(env: Env, now = Date.now()): Promise<{ i
 /** The escalations shown as triangles on the map now (see triangleIncidentIds). */
 export async function getEscalationMarkers(env: Env): Promise<IncidentView[]> {
   const [all, fresh] = await Promise.all([getMapIncidents(env), triangleIncidentIds(env)]);
-  return all.filter((i) => fresh.has(i.id));
+  // Only incidents the AI has read at least one article for: a headline matched by rules alone (preliminary) puts
+  // that article first in the reading queue but puts nothing on the map.
+  return all.filter((i) => fresh.has(i.id) && !i.preliminary);
 }
 
 /** Where and when every located incident of the last `days` days was, whatever became of it. Used as the baseline for map pulses. */
