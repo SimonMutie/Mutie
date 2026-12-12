@@ -1,4 +1,5 @@
 import { triangleIncidents } from "../escalationIncidents";
+import { MASTER_CATEGORIES, type MasterCode } from "./incidentTypes";
 import type { Env } from "../bindings";
 import { provinceAt, type Province } from "./conflictZones";
 import { ACTOR_COLOR, conflictPicture, type ActorGroup } from "./conflictPicture";
@@ -43,6 +44,8 @@ export interface RiskPicture {
   areas: FC;
   incidents: FC;
   groups: { group: ActorGroup; color: string; count: number }[];
+  /** The week's incidents by master category (lib/incidentTypes.ts), for the legend. */
+  categories: { code: MasterCode; label: string; count: number }[];
   maxCount: number;
   basis: string;
   fetchedAt: string;
@@ -123,7 +126,7 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
     triangles.some((t) => Math.hypot((t.lat - i.lat) * 110.6, (t.lon - i.lon) * 111.3 * Math.cos((i.lat * Math.PI) / 180)) <= 5);
   const incidents: Feature[] = picture.incidents.filter((i) => !(i.incidentId && ids.has(i.incidentId)) && !underTriangle(i)).map((i) => ({
     type: "Feature",
-    properties: { place: i.place, country: i.country, group: i.actor, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, day: i.day ?? null, url: i.url ?? null, reviewed: i.reviewed },
+    properties: { place: i.place, country: i.country, group: i.actor, category: i.category, categoryShape: i.category === "NSAG" && pinShape(i) === "terrorist" ? "terrorist" : null, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, day: i.day ?? null, url: i.url ?? null, reviewed: i.reviewed },
     geometry: { type: "Point", coordinates: [i.lon, i.lat] },
   }));
 
@@ -134,6 +137,7 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
     areas: { type: "FeatureCollection", features: areas },
     incidents: { type: "FeatureCollection", features: incidents },
     groups: (Object.keys(ACTOR_COLOR) as ActorGroup[]).map((g) => ({ group: g, color: ACTOR_COLOR[g], count: counts.get(g) ?? 0 })),
+    categories: MASTER_CATEGORIES.map((c) => ({ code: c.code, label: c.label, count: picture.incidents.filter((i) => i.category === c.code).length })),
     maxCount,
     basis: "Incidents the Lens recorded in the past 7 days and the escalations it flagged. A state with no recorded incident is not necessarily calm: reporting is incomplete.",
     fetchedAt: new Date(now).toISOString(),
