@@ -100,3 +100,19 @@ describe("Malawi", () => {
     expect(regionStreams().filter((s) => s.country === "MW").length).toBe(28);
   });
 });
+
+describe("the 21-country directory (12 Dec 2026)", () => {
+  it("searches the hotspot regions in the countries' own languages", async () => {
+    const { regionStreams } = await import("./incidentTaxonomy");
+    const s = regionStreams();
+    expect(s.some((x) => x.country === "LY" && x.lang === "ar" && x.query.startsWith("طرابلس"))).toBe(true);
+    expect(s.some((x) => x.country === "EG" && x.lang === "ar" && x.query.startsWith('"شمال سيناء"'))).toBe(true);
+    expect(s.some((x) => x.country === "AO" && x.lang === "pt" && x.query.startsWith("Cabinda"))).toBe(true);
+    expect(s.some((x) => x.country === "BF" && x.lang === "fr" && x.query.startsWith("Djibo"))).toBe(true);
+    expect(s.some((x) => x.country === "GQ" && x.lang === "es")).toBe(true);
+    expect(new Set(s.map((x) => x.url)).size).toBe(s.length);
+  });
+  it("reads their security headlines", () => {
+    for (const h of ["Bawku: curfew extended after renewed shooting", "Mashurugwi gang attacks miners in Kwekwe", "Clashes between Radaa and 444 Brigade in Tripoli", "Les microbes sèment la terreur à Abobo", "Ataque da FLEC em Cabinda", "Cash-in-transit heist on the N1"]) expect(taxonomyGate(h), h).toBe(true);
+  });
+});
