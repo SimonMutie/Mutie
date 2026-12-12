@@ -287,11 +287,11 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
       const d = e.event_date.slice(0, 10);
       if (rows.some((x) => near(x, e.lat, e.lon, d, e.place))) continue;
       const m = asMasterCode(e.master_category) ?? masterOf(e.taxonomy, e.incident_type ?? null);
-      const sector = m === "STF" ? "Security Forces" : m === "NSAG" ? "Non-State Armed Group (NSAG)" : m === "ICV" ? "Tribal" : m === "POL" ? "Political unrest" : "Criminal";
+      const sector = m === "STF" ? "Security Forces" : m === "NSAG" ? "Non-State Armed Group (NSAG)" : m === "ICV" ? "Tribal" : m === "POL" ? "Political unrest" : m === "PRO" ? "Protests" : "Criminal";
       const typed = subcategoryLabel(e.incident_type);
       rows.push({
         d, country: e.country_name, province: null, county: null, city: e.place, precise_location: e.place, latitude: e.lat, longitude: e.lon,
-        sector, category: m, sector_code: m === "STF" ? "SF" : m === "NSAG" ? "AOG" : m === "ICV" ? "COM" : m === "POL" ? "POL" : "CRM", actor: null, interest_group: null,
+        sector, category: m, sector_code: m === "STF" ? "SF" : m === "NSAG" ? "AOG" : m === "ICV" ? "COM" : m === "POL" ? "POL" : m === "PRO" ? null : "CRM", actor: null, interest_group: null,
         tactic: typed ?? (e.type === "kidnapping" ? "Kidnapping" : e.type === "protest_or_unrest" ? "Protest / unrest" : e.type === "maritime" ? "Maritime incident" : e.type === "border" ? "Border incident" : e.type === "property_crime" ? "Burglary, theft or looting" : "Violent crime"),
         details: e.summary, deaths: e.deaths ?? 0, kidnapped: 0, reviewed: 0, origin: 4, url: e.url,
       });
