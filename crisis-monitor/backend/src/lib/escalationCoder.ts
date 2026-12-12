@@ -1,6 +1,7 @@
 import { SITUATION_BY_ID, SITUATION_REASONS, SITUATION_TYPE_IDS, situationPromptText, situationSeverity, type SituationCategory } from "./situationEvents";
 import type { Env } from "../bindings";
 import { TAXONOMY_CODES, asTaxonomyCode, classifyText, taxonomyPromptText, type TaxonomyCode } from "./incidentTaxonomy";
+import { INCIDENT_TYPE_CODES, incidentTypeFor } from "./incidentTypes";
 import { callStructured } from "./llm";
 import { normalizeForMatch, quoteAppearsIn } from "./articleReader";
 import { AFRICA_GEO_COUNTRIES, countryName, locateText, lookupKnownPlace, normalizeName, resolveCountryCode } from "./africaGeo";
@@ -74,11 +75,13 @@ export interface RawCodedEvent {
   confidence?: string;
   category?: string;
   secondary_categories?: string[];
+  incident_type?: string | null;
 }
 
 export interface RawSituationEvent {
   type?: string;
   category?: string;
+  incident_type?: string | null;
   date_in_text?: string | null;
   country_iso2?: string;
   place?: string | null;
@@ -122,6 +125,8 @@ export interface VerifiedReport {
   /** Taxonomy category (lib/incidentTaxonomy.ts): one primary, any secondary. */
   taxonomy: TaxonomyCode;
   taxonomySecondary: TaxonomyCode[];
+  /** Incident type within NSAG, State Security Forces or Criminal (lib/incidentTypes.ts); null for other categories. */
+  incidentType: string | null;
   actors: string[];
   indicators: VerifiedIndicator[];
   fatalities: number | null;
@@ -156,6 +161,7 @@ const CODING_SCHEMA = {
       properties: {
         type: { type: "string", enum: SITUATION_TYPE_IDS },
         category: { type: "string", enum: TAXONOMY_CODES, description: "The incident category code (INCIDENT CATEGORIES) this event belongs to." },
+        incident_type: { type: ["string", "null"], enum: [...INCIDENT_TYPE_CODES, null], description: "When the category is CON, SEC or CRI: the incident type within it (INCIDENT TYPES). Null otherwise." },
         country_iso2: { type: "string", description: "ISO 3166-1 alpha-2 code of the country where it happened." },
         place: { type: ["string", "null"], description: "Most specific place named for it, in English spelling. Null if none." },
         admin1: { type: ["string", "null"], description: "Region or state, if named. Null otherwise." },
@@ -179,10 +185,11 @@ const CODING_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["category", "secondary_categories", "country", "country_iso2", "place", "place_in_text", "admin1", "lat", "lon", "event_date", "date_in_text", "novelty", "actors", "indicators", "fatalities", "fatalities_quote", "trajectory", "trajectory_reason", "what_happened", "significance", "confidence"],
+        required: ["category", "secondary_categories", "incident_type", "country", "country_iso2", "place", "place_in_text", "admin1", "lat", "lon", "event_date", "date_in_text", "novelty", "actors", "indicators", "fatalities", "fatalities_quote", "trajectory", "trajectory_reason", "what_happened", "significance", "confidence"],
         properties: {
           category: { type: "string", enum: TAXONOMY_CODES, description: "Primary incident category code (INCIDENT CATEGORIES): what the event chiefly is." },
           secondary_categories: { type: "array", items: { type: "string", enum: TAXONOMY_CODES }, description: "Other categories the event also fits (a village attack that displaced people: COM primary, HUM secondary). Empty if none." },
+          incident_type: { type: ["string", "null"], enum: [...INCIDENT_TYPE_CODES, null], description: "When the category is CON, SEC or CRI: the incident type within it (INCIDENT TYPES), whose code starts NSAG-, SF- or CRM- to match. Null for every other category." },
           country: { type: "string", description: "Country where the event physically took place (English name)." },
           country_iso2: { type: "string", description: "ISO 3166-1 alpha-2 code of that country." },
           place: { type: ["string", "null"], description: "Most specific place the article names for the event (town, village, camp, base), in its usual English / Latin-script spelling. Null if the article names none." },
@@ -262,7 +269,11 @@ RULES
 ${situationPromptText()}
    It must name a country and be supported by a verbatim quote. Give its category code, its date resolved from the text as in rule 3b with the words that give it in date_in_text, and the most specific place named (rule 3 applies: never the dateline or the publisher's home). Appeals, funding gaps, analysis, general hardship and statements of concern are not events. A murder, armed robbery, kidnapping for ransom, road crash, boat capsizing, building collapse, market fire, flood, outbreak, blackout or internet shutdown with a place and a date IS an event. This field never changes whether the article is an escalation report; leave it null in every other case.
 
-12. INCIDENT CATEGORIES. Give every event one primary category, the code that says what it chiefly is, and any secondary ones it also fits. A jihadist group's IED or suicide attack is TER; fighting between armies, rebels or militias is CON; an attack by one community or clan on another is COM; a security-force operation, crackdown or killing by police or soldiers is SEC; a kidnapping or hostage-taking is KID (with TER, CON or CRI as secondary when the kidnappers are known):
+12. INCIDENT CATEGORIES. Give every event one primary category and any secondary ones it also fits. For armed and criminal violence WHO DID IT decides the category, and incident_type says WHAT they did:
+   - CON Non-State Armed Group (NSAG): the perpetrator, or the side that started it, is a rebel, insurgent, armed-opposition, separatist, terrorist or jihadist group. This includes RSF in Sudan, SPLA-IO and NAS in South Sudan, M23 and ADF, al-Shabaab, ISWAP, Boko Haram, JNIM, IS-Sahel, Fano, OLA, CPC and 3R. Their IEDs and suicide bombings are CON too (there is no separate terrorism category).
+   - SEC State Security Forces: the perpetrator, or the side that started it, is a state force (army, police, gendarmerie, intelligence, prison, border or coast guard, and foreign forces, peacekeepers, private military companies or pro-government militias on the state's side), such as SAF in Sudan, SSPDF in South Sudan, FARDC, FACA or the SNA. Arrests, shootings, attacks, offensives and clashes they start, airstrikes, drone and artillery strikes, raids, abuses.
+   - CRI Criminal: the perpetrator is a criminal, a gang, bandits, a mob or a private individual, with no political or military aim: muggings, robberies, burglaries, assault, looting, theft, shootings and murders, kidnapping for ransom and the like.
+   Fighting between an armed group and state forces: CON if the group attacked or no side is shown starting it, SEC if the forces launched the attack, offensive or operation. Unknown gunmen: CRI, unless the article links them to an armed group or the act is military in kind (an attack on a base, an IED, shelling, a drone strike, a town seized), then CON. Kidnapping: the primary is who did it, with KID as secondary. An attack by one community, clan or ethnic militia on another over cattle, land or revenge is COM. Looting during a protest is PRO; a security-force crackdown on protesters is SEC.
 ${taxonomyPromptText()}`;
 
 export function buildCoderUserMessage(a: ArticleForCoding, now: Date): string {
@@ -403,6 +414,8 @@ export interface VerifiedSituation {
   eventDate: string;
   dateBasis: "stated" | "publication";
   taxonomy: TaxonomyCode;
+  /** Incident type within NSAG, State Security Forces or Criminal (lib/incidentTypes.ts), or null. */
+  incidentType: string | null;
   deaths: number | null;
   affected: number | null;
   summary: string;
@@ -461,6 +474,7 @@ export function verifySituation(raw: RawCoding, article: ArticleForCoding, now =
     eventDate: day.toISOString().slice(0, 10),
     dateBasis,
     taxonomy: asTaxonomyCode(ev.category) ?? def.taxonomy,
+    incidentType: incidentTypeFor(ev.incident_type, asTaxonomyCode(ev.category) ?? def.taxonomy, `${ev.summary ?? ""} ${ev.quote ?? ""}`),
     deaths,
     affected,
     summary,
@@ -470,11 +484,11 @@ export function verifySituation(raw: RawCoding, article: ArticleForCoding, now =
 }
 
 /** The event's categories as coded, or, when the model gave none, the category its words point to (CON if none). */
-function eventTaxonomy(ev: RawCodedEvent, whatHappened: string): { taxonomy: TaxonomyCode; taxonomySecondary: TaxonomyCode[] } {
+function eventTaxonomy(ev: RawCodedEvent, whatHappened: string): { taxonomy: TaxonomyCode; taxonomySecondary: TaxonomyCode[]; incidentType: string | null } {
   const guessed = classifyText(whatHappened).codes;
   const taxonomy = asTaxonomyCode(ev.category) ?? guessed[0] ?? "CON";
   const secondary = [...new Set((ev.secondary_categories ?? []).map(asTaxonomyCode).filter((c): c is TaxonomyCode => !!c && c !== taxonomy))].slice(0, 4);
-  return { taxonomy, taxonomySecondary: secondary };
+  return { taxonomy, taxonomySecondary: secondary, incidentType: incidentTypeFor(ev.incident_type, taxonomy, whatHappened) };
 }
 
 export function verifyCoding(raw: RawCoding, article: ArticleForCoding, now = new Date()): CodingOutcome {
