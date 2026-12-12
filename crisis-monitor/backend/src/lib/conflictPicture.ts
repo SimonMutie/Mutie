@@ -1,4 +1,5 @@
 import type { Env } from "../bindings";
+import { INCIDENT_TYPE_BY_CODE } from "./incidentTypes";
 import { INCIDENT_DAY_SQL } from "./incidentDaySql";
 import { AFRICA_GEO_COUNTRIES, isInOrNearCountry, lookupKnownPlace, resolveCountryCode } from "./africaGeo";
 import { provinceAt } from "./conflictZones";
@@ -261,18 +262,19 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
   // lib/situationEvents.ts), so countries whose news is mostly crime (Uganda, Tanzania) show on the map too.
   try {
     const r = await env.DB.prepare(
-      `SELECT event_date, place, country_name, country_code, lat, lon, precision, type, taxonomy, deaths, summary, url FROM situation_events
+      `SELECT * FROM situation_events
         WHERE country_code IN (${codes.map(lit).join(",")}) AND event_date BETWEEN ? AND ? AND precision != 'country'
-          AND type IN ('violent_crime', 'organised_crime', 'kidnapping', 'protest_or_unrest', 'maritime', 'border', 'rights_restriction') LIMIT 3000`
-    ).bind(from, day).all<{ event_date: string; place: string | null; country_name: string; lat: number; lon: number; type: string; taxonomy: string | null; deaths: number | null; summary: string; url: string }>();
+          AND type IN ('violent_crime', 'property_crime', 'organised_crime', 'kidnapping', 'protest_or_unrest', 'maritime', 'border', 'rights_restriction') LIMIT 3000`
+    ).bind(from, day).all<{ event_date: string; place: string | null; country_name: string; lat: number; lon: number; type: string; taxonomy: string | null; incident_type?: string | null; deaths: number | null; summary: string; url: string }>();
     for (const e of r.results ?? []) {
       const d = e.event_date.slice(0, 10);
       if (rows.some((x) => near(x, e.lat, e.lon, d, e.place))) continue;
-      const sector = e.taxonomy === "SEC" ? "Security Forces" : e.type === "protest_or_unrest" ? "Political unrest" : "Criminal";
+      const sector = e.taxonomy === "SEC" ? "Security Forces" : e.taxonomy === "CON" ? "Non-State Armed Group (NSAG)" : e.type === "protest_or_unrest" ? "Political unrest" : "Criminal";
+      const typed = e.incident_type ? INCIDENT_TYPE_BY_CODE[e.incident_type]?.label : null;
       rows.push({
         d, country: e.country_name, province: null, county: null, city: e.place, precise_location: e.place, latitude: e.lat, longitude: e.lon,
-        sector, sector_code: e.taxonomy === "SEC" ? "SF" : e.type === "protest_or_unrest" ? null : "CRM", actor: null, interest_group: null,
-        tactic: e.type === "kidnapping" ? "Kidnapping" : e.type === "protest_or_unrest" ? "Protest / unrest" : e.type === "maritime" ? "Maritime incident" : e.type === "border" ? "Border incident" : "Violent crime",
+        sector, sector_code: e.taxonomy === "SEC" ? "SF" : e.taxonomy === "CON" ? "AOG" : e.type === "protest_or_unrest" ? null : "CRM", actor: null, interest_group: null,
+        tactic: typed ?? (e.type === "kidnapping" ? "Kidnapping" : e.type === "protest_or_unrest" ? "Protest / unrest" : e.type === "maritime" ? "Maritime incident" : e.type === "border" ? "Border incident" : e.type === "property_crime" ? "Burglary, theft or looting" : "Violent crime"),
         details: e.summary, deaths: e.deaths ?? 0, kidnapped: 0, reviewed: 0, origin: 4, url: e.url,
       });
       monitorCount++;
