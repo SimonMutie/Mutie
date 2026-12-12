@@ -89,6 +89,11 @@ const TELEGRAM_CHANNELS: Feed[] = [
   { handle: "sntvnews", name: "Somali National Television", lean: "Somali state broadcaster", bloc: "regional", africa: true, lang: "so" },
   { handle: "sputnik_africa", name: "Sputnik Africa", lean: "Russian state media", bloc: "russian", africa: true },
   { handle: "sputnik_ethiopia", name: "Sputnik Ethiopia", lean: "Russian state media, Amharic", bloc: "russian", africa: true, lang: "am" },
+  // Central African Republic (added 12 Dec 2026): the Russian-aligned channels that report CAR's security first, each a
+  // party or a mouthpiece, so labelled as such and treated as single-source claims.
+  { handle: "officersunion", name: "Officers' Union for International Security (OUIS)", lean: "Wagner-linked security company in CAR, a party to the conflict it reports", bloc: "russian", africa: true, lang: "ru" },
+  { handle: "africaninitiative", name: "African Initiative", lean: "Russian state-backed Africa news agency", bloc: "russian", africa: true, lang: "ru" },
+  { handle: "rybar", name: "Rybar (Russian)", lean: "Russian military OSINT, Russian-language channel", bloc: "russian", lang: "ru" },
   { handle: "TheAfricanCorps", name: "The African Corps", lean: "Aligned with Russia's Africa Corps, a party to conflicts it reports", bloc: "russian", africa: true, seen: true },
   { handle: "arabicafrica", name: "Arab Africa", lean: "Arabic; operator not established", bloc: "regional", africa: true, lang: "ar" },
   { handle: "SeraaTripoli", name: "Seraa Tripoli", lean: "Libya, Arabic; operator not established", bloc: "regional", africa: true, lang: "ar", seen: true },
