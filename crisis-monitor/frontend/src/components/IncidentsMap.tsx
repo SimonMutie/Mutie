@@ -1,4 +1,5 @@
 import CodebookFilters from "./CodebookFilters";
+import { CATEGORY_GLYPH_PATHS } from "../categories";
 import { exportAllowed, stampCanvas } from "../exportGuard";
 import { roadRouteWithFallback } from "../maptilerServices";
 import MapBrand from "./MapBrand";
@@ -70,7 +71,7 @@ import { KIT_LAYERS, LiveLayersOverlay, LiveLayersPicker, useLiveLayers, useSave
 import { useMapTilerKey, tileOptions } from "../mapProvider";
 import { ReadOnlyControlAreas, STARTER_COUNTRIES, controlCountries, useControlMaps } from "./controlMaps";
 import { Tooltip as LeafletTooltip } from "react-leaflet";
-import { ACTOR_CATEGORIES, ACTOR_THEME, OTHER_CATEGORY, classifyActor, classifyIncident, pinSvg as basePinSvg, type ActorCategory, type ActorShape } from "./actorTheme";
+import { ACTOR_CATEGORIES, ACTOR_THEME, BY_SECTOR_CODE, OTHER_CATEGORY, classifyActor, classifyIncident, pinSvg as basePinSvg, type ActorCategory, type ActorShape } from "./actorTheme";
 export { classifyActor, ACTOR_THEME, type ActorCategory, type ActorShape };
 export { BASEMAPS, type BasemapKey };
 
@@ -149,7 +150,7 @@ function shapePathD(shape: IconGlyph): string | null {
     case "people":
       return "M12 6 A2 2 0 1 1 11.99 6 Z M8 17 L8 12 Q8 10 12 10 Q16 10 16 12 L16 17 Z";
     default:
-      return null; // dot
+      return CATEGORY_GLYPH_PATHS[shape] ?? null; // the master categories' symbols (categories.ts), else a dot
   }
 }
 
@@ -2853,7 +2854,11 @@ function MapLegend({
 }) {
   const entries =
     iconMode === "actor"
-      ? [...ACTOR_CATEGORIES.map((c) => ({ color: c.color, label: c.label, shape: c.shape as IconGlyph })), { color: OTHER_CATEGORY.color, label: OTHER_CATEGORY.label, shape: OTHER_CATEGORY.shape as IconGlyph }]
+      ? [
+          ...ACTOR_CATEGORIES.map((c) => ({ color: c.color, label: c.label, shape: c.shape as IconGlyph })),
+          // The master taxonomy's non-actor categories (political, health, accidents, natural hazards), by codebook sector.
+          ...["POL", "HLT", "ACC", "NAT"].map((k) => ({ color: BY_SECTOR_CODE[k].color, label: BY_SECTOR_CODE[k].label, shape: BY_SECTOR_CODE[k].shape as IconGlyph })),
+          { color: OTHER_CATEGORY.color, label: OTHER_CATEGORY.label, shape: OTHER_CATEGORY.shape as IconGlyph }]
       : [...TACTIC_CATEGORIES.map((c) => ({ color: "#475569", label: c.label, shape: c.glyph as IconGlyph })), { color: "#475569", label: OTHER_TACTIC.label, shape: OTHER_TACTIC.glyph as IconGlyph }];
   // One row per category label (several patterns can share a label), the ones with incidents first.
   const rows = [...new Map(entries.map((e) => [e.label, e])).values()].sort((x, y) => (counts.get(y.label) ?? 0) - (counts.get(x.label) ?? 0));
