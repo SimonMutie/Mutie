@@ -63,3 +63,38 @@ export function extractArticleLinks(html: string, pageUrl: string, max = 40): Pa
   }
   return out;
 }
+
+
+/** Section words in an address: the listing pages where an outlet posts its news, crime, security, regional and
+ *  political stories, in the languages the Lens reads. */
+const SECTION_RX =
+  /^\/(?:[a-z]{2}\/)?(?:news|latest|latest-news|breaking|breaking-news|national|nation|local|local-news|counties|regions?|provinces?|africa|world\/africa|crime|crimes|crime-and-courts|courts|security|politics|politic|society|metro|city|community|headlines|top-stories|actualites?|actu|societe|politique|securite|faits-divers|faits_divers|nationale?|regions|afrique|monde\/afrique|justice|police|habari|kitaifa|mikoa|matukio|uhalifu|noticias|sociedade|nacional|politica|seguranca|provincias|ultimas|akhbar|mahaliyat|local-news|daily-news|general|general-news|main-news)(?:\/)?$/i;
+
+/** Up to `max` listing pages linked from a homepage (its News, Crime, Security, Regions… sections). */
+export function extractSectionLinks(html: string, pageUrl: string, max = 4): string[] {
+  let base: URL;
+  try {
+    base = new URL(pageUrl);
+  } catch {
+    return [];
+  }
+  const host = base.hostname.replace(/^www\./, "");
+  const out: string[] = [];
+  for (const m of html.matchAll(ANCHOR_RX)) {
+    let url: URL;
+    try {
+      url = new URL(htmlToText(m[1]).trim(), base);
+    } catch {
+      continue;
+    }
+    if (!/^https?:$/.test(url.protocol) || url.hostname.replace(/^www\./, "") !== host) continue;
+    url.hash = "";
+    url.search = "";
+    if (!SECTION_RX.test(url.pathname)) continue;
+    const link = url.toString();
+    if (link === base.toString() || out.includes(link)) continue;
+    out.push(link);
+    if (out.length >= max) break;
+  }
+  return out;
+}
