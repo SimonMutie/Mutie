@@ -132,7 +132,7 @@ export function GlobeDatasets({ map, datasets, onError }: { map: MapLibreMap | n
         map.addSource(src, { type: "geojson", data: fc as never });
         map.addLayer({ id: `${src}-fill`, type: "fill", source: src, filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": d.color, "fill-opacity": 0.22 } }, before);
         map.addLayer({ id: `${src}-line`, type: "line", source: src, filter: ["any", ["==", ["geometry-type"], "Polygon"], ["==", ["geometry-type"], "LineString"]], paint: { "line-color": d.color, "line-width": 1.6 } }, before);
-        map.addLayer({ id: `${src}-point`, type: "circle", source: src, filter: ["==", ["geometry-type"], "Point"], paint: { "circle-color": d.color, "circle-radius": 4.5, "circle-stroke-color": "rgba(0,0,0,0.45)", "circle-stroke-width": 1 } }, before);
+        map.addLayer({ id: `${src}-point`, type: "symbol", source: src, filter: ["==", ["geometry-type"], "Point"], layout: { "icon-image": `sq-${d.color}`, "icon-size": 0.5, "icon-allow-overlap": true, "icon-ignore-placement": true } });
       } else {
         (map.getSource(src) as GeoJSONSource).setData(fc as never);
       }
