@@ -29,7 +29,7 @@ export function situationPoints(events: SituationEvent[], layerKey: string, colo
       // Each marker in its category's colour (taxonomy.ts), so a crash, a murder and a flood read apart at a glance.
       color: taxonomyColor(e.taxonomy, color),
       size: e.severity === 3 ? 0.26 : e.severity === 2 ? 0.18 : 0.12,
-      title: `${e.priority ?? `S${e.severity}`} · ${cat ? `${cat} · ` : ""}${e.typeLabel}: ${e.place ? `${e.place}, ` : ""}${e.countryName}`,
+      title: `${e.priority ?? `S${e.severity}`} · ${cat ? `${cat} · ` : ""}${e.incidentTypeLabel ?? e.typeLabel}: ${e.place ? `${e.place}, ` : ""}${e.countryName}`,
       subtitle: `${e.summary} (${e.lastDate}${e.firstDate !== e.lastDate ? `, first reported ${e.firstDate}` : ""}; ${e.confidence === "confirmed" ? `${e.outlets} outlets` : "single source"}${e.precision === "country" ? "; placed at the country's centre" : ""})`,
       time: e.lastDate,
       url: e.sources[0]?.url ?? null,
@@ -274,7 +274,7 @@ export const LAYER_DEFS: LayerDef[] = [
           // deliberate warning marker, not just another dot in the swarm.
           size: level === "critical" ? 0.4 : level === "watch" ? 0.24 : 0.3,
           title: f.properties.title,
-          subtitle: [taxonomyLabel(f.properties.incident?.category) && `${(f.properties.incident?.categories ?? []).map(taxonomyLabel).filter(Boolean).join(" · ")}${f.properties.incident?.priority ? ` (${f.properties.incident.priority})` : ""}`, f.properties.detail].filter(Boolean).join(" — "),
+          subtitle: [taxonomyLabel(f.properties.incident?.category) && `${[...new Set((f.properties.incident?.categories ?? []).map(taxonomyLabel).filter(Boolean))].join(" · ")}${f.properties.incident?.incidentType ? ` · ${f.properties.incident.incidentType}` : ""}${f.properties.incident?.priority ? ` (${f.properties.incident.priority})` : ""}`, f.properties.detail].filter(Boolean).join(" — "),
           time: f.properties.time,
           url: f.properties.url,
           escalationLevel: level,
