@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { TAXONOMY, classifyText, priorityFor, taxonomyGate, taxonomyStreams, asTaxonomyCode } from "./incidentTaxonomy";
 
 describe("incident taxonomy", () => {
-  it("has the fifteen categories, each with words in every language and a search", () => {
-    expect(TAXONOMY.map((c) => c.code)).toEqual(["CON", "TER", "CRI", "SEC", "PRO", "COM", "POL", "DIS", "ACC", "HEA", "MAR", "BOR", "KID", "HUM", "INF"]);
+  it("has the fourteen categories, each with words in every language and a search", () => {
+    expect(TAXONOMY.map((c) => c.code)).toEqual(["CON", "CRI", "SEC", "PRO", "COM", "POL", "DIS", "ACC", "HEA", "MAR", "BOR", "KID", "HUM", "INF"]);
     for (const c of TAXONOMY) {
       for (const lang of ["en", "fr", "ar", "pt", "es", "sw"] as const) expect(c[lang].length, `${c.code} ${lang}`).toBeGreaterThan(0);
       expect(c.search.en.length).toBeGreaterThan(10);
@@ -36,7 +36,8 @@ describe("incident taxonomy", () => {
 
   it("rates priority by severity, not words", () => {
     expect(priorityFor("ACC", 14, null)).toBe("P1");
-    expect(priorityFor("TER", 1, null)).toBe("P1");
+    expect(priorityFor("SEC", 1, null)).toBe("P1");
+    expect(asTaxonomyCode("TER")).toBe("CON");
     expect(priorityFor("CRI", 1, null)).toBe("P2");
     expect(priorityFor("PRO", null, null)).toBe("P3");
     expect(priorityFor("PRO", null, null, { confidence: "low" })).toBe("P4");
