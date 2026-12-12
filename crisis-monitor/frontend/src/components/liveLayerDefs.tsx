@@ -1,4 +1,5 @@
 import { taxonomyColor, taxonomyLabel } from "../taxonomy";
+import { CATEGORY_BY_CODE, asCategory, type CategoryCode } from "../categories";
 import { STANDING_HOTSPOTS } from "../standingHotspots";
 import { classifyIncident } from "./actorTheme";
 import { Activity, AlertTriangle, CloudRain, Cloud, WifiOff, Crosshair, Anchor, Bell, Bug, Cable, CloudLightning, Flame, Flag, Landmark, HeartPulse, MapPin, Navigation, Network, Send, Plane, Radar, Radiation, Radio, Satellite, Shield, Siren, Telescope, Tv, Waypoints, type LucideIcon, Skull } from "lucide-react";
@@ -20,14 +21,16 @@ export const setMyIncidentsLimit = (n: number) => {
 /** Map points for humanitarian or political events; bigger for higher severity, labelled with their sourcing. */
 export function situationPoints(events: SituationEvent[], layerKey: string, color: string): GlobePoint[] {
   return events.map((e) => {
-    const cat = taxonomyLabel(e.taxonomy);
+    const category = asCategory(e.masterCategory ?? null) ?? undefined;
+    const cat = (category && CATEGORY_BY_CODE[category].label) || taxonomyLabel(e.taxonomy);
     return {
+      category,
       id: `sit:${e.id}`,
       layerKey,
       lat: e.lat,
       lng: e.lon,
       // Each marker in its category's colour (taxonomy.ts), so a crash, a murder and a flood read apart at a glance.
-      color: taxonomyColor(e.taxonomy, color),
+      color: category ? CATEGORY_BY_CODE[category].color : taxonomyColor(e.taxonomy, color),
       size: e.severity === 3 ? 0.26 : e.severity === 2 ? 0.18 : 0.12,
       title: `${e.priority ?? `S${e.severity}`} · ${cat ? `${cat} · ` : ""}${e.incidentTypeLabel ?? e.typeLabel}: ${e.place ? `${e.place}, ` : ""}${e.countryName}`,
       subtitle: `${e.summary} (${e.lastDate}${e.firstDate !== e.lastDate ? `, first reported ${e.firstDate}` : ""}; ${e.confidence === "confirmed" ? `${e.outlets} outlets` : "single source"}${e.precision === "country" ? "; placed at the country's centre" : ""})`,
@@ -50,6 +53,8 @@ export interface GlobePoint {
   url: string | null;
   actor?: string;
   details?: string;
+  /** An incident's master category (categories.ts): drawn as that category's small teardrop pin, not a dot. */
+  category?: CategoryCode;
   /** Conflict Escalation only — see Map3D.tsx's own field of the same name.
    *  Undefined on every other layer. */
   escalationLevel?: "watch" | "elevated" | "critical";
@@ -274,7 +279,7 @@ export const LAYER_DEFS: LayerDef[] = [
           // deliberate warning marker, not just another dot in the swarm.
           size: level === "critical" ? 0.4 : level === "watch" ? 0.24 : 0.3,
           title: f.properties.title,
-          subtitle: [taxonomyLabel(f.properties.incident?.category) && `${[...new Set((f.properties.incident?.categories ?? []).map(taxonomyLabel).filter(Boolean))].join(" · ")}${f.properties.incident?.incidentType ? ` · ${f.properties.incident.incidentType}` : ""}${f.properties.incident?.priority ? ` (${f.properties.incident.priority})` : ""}`, f.properties.detail].filter(Boolean).join(" — "),
+          subtitle: [taxonomyLabel(f.properties.incident?.category) && `${f.properties.incident?.masterLabel ?? [...new Set((f.properties.incident?.categories ?? []).map(taxonomyLabel).filter(Boolean))].join(" · ")}${f.properties.incident?.incidentType ? ` · ${f.properties.incident.incidentType}` : ""}${f.properties.incident?.priority ? ` (${f.properties.incident.priority})` : ""}`, f.properties.detail].filter(Boolean).join(" — "),
           time: f.properties.time,
           url: f.properties.url,
           escalationLevel: level,
