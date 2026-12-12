@@ -7,6 +7,10 @@ export interface FastPoint {
   latitude: number;
   longitude: number;
   color: string;
+  /** A symbol in the pin's head (a path in a 0-24 box, see glyphPath); a plain dot in the head when absent. */
+  glyph?: string | null;
+  /** A small square instead of a pin: a reference point that is not an incident. */
+  square?: boolean;
   /** Built only when the pointer rests on a pin, so tens of thousands of points cost nothing until looked at. */
   tip: () => string;
   /** The full details, opened by clicking the pin. */
@@ -15,13 +19,16 @@ export interface FastPoint {
 
 const sprites = new Map<string, HTMLImageElement>();
 /** One small picture of the teardrop pin per colour, made once and stamped for every incident of that colour. */
-function sprite(color: string, w: number, onReady: () => void): HTMLImageElement {
-  const key = `${color}|${w}`;
+function sprite(color: string, w: number, onReady: () => void, glyph?: string | null, square?: boolean): HTMLImageElement {
+  const key = `${color}|${w}|${glyph ?? ""}|${square ? 1 : 0}`;
   let img = sprites.get(key);
   if (!img) {
     img = new Image();
     // Drawn at twice the size so it stays sharp on high-density screens.
-    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(pinSvg(color, w * 2));
+    const svg = square
+      ? `<svg xmlns="http://www.w3.org/2000/svg" width="${w * 2}" height="${Math.round(w * 2 * (32 / 24))}" viewBox="0 0 24 32"><rect x="7" y="18" width="10" height="10" fill="${color}" stroke="rgba(8,12,22,0.85)" stroke-width="1.5"/></svg>`
+      : pinSvg(color, w * 2, { glyphD: glyph ?? null });
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
     sprites.set(key, img);
   }
   if (!img.complete) img.addEventListener("load", onReady, { once: true });
@@ -62,7 +69,7 @@ export function FastMarkers({ points, width = 15 }: { points: FastPoint[]; width
         const p = points[i];
         if (!bounds.contains([p.latitude, p.longitude])) continue;
         const pt = map.latLngToContainerPoint([p.latitude, p.longitude]);
-        const img = sprite(p.color, width, schedule);
+        const img = sprite(p.color, width, schedule, p.glyph, p.square);
         if (img.complete && img.naturalWidth) ctx.drawImage(img, pt.x - width / 2, pt.y - height, width, height);
         shown.push({ i, x: pt.x, y: pt.y });
       }
