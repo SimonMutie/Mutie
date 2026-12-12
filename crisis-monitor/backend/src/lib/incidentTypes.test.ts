@@ -57,3 +57,13 @@ describe("master incident taxonomy", () => {
     expect(t.length).toBeLessThan(11000);
   });
 });
+
+describe("Swahili subcategories", () => {
+  it("guesses what happened from Swahili reports", () => {
+    expect(guessSubcategory("Majambazi wavamia duka na kupora simu", "CRM")).toBe("CRM-03");
+    expect(guessSubcategory("Watu watatu wamekamatwa na wanashikiliwa na polisi", "STF")).toBe("STF-07");
+    expect(guessSubcategory("Kivuko kilizama na watu walizama", "ACC")).toBe("ACC-06");
+    expect(guessSubcategory("Mlipuko wa kipindupindu umeua watano", "HLT")).toBe("HLT-03");
+    expect(guessSubcategory("Wafanyabiashara waanza mgomo", "PRO")).toBe("PRO-05");
+  });
+});
