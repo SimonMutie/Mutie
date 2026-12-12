@@ -1,4 +1,5 @@
 import { asTaxonomyCode, classifyText, priorityFor, type Priority, type TaxonomyCode } from "./lib/incidentTaxonomy";
+import { isReactionOnly, reviewIncidents, type ReviewCandidate } from "./lib/incidentReview";
 import { MASTER_BY_CODE, asMasterCode, enforceCategoryRules, guessSubcategory, legacyOf, masterOf, subcategoryLabel, type MasterCode } from "./lib/incidentTypes";
 import { all, first, run, nowIso } from "./db";
 import { isTerrorism } from "./lib/terrorism";
@@ -877,7 +878,12 @@ async function processCandidate(env: Env, c: Candidate, geocodeBudget: GeocodeBu
       else await finish("error", { reason: "model_unavailable", note: "No model produced a coding for this article; it will be retried.", title: article.title, textBasis: article.textBasis });
       return;
     }
-    const outcome = verifyCoding(coded.raw, article);
+    const verified = verifyCoding(coded.raw, article);
+    // Pure incidents only: every record the coder made is checked again, by rule and by a second AI reading of the
+    // article, and reactions, commentary and follow-ups are dropped (lib/incidentReview.ts).
+    const reviewed = await pureIncidents(env, article, verified.reports, verifySituations(coded.raw, article));
+    const outcome = { ...verified, reports: reviewed.reports };
+    const situations = reviewed.situations;
     if (outcome.reports.length === 0) {
       // The model found an event but none of what it returned survived
       // verification (a misquoted passage, say). That is a failed reading,
@@ -890,7 +896,7 @@ async function processCandidate(env: Env, c: Candidate, geocodeBudget: GeocodeBu
       stats.rejected++;
       await dropFirstPass();
       // Not armed conflict, but it may still be a humanitarian or political event worth showing (lib/situationEvents.ts).
-      await storeSituations(env, c, article, verifySituations(coded.raw, article), geocodeBudget);
+      await storeSituations(env, c, article, situations, geocodeBudget);
       await finish("rejected", { reason: outcome.rejectionReason, note: outcome.rejectionNote, model: coded.model, title: article.title, textBasis: article.textBasis, publishedAt: article.publishedAt });
       return;
     }
@@ -898,7 +904,7 @@ async function processCandidate(env: Env, c: Candidate, geocodeBudget: GeocodeBu
     await dropFirstPass();
     await storeReports(env, c.id, outcome.reports, article.text, geocodeBudget, { title: article.title, publishedAt: article.publishedAt });
     // The non-armed incidents the same article reports (a crime, an arrest, an accident next to the armed events).
-    await storeSituations(env, c, article, verifySituations(coded.raw, article), geocodeBudget);
+    await storeSituations(env, c, article, situations, geocodeBudget);
     stats.reports += outcome.reports.length;
     stats.coded++;
     await finish("coded", { reports: outcome.reports.length, model: coded.model, title: article.title, textBasis: article.textBasis, publishedAt: article.publishedAt });
@@ -933,6 +939,39 @@ async function ensureSituationTable(env: Env): Promise<void> {
     }
   }
   situationReady = true;
+}
+
+/**
+ * The records an article yields, pure incidents only: a record whose description is an official's reaction, an
+ * order, a statement, an investigation, a funeral or a trial is dropped by rule; then a second AI reading checks
+ * every record against the article, drops what is not an incident (or not supported), and fills in any of the 5 Ws
+ * and H the article gives but the record left out.
+ */
+export async function pureIncidents(
+  env: Env,
+  article: ArticleForCoding,
+  reports: VerifiedReport[],
+  situations: VerifiedSituation[]
+): Promise<{ reports: VerifiedReport[]; situations: VerifiedSituation[] }> {
+  const r1 = reports.filter((r) => !isReactionOnly(r.whatHappened));
+  const s1 = situations.filter((s) => !isReactionOnly(s.summary));
+  if (article.textBasis === HEADLINE_TEXT_BASIS || (!r1.length && !s1.length)) return { reports: r1, situations: s1 };
+  const candidates: ReviewCandidate[] = [
+    ...r1.map((r) => ({ description: r.whatHappened, place: r.place, date: r.eventDate, category: r.masterCategory })),
+    ...s1.map((s) => ({ description: s.summary, place: s.place, date: s.eventDate, category: s.masterCategory })),
+  ];
+  const verdicts = await reviewIncidents(env, article, candidates);
+  if (!verdicts) return { reports: r1, situations: s1 };
+  const out = { reports: [] as VerifiedReport[], situations: [] as VerifiedSituation[] };
+  r1.forEach((r, i) => {
+    const v = verdicts[i];
+    if (v.keep) out.reports.push(v.corrected && !isReactionOnly(v.corrected) ? { ...r, whatHappened: v.corrected } : r);
+  });
+  s1.forEach((s, j) => {
+    const v = verdicts[r1.length + j];
+    if (v.keep) out.situations.push(v.corrected && !isReactionOnly(v.corrected) ? { ...s, summary: v.corrected } : s);
+  });
+  return out;
 }
 
 /** Every non-armed incident an article reports, each its own record (the first keeps the article's old id). */
@@ -1937,6 +1976,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await auditLocations(env).catch((err) => console.error("[escalation] location audit failed", err));
     await relabelNsagOnce(env).catch((err) => console.error("[escalation] NSAG relabel failed", err));
     await recategoriseOnce(env).catch((err) => console.error("[escalation] recategorise failed", err));
+    await dropReactionsOnce(env).catch((err) => console.error("[escalation] reaction clean-up failed", err));
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
     await restoreTsoronaOnce(env).catch((err) => console.error("[escalation] restoring the Tsorona incident failed", err));
     await separateIrobOnce(env).catch((err) => console.error("[escalation] separating the Irob incident failed", err));
@@ -2855,6 +2895,53 @@ export async function recategoriseOnce(env: Env): Promise<{ events: number; remo
   }
   await setState(env, key, "1");
   console.log("[recategorise]", JSON.stringify(out));
+  return out;
+}
+
+/** Once (12 Dec 2026): records of the last 30 days whose description is a reaction to an incident (an official's
+ *  statement, order or visit; an investigation, funeral or trial), not the incident, are removed (lib/incidentReview.ts). */
+export async function dropReactionsOnce(env: Env): Promise<{ events: number; reports: number; staged: number }> {
+  const key = "drop_reactions_2026_12_12";
+  const out = { events: 0, reports: 0, staged: 0 };
+  await ensureTables(env);
+  if ((await getState(env, key)) === "1") return out;
+  const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+  try {
+    await ensureSituationTable(env);
+    for (const r of await all<{ id: string; summary: string }>(env.DB, `SELECT id, summary FROM situation_events WHERE event_date >= ?`, [since])) {
+      if (!isReactionOnly(r.summary)) continue;
+      await run(env.DB, `DELETE FROM situation_events WHERE id = ?`, [r.id]);
+      out.events++;
+    }
+  } catch (err) {
+    console.error("[reactions] situation events", err);
+  }
+  try {
+    for (const r of await all<{ id: string; what_happened: string }>(env.DB, `SELECT id, what_happened FROM escalation_reports WHERE event_date >= ?`, [since])) {
+      if (!isReactionOnly(r.what_happened)) continue;
+      await run(env.DB, `DELETE FROM escalation_reports WHERE id = ?`, [r.id]);
+      out.reports++;
+    }
+  } catch (err) {
+    console.error("[reactions] reports", err);
+  }
+  try {
+    for (const r of await all<{ id: string; row_json: string }>(env.DB, `SELECT id, row_json FROM incident_staging WHERE status = 'pending'`)) {
+      let details = "";
+      try {
+        details = String(JSON.parse(r.row_json).details ?? "");
+      } catch {
+        continue;
+      }
+      if (!isReactionOnly(details)) continue;
+      await run(env.DB, `UPDATE incident_staging SET status = 'rejected' WHERE id = ?`, [r.id]);
+      out.staged++;
+    }
+  } catch {
+    // no review table here
+  }
+  await setState(env, key, "1");
+  console.log("[reactions]", JSON.stringify(out));
   return out;
 }
 
