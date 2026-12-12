@@ -4,6 +4,7 @@ import L, { type Map as LeafletMap } from "leaflet";
 import { Popup as GlPopup, type GeoJSONSource, type Map as MapLibreMap, type MapLayerMouseEvent } from "maplibre-gl";
 import { AS_OF, LINE_STYLE, RISK_AREAS, RISK_LINES, RISK_POINTS, SOURCES, THREAT_SCALE, threatColor, threatLabel, type RiskLayer } from "../data/maritimeRisk";
 import { firstDataLayer } from "./globeExtras";
+import { categoryGlyph, categoryPinSvg, type CategoryCode } from "../categories";
 
 /**
  * Maritime security layers (data/maritimeRisk.ts): "Red Sea & Gulf of Aden: Houthi threat" and "Piracy & maritime
@@ -59,6 +60,9 @@ function popupHtml(kind: string, id: string): string {
   return `<div style="max-width:300px;font-size:12.5px;line-height:1.45"><div style="font-weight:800;margin-bottom:4px">${esc(p.name)}</div><div>${esc(p.detail)}</div>${sourceHtml(p.source)}</div>`;
 }
 
+/** Piracy is crime; attacks on shipping by the Houthis and other armed groups are NSAG. */
+const maritimeCategory = (id: string): CategoryCode => (/pira|robber|kidnap|hijack/i.test(id) ? "CRM" : "NSAG");
+
 function collection(on: State): GeoJSON.FeatureCollection {
   const shown = (layers: RiskLayer[]) => layers.some((l) => on[l]);
   const features: GeoJSON.Feature[] = [
@@ -71,7 +75,7 @@ function collection(on: State): GeoJSON.FeatureCollection {
       properties: { kind: "line", id: l.id, color: LINE_STYLE[l.kind].color, dash: LINE_STYLE[l.kind].dash ? 1 : 0, closed: l.closed ? 1 : 0 },
       geometry: l.closed ? { type: "Polygon" as const, coordinates: [l.coords] } : { type: "LineString" as const, coordinates: l.coords },
     })),
-    ...RISK_POINTS.filter((p) => shown(p.layer)).map((p) => ({ type: "Feature" as const, properties: { kind: "point", id: p.id, color: "#ff3d3d" }, geometry: { type: "Point" as const, coordinates: [p.lng, p.lat] } })),
+    ...RISK_POINTS.filter((p) => shown(p.layer)).map((p) => ({ type: "Feature" as const, properties: { kind: "point", id: p.id, color: "#ff3d3d", category: maritimeCategory(p.id) }, geometry: { type: "Point" as const, coordinates: [p.lng, p.lat] } })),
   ];
   return { type: "FeatureCollection", features };
 }
@@ -88,7 +92,11 @@ export function useFlatMaritimeRisk(map: LeafletMap | null) {
         if (p.kind === "area") return { color: p.color, weight: 1.4, opacity: 0.9, fillColor: p.color, fillOpacity: 0.22 };
         return { color: p.color, weight: p.closed ? 1.2 : 2, opacity: 0.95, dashArray: p.dash ? "6 5" : undefined, fillColor: p.color, fillOpacity: p.closed ? 0.25 : 0 };
       },
-      pointToLayer: (_f, ll) => L.circleMarker(ll, { radius: 7, color: "#ffffff", weight: 2, fillColor: "#ff3d3d", fillOpacity: 1 }),
+      // Maritime risk points (attacks on shipping, piracy): the NSAG or Crime pin, never a dot.
+      pointToLayer: (f, ll) => {
+        const cat = maritimeCategory(String(f.properties?.id ?? ""));
+        return L.marker(ll, { icon: L.divIcon({ html: categoryPinSvg(cat, 13, categoryGlyph(cat)), className: "incident-marker-icon", iconSize: [13, 17], iconAnchor: [6.5, 16] }) });
+      },
       onEachFeature: (f, lyr) => lyr.bindPopup(popupHtml(String(f.properties?.kind), String(f.properties?.id)), { maxWidth: 320 }),
     }).addTo(map);
     // Beneath markers, above the basemap.
@@ -114,7 +122,7 @@ export function GlobeMaritimeRisk({ map }: { map: MapLibreMap | null }) {
       map.addLayer({ id: `${SRC}-fill`, type: "fill", source: SRC, filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": ["get", "color"], "fill-opacity": ["case", ["==", ["get", "kind"], "area"], 0.22, 0.25] } }, before);
       map.addLayer({ id: `${SRC}-line`, type: "line", source: SRC, filter: ["all", ["!=", ["geometry-type"], "Point"], ["!=", ["get", "dash"], 1]], paint: { "line-color": ["get", "color"], "line-width": ["case", ["==", ["get", "kind"], "area"], 1.4, 1.6], "line-opacity": 0.9 } }, before);
       map.addLayer({ id: `${SRC}-dash`, type: "line", source: SRC, filter: ["==", ["get", "dash"], 1], paint: { "line-color": ["get", "color"], "line-width": 2, "line-dasharray": [3, 2.5] } }, before);
-      map.addLayer({ id: `${SRC}-pt`, type: "circle", source: SRC, filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 6, "circle-color": ["get", "color"], "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 } });
+      map.addLayer({ id: `${SRC}-pt`, type: "symbol", source: SRC, filter: ["==", ["geometry-type"], "Point"], layout: { "icon-image": ["concat", "cat-pin-", ["get", "category"]], "icon-anchor": "bottom", "icon-size": 0.5, "icon-allow-overlap": true, "icon-ignore-placement": true } });
       const click = (e: MapLayerMouseEvent) => {
         // Markers and other layers above take their own clicks.
         const top = map.queryRenderedFeatures(e.point).find((f) => f.layer.id.startsWith("lens-") && !f.layer.id.startsWith(SRC) && !f.layer.id.startsWith("lens-control-") && !f.layer.id.startsWith("lens-basemap-") && f.layer.type !== "fill");
