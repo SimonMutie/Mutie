@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GeoJSON, useMap } from "react-leaflet";
-import L, { circleMarker } from "leaflet";
+import L from "leaflet";
 import { GROUP_ORDER, LAYER_DEFS, type GlobePoint, type LayerDef, type LayerGroup } from "./liveLayerDefs";
 import { useRainViewer, WeatherTiles } from "./WeatherTiles";
 import { loadDataset, type MapTilerDataset } from "./globeExtras";
 import { maptilerExtras, useMapTilerKey } from "../mapProvider";
+import { FastMarkers, type FastPoint } from "./FastMarkers";
+import { CATEGORY_BY_CODE, categoryGlyph } from "../categories";
 
 /**
  * The Live OSINT map's layers for any other flat map (Trends & Patterns, dashboards): the same data layers, drawn
@@ -94,38 +96,26 @@ function popupHtml(p: GlobePoint): string {
   }${time ? `<div style="color:#777;font-size:11px;margin-top:3px">${esc(time)}</div>` : ""}${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noreferrer" style="font-size:11.5px">Source ↗</a>` : ""}</div>`;
 }
 
-/** One layer's points, drawn straight onto the map's canvas. */
+/** One layer's points on one canvas: an incident as its category's teardrop pin (categories.ts), anything else (a
+ *  vessel, a satellite, a facility) as a small square. Never a dot. */
 function PointsLayer({ points }: { points: GlobePoint[] }) {
-  const map = useMap();
-  const renderer = useRef(L.canvas({ padding: 0.3 }));
-  useEffect(() => {
-    // One group with one hover and one click handler, not a tooltip and a popup per point: a layer of thousands of
-    // points then draws as soon as its data is there.
-    const group = L.featureGroup();
-    const pointOf = new WeakMap<L.Layer, GlobePoint>();
-    for (const p of points.slice(0, MAX_POINTS)) {
-      // A feed without a size still draws, at the middle size.
-      const r = Number.isFinite(p.size) ? Math.max(3, Math.min(9, 2.5 + p.size * 22)) : 5;
-      const m = circleMarker([p.lat, p.lng], { renderer: renderer.current, radius: r, color: "rgba(0,0,0,0.55)", weight: 0.8, fillColor: p.color, fillOpacity: 0.9 });
-      pointOf.set(m, p);
-      group.addLayer(m);
-    }
-    group.on("mouseover", (e: L.LeafletMouseEvent) => {
-      const m = e.propagatedFrom as L.CircleMarker;
-      const p = pointOf.get(m);
-      // The point's details on hover (the same as its popup), not just its title.
-      if (p && !m.getTooltip()) m.bindTooltip(popupHtml(p), { sticky: true, direction: "top", opacity: 0.97, className: "lens-point-tip" }).openTooltip(e.latlng);
-    });
-    group.on("click", (e: L.LeafletMouseEvent) => {
-      const p = pointOf.get(e.propagatedFrom as L.Layer);
-      if (p) L.popup({ maxWidth: 300 }).setLatLng([p.lat, p.lng]).setContent(popupHtml(p)).openOn(map);
-    });
-    group.addTo(map);
-    return () => {
-      group.remove();
-    };
-  }, [map, points]);
-  return null;
+  const fast = useMemo<FastPoint[]>(
+    () =>
+      points.slice(0, MAX_POINTS).map((p) => {
+        const cat = p.category ? CATEGORY_BY_CODE[p.category] : null;
+        return {
+          latitude: p.lat,
+          longitude: p.lng,
+          color: cat?.color ?? p.color,
+          glyph: cat ? categoryGlyph(cat.code) : null,
+          square: !cat,
+          tip: () => popupHtml(p),
+          popup: () => popupHtml(p),
+        };
+      }),
+    [points]
+  );
+  return <FastMarkers points={fast} width={12} />;
 }
 
 function DatasetLayer({ dataset }: { dataset: MapTilerDataset }) {
@@ -143,7 +133,7 @@ function DatasetLayer({ dataset }: { dataset: MapTilerDataset }) {
       key={dataset.color}
       data={fc}
       style={{ color: dataset.color, weight: 1.6, fillColor: dataset.color, fillOpacity: 0.22 }}
-      pointToLayer={(_f, latlng) => circleMarker(latlng, { radius: 4.5, color: "rgba(0,0,0,0.45)", weight: 1, fillColor: dataset.color, fillOpacity: 0.95 })}
+      pointToLayer={(_f, latlng) => L.marker(latlng, { icon: L.divIcon({ html: `<div style="width:7px;height:7px;background:${dataset.color};border:1px solid rgba(8,12,22,.8);box-sizing:border-box"></div>`, className: "incident-marker-icon", iconSize: [7, 7], iconAnchor: [3.5, 3.5] }) })}
       onEachFeature={(f, layer) => {
         const p = (f.properties ?? {}) as Record<string, unknown>;
         const name = p.name ?? p.Name ?? p.title ?? p.label;
