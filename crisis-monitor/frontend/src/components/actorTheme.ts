@@ -1,7 +1,7 @@
 /** The incident actor colour theme, shared by every map (Live OSINT flat map and globe, Trends & Patterns,
  *  incident search, dashboard map widgets). Kept free of heavy imports so a dashboard widget can use it
  *  without pulling in the whole map code. */
-export type ActorShape = "aog" | "criminal" | "security" | "terrorist" | "militia" | "intercommunal" | "other";
+export type ActorShape = "aog" | "criminal" | "security" | "terrorist" | "militia" | "intercommunal" | "political" | "health" | "accident" | "hazard" | "other";
 export interface ActorCategory {
   color: string;
   label: string;
@@ -27,11 +27,16 @@ export const OTHER_CATEGORY: ActorCategory = { color: "#64748b", label: "Other /
 /** Classifies an incident row: the Actor column first, then the other columns that name who was involved
  *  (interest group, sector, operation, target), so a row with a blank or unusual Actor still gets its colour. */
 /** Codebook sector code (incidents.sector_code) → the fixed colour theme. */
-const BY_SECTOR_CODE: Record<string, ActorCategory> = {
+export const BY_SECTOR_CODE: Record<string, ActorCategory> = {
   AOG: { color: ACTOR_THEME.aog, label: "Non-State Armed Group (NSAG)", shape: "aog" },
   CRM: { color: ACTOR_THEME.crime, label: "Criminal", shape: "criminal" },
   SF: { color: ACTOR_THEME.security, label: "Security Forces", shape: "security" },
   COM: { color: ACTOR_THEME.tribal, label: "Tribal", shape: "intercommunal" },
+  // The rest of the master taxonomy's eight categories (categories.ts), each with its own colour and symbol.
+  POL: { color: "#9333ea", label: "Political Violence and Unrest", shape: "political" },
+  HLT: { color: "#0d9488", label: "Health and Disease Outbreaks", shape: "health" },
+  ACC: { color: "#ea580c", label: "Accidents", shape: "accident" },
+  NAT: { color: "#0284c7", label: "Natural Hazards and Disasters", shape: "hazard" },
 };
 
 export function classifyIncident(r: { actor?: string | null; interest_group?: string | null; sector?: string | null; operation?: string | null; target?: string | null; sector_code?: string | null } | null | undefined): ActorCategory {
