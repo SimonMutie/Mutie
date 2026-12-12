@@ -1,6 +1,7 @@
 /**
- * The Africa-wide security incident taxonomy (Afrilens master collection library, December 2026): fifteen primary
- * categories, each with its keywords in English, French, Arabic, Portuguese, Spanish and Swahili, the indirect
+ * The Africa-wide security incident taxonomy (Afrilens master collection library, December 2026): fourteen primary
+ * categories (the armed ones by who did it: Non-State Armed Group, State Security Forces, Criminal; their incident
+ * types are in incidentTypes.ts), each with its keywords in English, French, Arabic, Portuguese, Spanish and Swahili, the indirect
  * phrases that describe an incident without naming it, early-warning language, regional and country terms, and the
  * news-search streams the crawl runs for every African country.
  *
@@ -19,7 +20,9 @@
  * happened or that a group was responsible: the coder decides from the full article.
  */
 
-export type TaxonomyCode = "CON" | "TER" | "CRI" | "SEC" | "PRO" | "COM" | "POL" | "DIS" | "ACC" | "HEA" | "MAR" | "BOR" | "KID" | "HUM" | "INF";
+import { incidentTypePromptText } from "./incidentTypes";
+
+export type TaxonomyCode = "CON" | "CRI" | "SEC" | "PRO" | "COM" | "POL" | "DIS" | "ACC" | "HEA" | "MAR" | "BOR" | "KID" | "HUM" | "INF";
 
 export interface TaxonomyCategory {
   code: TaxonomyCode;
@@ -42,8 +45,8 @@ export interface TaxonomyCategory {
 export const TAXONOMY: TaxonomyCategory[] = [
   {
     code: "CON",
-    label: "Armed conflict",
-    covers: "Fighting between organised armed actors: battles, offensives, airstrikes, shelling, drone and missile strikes, sieges, territory taken or lost, ceasefire violations, attacks on bases, convoys, peacekeepers or settlements.",
+    label: "Non-State Armed Group (NSAG)",
+    covers: "Any incident whose perpetrator, or the side that started it, is a non-state armed group: rebels, insurgents, armed opposition, separatists, and terrorist or jihadist groups (RSF, SPLA-IO, NAS, M23, ADF, al-Shabaab, ISWAP, Boko Haram, JNIM, IS-Sahel, Fano, OLA, CPC, 3R and the like). Attacks, shootings, clashes, ambushes, artillery and rocket fire, drone strikes, IEDs and suicide bombings, targeted killings and executions, abductions, towns taken or besieged, looting and burning, sexual violence, threats and extortion, fighters massing.",
     color: "#dc2626",
     en: [
       "armed conflict", "armed clash", "heavy fighting", "renewed fighting", "fierce fighting", "fighting erupt", "fighting broke out", "hostilities", "military offensive", "counteroffensive",
@@ -54,22 +57,36 @@ export const TAXONOMY: TaxonomyCategory[] = [
       "attack on peacekeepers", "peacekeepers attacked", "town captured", "captured the town", "seized control", "took control of", "recaptured", "retook", "overran", "fell to",
       "civilian casualties", "military casualties", "fighters killed", "soldiers killed", "troops killed", "rebels killed", "militants killed", "forced recruitment", "child soldier",
       "frontline", "front line", "gun battle", "exchange of fire", "firefight", "skirmish", "warplane", "fighter jet", "gunship", "heavy weapons", "tank fire",
+      "terrorist attack", "terror attack", "terrorism", "terrorist", "suicide bomb", "suicide attack", "suicide vest", "bombing", "bomb blast", "improvised explosive", "ied$", "ieds$",
+      "roadside bomb", "car bomb", "vehicle-borne", "vbied", "explosion", "blast", "explosions", "detonat", "armed assault", "mass shooting", "coordinated attack", "extremist",
+      "violent extremism", "jihadist", "jihadi", "islamist militant", "radicalis", "radicaliz", "terrorist cell", "claimed responsibility", "claimed the attack", "attack foiled",
+      "foiled plot", "terror plot", "planned attack", "attempted attack", "explosive device", "bomb threat", "unexploded ordnance", "landmine", "land mine", "explosive remnants",
+      "al-shabaab", "al shabaab", "shabaab", "boko haram", "iswap", "islamic state", "isis$", "is-sahel", "isgs", "jnim", "aqim", "al-qaeda", "al qaeda", "ansaru", "lakurawa",
+      "adf$", "allied democratic forces", "iscap", "ahlu sunnah", "al-sunnah", "mahmuda", "katiba", "macina", "ansarul islam",
     ],
     fr: [
       "conflit armé", "affrontements", "affrontement", "combats", "attaque armée", "offensive", "contre-offensive", "frappe aérienne", "frappes aériennes", "bombardement", "pilonnage",
       "obus", "tirs de mortier", "roquette", "frappe de drone", "embuscade", "siège", "encerclement", "violation du cessez-le-feu", "reprise des hostilités", "accrochage", "accrochages",
       "prise de la ville", "ont pris le contrôle", "repris le contrôle", "militaires tués", "soldats tués", "rebelles", "groupe armé", "groupes armés", "assaut", "front",
+      "attaque terroriste", "attentat", "attentat-suicide", "kamikaze", "engin explosif", "engin explosif improvisé", "mine artisanale", "explosion", "djihadiste", "djihadistes",
+      "jihadiste", "terroriste", "terroristes", "groupe terroriste", "hommes armés non identifiés", "revendiqué", "complot déjoué", "eiis", "état islamique", "gsim", "aqmi",
     ],
     ar: [
       "اشتباكات", "اشتباك", "معارك", "معركة", "قتال", "نزاع مسلح", "قصف", "غارة", "غارات", "غارة جوية", "مسيرة", "مسيّرة", "طائرة مسيرة", "صاروخ", "صواريخ", "مدفعية", "حصار",
       "كمين", "هجوم مسلح", "سيطرة", "استعادة", "هدنة", "خرق الهدنة", "انتهاك وقف إطلاق النار", "قوات الدعم السريع", "الجيش", "متمردين", "مسلحين",
+      "هجوم إرهابي", "إرهابي", "ارهابي", "إرهاب", "تفجير", "انتحاري", "عبوة ناسفة", "سيارة مفخخة", "انفجار", "تنظيم الدولة", "داعش", "الشباب", "بوكو حرام", "القاعدة", "متطرف", "جهادي",
     ],
     pt: [
       "conflito armado", "ataque armado", "confrontos", "combates", "ofensiva", "bombardeamento", "ataque aéreo", "emboscada", "cerco", "insurgentes", "grupos armados", "militares mortos",
       "violação do cessar-fogo", "tomaram o controlo", "retomaram",
+      "ataque terrorista", "terroristas", "atentado", "explosão", "engenho explosivo", "bomba", "jihadistas", "extremistas", "insurgência", "estado islâmico",
     ],
-    es: ["conflicto armado", "ataque armado", "enfrentamientos", "combates", "bombardeo", "ataque aéreo", "emboscada", "asedio", "grupos armados", "rebeldes"],
-    sw: ["mapigano", "vita$", "mashambulizi", "shambulio", "waasi", "wanamgambo", "mashambulio ya anga", "kombora", "makombora", "ndege isiyo na rubani", "kuvizia", "kuzingira", "majeshi", "uvamizi", "jeshi la wananchi", "milio ya risasi", "mashambulizi ya silaha"],
+    es: ["conflicto armado", "ataque armado", "enfrentamientos", "combates", "bombardeo", "ataque aéreo", "emboscada", "asedio", "grupos armados", "rebeldes",
+      "ataque terrorista", "atentado", "explosión", "artefacto explosivo", "coche bomba", "yihadistas", "terroristas",
+    ],
+    sw: ["mapigano", "vita$", "mashambulizi", "shambulio", "waasi", "wanamgambo", "mashambulio ya anga", "kombora", "makombora", "ndege isiyo na rubani", "kuvizia", "kuzingira", "majeshi", "uvamizi", "jeshi la wananchi", "milio ya risasi", "mashambulizi ya silaha",
+      "ugaidi", "magaidi", "gaidi", "shambulio la kigaidi", "bomu", "mlipuko", "vilipuzi", "kilipuzi", "kujitoa mhanga", "al-shabaab", "milipuko", "vitisho vya usalama", "washukiwa wa ugaidi", "vikundi vya kigaidi", "magaidi", "ugaidi wa kimataifa", "itikadi kali", "misimamo mikali", "mashambulizi ya kigaidi", "vitisho vya kigaidi", "makundi yenye silaha", "ufadhili wa ugaidi", "uajiri wa wapiganaji",
+    ],
     search: {
       en: '"armed clashes" OR "heavy fighting" OR airstrike OR "drone strike" OR shelling OR ambush OR "rebels attack" OR "militants attack" OR "military operation" OR "ceasefire violation"',
       fr: 'affrontements OR combats OR "attaque armée" OR "frappe aérienne" OR drone OR embuscade OR bombardement OR "groupe armé"',
@@ -80,41 +97,12 @@ export const TAXONOMY: TaxonomyCategory[] = [
     },
   },
   {
-    code: "TER",
-    label: "Terrorism and violent extremism",
-    covers: "Attacks by jihadist, extremist or designated terrorist groups: suicide and vehicle bombings, IEDs, roadside bombs, coordinated attacks, mass shootings, claimed or foiled plots, explosive devices found, landmines and unexploded ordnance.",
-    color: "#7f1d1d",
-    en: [
-      "terrorist attack", "terror attack", "terrorism", "terrorist", "suicide bomb", "suicide attack", "suicide vest", "bombing", "bomb blast", "improvised explosive", "ied$", "ieds$",
-      "roadside bomb", "car bomb", "vehicle-borne", "vbied", "explosion", "blast", "explosions", "detonat", "armed assault", "mass shooting", "coordinated attack", "extremist",
-      "violent extremism", "jihadist", "jihadi", "islamist militant", "radicalis", "radicaliz", "terrorist cell", "claimed responsibility", "claimed the attack", "attack foiled",
-      "foiled plot", "terror plot", "planned attack", "attempted attack", "explosive device", "bomb threat", "unexploded ordnance", "landmine", "land mine", "explosive remnants",
-      "al-shabaab", "al shabaab", "shabaab", "boko haram", "iswap", "islamic state", "isis$", "is-sahel", "isgs", "jnim", "aqim", "al-qaeda", "al qaeda", "ansaru", "lakurawa",
-      "adf$", "allied democratic forces", "iscap", "ahlu sunnah", "al-sunnah", "mahmuda", "katiba", "macina", "ansarul islam",
-    ],
-    fr: [
-      "attaque terroriste", "attentat", "attentat-suicide", "kamikaze", "engin explosif", "engin explosif improvisé", "mine artisanale", "explosion", "djihadiste", "djihadistes",
-      "jihadiste", "terroriste", "terroristes", "groupe terroriste", "hommes armés non identifiés", "revendiqué", "complot déjoué", "eiis", "état islamique", "gsim", "aqmi",
-    ],
-    ar: ["هجوم إرهابي", "إرهابي", "ارهابي", "إرهاب", "تفجير", "انتحاري", "عبوة ناسفة", "سيارة مفخخة", "انفجار", "تنظيم الدولة", "داعش", "الشباب", "بوكو حرام", "القاعدة", "متطرف", "جهادي"],
-    pt: ["ataque terrorista", "terroristas", "atentado", "explosão", "engenho explosivo", "bomba", "jihadistas", "extremistas", "insurgência", "estado islâmico"],
-    es: ["ataque terrorista", "atentado", "explosión", "artefacto explosivo", "coche bomba", "yihadistas", "terroristas"],
-    sw: ["ugaidi", "magaidi", "gaidi", "shambulio la kigaidi", "bomu", "mlipuko", "vilipuzi", "kilipuzi", "kujitoa mhanga", "al-shabaab", "milipuko", "vitisho vya usalama", "washukiwa wa ugaidi", "vikundi vya kigaidi", "magaidi", "ugaidi wa kimataifa", "itikadi kali", "misimamo mikali", "mashambulizi ya kigaidi", "vitisho vya kigaidi", "makundi yenye silaha", "ufadhili wa ugaidi", "uajiri wa wapiganaji"],
-    search: {
-      en: '"terrorist attack" OR "suicide bomber" OR IED OR "roadside bomb" OR explosion OR jihadists OR "claimed responsibility" OR "Islamic State" OR "al-Shabaab" OR JNIM',
-      fr: '"attaque terroriste" OR attentat OR "engin explosif" OR jihadistes OR djihadistes OR "hommes armés" OR explosion',
-      pt: '"ataque terrorista" OR insurgentes OR explosão OR "engenho explosivo" OR "Estado Islâmico"',
-      ar: '"هجوم إرهابي" OR تفجير OR انتحاري OR "عبوة ناسفة" OR داعش',
-      es: '"ataque terrorista" OR atentado OR explosión',
-      sw: 'ugaidi OR magaidi OR bomu OR mlipuko OR al-Shabaab',
-    },
-  },
-  {
     code: "CRI",
-    label: "Crime and organised crime",
-    covers: "Violent and organised crime: murders, shootings, armed robbery, banditry and highway robbery, gang and cult violence, cattle rustling, mob justice, ritual killings, trafficking of people, drugs, arms, gold, fuel or wildlife, illegal mining, poaching, extortion.",
+    label: "Criminal",
+    covers: "Any criminal incident not done by a non-state armed group or the state security forces: muggings and street robbery, armed robbery, burglary and break-ins, theft and stealing (cattle rustling included), looting, assault and stabbing, shootings and murders, mob justice, sexual violence, kidnapping for ransom, arson and vandalism, banditry and highway robbery, gang and cult violence, trafficking and smuggling, extortion, fraud, piracy.",
     color: "#2563eb",
     en: [
+      "mugging", "mugged", "muggers", "burglary", "burglars", "break-in", "theft", "stolen", "pickpocket", "snatched", "assaulted", "looters", "housebreaking",
       "homicide", "murder", "murdered", "attempted murder", "manslaughter", "mass killing", "multiple killings", "shooting", "shot dead", "gunned down", "gunfire", "armed robbery",
       "robbers", "robbery", "gang violence", "gang-related", "gangsters", "stabbing", "stabbed", "hacked to death", "lynch", "lynched", "mob justice", "jungle justice", "mob killing",
       "vigilante", "sexual assault", "rape$", "raped", "femicide", "gender-based violence", "child abuse", "human trafficking", "trafficked", "smuggl", "extortion", "torture",
@@ -126,6 +114,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
       "unknown gunmen", "gunmen", "taxi violence", "xenophobic",
     ],
     fr: [
+      "cambriolage", "cambriolé", "agression", "agressé", "voleurs", "pillards", "vol avec violence", "vol de moto",
       "meurtre", "assassinat", "assassiné", "homicide", "braquage", "braqueurs", "vol à main armée", "coupeurs de route", "bandits armés", "banditisme", "criminalité", "gang",
       "kuluna", "enlèvement", "trafic de drogue", "trafic d'armes", "traite des êtres humains", "orpaillage illégal", "orpaillage clandestin", "contrebande", "vol de bétail",
       "justice populaire", "lynchage", "corps sans vie", "retrouvé mort", "tué par balle", "abattu", "poignardé", "viol",
@@ -138,7 +127,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
       "kupigwa risasi", "alipigwa risasi", "kudungwa kisu", "ubakaji", "kubakwa", "ulanguzi", "biashara ya dawa za kulevya", "mihadarati", "haki ya umati", "mwili ulipatikana",
       "uhalifu", "uhalifu wa kupangwa", "wizi", "unyang'anyi", "usafirishaji wa dawa za kulevya", "usafirishaji haramu wa binadamu", "usafirishaji haramu", "biashara haramu", "silaha haramu", "uteketezaji wa mali", "watu wasiojulikana", "panya road", "panya roads", "wahalifu", "ujangili", "majangili", "wizi wa magari", "mauaji ya kikatili", "alikatwa mapanga", "kukatwa mapanga", "kuchomwa moto", "walichomwa moto", "ukatili", "dawa za kulevya", "usafirishaji haramu wa silaha", "uhalifu wa watoto"],
     search: {
-      en: 'murder OR "shot dead" OR "armed robbery" OR bandits OR "cattle rustlers" OR "mob justice" OR gang OR "human trafficking" OR "drug trafficking" OR "body found" OR "unknown gunmen"',
+      en: 'murder OR "shot dead" OR "armed robbery" OR robbery OR mugged OR burglary OR theft OR looting OR stabbed OR bandits OR "cattle rustlers" OR "mob justice" OR gang OR "human trafficking" OR "drug trafficking" OR "body found" OR "unknown gunmen"',
       fr: 'meurtre OR assassinat OR braquage OR "coupeurs de route" OR "bandits armés" OR "trafic de drogue" OR "justice populaire" OR "tué par balle"',
       pt: 'homicídio OR assassinato OR assalto OR "tráfico de droga" OR linchamento OR baleado',
       ar: '"جريمة قتل" OR "سطو مسلح" OR عصابة OR تهريب OR مخدرات',
@@ -148,8 +137,8 @@ export const TAXONOMY: TaxonomyCategory[] = [
   },
   {
     code: "SEC",
-    label: "Security force and state action",
-    covers: "Operations and violence by armies, police, gendarmerie, intelligence services, prison authorities, peacekeepers, foreign forces and private military companies: raids, sweeps, arrests, deployments, curfew enforcement, and alleged abuses (security forces opening fire, extrajudicial killings, enforced disappearances, custodial deaths, crackdowns, forced evictions).",
+    label: "State Security Forces",
+    covers: "Any incident whose perpetrator, or the side that started it, is a state force: army, police, gendarmerie, intelligence, prison, border and coast guards, and the foreign forces, peacekeepers, private military companies and pro-government militias on the state\'s side (SAF in Sudan, SSPDF in South Sudan, FARDC, FACA, SNA and the like). Arrests and detentions, shootings, attacks and offensives they launch, clashes they start, airstrikes, drone strikes, artillery and shelling, raids and sweeps, seizures and rescues, towns retaken, abuses (extrajudicial killings, torture, enforced disappearances, deaths in custody), crowds dispersed by force, mutinies and defections.",
     color: "#166534",
     en: [
       "military operation", "police operation", "security operation", "joint operation", "counterterrorism operation", "counter-terrorism", "counterinsurgency", "counter-insurgency",
@@ -391,7 +380,7 @@ export const TAXONOMY: TaxonomyCategory[] = [
   {
     code: "KID",
     label: "Kidnapping, hostage-taking and missing persons",
-    covers: "Kidnappings and abductions (mass abductions, schoolchildren, students, teachers, worshippers, workers, foreigners, aid workers, travellers, traditional or political leaders), hostage situations, ransom demands and payments, hostages released or rescued, missing and disappeared persons.",
+    covers: "Secondary category for any kidnapping (the primary is who did it: NSAG, State Security Forces or Criminal). Kidnappings and abductions (mass abductions, schoolchildren, students, teachers, worshippers, workers, foreigners, aid workers, travellers, traditional or political leaders), hostage situations, ransom demands and payments, hostages released or rescued, missing and disappeared persons.",
     color: "#7c3aed",
     en: [
       "kidnap", "kidnapped", "kidnappers", "kidnapping", "abduct", "abducted", "abductors", "abduction", "mass abduction", "hostage", "hostages", "hostage-taking", "taken hostage",
@@ -645,7 +634,7 @@ export type Priority = "P1" | "P2" | "P3" | "P4";
 export const PRIORITY_LABEL: Record<Priority, string> = { P1: "Critical", P2: "High", P3: "Moderate", P4: "Low / monitoring" };
 
 /**
- * P1: mass-casualty events (10+ killed), and any terrorist or armed-conflict event with deaths, or 50,000+ affected.
+ * P1: mass-casualty events (10+ killed), any armed-group or security-force incident with deaths, or 50,000+ affected.
  * P2: deaths in any category, a coup, assassination, mass abduction, or 5,000+ affected.
  * P3: an incident with no deaths stated.
  * P4: early warning and unverified (low-confidence) reports.
@@ -653,7 +642,7 @@ export const PRIORITY_LABEL: Record<Priority, string> = { P1: "Critical", P2: "H
  */
 export function priorityFor(code: TaxonomyCode | null, deaths: number | null, affected: number | null, opts: { confidence?: string; text?: string } = {}): Priority {
   const d = deaths ?? 0, a = affected ?? 0;
-  if (d >= 10 || a >= 50_000 || ((code === "TER" || code === "CON") && d >= 1)) return "P1";
+  if (d >= 10 || a >= 50_000 || ((code === "CON" || code === "SEC") && d >= 1)) return "P1";
   if (d >= 1 || a >= 5_000 || /\b(?:coup|assassinat|mass abduction|mutiny)/i.test(opts.text ?? "")) return "P2";
   if (opts.confidence === "low") return "P4";
   return "P3";
@@ -662,12 +651,14 @@ export function priorityFor(code: TaxonomyCode | null, deaths: number | null, af
 /* ── Prompt text for the coder ──────────────────────────────────────────────────────────────────────────────── */
 
 export function taxonomyPromptText(): string {
-  return TAXONOMY.map((c) => `- ${c.code} ${c.label}: ${c.covers}`).join("\n");
+  return TAXONOMY.map((c) => `- ${c.code} ${c.label}: ${c.covers}`).join("\n") + `\n\nINCIDENT TYPES (incident_type) for the three actor categories:\n${incidentTypePromptText()}`;
 }
 
 /** A valid code, or null. */
 export function asTaxonomyCode(v: unknown): TaxonomyCode | null {
-  const s = typeof v === "string" ? v.trim().toUpperCase() : "";
+  let s = typeof v === "string" ? v.trim().toUpperCase() : "";
+  // "TER" (Terrorism) was folded into CON, Non-State Armed Group, in December 2026; older rows still carry it.
+  if (s === "TER") s = "CON";
   return (TAXONOMY_CODES as string[]).includes(s) ? (s as TaxonomyCode) : null;
 }
 
@@ -747,9 +738,19 @@ const MARKET: Record<string, { lang: string; cc: string }> = {
 };
 
 /** Streams run with every country: the taxonomy's categories in groups that fit one news search each. */
-export const STREAM_GROUPS: { id: string; codes: TaxonomyCode[] }[] = [
+/** Terrorism's own searches, kept as a stream of the NSAG category since the categories merged. */
+const TERRORISM_SEARCH: Partial<Record<"en" | "fr" | "pt" | "ar" | "es" | "sw", string>> = {
+      en: '"terrorist attack" OR "suicide bomber" OR IED OR "roadside bomb" OR explosion OR jihadists OR "claimed responsibility" OR "Islamic State" OR "al-Shabaab" OR JNIM',
+      fr: '"attaque terroriste" OR attentat OR "engin explosif" OR jihadistes OR djihadistes OR "hommes armés" OR explosion',
+      pt: '"ataque terrorista" OR insurgentes OR explosão OR "engenho explosivo" OR "Estado Islâmico"',
+      ar: '"هجوم إرهابي" OR تفجير OR انتحاري OR "عبوة ناسفة" OR داعش',
+      es: '"ataque terrorista" OR atentado OR explosión',
+      sw: 'ugaidi OR magaidi OR bomu OR mlipuko OR al-Shabaab',
+};
+
+export const STREAM_GROUPS: { id: string; codes: TaxonomyCode[]; extra?: typeof TERRORISM_SEARCH }[] = [
   { id: "conflict", codes: ["CON"] },
-  { id: "terrorism", codes: ["TER"] },
+  { id: "terrorism", codes: [], extra: TERRORISM_SEARCH },
   { id: "crime", codes: ["CRI"] },
   { id: "kidnapping", codes: ["KID"] },
   { id: "security-forces", codes: ["SEC"] },
@@ -764,8 +765,8 @@ export const STREAM_GROUPS: { id: string; codes: TaxonomyCode[] }[] = [
   { id: "infrastructure", codes: ["INF"] },
 ];
 
-const PAIRED_GROUPS: { id: string; codes: TaxonomyCode[] }[] = [
-  { id: "conflict-terrorism", codes: ["CON", "TER"] },
+const PAIRED_GROUPS: { id: string; codes: TaxonomyCode[]; extra?: typeof TERRORISM_SEARCH }[] = [
+  { id: "conflict-terrorism", codes: ["CON"], extra: TERRORISM_SEARCH },
   { id: "crime-kidnapping", codes: ["CRI", "KID"] },
   { id: "security-political", codes: ["SEC", "POL"] },
   { id: "unrest-communal", codes: ["PRO", "COM"] },
@@ -811,7 +812,7 @@ export function taxonomyStreams(): StreamSearch[] {
       // English runs every stream group on its own; the other languages, whose term lists are shorter, run them
       // paired, so a country's French or Arabic news is searched as often with fewer searches.
       for (const g of lang === "en" ? STREAM_GROUPS : PAIRED_GROUPS) {
-        const terms = g.codes.map((code) => TAXONOMY_BY_CODE[code].search[lang]).filter(Boolean).join(" OR ");
+        const terms = [...g.codes.map((code) => TAXONOMY_BY_CODE[code].search[lang]), g.extra?.[lang]].filter(Boolean).join(" OR ");
         add(g.id, terms || undefined);
       }
       add("early-warning", EARLY_STREAM[lang]);
