@@ -1,4 +1,5 @@
 import type { Env } from "../bindings";
+import { classifyText } from "./incidentTaxonomy";
 import { MASTER_CATEGORIES, asMasterCode, masterOf, subcategoryLabel, type MasterCode } from "./incidentTypes";
 import { INCIDENT_DAY_SQL } from "./incidentDaySql";
 import { AFRICA_GEO_COUNTRIES, isInOrNearCountry, lookupKnownPlace, resolveCountryCode } from "./africaGeo";
@@ -46,12 +47,22 @@ const GROUP_MASTER: Record<ActorGroup, MasterCode | null> = {
   "Non-State Armed Group (NSAG)": "NSAG", "Security Forces": "STF", Criminal: "CRM", Tribal: "ICV", Militia: "ICV", Other: null,
 };
 /** A row's master category: as given, else from its codebook sector (code or name), else from its actor group. */
+const GDELT_TOP_UP = false;
+
 export function rowCategory(r: { category?: MasterCode | null; sector_code?: string | null; sector?: string | null; actor?: string | null; interest_group?: string | null }): MasterCode | null {
   if (r.category) return r.category;
   const bySector = (r.sector_code && asMasterCode(r.sector_code)) || MASTER_CATEGORIES.find((c) => c.sectorName.toLowerCase() === (r.sector ?? "").trim().toLowerCase())?.code;
   if (bySector) return bySector;
   if (/\b(political|election|party supporters|opposition supporters)\b/i.test(`${r.sector ?? ""} ${r.interest_group ?? ""}`)) return "POL";
-  return GROUP_MASTER[actorGroup(r)];
+  const byGroup = GROUP_MASTER[actorGroup(r)];
+  if (byGroup) return byGroup;
+  // An analyst's row with no sector or recognisable actor: the category its own words point to.
+  const text = `${r.sector ?? ""} ${(r as { tactic?: string | null }).tactic ?? ""} ${(r as { details?: string | null }).details ?? ""}`;
+  for (const code of classifyText(text).codes) {
+    const m = masterOf(code, null);
+    if (m) return m;
+  }
+  return null;
 }
 
 export function actorGroup(r: { sector_code?: string | null; actor?: string | null; sector?: string | null; interest_group?: string | null }): ActorGroup {
@@ -252,7 +263,8 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     const r = await env.DB.prepare(
       `SELECT incident_id, event_date, place, admin1, country_name, lat, lon, actors, indicators, fatalities, what_happened, ${hasMaster ? "master_category, taxonomy, incident_type" : "NULL AS master_category, NULL AS taxonomy, NULL AS incident_type"},
               ${hasArticles ? "(SELECT url FROM escalation_articles a WHERE a.id = escalation_reports.article_id)" : "NULL"} AS url
-         FROM escalation_reports WHERE country_code IN (${codes.map(lit).join(",")}) AND substr(event_date,1,10) BETWEEN ? AND ? LIMIT 5000`
+         FROM escalation_reports WHERE country_code IN (${codes.map(lit).join(",")}) AND substr(event_date,1,10) BETWEEN ? AND ?
+           ${hasArticles ? "AND COALESCE((SELECT text_basis FROM escalation_articles a WHERE a.id = escalation_reports.article_id), '') != 'headline'" : ""} LIMIT 5000`
     ).bind(from, day).all<{ incident_id: string | null; event_date: string; place: string | null; admin1: string | null; country_name: string; lat: number; lon: number; actors: string; indicators: string; fatalities: number | null; what_happened: string; master_category: string | null; taxonomy: string | null; incident_type: string | null; url: string | null }>();
     const seen = new Set<string>();
     for (const e of r.results ?? []) {
@@ -301,7 +313,9 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     /* no event table yet */
   }
   let gdeltCount = 0;
-  if (rows.filter((r) => r.d >= shift(day, -13)).length < 15) {
+  // GDELT's machine-coded events are no longer used to fill the picture: every incident on it is read and coded by the
+  // AI (or entered by an analyst). The block stays for the digest's counts, switched off.
+  if (GDELT_TOP_UP && rows.filter((r) => r.d >= shift(day, -13)).length < 15) {
     try {
       const r = await env.DB.prepare(
         `SELECT date_added, lat, lon, place_name, source_name, document_url, impact_type, impact_count FROM gdelt_gkg_events
