@@ -3,10 +3,11 @@
  * backend's lib/incidentTaxonomy.ts, which codes every incident.
  */
 export const TAXONOMY: Record<string, { label: string; color: string }> = {
-  CON: { label: "Armed conflict", color: "#dc2626" },
-  TER: { label: "Terrorism", color: "#7f1d1d" },
-  CRI: { label: "Crime", color: "#2563eb" },
-  SEC: { label: "Security forces", color: "#166534" },
+  CON: { label: "Non-State Armed Group (NSAG)", color: "#dc2626" },
+  // "TER" (Terrorism) was folded into CON in December 2026; older incidents may still carry it.
+  TER: { label: "Non-State Armed Group (NSAG)", color: "#dc2626" },
+  CRI: { label: "Criminal", color: "#2563eb" },
+  SEC: { label: "State Security Forces", color: "#166534" },
   PRO: { label: "Protest & unrest", color: "#f59e0b" },
   COM: { label: "Communal violence", color: "#eab308" },
   POL: { label: "Political violence", color: "#c026d3" },
