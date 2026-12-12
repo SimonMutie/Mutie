@@ -187,11 +187,14 @@ import { waveFeatures } from "./conflictWaves";
 import { animateWaveCanvases, waveCanvasHtml, type WaveLevel } from "./waveArt";
 import "./ConflictWaves.css";
 import { circleMarker, divIcon } from "leaflet";
+import { CATEGORY_BY_CODE, categoryPinSvg, type CategoryCode } from "../categories";
+import { glyphPath, type IconGlyph } from "./IncidentsMap";
 import { dotRadius, DOT, warningIconUrl, WARNING_SIZE, type EscalationLevel } from "./mapSymbols";
 import type { FeatureCollection } from "geojson";
 import { BASEMAPS } from "./mapConstants";
 import { GlobeGisOverlay, useFlatGis, type GisRing } from "./gis/GlobeGis";
 import GeofencePanel, { fmtFenceKm, type FenceDraft } from "./GeofencePanel";
+
 const PoiPanel = lazy(() => import("./poi/PoiPanel"));
 import type { Geofence } from "../api";
 import { GisPanel } from "./gis/GisPanel";
@@ -207,6 +210,20 @@ import { GlobeMaritimeRisk, MaritimeRiskLegend, RISK_LAYER_LABEL, toggleMaritime
 import type { GisFeature } from "./gis/exporters";
 import type { PrintView } from "./gis/printMap";
 import { legsOf, fmtBearing, fmtKm as fmtGisKm } from "./gis/gisMath";
+
+/** A category's small teardrop pin for the flat map, made once per category (categories.ts). */
+const categoryPinIcons = new Map<string, ReturnType<typeof divIcon>>();
+function categoryPinIcon(code: CategoryCode) {
+  let icon = categoryPinIcons.get(code);
+  if (!icon) {
+    const w = 12;
+    const h = Math.round(w * (32 / 24));
+    icon = divIcon({ html: categoryPinSvg(code, w, glyphPath(CATEGORY_BY_CODE[code].glyph as IconGlyph)), className: "incident-marker-icon", iconSize: [w, h], iconAnchor: [w / 2, h - 1], tooltipAnchor: [0, -h + 2] });
+    categoryPinIcons.set(code, icon);
+  }
+  return icon;
+}
+
 // Lazy — IncidentUpload pulls in the xlsx parser (400+ KB), not worth
 // loading for every visit to this view when the intake modal may never
 // open (same lazy-load pattern DashboardWidgetCard already uses for
@@ -3346,6 +3363,22 @@ function FlatMap({
             position={[p.lat, p.lng]}
             icon={warningMarkerIcon(p.escalationLevel, !!p.terrorism)}
             eventHandlers={{ click: () => openLiveuamap(liveuamapLink(p.countryCode, p.lat, p.lng, undefined)) }}
+          >
+            <LeafletTooltip direction="top">
+              <div style={{ fontFamily: "monospace", fontSize: 12 }}>
+                <b>{p.title}</b>
+                <br />
+                {p.subtitle}
+              </div>
+            </LeafletTooltip>
+          </Marker>
+        ) : p.category ? (
+          // A categorised incident: its category's small teardrop pin (categories.ts), as on the globe.
+          <Marker
+            key={`${p.layerKey}:${p.id}`}
+            position={[p.lat, p.lng]}
+            icon={categoryPinIcon(p.category)}
+            eventHandlers={p.url ? { click: () => window.open(p.url!, "_blank", "noopener,noreferrer") } : undefined}
           >
             <LeafletTooltip direction="top">
               <div style={{ fontFamily: "monospace", fontSize: 12 }}>
