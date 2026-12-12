@@ -3,7 +3,7 @@ import type { Env } from "../bindings";
 import { AFRICA_SOURCES, PAN_AFRICAN, INSTITUTION } from "../data/africaSources";
 import { AFRICA_CENTROIDS } from "../lib/africaGeo";
 import { discoverFeed } from "../lib/feedDiscovery";
-import { extractArticleLinks } from "../lib/pageLinks";
+import { extractArticleLinks, extractSectionLinks } from "../lib/pageLinks";
 import { parseRSSItems, hashId, scoreRisk } from "../lib/osintFeed";
 import { evaluate, parseBooleanQuery, type ParsedQuery } from "../booleanQuery";
 import { detectNonEnglish, translateToEnglish } from "../lib/translate";
@@ -49,6 +49,13 @@ import { loadAiSettings } from "../lib/aiSettings";
  */
 
 const ITEMS_PER_SOURCE = 50;
+/** An outlet's own pages (homepage and news sections) are opened this often, on top of its feed (12 Dec 2026): a
+ *  feed lists only its latest few items, the pages list everything the outlet is showing. */
+const PAGES_EVERY_MS = 10 * 60_000;
+/** The section pages found on a homepage are looked for again daily. */
+const SECTIONS_EVERY_MS = 24 * 3_600_000;
+/** Items kept per source once its pages are read too. */
+const ITEMS_WITH_PAGES = 150;
 const MAX_ITEM_AGE_MS = 5 * 24 * 3_600_000; // country papers publish far less often than a wire service
 // scoreRisk() (lib/osintFeed.ts) matches English keywords only, so a
 // French/Portuguese/Arabic item currently scores near zero regardless of
@@ -410,7 +417,11 @@ export class AfricaWireActor implements DurableObject {
           };
         })
       );
-      await this.state.storage.put(`items:${index}`, wireItems);
+      // The outlet's own pages too (not for a news search): every story it is showing, not just the feed's latest.
+      const pages = search ? [] : await this.pageItems(index, source, now, false);
+      const seenLinks = new Set(wireItems.map((it) => it.link));
+      const merged = [...wireItems, ...pages.filter((it) => !seenLinks.has(it.link))];
+      await this.state.storage.put(`items:${index}`, merged.slice(0, ITEMS_WITH_PAGES));
     } catch (err) {
       // A working feed that fails on one particular fetch (transient 5xx,
       // timeout) shouldn't flip the source back to "error" and force a
@@ -460,32 +471,71 @@ export class AfricaWireActor implements DurableObject {
   private async readHomepage(index: number, source: { url: string; country: string }, state: SourceState, now: number): Promise<void> {
     const key = `source:${index}`;
     try {
-      const res = await fetch(source.url, { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" } });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const links = extractArticleLinks(await res.text(), res.url || source.url);
-      const seenKey = `pageSeen:${index}`;
-      const stored = await this.state.storage.get<Record<string, string>>(seenKey);
-      const firstRead = !stored;
-      const seenAt: Record<string, string> = {};
-      const keepAfter = now - 10 * 24 * 3_600_000;
-      for (const [id, at] of Object.entries(stored ?? {})) if (Date.parse(at) >= keepAfter || at.startsWith("1970")) seenAt[id] = at;
-      const items: WireItem[] = [];
-      for (const l of links) {
-        const id = hashId(`${index}:${l.link}`);
-        seenAt[id] ??= firstRead ? new Date(0).toISOString() : new Date(now).toISOString();
-        const published = l.published ?? seenAt[id];
-        if (now - Date.parse(published) > MAX_ITEM_AGE_MS) continue;
-        items.push({ id, index, country: source.country, domain: domainOf(source.url), title: l.title, link: l.link, published, description: l.title, translationTried: true });
-      }
-      // The baseline marks are dropped once those links have left the homepage.
-      const onPage = new Set(links.map((l) => hashId(`${index}:${l.link}`)));
-      for (const [id, at] of Object.entries(seenAt)) if (at.startsWith("1970") && !onPage.has(id)) delete seenAt[id];
-      await this.state.storage.put(seenKey, seenAt);
-      await this.state.storage.put(`items:${index}`, items.slice(0, ITEMS_PER_SOURCE));
-      await this.state.storage.put(key, { ...state, mode: "page", pageItems: links.length, lastError: links.length ? undefined : "no article links found on the homepage" });
+      const items = await this.pageItems(index, source, now, true);
+      const count = (await this.state.storage.get<number>(`pageLinks:${index}`)) ?? 0;
+      await this.state.storage.put(`items:${index}`, items.slice(0, ITEMS_WITH_PAGES));
+      await this.state.storage.put(key, { ...state, mode: "page", pageItems: count, lastError: count ? undefined : "no article links found on the homepage" });
     } catch (err) {
       await this.state.storage.put(key, { ...state, mode: "page", lastError: err instanceof Error ? err.message : "homepage fetch failed" });
     }
+  }
+
+  /**
+   * The stories an outlet is showing on its homepage and its news sections (News, Crime, Security, Regions…, found on
+   * the homepage and looked for again daily). Each story is dated from its address when it carries a date, else from
+   * when it first appeared; what is on the pages the first time they are read is noted as already there, so the
+   * backlog is not taken for news. Opened every PAGES_EVERY_MS (`always` for an outlet with no feed, every crawl);
+   * between openings the stories found last time are returned.
+   */
+  private async pageItems(index: number, source: { url: string; country: string }, now: number, always: boolean): Promise<WireItem[]> {
+    const cacheKey = `pageItems:${index}`;
+    const last = await this.state.storage.get<number>(`pagesAt:${index}`);
+    if (!always && last && now - last < PAGES_EVERY_MS) return (await this.state.storage.get<WireItem[]>(cacheKey)) ?? [];
+    await this.state.storage.put(`pagesAt:${index}`, now);
+    const ua = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" };
+    const get = async (url: string) => {
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000), headers: ua });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return { html: await res.text(), url: res.url || url };
+    };
+    let home: { html: string; url: string };
+    try {
+      home = await get(source.url);
+    } catch (err) {
+      if (always) throw err;
+      return (await this.state.storage.get<WireItem[]>(cacheKey)) ?? [];
+    }
+    // The news sections: found on the homepage, remembered for a day.
+    const sec = await this.state.storage.get<{ at: number; urls: string[] }>(`sections:${index}`);
+    let sections = sec?.urls ?? [];
+    if (!sec || now - sec.at > SECTIONS_EVERY_MS) {
+      sections = extractSectionLinks(home.html, home.url, 4);
+      await this.state.storage.put(`sections:${index}`, { at: now, urls: sections });
+    }
+    const pages = [home, ...(await Promise.all(sections.map((u) => get(u).catch(() => null)))).filter((p): p is { html: string; url: string } => !!p)];
+    const links = [...new Map(pages.flatMap((p) => extractArticleLinks(p.html, p.url, 80)).map((l) => [l.link, l])).values()];
+    await this.state.storage.put(`pageLinks:${index}`, links.length);
+
+    const seenKey = `pageSeen:${index}`;
+    const stored = await this.state.storage.get<Record<string, string>>(seenKey);
+    const firstRead = !stored;
+    const seenAt: Record<string, string> = {};
+    const keepAfter = now - 10 * 24 * 3_600_000;
+    for (const [id, at] of Object.entries(stored ?? {})) if (Date.parse(at) >= keepAfter || at.startsWith("1970")) seenAt[id] = at;
+    const items: WireItem[] = [];
+    for (const l of links) {
+      const id = hashId(`${index}:${l.link}`);
+      seenAt[id] ??= firstRead ? new Date(0).toISOString() : new Date(now).toISOString();
+      const published = l.published ?? seenAt[id];
+      if (now - Date.parse(published) > MAX_ITEM_AGE_MS) continue;
+      items.push({ id, index, country: source.country, domain: domainOf(source.url), title: l.title, link: l.link, published, description: l.title, translationTried: true });
+    }
+    // The baseline marks are dropped once those links have left the pages.
+    const onPage = new Set(links.map((l) => hashId(`${index}:${l.link}`)));
+    for (const [id, at] of Object.entries(seenAt)) if (at.startsWith("1970") && !onPage.has(id)) delete seenAt[id];
+    await this.state.storage.put(seenKey, seenAt);
+    await this.state.storage.put(cacheKey, items);
+    return items;
   }
 
   private async buildSnapshot(): Promise<{
