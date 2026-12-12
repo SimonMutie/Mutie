@@ -1,5 +1,5 @@
 import { priorityFor, type Priority, type TaxonomyCode } from "./incidentTaxonomy";
-import { INCIDENT_TYPE_BY_CODE } from "./incidentTypes";
+import { MASTER_BY_CODE, masterOf, subcategoryLabel, type MasterCode } from "./incidentTypes";
 
 /**
  * Humanitarian and political events: what the escalation pipeline reads but does not count as armed conflict.
@@ -82,6 +82,7 @@ export interface SituationRow {
   confidence: string;
   taxonomy?: TaxonomyCode | null;
   incidentType?: string | null;
+  masterCategory?: MasterCode | null;
 }
 
 export interface SituationEvent {
@@ -95,6 +96,9 @@ export interface SituationEvent {
   /** Incident type within NSAG, State Security Forces or Criminal (lib/incidentTypes.ts), or null. */
   incidentType: string | null;
   incidentTypeLabel: string | null;
+  /** Master taxonomy primary category (lib/incidentTypes.ts) and its label; null for humanitarian events. */
+  masterCategory: MasterCode | null;
+  masterLabel: string | null;
   priority: Priority;
   countryCode: string;
   countryName: string;
@@ -149,7 +153,11 @@ export function groupSituationRows(rows: SituationRow[]): SituationEvent[] {
         severity: situationSeverity(lead.type, deaths, affected),
         taxonomy: lead.taxonomy ?? SITUATION_BY_ID[lead.type]?.taxonomy ?? null,
         incidentType: lead.incidentType ?? null,
-        incidentTypeLabel: (lead.incidentType && INCIDENT_TYPE_BY_CODE[lead.incidentType]?.label) || null,
+        incidentTypeLabel: subcategoryLabel(lead.incidentType),
+        ...(() => {
+          const m = lead.masterCategory ?? masterOf(lead.taxonomy ?? SITUATION_BY_ID[lead.type]?.taxonomy ?? null, lead.incidentType ?? null);
+          return { masterCategory: m, masterLabel: m ? MASTER_BY_CODE[m].label : null };
+        })(),
         priority: priorityFor(lead.taxonomy ?? SITUATION_BY_ID[lead.type]?.taxonomy ?? null, deaths, affected, { confidence: lead.confidence, text: lead.summary }),
         countryCode: lead.countryCode,
         countryName: lead.countryName,
