@@ -84,6 +84,8 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ],
     sw: ["mapigano", "vita$", "mashambulizi", "shambulio", "waasi", "wanamgambo", "mashambulio ya anga", "kombora", "makombora", "ndege isiyo na rubani", "kuvizia", "kuzingira", "majeshi", "uvamizi", "jeshi la wananchi", "milio ya risasi", "mashambulizi ya silaha",
       "ugaidi", "magaidi", "gaidi", "shambulio la kigaidi", "bomu", "mlipuko", "vilipuzi", "kilipuzi", "kujitoa mhanga", "al-shabaab", "milipuko", "vitisho vya usalama", "washukiwa wa ugaidi", "vikundi vya kigaidi", "magaidi", "ugaidi wa kimataifa", "itikadi kali", "misimamo mikali", "mashambulizi ya kigaidi", "vitisho vya kigaidi", "makundi yenye silaha", "ufadhili wa ugaidi", "uajiri wa wapiganaji",
+      // Comprehensive Swahili (12 Dec 2026).
+      "wapiganaji", "washambuliaji", "kundi la waasi", "watu wenye silaha", "mapigano makali", "walivamia kijiji", "kuvamia kambi", "kambi ya jeshi ilishambuliwa", "msafara ulishambuliwa", "kuvizia msafara", "shambulio la droni", "ndege zisizo na rubani", "shambulio la anga", "mashambulizi ya anga", "walifyatua risasi", "ufyatuaji wa risasi", "kuteka mji", "waliuteka mji", "walidhibiti mji", "kurusha makombora", "bomu la kutegwa", "mlipuko wa bomu", "kujitoa muhanga", "shambulio la kujitoa muhanga", "wanajihadi", "washambulia", "washambuliwa", "wauawa na wanamgambo",
     ],
     search: {
       en: '"armed clashes" OR "heavy fighting" OR airstrike OR "drone strike" OR shelling OR ambush OR "rebels attack" OR "militants attack" OR "military operation" OR "ceasefire violation"',
@@ -123,7 +125,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     sw: [
       "mauaji", "aliuawa", "waliuawa", "kuuawa", "ujambazi", "majambazi", "jambazi", "wizi wa mifugo", "wezi wa mifugo", "uporaji", "wizi wa kutumia silaha", "genge", "magenge",
       "kupigwa risasi", "alipigwa risasi", "kudungwa kisu", "ubakaji", "kubakwa", "ulanguzi", "biashara ya dawa za kulevya", "mihadarati", "haki ya umati", "mwili ulipatikana",
-      "uhalifu", "uhalifu wa kupangwa", "wizi", "unyang'anyi", "usafirishaji wa dawa za kulevya", "usafirishaji haramu wa binadamu", "usafirishaji haramu", "biashara haramu", "silaha haramu", "uteketezaji wa mali", "watu wasiojulikana", "panya road", "panya roads", "wahalifu", "ujangili", "majangili", "wizi wa magari", "mauaji ya kikatili", "alikatwa mapanga", "kukatwa mapanga", "kuchomwa moto", "walichomwa moto", "ukatili", "dawa za kulevya", "usafirishaji haramu wa silaha", "uhalifu wa watoto"],
+      "uhalifu", "uhalifu wa kupangwa", "wizi", "unyang'anyi", "usafirishaji wa dawa za kulevya", "usafirishaji haramu wa binadamu", "usafirishaji haramu", "biashara haramu", "silaha haramu", "uteketezaji wa mali", "watu wasiojulikana", "panya road", "panya roads", "wahalifu", "ujangili", "majangili", "wizi wa magari", "mauaji ya kikatili", "alikatwa mapanga", "kukatwa mapanga", "kuchomwa moto", "walichomwa moto", "ukatili", "dawa za kulevya", "usafirishaji haramu wa silaha", "uhalifu wa watoto",
+      // Comprehensive Swahili (12 Dec 2026).
+      "waliporwa", "kuporwa", "alivamiwa", "walivamiwa", "wezi", "kuibiwa", "aliiba", "waliiba", "uvunjaji", "walivunja duka", "kuvunja nyumba", "kuvunja stoo", "vibaka", "kibaka", "kunyang'anywa", "ameuawa", "wameuawa", "kuuawa kikatili", "kuchinjwa", "alichinjwa", "shambulio la mapanga", "alichomwa kisu", "alibakwa", "ulawiti", "kulawitiwa", "ukatili wa kijinsia", "ukatili dhidi ya watoto", "heroine", "bangi", "nyara za serikali", "utapeli", "matapeli", "wizi wa mtandaoni", "uchomaji moto", "kuchoma nyumba", "walichoma nyumba", "kujichukulia sheria mkononi", "kuchomwa moto na wananchi", "mwili ulikutwa", "mwili umeokotwa", "mwili wake ulikutwa", "maiti", "imani za kishirikina", "mauaji ya vikongwe", "wenye ualbino", "wizi wa pikipiki", "wizi wa mafuta", "rushwa", "ubadhirifu", "uhujumu uchumi", "fedha haramu", "genge la wahalifu", "mapanga", "akatwa", "wakatwa", "auawa", "wauawa", "achinjwa", "wachinjwa", "achomwa kisu", "apigwa risasi", "wapigwa risasi", "avamiwa", "wavamiwa", "wavamia", "wapora", "aporwa", "waporwa", "aibiwa", "waibiwa", "abakwa", "alawitiwa", "auawa kikatili", "akutwa amekufa", "mwili wakutwa",
+    ],
     search: {
       en: 'murder OR "shot dead" OR "armed robbery" OR robbery OR mugged OR burglary OR theft OR looting OR stabbed OR bandits OR "cattle rustlers" OR "mob justice" OR gang OR "human trafficking" OR "drug trafficking" OR "body found" OR "unknown gunmen"',
       fr: 'meurtre OR assassinat OR braquage OR "coupeurs de route" OR "bandits armés" OR "trafic de drogue" OR "justice populaire" OR "tué par balle"',
@@ -156,7 +161,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["عملية عسكرية", "قوات الأمن", "الشرطة", "اعتقالات", "اعتقال", "اعتقل", "حملة أمنية", "مداهمة", "إطلاق النار", "الرصاص الحي", "الغاز المسيل للدموع", "قمع", "إعدام ميداني", "اختفاء قسري"],
     pt: ["operação militar", "operação policial", "detidos", "detenções", "gás lacrimogéneo", "balas reais", "repressão", "execuções sumárias", "desaparecimento forçado", "fuga da cadeia"],
     es: ["operación militar", "operación policial", "detenidos", "gases lacrimógenos", "represión", "ejecuciones extrajudiciales"],
-    sw: ["operesheni ya polisi", "operesheni ya kijeshi", "msako", "walikamatwa", "kukamatwa", "mabomu ya machozi", "risasi za moto", "ukatili wa polisi", "kupotea kwa lazima", "aliuawa na polisi", "walitoroka gerezani", "jeshi la polisi", "operesheni za polisi", "matumizi ya nguvu", "risasi za moto", "walikamatwa", "kamanda wa polisi", "taarifa ya polisi", "askari polisi", "askari", "wanajeshi", "mahabusu", "alifariki akiwa mahabusu", "alipigwa risasi na polisi"],
+    sw: ["operesheni ya polisi", "operesheni ya kijeshi", "msako", "walikamatwa", "kukamatwa", "mabomu ya machozi", "risasi za moto", "ukatili wa polisi", "kupotea kwa lazima", "aliuawa na polisi", "walitoroka gerezani", "jeshi la polisi", "operesheni za polisi", "matumizi ya nguvu", "risasi za moto", "walikamatwa", "kamanda wa polisi", "taarifa ya polisi", "askari polisi", "askari", "wanajeshi", "mahabusu", "alifariki akiwa mahabusu", "alipigwa risasi na polisi",
+      // Comprehensive Swahili (12 Dec 2026).
+      "polisi walifyatua risasi", "walipigwa risasi na polisi", "wanashikiliwa na polisi", "anashikiliwa na polisi", "wanashikiliwa", "wamekamatwa", "amekamatwa", "ametiwa mbaroni", "wametiwa mbaroni", "wakamatwa", "akamatwa", "msako mkali", "operesheni maalumu", "operesheni kali", "kikosi cha kutuliza ghasia", "ffu$", "jwtz$", "jeshi la wananchi", "askari wa jeshi", "askari magereza", "askari wa uhamiaji", "risasi za mpira", "kupigwa na polisi", "walipigwa na askari", "kuteswa na polisi", "mateso", "alifariki mikononi mwa polisi", "alifia mahabusu", "kifo cha mahabusu", "kizuizini", "bomoa bomoa", "kuondolewa kwa nguvu", "kufukuzwa kwa nguvu", "wanaodaiwa kuwa polisi", "wanaodaiwa kuwa askari", "mbaroni", "atiwa mbaroni", "watiwa mbaroni", "adakwa", "wadakwa", "anaswa", "wanaswa", "apigwa na polisi", "wapigwa na polisi",
+    ],
     search: {
       en: '"security forces" OR "police opened fire" OR "military operation" OR crackdown OR "extrajudicial" OR "enforced disappearance" OR "died in custody" OR "mass arrests" OR curfew',
       fr: '"opération militaire" OR ratissage OR "forces de défense" OR bavure OR répression OR "exécutions sommaires" OR "disparition forcée"',
@@ -181,7 +189,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["احتجاج", "احتجاجات", "مظاهرات", "مظاهرة", "متظاهرين", "أعمال شغب", "شغب", "إضراب", "عصيان مدني", "اعتصام"],
     pt: ["manifestação", "manifestações", "manifestantes", "protestos", "motins", "distúrbios", "greve", "pilhagem", "barricadas", "pneus queimados"],
     es: ["manifestación", "manifestantes", "protestas", "disturbios", "huelga", "saqueos"],
-    sw: ["maandamano", "waandamanaji", "ghasia", "vurugu", "mgomo", "kuchoma matairi", "uporaji", "fujo", "migomo", "mgomo wa wafanyabiashara", "machafuko", "vurugu za kisiasa", "polisi walitawanya", "fujo", "migomo ya wafanyakazi", "mapambano", "polisi wa kutuliza ghasia", "mabomu ya machozi", "kufungwa kwa barabara", "mgomo wa wanafunzi", "maandamano ya kisiasa"],
+    sw: ["maandamano", "waandamanaji", "ghasia", "vurugu", "mgomo", "kuchoma matairi", "uporaji", "fujo", "migomo", "mgomo wa wafanyabiashara", "machafuko", "vurugu za kisiasa", "polisi walitawanya", "fujo", "migomo ya wafanyakazi", "mapambano", "polisi wa kutuliza ghasia", "mabomu ya machozi", "kufungwa kwa barabara", "mgomo wa wanafunzi", "maandamano ya kisiasa",
+      // Comprehensive Swahili (12 Dec 2026).
+      "waliandamana", "kuandamana", "maandamano ya amani", "mgomo wa madereva", "mgomo wa walimu", "mgomo wa madaktari", "wanafunzi waandamana", "kufunga barabara", "walifunga barabara", "walitawanywa", "kutawanywa", "kutawanya waandamanaji", "kupinga bei", "malalamiko ya wananchi", "waandamana", "watawanywa", "wagoma", "wagomea", "wafunga barabara",
+    ],
     search: {
       en: 'protest OR protesters OR riot OR "civil unrest" OR "teargas" OR "general strike" OR looting OR "burning tyres" OR "demonstrators"',
       fr: 'manifestation OR manifestants OR émeutes OR "ville morte" OR grève OR barricades OR pillage',
@@ -208,7 +219,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["اشتباكات قبلية", "نزاع قبلي", "قبلية", "صراع قبلي", "عنف طائفي", "طائفي", "اقتتال قبلي", "ثأر", "نزاع على الأرض", "الرعاة", "المزارعين"],
     pt: ["violência comunitária", "conflitos étnicos", "conflito étnico", "confrontos entre comunidades", "conflito de terras", "pastores", "represálias", "massacre"],
     es: ["violencia intercomunitaria", "enfrentamientos étnicos", "conflicto de tierras", "represalias"],
-    sw: ["mapigano ya kikabila", "ukabila", "mapigano ya koo", "mzozo wa ardhi", "wafugaji na wakulima", "kulipiza kisasi", "mapigano ya jamii", "uvamizi wa mifugo", "migogoro ya ardhi", "migogoro ya kijamii", "mgogoro wa wakulima na wafugaji", "mapigano ya wakulima na wafugaji", "ugomvi wa ardhi"],
+    sw: ["mapigano ya kikabila", "ukabila", "mapigano ya koo", "mzozo wa ardhi", "wafugaji na wakulima", "kulipiza kisasi", "mapigano ya jamii", "uvamizi wa mifugo", "migogoro ya ardhi", "migogoro ya kijamii", "mgogoro wa wakulima na wafugaji", "mapigano ya wakulima na wafugaji", "ugomvi wa ardhi",
+      // Comprehensive Swahili (12 Dec 2026).
+      "mgogoro wa ardhi", "wakulima na wafugaji", "mgogoro wa mpaka wa vijiji", "mapigano ya vijiji", "uvamizi wa ng'ombe", "mgogoro wa malisho", "mgogoro wa maji", "machafuko ya kijamii", "mapigano ya wakulima", "wafugaji wavamia", "wakulima wavamia",
+    ],
     search: {
       en: '"intercommunal" OR "communal clashes" OR "ethnic clashes" OR "tribal clashes" OR "clan clashes" OR herders OR "farmer-herder" OR "revenge attack" OR massacre OR "cattle raid"',
       fr: '"conflit communautaire" OR intercommunautaires OR "conflit ethnique" OR éleveurs OR "conflit foncier" OR représailles OR massacre',
@@ -235,7 +249,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["اغتيال", "محاولة اغتيال", "انقلاب", "محاولة انقلاب", "تمرد عسكري", "عنف سياسي", "عنف انتخابي", "اعتقال معارضين", "صحفي"],
     pt: ["violência política", "assassinato político", "tentativa de golpe", "golpe de estado", "golpe militar", "violência eleitoral", "violência pós-eleitoral", "jornalista morto"],
     es: ["violencia política", "intento de golpe", "golpe de estado", "violencia electoral"],
-    sw: ["ghasia za kisiasa", "vurugu za uchaguzi", "jaribio la mapinduzi", "mapinduzi", "aliuawa mwanasiasa", "mwanahabari ashambuliwa", "wahuni wa kisiasa", "usalama wa uchaguzi", "vurugu za uchaguzi", "uchochezi", "kutekwa kwa mwanasiasa", "mwanaharakati atekwa", "mwanaharakati", "kiongozi wa upinzani akamatwa", "mvutano wa kisiasa", "migogoro ya kisiasa", "uchochezi wa kisiasa", "mgogoro wa uongozi", "ukiukwaji wa haki za binadamu"],
+    sw: ["ghasia za kisiasa", "vurugu za uchaguzi", "jaribio la mapinduzi", "mapinduzi", "aliuawa mwanasiasa", "mwanahabari ashambuliwa", "wahuni wa kisiasa", "usalama wa uchaguzi", "vurugu za uchaguzi", "uchochezi", "kutekwa kwa mwanasiasa", "mwanaharakati atekwa", "mwanaharakati", "kiongozi wa upinzani akamatwa", "mvutano wa kisiasa", "migogoro ya kisiasa", "uchochezi wa kisiasa", "mgogoro wa uongozi", "ukiukwaji wa haki za binadamu",
+      // Comprehensive Swahili (12 Dec 2026).
+      "vurugu za kisiasa", "wafuasi wa chama", "wafuasi wa chadema", "wafuasi wa ccm", "wafuasi wa act", "mkutano wa hadhara ulizuiwa", "mikutano ya hadhara", "kiongozi wa upinzani", "viongozi wa upinzani", "mwanasiasa ashambuliwa", "kutekwa kwa kiongozi", "kuenguliwa", "kauli za uchochezi", "mapinduzi ya kijeshi", "wanaharakati", "uhaini", "kesi ya uhaini", "wafuasi watawanywa", "watiwa mbaroni wafuasi",
+    ],
     search: {
       en: 'assassination OR "coup attempt" OR coup OR mutiny OR "election violence" OR "political violence" OR "opposition leader arrested" OR "journalist attacked" OR "activist abducted"',
       fr: 'assassinat OR "coup d\'État" OR "tentative de coup" OR mutinerie OR "violences électorales" OR "violence politique"',
@@ -261,7 +278,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["فيضانات", "فيضان", "سيول", "أمطار غزيرة", "إعصار", "عاصفة", "جفاف", "انهيار أرضي", "انزلاق", "زلزال", "هزة أرضية", "حرائق", "حريق غابات", "انهيار سد"],
     pt: ["inundação", "inundações", "cheias", "chuvas torrenciais", "ciclone", "tempestade", "seca", "deslizamento de terra", "sismo", "terramoto", "incêndio florestal", "desalojados"],
     es: ["inundación", "inundaciones", "lluvias torrenciales", "ciclón", "sequía", "deslizamiento de tierra", "terremoto", "incendio forestal"],
-    sw: ["mafuriko", "mvua kubwa", "maporomoko ya ardhi", "ukame", "kimbunga", "tetemeko la ardhi", "moto wa msitu", "kusombwa na maji", "radi", "maafa", "mvua za masika", "mafuriko makubwa", "maporomoko ya udongo", "tetemeko", "uokoaji"],
+    sw: ["mafuriko", "mvua kubwa", "maporomoko ya ardhi", "ukame", "kimbunga", "tetemeko la ardhi", "moto wa msitu", "kusombwa na maji", "radi", "maafa", "mvua za masika", "mafuriko makubwa", "maporomoko ya udongo", "tetemeko", "uokoaji",
+      // Comprehensive Swahili (12 Dec 2026).
+      "mvua za el nino", "upepo mkali", "uhaba wa mvua", "nzige", "viwavijeshi", "moto wa msituni", "mto kufurika", "nyumba zilisombwa", "alisombwa na maji", "daraja kusombwa", "barabara kukatika", "tahadhari ya hali ya hewa", "mafuriko yaua", "mvua yaua", "mvua zaleta maafa", "yasomba", "zasomba",
+    ],
     search: {
       en: 'floods OR "flash flood" OR landslide OR cyclone OR earthquake OR drought OR "torrential rain" OR "swept away" OR "homes destroyed" OR wildfire OR "dam burst"',
       fr: 'inondations OR "pluies diluviennes" OR "glissement de terrain" OR cyclone OR séisme OR sécheresse OR sinistrés',
@@ -289,7 +309,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["حادث مروري", "حادث سير", "تصادم", "انقلاب حافلة", "تحطم طائرة", "غرق قارب", "غرق مركب", "غرق", "انهيار مبنى", "انهيار منجم", "انفجار", "حريق", "تدافع"],
     pt: ["acidente de viação", "acidente rodoviário", "colisão", "descarrilamento", "queda de avião", "naufrágio", "afogamento", "desabamento", "incêndio", "explosão", "debandada"],
     es: ["accidente de tráfico", "choque", "descarrilamiento", "accidente aéreo", "naufragio", "derrumbe", "incendio", "estampida"],
-    sw: ["ajali ya barabarani", "ajali", "ajali mbaya", "basi lilipinduka", "ajali ya treni", "ajali ya ndege", "boti ilizama", "kuzama", "walizama", "jengo liliporomoka", "kuporomoka", "moto mkubwa", "mlipuko wa gesi", "mkanyagano", "ajali ya basi", "ajali ya pikipiki", "ajali ya boda boda", "ajali ya lori", "ajali ya moto", "moto uliteketeza", "soko liliungua", "kuungua kwa soko", "jengo kuanguka", "kivuko kilizama", "mtumbwi ulizama", "ajali ya mgodi", "mgodi uliporomoka"],
+    sw: ["ajali ya barabarani", "ajali", "ajali mbaya", "basi lilipinduka", "ajali ya treni", "ajali ya ndege", "boti ilizama", "kuzama", "walizama", "jengo liliporomoka", "kuporomoka", "moto mkubwa", "mlipuko wa gesi", "mkanyagano", "ajali ya basi", "ajali ya pikipiki", "ajali ya boda boda", "ajali ya lori", "ajali ya moto", "moto uliteketeza", "soko liliungua", "kuungua kwa soko", "jengo kuanguka", "kivuko kilizama", "mtumbwi ulizama", "ajali ya mgodi", "mgodi uliporomoka",
+      // Comprehensive Swahili (12 Dec 2026).
+      "ajali ya bodaboda", "treni kuacha njia", "ndege kuanguka", "ndege ilianguka", "kivuko kuzama", "boti kuzama", "mtumbwi kuzama", "kuzama majini", "kufa maji", "walikufa maji", "kuungua moto", "waliungua moto", "soko kuungua", "nyumba kuungua", "jengo kuporomoka", "ghorofa kuporomoka", "mgodi kuporomoka", "kufukiwa na kifusi", "walifukiwa", "mlipuko wa tanki", "lori la mafuta", "kunaswa na umeme", "shoti ya umeme", "kupigwa na radi", "walipigwa na radi", "majeruhi", "walijeruhiwa", "kufariki papo hapo", "walifariki papo hapo", "chazama", "yazama", "lazama", "wazama", "azama", "yapinduka", "lapinduka", "yaungua", "laungua", "ateketea", "wateketea", "yateketeza", "lateketeza", "ateketeza", "agongwa", "wagongwa", "waungua", "afariki ajali", "wafariki ajali", "waangukiwa",
+    ],
     search: {
       en: '"road crash" OR "bus crash" OR accident OR "plane crash" OR "boat capsized" OR "building collapse" OR "mine collapse" OR "tanker explosion" OR "market fire" OR stampede OR derailment',
       fr: '"accident de la route" OR naufrage OR "accident d\'avion" OR effondrement OR incendie OR déraillement OR bousculade',
@@ -316,7 +339,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["تفشي", "وباء", "كوليرا", "إيبولا", "حمى", "الحصبة", "التهاب السحايا", "تسمم", "سوء التغذية", "مجاعة", "حالات إصابة", "أزمة صحية", "طوارئ صحية"],
     pt: ["surto", "epidemia", "cólera", "ébola", "sarampo", "meningite", "febre amarela", "intoxicação", "envenenamento", "desnutrição", "fome", "emergência sanitária", "casos suspeitos"],
     es: ["brote", "epidemia", "cólera", "ébola", "sarampión", "intoxicación", "desnutrición", "emergencia sanitaria"],
-    sw: ["mlipuko wa ugonjwa", "kipindupindu", "ebola", "surua", "homa ya manjano", "ugonjwa usiojulikana", "sumu", "utapiamlo", "njaa", "mgomo wa madaktari", "pombe haramu", "kipindupindu", "mlipuko wa kipindupindu", "homa ya dengue", "mpox", "marburg", "vifo visivyoeleweka", "sumu kwenye chakula", "uhaba wa dawa"],
+    sw: ["mlipuko wa ugonjwa", "kipindupindu", "ebola", "surua", "homa ya manjano", "ugonjwa usiojulikana", "sumu", "utapiamlo", "njaa", "mgomo wa madaktari", "pombe haramu", "kipindupindu", "mlipuko wa kipindupindu", "homa ya dengue", "mpox", "marburg", "vifo visivyoeleweka", "sumu kwenye chakula", "uhaba wa dawa",
+      // Comprehensive Swahili (12 Dec 2026).
+      "homa ya nyani", "homa ya uti wa mgongo", "ebola$", "kimeta", "kichaa cha mbwa", "sumu ya chakula", "kula sumu", "pombe yenye sumu", "dawa bandia", "karantini", "wagonjwa wapya", "vifo vya wagonjwa", "maambukizi mapya", "kipindupindu chaua", "chalipuka", "walazwa hospitali baada ya kula",
+    ],
     search: {
       en: 'outbreak OR cholera OR Ebola OR Marburg OR mpox OR measles OR meningitis OR "mystery illness" OR "mass poisoning" OR "suspected cases" OR famine',
       fr: 'épidémie OR choléra OR Ebola OR rougeole OR méningite OR mpox OR "intoxication alimentaire" OR "cas suspects"',
@@ -341,7 +367,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["قرصنة", "قراصنة", "اختطاف سفينة", "سفينة", "زورق", "خفر السواحل", "قارب مهاجرين", "صيد غير قانوني"],
     pt: ["pirataria", "piratas", "navio sequestrado", "tripulação raptada", "pesca ilegal", "guarda costeira"],
     es: ["piratería", "piratas", "buque secuestrado", "pesca ilegal", "guardacostas", "cayuco"],
-    sw: ["uharamia", "maharamia", "meli ilitekwa", "uvuvi haramu", "walinzi wa pwani", "usalama wa baharini", "usalama wa bandari", "wavuvi haramu", "boti ya wahamiaji", "maharamia wa baharini"],
+    sw: ["uharamia", "maharamia", "meli ilitekwa", "uvuvi haramu", "walinzi wa pwani", "usalama wa baharini", "usalama wa bandari", "wavuvi haramu", "boti ya wahamiaji", "maharamia wa baharini",
+      // Comprehensive Swahili (12 Dec 2026).
+      "uharamia baharini", "doria baharini", "wavuvi wakamatwa", "meli kuzama", "jahazi kuzama", "jahazi lilizama",
+    ],
     search: {
       en: 'piracy OR pirates OR "vessel hijacked" OR "crew kidnapped" OR UKMTO OR "suspicious vessel" OR "migrant boat" OR "illegal fishing" OR "coast guard"',
       fr: 'piraterie OR pirates OR "navire détourné" OR "marins enlevés" OR pirogue OR "garde-côtes"',
@@ -365,7 +394,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["توغل", "الحدود", "إغلاق الحدود", "عبور الحدود", "لاجئين", "تدفق اللاجئين", "مهاجرين", "ترحيل"],
     pt: ["incursão", "fronteira encerrada", "encerramento da fronteira", "refugiados", "migrantes mortos", "deportados"],
     es: ["incursión", "frontera cerrada", "refugiados", "migrantes", "deportados"],
-    sw: ["mpaka ulifungwa", "kuvuka mpaka", "uvamizi wa mpakani", "wakimbizi", "wahamiaji haramu", "usalama wa mipaka", "ulinzi wa mipaka", "uhamiaji haramu", "wahamiaji haramu wakamatwa", "waliingia nchini kinyume cha sheria"],
+    sw: ["mpaka ulifungwa", "kuvuka mpaka", "uvamizi wa mpakani", "wakimbizi", "wahamiaji haramu", "usalama wa mipaka", "ulinzi wa mipaka", "uhamiaji haramu", "wahamiaji haramu wakamatwa", "waliingia nchini kinyume cha sheria",
+      // Comprehensive Swahili (12 Dec 2026).
+      "wahamiaji wasio na vibali", "uvamizi wa mpaka", "kuvuka mpaka kinyume cha sheria", "magendo",
+    ],
     search: {
       en: '"border incursion" OR "cross-border" OR "border closed" OR "border clashes" OR "refugees fled" OR "migrants died" OR "missing migrants" OR deported',
       fr: 'incursion OR "frontière fermée" OR "afflux de réfugiés" OR "migrants morts" OR refoulés',
@@ -390,7 +422,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["اختطاف", "خطف", "مختطفين", "رهائن", "رهينة", "فدية", "مفقود", "مفقودين", "اختفاء"],
     pt: ["rapto", "raptados", "raptado", "sequestro", "sequestrados", "reféns", "resgate", "desaparecido", "desaparecidos"],
     es: ["secuestro", "secuestrados", "rehenes", "rescate", "desaparecidos"],
-    sw: ["utekaji nyara", "walitekwa nyara", "kutekwa nyara", "aliyetekwa", "mateka", "fidia", "kutoweka", "hajulikani aliko", "waliopotea", "walitekwa", "alitekwa", "kutekwa", "watekaji", "kupotea kwa", "haijulikani alipo", "wasiojulikana walimchukua"],
+    sw: ["utekaji nyara", "walitekwa nyara", "kutekwa nyara", "aliyetekwa", "mateka", "fidia", "kutoweka", "hajulikani aliko", "waliopotea", "walitekwa", "alitekwa", "kutekwa", "watekaji", "kupotea kwa", "haijulikani alipo", "wasiojulikana walimchukua",
+      // Comprehensive Swahili (12 Dec 2026).
+      "utekaji", "atekwa", "wametekwa", "amepotea", "kupotea katika mazingira ya kutatanisha", "fidia ya mateka", "watoto kuibwa", "wizi wa watoto", "watekwa", "atoweka", "watoweka",
+    ],
     search: {
       en: 'kidnapped OR abducted OR kidnapping OR hostages OR "mass abduction" OR ransom OR "taken hostage" OR "students abducted" OR "went missing"',
       fr: 'enlèvement OR enlevés OR kidnappés OR otages OR rançon OR "porté disparu"',
@@ -415,7 +450,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["نزوح", "نازحين", "النازحين", "لاجئين", "مخيم", "فروا", "أزمة إنسانية", "المساعدات الإنسانية", "قافلة مساعدات", "عمال الإغاثة"],
     pt: ["deslocados", "deslocação", "refugiados", "campo de deslocados", "fugiram", "crise humanitária", "ajuda humanitária", "trabalhadores humanitários"],
     es: ["desplazados", "refugiados", "crisis humanitaria", "ayuda humanitaria", "trabajadores humanitarios"],
-    sw: ["wakimbizi wa ndani", "wakimbizi", "kuhama makazi", "walikimbia makazi", "kambi ya wakimbizi", "msaada wa kibinadamu", "mgogoro wa kibinadamu", "uhamisho wa watu", "wakimbizi", "uhaba wa chakula", "njaa kali", "kambi ya wakimbizi ya nyarugusu", "nduta"],
+    sw: ["wakimbizi wa ndani", "wakimbizi", "kuhama makazi", "walikimbia makazi", "kambi ya wakimbizi", "msaada wa kibinadamu", "mgogoro wa kibinadamu", "uhamisho wa watu", "wakimbizi", "uhaba wa chakula", "njaa kali", "kambi ya wakimbizi ya nyarugusu", "nduta",
+      // Comprehensive Swahili (12 Dec 2026).
+      "kuyahama makazi", "walikosa makazi", "waathirika wa",
+    ],
     search: {
       en: 'displaced OR "fled their homes" OR IDPs OR "refugee camp" OR "aid workers" OR "aid convoy" OR "humanitarian access" OR evacuation OR "residents flee"',
       fr: 'déplacés OR réfugiés OR "ont fui" OR "crise humanitaire" OR "convoi humanitaire" OR "travailleurs humanitaires"',
@@ -441,7 +479,10 @@ export const TAXONOMY: TaxonomyCategory[] = [
     ar: ["تخريب", "انقطاع الكهرباء", "انقطاع التيار", "انقطاع الإنترنت", "قطع الإنترنت", "هجوم سيبراني", "اختراق", "أزمة وقود", "شح الوقود", "إغلاق المطار", "تعليق الرحلات", "خط أنابيب"],
     pt: ["sabotagem", "apagão", "corte de energia", "corte de internet", "ataque informático", "ciberataque", "escassez de combustível", "aeroporto encerrado"],
     es: ["sabotaje", "apagón", "corte de internet", "ciberataque", "escasez de combustible"],
-    sw: ["hujuma", "kukatika kwa umeme", "giza nchi nzima", "mtandao kuzimwa", "intaneti kuzimwa", "shambulio la mtandaoni", "uhaba wa mafuta", "uhalifu wa mtandaoni", "udukuzi", "ulinzi wa miundombinu", "usalama wa nishati", "kukatika kwa umeme", "mgao wa umeme", "intaneti imezimwa", "mitandao ya kijamii imefungwa", "uhaba wa mafuta", "ulaghai wa mtandaoni", "wizi wa taarifa", "uvujaji wa taarifa", "usalama wa mtandao"],
+    sw: ["hujuma", "kukatika kwa umeme", "giza nchi nzima", "mtandao kuzimwa", "intaneti kuzimwa", "shambulio la mtandaoni", "uhaba wa mafuta", "uhalifu wa mtandaoni", "udukuzi", "ulinzi wa miundombinu", "usalama wa nishati", "kukatika kwa umeme", "mgao wa umeme", "intaneti imezimwa", "mitandao ya kijamii imefungwa", "uhaba wa mafuta", "ulaghai wa mtandaoni", "wizi wa taarifa", "uvujaji wa taarifa", "usalama wa mtandao",
+      // Comprehensive Swahili (12 Dec 2026).
+      "kukatika kwa intaneti", "huduma za intaneti", "uhaba wa maji", "shambulio la mtandao",
+    ],
     search: {
       en: '"internet shutdown" OR blackout OR "power outage" OR sabotage OR cyberattack OR ransomware OR "fuel shortage" OR "pipeline" OR "airport closed" OR "flights suspended"',
       fr: '"coupure d\'internet" OR délestage OR "coupure d\'électricité" OR sabotage OR cyberattaque OR "pénurie de carburant"',
@@ -489,6 +530,8 @@ export const EARLY_WARNING: string[] = [
   // French, Portuguese, Swahili, Arabic
   "montée des tensions", "menace d'attaque", "mobilisation", "appel à manifester", "ultimatum", "discours de haine", "tensão crescente", "ameaça", "convocada manifestação",
   "hali ya wasiwasi", "vitisho", "tishio la shambulio", "tahadhari", "onyo la kiusalama", "tishio la usalama", "tahadhari ya kiusalama", "hali ya usalama", "mvutano",  "taarifa za kiusalama", "tukio la kiusalama", "dharura", "hali ya hatari", "uchochezi", "taarifa za uongo", "تصاعد التوتر", "تهديد", "حشد", "حشود عسكرية",
+  // Swahili early warning (12 Dec 2026).
+  "taharuki", "hali ya taharuki", "hofu imetanda", "sintofahamu", "hali ya hatari", "amri ya kutotoka nje", "ulinzi umeimarishwa", "ulinzi mkali", "askari wameongezwa", "wakazi wakimbia", "wakazi wamekimbia", "milio ya risasi imesikika", "tishio", "kitisho", "vitisho vya kuuawa", "kutishiwa maisha",
 ];
 
 /**
@@ -525,7 +568,7 @@ export const COUNTRY_TERMS: Record<string, string[]> = {
     "obumenyi bw'amateeka", "eby'okwerinda", "abatemu", "obutemu", "batemu", "baakubiddwa amasasi", "kubiddwa amasasi", "abazigu", "obubbi", "ababbi", "poliisi", "akabenje", "omuliro",
     "okwekalakaasa", "kwekalakaasa", "abaserikale", "obulumbaganyi", "balumbaganyi", "balo$", "oburinzi", "obukuumi",
   ],
-  TZ: ["panya road", "panya roads", "watu wasiojulikana", "unknown people", "abducted activist", "jeshi la polisi tanzania", "cuf$", "chadema", "kibiti", "rufiji", "mkuranga", "ngorongoro eviction", "loliondo"],
+  TZ: ["panya road", "panya roads", "watu wasiojulikana", "unknown people", "abducted activist", "jeshi la polisi tanzania", "cuf$", "chadema", "kibiti", "rufiji", "mkuranga", "ngorongoro eviction", "loliondo", "wasiojulikana", "jeshi la polisi", "kamanda wa polisi wa mkoa", "rpc$", "ocd$", "ocs$", "sungusungu", "mgambo", "ulinzi shirikishi", "wanaharakati", "act-wazalendo", "act wazalendo"],
   NG: ["banditry", "cult clash", "communal clash", "farmer-herder", "sit-at-home", "unknown gunmen", "ipob", "esn$", "lakurawa", "ansaru", "yan sakai"],
   ZA: ["xenophobic attack", "service-delivery protest", "taxi violence", "community unrest", "cit heist", "cash-in-transit", "izinkabi", "zama zama", "extortion gang", "operation dudula", "skietery", "moord$", "rooftog", "kaping", "betoging"],
   ET: ["ethnic clashes", "militia violence", "fano", "regional armed conflict", "shene", "command post"],
