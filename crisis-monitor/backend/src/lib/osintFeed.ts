@@ -92,6 +92,15 @@ const TELEGRAM_CHANNELS: Feed[] = [
   // Central African Republic (added 12 Dec 2026): the Russian-aligned channels that report CAR's security first, each a
   // party or a mouthpiece, so labelled as such and treated as single-source claims.
   // Added 12 Dec 2026 (21-country directory): XLR Media, an aggregator the directory points to for Benin and the coast.
+  // Sahel channels named in the 21-country registry (12 Dec 2026): pro-AES (the Burkina, Mali and Niger juntas) or
+  // military-aligned, so labelled as such; their posts are claims to corroborate, never confirmation.
+  { handle: "InfosAes", name: "AES ACTU", lean: "Pro-AES (Sahel juntas) news channel, French", bloc: "regional", africa: true, lang: "fr" },
+  { handle: "AESinfos", name: "AES INFO", lean: "Pro-AES (Sahel juntas) political and military updates, French", bloc: "regional", africa: true, lang: "fr" },
+  { handle: "sahelbrut", name: "Sahel Brut", lean: "Sahel security and geopolitics channel, French", bloc: "regional", africa: true, lang: "fr" },
+  { handle: "securite_Afrique_Sahel_monde", name: "AES La Voix du Front", lean: "Pro-AES military channel, French; claims, not confirmation", bloc: "regional", africa: true, lang: "fr" },
+  { handle: "sahelscopeml223", name: "Sahel Scoop Mali", lean: "Mali and Sahel security channel, French", bloc: "regional", africa: true, lang: "fr" },
+  { handle: "NaimInfo2", name: "Naïm Infos", lean: "Sahel security and military channel, French", bloc: "regional", africa: true, lang: "fr" },
+  { handle: "a_initiative_bb", name: "African Initiative (Burkina)", lean: "Russian state-backed Africa news agency, French", bloc: "russian", africa: true, lang: "fr" },
   { handle: "xlrmedia", name: "XLR Media", lean: "Anonymous news aggregator, West Africa and the Sahel", bloc: "independent", africa: true },
   { handle: "officersunion", name: "Officers' Union for International Security (OUIS)", lean: "Wagner-linked security company in CAR, a party to the conflict it reports", bloc: "russian", africa: true, lang: "ru" },
   { handle: "africaninitiative", name: "African Initiative", lean: "Russian state-backed Africa news agency", bloc: "russian", africa: true, lang: "ru" },
