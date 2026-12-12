@@ -1529,6 +1529,8 @@ export interface EscalationIncident {
   /** Incident taxonomy categories (taxonomy.ts), the main one first, and priority P1 (critical) to P4. */
   categories?: string[];
   category?: string | null;
+  /** What was done within its category (NSAG, State Security Forces, Criminal): "Drone strike", "Arrest / detention", "Mugging / street robbery"… */
+  incidentType?: string | null;
   priority?: "P1" | "P2" | "P3" | "P4";
   /** An admin placed this incident by hand; the reporting no longer moves it. */
   movedByAnalyst?: boolean;
@@ -1755,6 +1757,8 @@ export interface SituationEvent {
   severity: 1 | 2 | 3;
   /** Incident taxonomy code (taxonomy.ts) and priority P1 (critical) to P4. */
   taxonomy?: string | null;
+  /** What was done within its category, e.g. "Burglary / break-in". */
+  incidentTypeLabel?: string | null;
   priority?: "P1" | "P2" | "P3" | "P4";
   countryCode: string;
   countryName: string;
