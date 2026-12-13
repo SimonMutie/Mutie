@@ -30,7 +30,7 @@ export const CATEGORIES: CategoryStyle[] = [
   { code: "ACC", label: "Accidents", short: "Accidents", color: "#475569", glyph: "accident", sector: "ACC" },
   { code: "NAT", label: "Natural Hazards and Disasters", short: "Natural hazards", color: "#0284c7", glyph: "hazard", sector: "NAT" },
 ];
-export const OTHER_STYLE = { label: "Other / humanitarian", color: "#64748b", glyph: "other" as CategoryGlyph };
+export const OTHER_STYLE = { label: "Other / humanitarian", color: "#9ca3af", glyph: "other" as CategoryGlyph };
 export const CATEGORY_BY_CODE = Object.fromEntries(CATEGORIES.map((c) => [c.code, c])) as Record<CategoryCode, CategoryStyle>;
 
 /** The collection groups the backend also keeps (taxonomy.ts), each under its primary category. */
@@ -66,6 +66,14 @@ export const categoryGlyph = (code: CategoryCode | null | undefined): string | n
   const g = code ? CATEGORY_BY_CODE[code]?.glyph : null;
   return g ? ACTOR_GLYPHS[g] ?? CATEGORY_GLYPH_PATHS[g] ?? null : null;
 };
+
+/** The symbol for an incident map shape (actorTheme's shapes), the same as the category pins carry. */
+export const glyphForShape = (shape: string | null | undefined): string | null => (shape ? ACTOR_GLYPHS[shape] ?? CATEGORY_GLYPH_PATHS[shape] ?? null : null);
+
+/** The master category an incident row is drawn as (its sector code, else who was involved), so the incident
+ *  database's pins match Live OSINT's everywhere. Null when nothing places it. */
+const SHAPE_TO_CODE: Record<string, CategoryCode> = { aog: "NSAG", terrorist: "NSAG", militia: "NSAG", security: "STF", criminal: "CRM", intercommunal: "ICV", political: "POL", protest: "PRO", health: "HLT", accident: "ACC", hazard: "NAT" };
+export const categoryOfShape = (shape: string | null | undefined): CategoryCode | null => (shape ? SHAPE_TO_CODE[shape] ?? null : null);
 
 /** The category's teardrop pin. `glyphD` comes from the incident map's shapes (glyphPath) for the four actor shapes. */
 export function categoryPinSvg(code: CategoryCode | null, width: number, glyphD: string | null, opacity = 1): string {
