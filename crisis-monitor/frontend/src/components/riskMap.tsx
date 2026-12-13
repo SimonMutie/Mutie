@@ -182,7 +182,7 @@ export function GlobeRiskLayers({ map, data, hiddenGroups, avoid = [] }: { map: 
         },
         before
       );
-      const popup = new Popup({ closeButton: false, closeOnClick: false, maxWidth: "300px" });
+      const popup = new Popup({ closeButton: false, closeOnClick: false, maxWidth: "340px" });
       const hover = (html: (p: Record<string, unknown>) => string) => (e: MapLayerMouseEvent) => {
         const f = e.features?.[0];
         if (!f) return;
