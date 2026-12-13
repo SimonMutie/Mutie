@@ -42,6 +42,9 @@ incidentStagingRouter.get("/", async (c) => {
   const where: string[] = [];
   const params: unknown[] = [];
   if (date) { where.push("batch_date = ?"); params.push(date); }
+  // A week's review (13 Dec 2026): every day's batch from ?from= to ?to= (YYYY-MM-DD).
+  const from = c.req.query("from"), to = c.req.query("to");
+  if (from && to && !date) { where.push("batch_date BETWEEN ? AND ?"); params.push(from, to); }
   // A country collection's incidents: rows it created, and older rows it added a source to (lib/reviewCollector.ts).
   if (job) { where.push("instr(row_json, ?) > 0"); params.push(`"${job}"`); }
   if (status) { where.push("status = ?"); params.push(status); }
