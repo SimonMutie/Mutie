@@ -2644,7 +2644,13 @@ export const api = {
     if (!res.ok) throw new Error(`Export failed (${res.status})`);
     return res.text();
   },
-  getRiskPicture: () => req<RiskPicture>("/api/live-layers/risk-picture"),
+  getRiskPicture: () => req<RiskPicture>(`/api/live-layers/risk-picture${situationBust ? `?v=${situationBust}` : ""}`),
+  /** Admin: any teardrop pin, by the reference it carries (sit:, inc:, db: or stg:). */
+  movePin: (ref: string, to: { lat: number; lon: number; label?: string } | { place: string }) =>
+    ((situationBust = escalationBust = Date.now()), req<{ ok: boolean }>(`/api/live-layers/pins/${encodeURIComponent(ref)}/location`, { method: "PUT", body: JSON.stringify(to) })),
+  editPin: (ref: string, edit: { masterCategory?: string | null; incidentType?: string | null; summary?: string; eventDate?: string }) =>
+    ((situationBust = escalationBust = Date.now()), req<{ ok: boolean }>(`/api/live-layers/pins/${encodeURIComponent(ref)}`, { method: "PUT", body: JSON.stringify(edit) })),
+  deletePin: (ref: string) => ((situationBust = escalationBust = Date.now()), req<{ ok: boolean }>(`/api/live-layers/pins/${encodeURIComponent(ref)}`, { method: "DELETE" })),
   getControlMaps: () => req<{ layers: ControlLayer[]; areas: ControlArea[] }>("/api/control-maps"),
   /** Starts a country's territorial control map: its factions and, where the platform has one, a state-by-state start. */
   startControlCountry: (code: string) => req<{ seeded: boolean; layers: number; areas: number }>(`/api/control-maps/countries/${code}`, { method: "POST" }),
@@ -2755,6 +2761,8 @@ export const api = {
   stagingAiCommand: (body: { prompt: string; row_ids: string[]; taxonomy?: string | null; apply: boolean }) =>
     req<AiCommandResult>(`/api/incident-staging/ai-command`, { method: "POST", body: JSON.stringify(body) }),
   stagingList: (date: string) => req<StagedIncident[]>(`/api/incident-staging?date=${encodeURIComponent(date)}`),
+  /** A week's review: every day's batch from `from` to `to`. */
+  stagingRange: (from: string, to: string) => req<StagedIncident[]>(`/api/incident-staging?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   reviewQueue: () => req<ReviewQueue>("/api/incident-staging/review/jobs"),
   reviewQueueCountries: (countries: string[], hours: number) => req<{ queued: number; jobs: ReviewJob[] }>("/api/incident-staging/review/jobs", { method: "POST", body: JSON.stringify({ countries, hours }) }),
   reviewCancel: (id: string) => req<{ ok: boolean }>(`/api/incident-staging/review/jobs/${id}/cancel`, { method: "POST" }),
