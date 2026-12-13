@@ -25,6 +25,47 @@ const soundOn = () => {
 };
 
 let audio: AudioContext | null = null;
+
+/** The aid-worker alert's own sound (13 Dec 2026): a bright bell-like rising call, three notes then a long high one,
+ *  unlike the Critical siren or the Elevated two-tone, so it is recognised before the card is read. */
+function aidChime(onNote?: () => void) {
+  const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return;
+  try {
+    audio = audio ?? new Ctx();
+    const ctx = audio;
+    void ctx.resume();
+    const notes: [number, number][] = [
+      [784, 0.18],
+      [988, 0.18],
+      [1175, 0.18],
+      [1568, 0.55],
+    ];
+    let t = ctx.currentTime;
+    notes.forEach(([hz, len], i) => {
+      for (const [mult, vol] of [
+        [1, 0.11],
+        [2.01, 0.035],
+      ] as const) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.value = hz * mult;
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + len * 1.6);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + len * 1.7);
+      }
+      if (onNote) setTimeout(onNote, (t - ctx.currentTime) * 1000);
+      t += len;
+      void i;
+    });
+  } catch {
+    /* audio not available */
+  }
+}
 /** Plays the tone for a level. Fails silently when the browser has not yet allowed audio. */
 function beep(level: AlertItem["level"], onNote?: () => void) {
   const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -114,16 +155,20 @@ export default function AlertPopups({
   }, [liveMessage]);
 
   // The sound repeats until every open card has been silenced or dismissed.
-  const loudest = cards.filter((c) => !silenced.has(c.id)).sort((a, b) => (a.level === "critical" ? -1 : 1) - (b.level === "critical" ? -1 : 1))[0];
+  // An alert involving aid or NGO staff sounds first, with its own chime.
+  const rank = (c: AlertItem) => (c.metric_snapshot?.aidWorkers ? 0 : c.level === "critical" ? 1 : 2);
+  const loudest = cards.filter((c) => !silenced.has(c.id)).sort((a, b) => rank(a) - rank(b))[0];
   const loudestId = loudest?.id;
   const loudestLevel = loudest?.level;
+  const loudestAid = !!loudest?.metric_snapshot?.aidWorkers;
   useEffect(() => {
     if (!loudestId || !loudestLevel || paused || !sound) return;
     const blink = () => setPulse((n) => n + 1);
-    beep(loudestLevel, blink);
-    const t = setInterval(() => beep(loudestLevel, blink), loudestLevel === "critical" ? 2600 : 3200);
+    const play = () => (loudestAid ? aidChime(blink) : beep(loudestLevel, blink));
+    play();
+    const t = setInterval(play, loudestAid ? 3000 : loudestLevel === "critical" ? 2600 : 3200);
     return () => clearInterval(t);
-  }, [loudestId, loudestLevel, paused, sound]);
+  }, [loudestId, loudestLevel, loudestAid, paused, sound]);
   // Pausing alerts closes whatever is open.
   useEffect(() => {
     if (paused) setCards([]);
@@ -157,6 +202,14 @@ export default function AlertPopups({
             <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
               <span style={{ background: st.color, color: "#000", fontWeight: 800, fontSize: 10.5, letterSpacing: "0.08em", padding: "2px 7px", borderRadius: 4 }}>{st.label}</span>
+              {snap?.aidWorkers && (
+                <span title="Humanitarian or NGO staff, premises or convoys involved" style={{ background: "#009edb", color: "#fff", fontWeight: 800, fontSize: 10.5, letterSpacing: "0.08em", padding: "2px 7px", borderRadius: 4 }}>
+                  AID WORKERS
+                </span>
+              )}
+              {snap?.abduction && (
+                <span style={{ background: "#7c3aed", color: "#fff", fontWeight: 800, fontSize: 10.5, letterSpacing: "0.08em", padding: "2px 7px", borderRadius: 4 }}>ABDUCTION</span>
+              )}
               <span style={{ opacity: 0.6, fontSize: 11 }}>{al.query_name ? `Monitoring: ${al.query_name}` : "Conflict escalation"}</span>
               <span style={{ flex: 1 }} />
               <button onClick={() => dismiss(al.id)} title="Dismiss" style={{ background: "none", border: "none", color: "#9b978e", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>×</button>
