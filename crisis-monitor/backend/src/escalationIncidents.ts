@@ -3265,6 +3265,12 @@ async function placeMerged(env: Env, keep: SweepItem, drop: SweepItem, evById: M
 }
 
 async function mergeInto(env: Env, keep: SweepItem, drop: SweepItem, evById: Map<string, SituationEvent>): Promise<void> {
+  // The duplicate leaves the review queue too: the kept record's rows carry the incident (lib/pinEdits.ts).
+  {
+    const { rejectStagedFor } = await import("./lib/pinEdits");
+    const dropRef = drop.kind === "incident" ? `inc:${drop.key.slice(2)}` : `sit:${drop.key.slice(2)}`;
+    await rejectStagedFor(env, dropRef).catch(() => 0);
+  }
   const dropIds = drop.kind === "situation" ? evById.get(drop.key)?.ids ?? [] : [];
   const marks = dropIds.map(() => "?").join(",");
   if (keep.kind === "situation" && drop.kind === "situation") {
