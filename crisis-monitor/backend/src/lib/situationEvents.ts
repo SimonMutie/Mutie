@@ -123,6 +123,15 @@ const dayMs = (d: string) => Date.parse(`${d.slice(0, 10)}T12:00:00Z`);
 // Unnamed places are told apart to about 5 km (not 1°, about 110 km, which folded different towns into one event).
 const placeKey = (r: SituationRow) => (r.place ?? "").toLowerCase().replace(/[^a-z؀-ۿ]+/g, "") || `@${(Math.round(r.lat * 20) / 20).toFixed(2)},${(Math.round(r.lon * 20) / 20).toFixed(2)}`;
 
+const COARSE = new Set(["region", "admin1", "country", "province", "state"]);
+const km = (a: SituationRow, b: SituationRow) =>
+  Math.hypot((a.lat - b.lat) * 110.6, (a.lon - b.lon) * 111.3 * Math.cos((a.lat * Math.PI) / 180));
+/** Same place: the same name or point, or (13 Dec 2026) one of the two located only to its state or region and the
+ *  other within 250 km of it — "El Geneina" and "West Darfur" are one curfew, not two. */
+const samePlace = (a: SituationRow, b: SituationRow) =>
+  placeKey(a) === placeKey(b) || ((COARSE.has(a.precision) || COARSE.has(b.precision)) && km(a, b) <= 250);
+const sameKind = (a: SituationRow, b: SituationRow) => a.type === b.type || (!!a.incidentType && a.incidentType === b.incidentType);
+
 /** Folds reports of the same event (same type, country and place, within three days) into one, with its sources. */
 export function groupSituationRows(rows: SituationRow[]): SituationEvent[] {
   const sorted = [...rows].sort((a, b) => a.eventDate.localeCompare(b.eventDate));
@@ -130,7 +139,7 @@ export function groupSituationRows(rows: SituationRow[]): SituationEvent[] {
   for (const r of sorted) {
     const g = groups.find((g) => {
       const last = g[g.length - 1];
-      return last.type === r.type && last.countryCode === r.countryCode && placeKey(last) === placeKey(r) && dayMs(r.eventDate) - dayMs(last.eventDate) <= 3 * 86_400_000;
+      return last.countryCode === r.countryCode && sameKind(last, r) && g.some((x) => samePlace(x, r)) && dayMs(r.eventDate) - dayMs(last.eventDate) <= 3 * 86_400_000;
     });
     if (g) g.push(r);
     else groups.push([r]);
@@ -138,6 +147,8 @@ export function groupSituationRows(rows: SituationRow[]): SituationEvent[] {
   return groups
     .map((g) => {
       const lead = [...g].sort((a, b) => b.severity - a.severity || (b.confidence === "high" ? 1 : 0) - (a.confidence === "high" ? 1 : 0))[0];
+      // The pin goes where the most precisely located report puts it.
+      const at = [...g].sort((a, b) => Number(COARSE.has(a.precision)) - Number(COARSE.has(b.precision)))[0];
       const outlets = new Set(g.map((r) => r.domain.toLowerCase())).size;
       const max = (f: (r: SituationRow) => number | null) => {
         const v = g.map(f).filter((x): x is number => x !== null);
@@ -162,10 +173,10 @@ export function groupSituationRows(rows: SituationRow[]): SituationEvent[] {
         priority: priorityFor(lead.taxonomy ?? SITUATION_BY_ID[lead.type]?.taxonomy ?? null, deaths, affected, { confidence: lead.confidence, text: lead.summary }),
         countryCode: lead.countryCode,
         countryName: lead.countryName,
-        place: lead.place,
-        lat: lead.lat,
-        lon: lead.lon,
-        precision: lead.precision,
+        place: at.place ?? lead.place,
+        lat: at.lat,
+        lon: at.lon,
+        precision: at.precision,
         firstDate: g[0].eventDate,
         lastDate: g[g.length - 1].eventDate,
         deaths,
