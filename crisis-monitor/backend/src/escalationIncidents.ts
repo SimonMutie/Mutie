@@ -1,7 +1,7 @@
 import { asTaxonomyCode, classifyText, priorityFor, type Priority, type TaxonomyCode } from "./lib/incidentTaxonomy";
 import { aiCheckPlacement } from "./lib/recordCheck";
 import { followUp, missingDetails, type FollowFound } from "./lib/followUp";
-import { plausibleCandidates, sameIncident, sweepCandidates, type DupCandidate, type SweepItem } from "./lib/duplicateCheck";
+import { plausibleCandidates, sameIncident, sameIncidentWhere, sweepCandidates, type DupCandidate, type SweepItem } from "./lib/duplicateCheck";
 import { isReactionOnly, reviewIncidents, type ReviewCandidate } from "./lib/incidentReview";
 import { MASTER_BY_CODE, asMasterCode, enforceCategoryRules, guessSubcategory, legacyOf, masterOf, masterOfSub, SUBCATEGORY_CODES, subcategoryLabel, type MasterCode } from "./lib/incidentTypes";
 import { all, first, run, nowIso } from "./db";
@@ -3165,7 +3165,7 @@ export async function dropReactionsOnce(env: Env): Promise<{ events: number; rep
  * The standing duplicate sweep (13 Dec 2026, "three helicopter crashes in Baidoa"): every tick, every record on the
  * map from the last 14 days — non-armed events and armed-conflict incidents alike, across both — is compared with
  * the others that could be the same incident (sweepCandidates), and the AI decides. Each pair is asked about once
- * (dedupe_pairs); a duplicate is folded into the record that is better placed or better sourced:
+ * (dedupe_pairs_v2); a duplicate is folded into the record that is better placed or better sourced:
  *  - two events: the other's rows take the kept one's type, category and place, so they show as one with all sources;
  *  - two incidents: the other's reports move to the kept one, and it is closed;
  *  - an event and an incident: the one with fewer sources goes (an accident stays an event, never an escalation).
@@ -3174,7 +3174,7 @@ export async function dropReactionsOnce(env: Env): Promise<{ events: number; rep
 export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: number; merged: number }> {
   await ensureTables(env);
   await ensureSituationTable(env);
-  await run(env.DB, `CREATE TABLE IF NOT EXISTS dedupe_pairs (a TEXT NOT NULL, b TEXT NOT NULL, same INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (a, b))`);
+  await run(env.DB, `CREATE TABLE IF NOT EXISTS dedupe_pairs_v2 (a TEXT NOT NULL, b TEXT NOT NULL, same INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (a, b))`);
   const out = { asked: 0, merged: 0 };
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
   const events = await getSituationEvents(env, 14);
@@ -3199,7 +3199,7 @@ export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: n
     items.push({ key: `i:${i.id}`, kind: "incident", countryCode: i.country_code, date: i.date, lat: i.lat, lon: i.lon, precision: i.manual_lat != null ? "place" : i.geo_precision, category: i.cat, description: i.what, place: i.location_label, sources: i.n, manual: i.manual_lat != null });
   }
   items.sort((a, b) => a.date.localeCompare(b.date));
-  const judged = new Set((await all<{ a: string; b: string }>(env.DB, `SELECT a, b FROM dedupe_pairs`)).map((p) => `${p.a}|${p.b}`));
+  const judged = new Set((await all<{ a: string; b: string }>(env.DB, `SELECT a, b FROM dedupe_pairs_v2`)).map((p) => `${p.a}|${p.b}`));
   const pairKey = (x: string, y: string) => (x < y ? [x, y] : [y, x]);
   const gone = new Set<string>();
   const better = (a: SweepItem, b: SweepItem) =>
@@ -3213,14 +3213,15 @@ export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: n
     const open = cands.filter((c) => !gone.has(c.key) && !judged.has(pairKey(item.key, c.key).join("|")));
     if (!open.length) continue;
     out.asked++;
-    const hit = await sameIncident(
+    const verdict = await sameIncidentWhere(
       env,
       { description: item.description, date: item.date, place: item.place, category: item.category },
       open.map((c) => ({ id: c.key, kind: c.kind === "incident" ? ("report" as const) : ("situation" as const), date: c.date, place: c.place, category: c.category, description: c.description, lat: c.lat, lon: c.lon, precision: c.precision }))
     );
+    const hit = verdict?.match ?? null;
     for (const c of open) {
       const [a, b] = pairKey(item.key, c.key);
-      await run(env.DB, `INSERT OR REPLACE INTO dedupe_pairs (a, b, same, at) VALUES (?, ?, ?, ?)`, [a, b, hit?.id === c.key ? 1 : 0, nowIso()]);
+      await run(env.DB, `INSERT OR REPLACE INTO dedupe_pairs_v2 (a, b, same, at) VALUES (?, ?, ?, ?)`, [a, b, hit?.id === c.key ? 1 : 0, nowIso()]);
       judged.add(`${a}|${b}`);
     }
     if (!hit) continue;
@@ -3230,11 +3231,37 @@ export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: n
     await mergeInto(env, keep, drop, evById);
     gone.add(drop.key);
     out.merged++;
+    // Placed where the two records' details say it happened (not on whichever village either was pinned to).
+    if (!keep.manual && (verdict?.place || verdict?.admin1)) await placeMerged(env, keep, drop, evById, verdict.place, verdict.admin1).catch(() => null);
   }
   // Old verdicts are forgotten after three weeks, with the records they were about.
-  await run(env.DB, `DELETE FROM dedupe_pairs WHERE at < ?`, [new Date(Date.now() - 21 * 86_400_000).toISOString()]);
+  await run(env.DB, `DELETE FROM dedupe_pairs_v2 WHERE at < ?`, [new Date(Date.now() - 21 * 86_400_000).toISOString()]);
   if (out.asked) console.log("[duplicate sweep]", JSON.stringify(out));
   return out;
+}
+
+/** Moves a merged incident to the place the AI read from both records' details. */
+async function placeMerged(env: Env, keep: SweepItem, drop: SweepItem, evById: Map<string, SituationEvent>, place: string | null, admin1: string | null): Promise<void> {
+  const c = await placeChecked(env, { countryCode: keep.countryCode, place, admin1, modelLat: null, modelLon: null }, `${keep.description}\n${drop.description}`, null, { remaining: 2 });
+  if (c.notes.some((n) => n.startsWith("Location uncertain")) || c.loc.precision === "country") return;
+  if ((PRECISION_SCORE[c.loc.precision] ?? 0) < (PRECISION_SCORE[keep.precision] ?? 0) && c.loc.precision === "region") return;
+  if (keep.kind === "situation") {
+    const ids = [...(evById.get(keep.key)?.ids ?? []), ...(drop.kind === "situation" ? evById.get(drop.key)?.ids ?? [] : [])];
+    if (!ids.length) return;
+    await run(
+      env.DB,
+      `UPDATE situation_events SET country_code = ?, country_name = ?, place = ?, lat = ?, lon = ?, precision = ? WHERE manual_at IS NULL AND id IN (${ids.map(() => "?").join(",")})`,
+      [c.q.countryCode, countryName(c.q.countryCode), c.loc.label, c.loc.lat, c.loc.lon, c.loc.precision, ...ids]
+    );
+  } else {
+    const id = keep.key.slice(2);
+    await run(
+      env.DB,
+      `UPDATE escalation_reports SET country_code = ?, country_name = ?, place = ?, admin1 = ?, lat = ?, lon = ?, geo_precision = ?, geo_method = ?, geo_label = ? WHERE incident_id = ?`,
+      [c.q.countryCode, countryName(c.q.countryCode), c.q.place, c.q.admin1, c.loc.lat, c.loc.lon, c.loc.precision, c.loc.method, c.loc.label, id]
+    );
+    await run(env.DB, `UPDATE escalation_incidents SET lat = ?, lon = ?, geo_precision = ?, location_label = ?, state_hash = NULL WHERE id = ? AND manual_lat IS NULL`, [c.loc.lat, c.loc.lon, c.loc.precision, c.loc.label, id]);
+  }
 }
 
 async function mergeInto(env: Env, keep: SweepItem, drop: SweepItem, evById: Map<string, SituationEvent>): Promise<void> {
