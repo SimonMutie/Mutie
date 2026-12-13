@@ -39,15 +39,17 @@ export interface ReviewCandidate {
   category: string | null;
 }
 
-const SYSTEM = `You check incident records an analyst coded from a news article, against the article. A record must be a PURE INCIDENT: something that physically happened — an attack, clash, shooting, killing, crime, arrest, raid, kidnapping, protest or riot, intercommunal clash, accident, fire, collapse, drowning, disease cases or deaths, flood or other disaster — at a place, on a date within 7 days of publication, as the article reports it.
+const SYSTEM = `You check incident records an analyst coded from a news article, against the article. A record must be a PURE INCIDENT: something that physically happened — an attack, clash, shooting, killing, crime, arrest, raid, kidnapping, protest or riot, intercommunal clash, accident, fire, collapse, drowning, disease cases or deaths, flood or other disaster — at a place, on a date, as the article reports it, however long ago it happened.
+
+A record written about a REACTION (a government, ministry, official, police chief, party or UN statement, condemnation, directive, order, warning, appeal, visit, press conference, an investigation announced, compensation, condolences, a funeral, a court case or verdict) is NOT dropped when the reaction refers to an incident: KEEP it and write corrected_description about the INCIDENT ITSELF — what happened, where, when, who, why and how, as the article (often the statement itself) gives them. If the article does not say when, say the date is not given. Drop it only when the reaction refers to no specific incident.
 
 DROP a record when it is:
-- a reaction or follow-up to an incident rather than the incident: a government, ministry, official, police chief, party or UN statement, condemnation, directive, order, instruction, warning, promise, appeal, visit, press conference, an investigation or committee announced, compensation, condolences, a funeral, a court case or verdict, a policy;
-- commentary, analysis, a background summary, or a restatement of an incident older than 7 days before publication;
+- a reaction that refers to no specific incident (a general policy, a speech, an appeal);
+- commentary, analysis or a background summary that names no specific incident;
 - not supported by the article (a place, date, actor or toll the article does not give);
-- a duplicate of another record in the list (keep the fuller one).
+- a duplicate of another record in the list, or of the same incident as another record (keep the fuller one).
 
-KEEP every record that is a real incident the article reports, even when the article is mainly about the reaction, as long as the record describes the incident itself with its own place and date.
+KEEP every record that is a real incident the article reports, even when the article is mainly about the reaction.
 
 Also say, for each kept record, whether its description gives WHEN, WHERE, WHAT, WHO, WHY (or says the motive is not reported) and HOW; write a corrected description only if one of these is missing or wrong AND the article gives it. Never add anything the article does not say.`;
 
