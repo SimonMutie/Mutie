@@ -313,7 +313,8 @@ export class AfricaWireActor implements DurableObject {
         out.push({ id: it.id, title: it.title, description: it.description, textEn: it.riskTextEn ?? null, link: it.link, published: it.published, domain: it.domain, sourceCountry: it.country, priority: 0 });
       }
       // Kept for three days, the longest an item is a candidate.
-      for (const [id, v] of Object.entries(triage)) if (now - v.at > 3 * 86_400_000) delete triage[id];
+      // Kept 60 days (no age limit on collection since 13 Dec 2026): an older headline is not judged again each round.
+      for (const [id, v] of Object.entries(triage)) if (now - v.at > 60 * 86_400_000) delete triage[id];
       await this.state.storage.put("headline-triage", triage);
     }
     out.sort((a, b) => b.priority - a.priority || Date.parse(b.published) - Date.parse(a.published));
