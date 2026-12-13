@@ -1,4 +1,5 @@
 import { AIRCRAFT_LAYER_KEYS, planeSvg } from "./planeIcon";
+import { SituationEditor, dropSituationPin, situationRowId } from "./SituationEditor";
 import { CATEGORY_BY_CODE, asCategory, categoryPinSvg } from "../categories";
 import { glyphPath, type IconGlyph } from "./IncidentsMap";
 import { EscalationMap } from "./EscalationMap";
@@ -892,6 +893,40 @@ export default function Map3D({ points, fitKey, paths, territoryChanges, activeC
         }
       });
 
+      // Admins drag the teardrop pins (non-armed events) the same way: press, drag, release, confirm.
+      let pinDrag: { pointId: string; rowId: string; label: string; x: number; y: number; to: [number, number]; moved: boolean } | null = null;
+      map.on("mousedown", "lens-incident-pins", (e) => {
+        if (!viewerIsAdmin() || e.originalEvent.button !== 0) return;
+        const pid = (e.features?.[0]?.properties as { id?: string } | undefined)?.id;
+        const rowId = situationRowId(pid);
+        const point = pid ? pointsRef.current.find((p) => p.id === pid) : undefined;
+        if (!rowId || !point) return;
+        e.preventDefault();
+        pinDrag = { pointId: point.id, rowId, label: point.title, x: e.point.x, y: e.point.y, to: [point.lng, point.lat], moved: false };
+      });
+      map.on("mousemove", (e) => {
+        if (!pinDrag) return;
+        if (!pinDrag.moved && Math.hypot(e.point.x - pinDrag.x, e.point.y - pinDrag.y) < 6) return;
+        if (!pinDrag.moved) {
+          pinDrag.moved = true;
+          incidentHover.remove();
+          map.getCanvas().style.cursor = "grabbing";
+        }
+        pinDrag.to = [e.lngLat.lng, e.lngLat.lat];
+        const d = pinDrag;
+        (map.getSource("lens-points") as GeoJSONSource | undefined)?.setData(toGeoJsonPoints(pointsRef.current.map((p) => (p.id === d.pointId ? { ...p, lng: d.to[0], lat: d.to[1] } : p))));
+      });
+      map.on("mouseup", () => {
+        if (!pinDrag) return;
+        const d = pinDrag;
+        pinDrag = null;
+        if (!d.moved) return;
+        map.getCanvas().style.cursor = "";
+        void dropSituationPin(d.rowId, d.label, d.to[1], d.to[0]).then((ok) => {
+          if (!ok) (map.getSource("lens-points") as GeoJSONSource | undefined)?.setData(toGeoJsonPoints(pointsRef.current));
+        });
+      });
+
       for (const layerId of POINT_LAYERS) {
         map.on("mousemove", layerId, (e) => {
           const f = e.features?.[0];
@@ -1284,6 +1319,7 @@ export function Map3DDetailPanel({ feature, onClose }: { feature: Map3DSelectedF
               [ OPEN SOURCE ↗ ]
             </a>
           )}
+          {viewerIsAdmin() && situationRowId(feature.id) && <SituationEditor key={feature.id} rowId={situationRowId(feature.id)!} summary={feature.details} date={feature.time} />}
         </div>
       )}
     </div>
