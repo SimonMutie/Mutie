@@ -774,19 +774,42 @@ export const LAYER_DEFS: LayerDef[] = ALL_LAYER_DEFS.filter((d) => !UNCODED_LAYE
     : d
 );
 
-/** Two pins of the same category on the same day within 5 km, not at two differently named places, are one incident:
- *  the one with more to say is kept. */
+/** Two pins of the same category on the same day within 5 km, not at two differently named places, or within a day
+ *  and 200 km describing it in mostly the same words, are one incident: the one with more to say is kept. */
 export function dropDuplicatePins<T extends GlobePoint>(points: T[]): T[] {
   const kept: T[] = [];
   const name = (t: string) => t.toLowerCase().split(/[:,—–-]/)[0].replace(/[^a-z\u00c0-\u024f\u0600-\u06ff]+/g, "");
   const day = (t: string | null) => (t ?? "").slice(0, 10);
   const km = (a: GlobePoint, b: GlobePoint) => Math.hypot((a.lat - b.lat) * 110.6, (a.lng - b.lng) * 111.3 * Math.cos((a.lat * Math.PI) / 180));
+  const dayGap = (a: string | null, b: string | null) =>
+    a && b ? Math.abs(Date.parse(a.slice(0, 10)) - Date.parse(b.slice(0, 10))) / 86_400_000 : 99;
+  const STOP = new Set("the a an of in on at to and or for by with from was were is are has have after near into over about des les une dans pour avec sur par".split(" "));
+  const words = (g: GlobePoint) =>
+    new Set(
+      `${g.subtitle ?? ""} ${(g as { details?: string }).details ?? ""}`
+        .toLowerCase()
+        .split(/[^a-z\u00c0-\u024f\u0600-\u06ff0-9]+/)
+        .filter((w) => w.length > 2 && !STOP.has(w))
+    );
+  const overlap = (a: Set<string>, b: Set<string>) => {
+    if (a.size < 3 || b.size < 3) return 0;
+    let n = 0;
+    for (const w of a) if (b.has(w)) n++;
+    return n / Math.min(a.size, b.size);
+  };
   for (const p of [...points].sort((a, b) => (b.subtitle?.length ?? 0) - (a.subtitle?.length ?? 0))) {
     if (!p.category) {
       kept.push(p);
       continue;
     }
-    const dup = kept.some((k) => k.category === p.category && day(k.time) === day(p.time) && km(k, p) <= 5 && (!name(k.title) || !name(p.title) || name(k.title) === name(p.title)));
+    const dup = kept.some(
+      (k) =>
+        k.category === p.category &&
+        ((day(k.time) === day(p.time) && km(k, p) <= 5 && (!name(k.title) || !name(p.title) || name(k.title) === name(p.title))) ||
+          // The same incident placed at a town by one outlet and at its state by another (13 Dec 2026): same
+          // category, within a day and 200 km, and mostly the same words.
+          (dayGap(k.time, p.time) <= 1 && km(k, p) <= 200 && overlap(words(k), words(p)) >= 0.5))
+    );
     if (!dup) kept.push(p);
   }
   return kept;
