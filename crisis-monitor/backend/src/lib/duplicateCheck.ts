@@ -45,9 +45,11 @@ const km = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
   Math.hypot((a.lat - b.lat) * 110.6, (a.lon - b.lon) * 111.3 * Math.cos((a.lat * Math.PI) / 180));
 const COARSE = new Set(["region", "admin1", "country", "province", "state"]);
 
-/** The candidates worth asking about: near enough, or one of the two located only to a region or the country. */
-export function plausibleCandidates<T extends DupCandidate>(rec: { lat: number; lon: number; precision: string }, cands: T[], maxKm = 400): T[] {
-  return cands.filter((c) => COARSE.has(c.precision) || COARSE.has(rec.precision) || km(rec, c) <= maxKm);
+/** The candidates worth asking about: two records located to a town or site must be within 40 km of each other (a
+ *  battle in Baidoa is never the same incident as one placed in Mogadishu); where one of the two is located only to
+ *  a state, region or the country, within 400 km. */
+export function plausibleCandidates<T extends DupCandidate>(rec: { lat: number; lon: number; precision: string }, cands: T[], maxKm = 400, pointKm = 40): T[] {
+  return cands.filter((c) => km(rec, c) <= (COARSE.has(c.precision) || COARSE.has(rec.precision) ? maxKm : pointKm));
 }
 
 /** The existing record the new one is the same incident as, or null (also when no model answered). */
