@@ -640,6 +640,8 @@ export const CONFLICT_GAZETTEER: GazetteerPlace[] = [
   R("CF", "Sangha-Mbaéré", 3.4, 16.2, ["Sangha-Mbaere", "Sangha Mbaere"]),
   R("CF", "Mambéré-Kadéï", 4.6, 15.9, ["Mambere-Kadei", "Mambere Kadei"]),
   R("CF", "Mambéré", 5.2, 15.4, ["Mambere"]),
+  // Created in 2020 from the west of Ouham-Pendé, around Paoua (13 Dec 2026).
+  R("CF", "Lim-Pendé", 7.1, 16.3, ["Lim-Pende", "Lim Pendé"]),
   R("CF", "Nana-Mambéré", 5.8, 15.6, ["Nana-Mambere", "Nana Mambere"]),
   P("CF", "Berbérati", 4.2612, 15.7922, ["Berberati"]),
   P("CF", "Bozoum", 6.3172, 16.3783),
