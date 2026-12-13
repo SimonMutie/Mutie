@@ -200,7 +200,10 @@ async function confirmedPlace(
 
 /** Nothing published longer ago than the active window can be about an
  *  event inside it, so older items are not collected, read or coded. */
-const CANDIDATE_MAX_AGE_HOURS = ACTIVE_WINDOW_HOURS;
+// 13 Dec 2026: no age limit on collection ("collect, no window is allowed"). Outlets in CAR and the Sahel often publish
+// a day or more after the event; every article is read whatever its age. (The active window still decides which
+// incidents are live escalations — triangles and alerts — not what is collected.)
+const CANDIDATE_MAX_AGE_HOURS = Number.POSITIVE_INFINITY;
 const GDELT_CANDIDATE_WINDOW_HOURS = 48;
 const MAX_ATTEMPTS = 3;
 /** The most first-pass (headline) reports stored in one tick. */
@@ -886,7 +889,8 @@ async function processCandidate(env: Env, c: Candidate, geocodeBudget: GeocodeBu
     // Too old to count (see isLive), with a few hours' allowance for a
     // page that gives its publication time without a time zone. Checked
     // before the model is called, so nothing is spent on it.
-    if (article.publishedAt && Date.now() - Date.parse(article.publishedAt) > (ACTIVE_WINDOW_HOURS + 6) * 3600_000) {
+    // No age limit since 13 Dec 2026: an older article is read and its incidents are collected like any other.
+    if (false as boolean) {
       stats.rejected++;
       await dropFirstPass();
       await finish("rejected", { reason: "retrospective", note: `Published more than ${ACTIVE_WINDOW_HOURS} hours ago.`, title: article.title, textBasis: article.textBasis, publishedAt: article.publishedAt });
@@ -986,23 +990,33 @@ export async function pureIncidents(
   reports: VerifiedReport[],
   situations: VerifiedSituation[]
 ): Promise<{ reports: VerifiedReport[]; situations: VerifiedSituation[] }> {
-  const r1 = reports.filter((r) => !isReactionOnly(r.whatHappened));
-  const s1 = situations.filter((s) => !isReactionOnly(s.summary));
-  if (article.textBasis === HEADLINE_TEXT_BASIS || (!r1.length && !s1.length)) return { reports: r1, situations: s1 };
+  // A record written about a reaction (a statement, an order, a trial) is not dropped (13 Dec 2026): the AI review
+  // below rewrites it as the incident the reaction refers to. Only a headline-only reading, which cannot be reviewed
+  // against an article, still drops it.
+  if (article.textBasis === HEADLINE_TEXT_BASIS)
+    return { reports: reports.filter((r) => !isReactionOnly(r.whatHappened)), situations: situations.filter((s) => !isReactionOnly(s.summary)) };
+  const r1 = reports;
+  const s1 = situations;
+  if (!r1.length && !s1.length) return { reports: r1, situations: s1 };
   const candidates: ReviewCandidate[] = [
     ...r1.map((r) => ({ description: r.whatHappened, place: r.place, date: r.eventDate, category: r.masterCategory })),
     ...s1.map((s) => ({ description: s.summary, place: s.place, date: s.eventDate, category: s.masterCategory })),
   ];
   const verdicts = await reviewIncidents(env, article, candidates);
-  if (!verdicts) return { reports: r1, situations: s1 };
+  // No model answered: a reaction-only record cannot be rewritten, so it is held back.
+  if (!verdicts) return { reports: r1.filter((r) => !isReactionOnly(r.whatHappened)), situations: s1.filter((s) => !isReactionOnly(s.summary)) };
   const out = { reports: [] as VerifiedReport[], situations: [] as VerifiedSituation[] };
   r1.forEach((r, i) => {
     const v = verdicts[i];
-    if (v.keep) out.reports.push(v.corrected && !isReactionOnly(v.corrected) ? { ...r, whatHappened: v.corrected } : r);
+    if (!v.keep) return;
+    if (v.corrected && !isReactionOnly(v.corrected)) out.reports.push({ ...r, whatHappened: v.corrected });
+    else if (!isReactionOnly(r.whatHappened)) out.reports.push(r);
   });
   s1.forEach((s, j) => {
     const v = verdicts[r1.length + j];
-    if (v.keep) out.situations.push(v.corrected && !isReactionOnly(v.corrected) ? { ...s, summary: v.corrected } : s);
+    if (!v.keep) return;
+    if (v.corrected && !isReactionOnly(v.corrected)) out.situations.push({ ...s, summary: v.corrected });
+    else if (!isReactionOnly(s.summary)) out.situations.push(s);
   });
   return out;
 }
@@ -2074,7 +2088,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
 
       // What is already on record. (Candidates are at most
       // CANDIDATE_MAX_AGE_HOURS old, so only recent rows can match.)
-      const knownSince = new Date(Date.now() - (CANDIDATE_MAX_AGE_HOURS + 72) * 3600_000).toISOString();
+      const knownSince = new Date(Date.now() - 60 * 86_400_000).toISOString();
       const onRecord = new Map(
         (await all<ArticleOnRecord>(env.DB, `SELECT id, status, attempts, rejection_reason, model FROM escalation_articles WHERE processed_at >= ?`, [knownSince])).map((r) => [r.id, r])
       );
