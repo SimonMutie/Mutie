@@ -23,7 +23,7 @@ import { isFreshEvent } from "./lib/freshness";
 import { defaultAdvice } from "./lib/incidentAdvice";
 import { restrictedCountries, restrictionFor, type RestrictionReport } from "./lib/commsRestrictions";
 import { countryAt, countryName, distanceKm, knownPlaceWithin, isInOrNearCountry, locateText, lookupKnownPlace, looseKey, mentionsAfrica, namedLocations, normalizeName, resolveCountryCode, type GeoPrecision } from "./lib/africaGeo";
-import { ACTIVE_WINDOW_HOURS, RESTRICTED_WINDOW_HOURS, decideLevel, INDICATOR_BY_ID, MASS_CASUALTY_THRESHOLD, SEVERE_WINDOW_HOURS, type Confidence, type EscalationLevel, type IndicatorId, type Trajectory } from "./lib/escalationCodebook";
+import { ACTIVE_WINDOW_HOURS, RESTRICTED_WINDOW_HOURS, decideLevel, INDICATOR_BY_ID, MASS_CASUALTY_THRESHOLD, NOTABLE_FATALITY_THRESHOLD, SEVERE_WINDOW_HOURS, type Confidence, type EscalationLevel, type IndicatorId, type Trajectory } from "./lib/escalationCodebook";
 import { CODER_BUDGET_SHARE, describeProvider, getLastModelError } from "./lib/llm";
 import { getAiUsage, type AiUsage } from "./lib/aiBudget";
 import { proposeElectionEntries } from "./lib/electionTimeline";
@@ -1445,6 +1445,13 @@ const PRECISION_RANK: Record<GeoPrecision, number> = { place: 3, approximate: 2,
  *  reports: level and criteria, the indicator list with quotes and source
  *  numbers, the source list, and the marker position. Pure — covered by
  *  test/incidents.test.ts. */
+/** The categories that can raise an escalation alert: armed groups, state forces, intercommunal and political
+ *  violence. Protests, accidents, natural hazards and health are mapped as pins only. Crime escalates only when it is
+ *  deadly (5 or more killed — "gunmen kill 12 villagers" is often banditry read as crime); a robbery with a shoot-out
+ *  stays a pin. Uncategorised (older) reports keep the old behaviour. */
+export const ESCALATING_CATEGORIES = new Set(["NSAG", "STF", "ICV", "POL"]);
+export const escalates = (m: string | null | undefined, deaths = 0) => !m || ESCALATING_CATEGORIES.has(m) || (m === "CRM" && deaths >= NOTABLE_FATALITY_THRESHOLD);
+
 export function computeIncident(live: StoredReport[]): IncidentComputed {
   // Sources: one per article, newest first, numbered from 1.
   const byArticle = new Map<string, StoredReport>();
@@ -1479,9 +1486,20 @@ export function computeIncident(live: StoredReport[]): IncidentComputed {
     sourceKeyOf.set(r.id, owner);
   }
 
-  const decision = decideLevel(
-    live.map((r) => ({ sourceKey: sourceKeyOf.get(r.id) ?? r.domain, indicators: r.indicators.map((i) => i.id), fatalities: r.fatalities, trajectory: r.trajectory, confidence: r.confidence }))
+  // Only conflict escalates (13 Dec 2026): a robbery with a shoot-out, a protest, an accident, a flood or an outbreak
+  // is a teardrop pin, never an Elevated or Critical alert, whatever indicator the reading attached to it.
+  const deadliest = Math.max(0, ...live.map((r) => r.fatalities ?? 0));
+  const decided = decideLevel(
+    live.map((r) => ({
+      sourceKey: sourceKeyOf.get(r.id) ?? r.domain,
+      indicators: escalates(r.masterCategory, deadliest) ? r.indicators.map((i) => i.id) : [],
+      fatalities: escalates(r.masterCategory, deadliest) ? r.fatalities : null,
+      trajectory: r.trajectory,
+      confidence: r.confidence,
+    }))
   );
+  // Still a real event on the map, at Watch.
+  const decision = decided.level === "none" && live.some((r) => r.indicators.length && r.trajectory !== "de-escalation") ? { ...decided, level: "watch" as const } : decided;
 
   const indicatorMap = new Map<IndicatorId, IncidentIndicator>();
   for (const r of live) {
