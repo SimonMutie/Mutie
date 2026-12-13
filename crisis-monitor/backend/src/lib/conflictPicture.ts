@@ -499,7 +499,7 @@ export function summarise(scope: string, day: string, allRows: Row[], escalation
     .map((r) => ({
       lat: r.latitude!, lon: r.longitude!,
       place: [clean(r.precise_location) || clean(r.city), placeOf(r)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "),
-      country: clean(r.country), actor: actorGroup(r), category: rowCategory(r), actorName: clean(r.actor).slice(0, 80) || undefined, url: /^https?:\/\//.test(String(r.url ?? "")) ? String(r.url) : null, incidentId: r.incidentId ?? null, tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 260), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
+      country: clean(r.country), actor: actorGroup(r), category: rowCategory(r), actorName: clean(r.actor).slice(0, 80) || undefined, url: /^https?:\/\//.test(String(r.url ?? "")) ? String(r.url) : null, incidentId: r.incidentId ?? null, tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 700), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
       age: ageOf(r.d), day: r.d, ref: r.ref ?? null,
     }));
 
