@@ -1,4 +1,5 @@
 import { exportAllowed, stampCanvas } from "../exportGuard";
+import { SituationEditor, dropSituationPin, situationRowId } from "./SituationEditor";
 import { setViewerIsAdmin, viewerIsAdmin } from "../viewer";
 import MapBrand, { brandMapImage } from "./MapBrand";
 import { roadRouteWithFallback } from "../maptilerServices";
@@ -3388,6 +3389,43 @@ function FlatMap({
           </Marker>
         ) : p.category ? (
           // A categorised incident: its category's small teardrop pin (categories.ts), as on the globe.
+          viewerIsAdmin() && situationRowId(p.id) ? (
+            // Admins drag a teardrop pin to where it happened, or click it to edit (SituationEditor.tsx).
+            <Marker
+              key={`${p.layerKey}:${p.id}`}
+              position={[p.lat, p.lng]}
+              icon={categoryPinIcon(p.category)}
+              draggable
+              eventHandlers={{
+                dragend: (e) => {
+                  const ll = (e.target as LeafletMarker).getLatLng();
+                  void dropSituationPin(situationRowId(p.id)!, p.title, ll.lat, ll.lng).then((ok) => {
+                    if (!ok) (e.target as LeafletMarker).setLatLng([p.lat, p.lng]);
+                  });
+                },
+              }}
+            >
+              <LeafletTooltip direction="top">
+                <div style={{ fontFamily: "monospace", fontSize: 12 }}>
+                  <b>{p.title}</b>
+                  <br />
+                  {p.subtitle}
+                </div>
+              </LeafletTooltip>
+              <LeafletPopup maxWidth={320}>
+                <div style={{ fontSize: 12.5, lineHeight: 1.45, color: "#111" }}>
+                  <b>{p.title}</b>
+                  <div style={{ marginTop: 4 }}>{p.details ?? p.subtitle}</div>
+                  {p.url && (
+                    <a href={p.url} target="_blank" rel="noopener noreferrer">Open source ↗</a>
+                  )}
+                  <div style={{ background: "#1f2430", color: "#e8e6e0", borderRadius: 6, padding: 6, marginTop: 6 }}>
+                    <SituationEditor rowId={situationRowId(p.id)!} summary={p.details} date={p.time} />
+                  </div>
+                </div>
+              </LeafletPopup>
+            </Marker>
+          ) : (
           <Marker
             key={`${p.layerKey}:${p.id}`}
             position={[p.lat, p.lng]}
@@ -3402,6 +3440,7 @@ function FlatMap({
               </div>
             </LeafletTooltip>
           </Marker>
+          )
         ) : (
         <Marker
           key={`${p.layerKey}:${p.id}`}
