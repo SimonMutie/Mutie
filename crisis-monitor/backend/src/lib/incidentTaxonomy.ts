@@ -1007,7 +1007,7 @@ export const REGION_STREAMS: Record<string, { country: string; regions: string[]
       "Djemah", "Bambouti", "Dembia", "Bakouma", "Nzacko", "Yalinga", "Mingala", "Kouki", "Nana-Bakassa", "Kabo", "Moyenne-Sido", "Nanga Boguila", "Boguila", "De Gaulle",
       "Ngoutéré", "Mann", "Grimari", "Kouango", "Bakala", "Mbrès", "Dékoa", "Boali", "Damara", "Bossembélé", "Bogangolo", "Boganda", "Gadzi", "Amada-Gaza", "Gamboula",
       "Carnot", "Nola", "Bayanga", "Kembé", "Satéma", "Zangba", "Mobaye", "Ouango", "Gambo", "Pombolo", "Mongoumba", "Boda", "Bimbo", "Bégoua", "PK5", "Tiringoulou",
-      "Akoursoulbak", "Sikikédé", "Bamingui", "Ouadda", "Ndassima", "Gaga", "Bouar", "Kaïta", "Mbaïki",
+      "Akoursoulbak", "Sikikédé", "Bamingui", "Ouadda", "Ndassima", "Gaga", "Kaïta", "Mbaïki",
     ],
     fr: 'attaque OR rebelles OR "hommes armés" OR "éléments armés" OR tués OR enlèvement OR affrontements OR exactions OR FACA OR MINUSCA OR "coupeurs de route" OR "engin explosif" OR incursion OR pillage OR incendié OR miliciens OR braquage OR "taxi-moto" OR embuscade OR assaillants',
     en: 'attack OR rebels OR killed OR "armed group" OR clashes OR kidnapped OR MINUSCA OR Wagner',
