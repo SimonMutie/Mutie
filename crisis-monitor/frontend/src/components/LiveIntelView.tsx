@@ -1,4 +1,5 @@
 import { exportAllowed, stampCanvas } from "../exportGuard";
+import { spreadOverlaps } from "../spreadPins";
 import { EDIT_PIN, PinEditor, SituationEditor, dropSituationPin, situationRowId, type EditPinDetail } from "./SituationEditor";
 import { setViewerIsAdmin, viewerIsAdmin } from "../viewer";
 import MapBrand, { brandMapImage } from "./MapBrand";
@@ -35,7 +36,7 @@ import { createShape, DEFAULT_STYLE, studio, useStudio } from "../studio/store";
 import MarkerClusterGroup from "react-leaflet-cluster";
 import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
-import { IncidentMarker, classifyActor, type PopupAnnotation, totalCasualties, MonthQuickFilter, distanceToLineKm, isPointNearShapeGeometry, routeBufferRings } from "./IncidentsMap";
+import { spreadAt, IncidentMarker, classifyActor, type PopupAnnotation, totalCasualties, MonthQuickFilter, distanceToLineKm, isPointNearShapeGeometry, routeBufferRings } from "./IncidentsMap";
 import { classifyIncident } from "./actorTheme";
 import NavPad from "./MapNavPad";
 import { setAlertsPaused, useAlertsPaused } from "../alertPrefs";
@@ -2148,10 +2149,15 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   const period = usePeriod();
   const mapPoints = useMemo(
     () =>
-      dropDuplicatePins(
-        [...points, ...toolPoints, ...listeningLayerPoints, ...monitorLayerPoints, ...afrIntelPoints].filter(
-          (p) => p.layerKey !== "Watch Zones" && (!period || !TIMED_LAYERS.has(p.layerKey) || inPeriod(period, p.time))
-        )
+      // No incident drawn on top of another (spreadPins.ts): pins at one spot are set a little apart.
+      spreadOverlaps(
+        dropDuplicatePins(
+          [...points, ...toolPoints, ...listeningLayerPoints, ...monitorLayerPoints, ...afrIntelPoints].filter(
+            (p) => p.layerKey !== "Watch Zones" && (!period || !TIMED_LAYERS.has(p.layerKey) || inPeriod(period, p.time))
+          )
+        ),
+        (p) => (p.category || p.escalationLevel || p.layerKey === "My Incidents" ? { lat: p.lat, lng: p.lng, id: `${p.layerKey}:${p.id}` } : null),
+        (p, lat, lng) => ({ ...p, lat, lng })
       ),
     [points, toolPoints, listeningLayerPoints, monitorLayerPoints, afrIntelPoints, period]
   );
@@ -3503,9 +3509,12 @@ function FlatMap({
       {focus && <FlyToFocus focus={focus} />}
       {fireCollection && <FireMapLayer collection={fireCollection} unusual={fireUnusual ?? new Map()} cells={!!fireCells} />}
       {incidentsOn && visibleIncidentRows && visibleIncidentRows.length > 0 && incidentViewMode === "markers" && (() => {
+        // Set a little apart from each other and from the live pins already drawn there (spreadPins.ts).
+        const at = spreadAt(visibleIncidentRows, points.filter((p) => p.category || p.escalationLevel));
         const markers = visibleIncidentRows.map((i) => (
           <IncidentMarker
             key={i.id}
+            drawAt={at.get(i.id)}
             incident={i}
             highlighted
             iconMode={incidentIconMode ?? "actor"}
