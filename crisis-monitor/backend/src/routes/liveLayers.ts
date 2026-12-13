@@ -1,4 +1,5 @@
 import { analysisDiagnostics, collectStrategicAnalyses, domainOf, DOMAINS, domainSummary, listAnalyses, REGIONS, sourceStatus } from "../lib/strategicAnalysis";
+import { deletePin, editPin, movePin, pinInfo } from "../lib/pinEdits";
 import { SUBCATEGORY_CODES, subcategoryLabel } from "../lib/incidentTypes";
 import { locate } from "../lib/afrIntelTasks";
 import { Hono } from "hono";
@@ -720,6 +721,66 @@ liveLayersRouter.put("/conflict-escalation/incidents/:id/location", requireAdmin
 });
 
 // ── Teardrop pins (humanitarian, political, crime and other non-armed events), 13 Dec 2026 ──────────────────────
+
+// ── Any teardrop pin (lib/pinEdits.ts): sit:, inc:, db: or stg: references, 13 Dec 2026 ──────────────────────
+
+/** Admin: move a pin. Body: { lat, lon, label? } or { place } (a town in its country, or "lat, lon"). */
+liveLayersRouter.put("/pins/:ref/location", requireAdmin, async (c) => {
+  const ref = decodeURIComponent(c.req.param("ref") ?? "");
+  const info = await pinInfo(c.env, ref);
+  if (!info) return c.json({ error: "Incident not found" }, 404);
+  const body = (await c.req.json().catch(() => ({}))) as { lat?: unknown; lon?: unknown; label?: unknown; place?: unknown };
+  let lat = typeof body.lat === "number" ? body.lat : NaN;
+  let lon = typeof body.lon === "number" ? body.lon : NaN;
+  let label = typeof body.label === "string" && body.label.trim() ? body.label.trim() : null;
+  if (typeof body.place === "string" && body.place.trim()) {
+    const text = body.place.trim();
+    const m = text.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (m) {
+      lat = Number(m[1]);
+      lon = Number(m[2]);
+    } else {
+      try {
+        const found = locate({ name: text, country: info.countryCode, lat: null, lng: null });
+        lat = found.lat;
+        lon = found.lon;
+        label = label ?? text.replace(/,.*$/, "");
+      } catch {
+        return c.json({ error: `Could not find "${text}" in ${info.countryName}. Drag the pin there or give coordinates.` }, 400);
+      }
+    }
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return c.json({ error: "Give a place, or a latitude and longitude." }, 400);
+  const ok = await movePin(c.env, ref, { lat, lon, label, userId: c.get("userId") });
+  if (ok) {
+    const who = await teacher(c.env, c.get("userId"), c.get("role"));
+    const names = [...new Set([label, info.place?.split(",")[0]?.trim()].filter((n): n is string => !!n && n.length >= 2))];
+    for (const name of names.slice(0, 2))
+      await teach(c.env, { kind: "place", country: info.countryCode, subject: name, detail: { lat, lon, label: label ?? name }, note: "Taught by moving a pin", origin: "correction", authorId: who?.id ?? c.get("userId"), authorName: who?.name ?? null, ref }).catch(() => null);
+  }
+  return ok ? c.json({ ok: true }) : c.json({ error: "Incident not found" }, 404);
+});
+
+/** Admin: correct a pin's category, subcategory, description or date. */
+liveLayersRouter.put("/pins/:ref", requireAdmin, async (c) => {
+  const ref = decodeURIComponent(c.req.param("ref") ?? "");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const str = (v: unknown) => (v === undefined ? undefined : typeof v === "string" ? v : null);
+  const ok = await editPin(c.env, ref, { masterCategory: str(body.masterCategory), incidentType: str(body.incidentType), summary: str(body.summary), eventDate: str(body.eventDate) }, c.get("userId"));
+  return ok ? c.json({ ok: true }) : c.json({ error: "Incident not found" }, 404);
+});
+
+/** Admin: delete a pin's incident. */
+liveLayersRouter.delete("/pins/:ref", requireAdmin, async (c) => {
+  const ref = decodeURIComponent(c.req.param("ref") ?? "");
+  const info = await pinInfo(c.env, ref);
+  const ok = await deletePin(c.env, ref);
+  if (ok && info?.summary) {
+    const who = await teacher(c.env, c.get("userId"), c.get("role"));
+    await teach(c.env, { kind: "not_incident", country: info.countryCode, subject: info.summary.slice(0, 200), note: "Deleted from the map", origin: "correction", authorId: who?.id ?? c.get("userId"), authorName: who?.name ?? null, ref }).catch(() => null);
+  }
+  return ok ? c.json({ ok: true }) : c.json({ error: "Incident not found or already deleted." }, 404);
+});
 
 /** The subcategories an event can be filed under (lib/incidentTypes.ts), for the edit form. */
 liveLayersRouter.get("/situations-subcategories", (c) =>
