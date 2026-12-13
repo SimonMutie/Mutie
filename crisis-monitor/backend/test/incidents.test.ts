@@ -138,3 +138,16 @@ describe("only conflict escalates", () => {
     expect(computeIncident([nsag("a.mz"), nsag("b.mz")]).level).toBe("elevated");
   });
 });
+
+describe("abductions and aid workers are always flagged", () => {
+  it("flags a criminal kidnapping as Elevated", () => {
+    const c = computeIncident([report({ masterCategory: "CRM", incidentType: "CRM-07", indicators: [], whatHappened: "Gunmen kidnapped a trader for ransom in Kaduna." })]);
+    expect(c.level).toBe("elevated");
+    expect(c.abduction).toBe(true);
+  });
+  it("flags a robbery of NGO staff, marked as involving aid workers", () => {
+    const c = computeIncident([report({ masterCategory: "CRM", indicators: [], whatHappened: "Armed men robbed two NGO staff of their vehicle near Bouar." })]);
+    expect(c.level).toBe("elevated");
+    expect(c.aidWorkers).toBe(true);
+  });
+});
