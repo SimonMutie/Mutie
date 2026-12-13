@@ -123,7 +123,7 @@ import {
   Search as SearchIcon,
   Users as UsersIcon,
 } from "lucide-react";
-import Map3D, { CoverageCheck, ExpiredIncidents, INCIDENT_DROPPED, INCIDENT_MOVED, INCIDENT_RELOCATED, PICK_INCIDENT_SPOT, Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
+import Map3D, { CoverageCheck, formatIncidentDate, ExpiredIncidents, INCIDENT_DROPPED, INCIDENT_MOVED, INCIDENT_RELOCATED, PICK_INCIDENT_SPOT, Map3DDetailPanel, type Map3DPath, type Map3DTerritoryChange, type Map3DSelectedFeature } from "./Map3D";
 import { liveuamapLink, openLiveuamap } from "../liveuamap";
 import EscalationHoverCard from "./EscalationHoverCard";
 import {
@@ -302,6 +302,29 @@ type IncidentFilterState = {
 /** A glass-panel container, the reference platform's own .glass-panel rule ported to inline
  *  styles (blur+saturate backdrop, gold hairline border, layered shadow,
  *  14px corners) — every floating HUD card in this view is built on this. */
+/** The hover card of an incident pin on the flat map: what, where, when, the account and the source (13 Dec 2026). */
+function PinHoverCard({ p }: { p: GlobePoint }) {
+  const d = p.details && p.details !== p.subtitle ? p.details : null;
+  const host = (() => {
+    try {
+      return p.url ? new URL(p.url).hostname.replace(/^www\./, "") : "";
+    } catch {
+      return "";
+    }
+  })();
+  return (
+    <div style={{ width: 300, whiteSpace: "normal", fontSize: 12, lineHeight: 1.4 }}>
+      <b>{p.title}</b>
+      {p.time && <div style={{ opacity: 0.7 }}>{formatIncidentDate(p.time)}</div>}
+      {p.actor && <div style={{ opacity: 0.8 }}>{p.actor}</div>}
+      <div style={{ marginTop: 3 }}>{p.subtitle.length > 600 ? `${p.subtitle.slice(0, 600)}…` : p.subtitle}</div>
+      {d && <div style={{ marginTop: 3 }}>{d.length > 600 ? `${d.slice(0, 600)}…` : d}</div>}
+      {host && <div style={{ marginTop: 3, opacity: 0.65, fontSize: 10.5 }}>Source: {host}</div>}
+      <div style={{ marginTop: 3, opacity: 0.5, fontSize: 10.5 }}>Click for {viewerIsAdmin() ? "details, or to edit, move or delete" : "the source"}</div>
+    </div>
+  );
+}
+
 function glassPanel(extra?: React.CSSProperties): React.CSSProperties {
   return {
     background: HUD.bgPanel,
@@ -3400,11 +3423,7 @@ function FlatMap({
             eventHandlers={{ click: () => openLiveuamap(liveuamapLink(p.countryCode, p.lat, p.lng, undefined)) }}
           >
             <LeafletTooltip direction="top">
-              <div style={{ fontFamily: "monospace", fontSize: 12 }}>
-                <b>{p.title}</b>
-                <br />
-                {p.subtitle}
-              </div>
+              <PinHoverCard p={p} />
             </LeafletTooltip>
           </Marker>
         ) : p.category ? (
@@ -3426,11 +3445,7 @@ function FlatMap({
               }}
             >
               <LeafletTooltip direction="top">
-                <div style={{ fontFamily: "monospace", fontSize: 12 }}>
-                  <b>{p.title}</b>
-                  <br />
-                  {p.subtitle}
-                </div>
+                <PinHoverCard p={p} />
               </LeafletTooltip>
               <LeafletPopup maxWidth={320}>
                 <div style={{ fontSize: 12.5, lineHeight: 1.45, color: "#111" }}>
@@ -3453,11 +3468,7 @@ function FlatMap({
             eventHandlers={p.url ? { click: () => window.open(p.url!, "_blank", "noopener,noreferrer") } : undefined}
           >
             <LeafletTooltip direction="top">
-              <div style={{ fontFamily: "monospace", fontSize: 12 }}>
-                <b>{p.title}</b>
-                <br />
-                {p.subtitle}
-              </div>
+              <PinHoverCard p={p} />
             </LeafletTooltip>
           </Marker>
           )
