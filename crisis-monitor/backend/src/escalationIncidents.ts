@@ -1,4 +1,5 @@
 import { asTaxonomyCode, classifyText, priorityFor, type Priority, type TaxonomyCode } from "./lib/incidentTaxonomy";
+import { involvesAidWorkers, isAbduction } from "./lib/aidWorkers";
 import { aiCheckPlacement } from "./lib/recordCheck";
 import { followUp, missingDetails, type FollowFound } from "./lib/followUp";
 import { plausibleCandidates, sameIncident, sameIncidentWhere, sweepCandidates, type DupCandidate, type SweepItem } from "./lib/duplicateCheck";
@@ -1060,6 +1061,23 @@ async function storeSituation(env: Env, c: Candidate, article: ArticleForCoding,
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [k === 0 ? `sit:${c.id}` : `sit:${c.id}:${k}`, c.id, c.url, c.domain, article.title, v.type, v.category, v.severity, v.countryCode, v.countryName, loc.precision === "country" ? null : loc.label, loc.lat, loc.lon, loc.precision, v.eventDate, v.deaths, v.affected, v.summary, v.quote, v.confidence, nowIso(), v.taxonomy, v.dateBasis, v.incidentType ?? null, v.masterCategory ?? null]
   );
+  // Aid or NGO staff involved, or an abduction, in a non-armed record (a crash, an arrest, a robbery): flagged at once
+  // as Elevated, with the aid-worker sound when staff are involved (13 Dec 2026). A duplicate of a record already held
+  // raises nothing new.
+  const aid = involvesAidWorkers(v.summary);
+  const abducted = isAbduction(v.incidentType ?? null, v.summary);
+  if (!dup && (aid || abducted) && isFreshEvent(v.eventDate)) {
+    const id = k === 0 ? `sit:${c.id}` : `sit:${c.id}:${k}`;
+    const title = `Elevated${aid ? " · Aid workers" : ""}: ${v.summary.split(/(?<=[.!?])\s/)[0].slice(0, 160)}`;
+    const snapshot = JSON.stringify({ situationId: id, aidWorkers: aid, abduction: abducted, criteriaMet: [aid ? "Humanitarian or NGO staff, premises or convoys involved — always flagged." : "An abduction reported — always flagged."], sourceCount: 1 });
+    const geoLabel = loc.precision === "country" ? `${v.countryName} (location not specified in reporting)` : `${loc.label}, ${v.countryName}`;
+    const rows = await all<Record<string, unknown>>(
+      env.DB,
+      `INSERT INTO alerts (id, query_id, level, title, description, metric_snapshot, geo_label, geo_lat, geo_lng, created_at) VALUES (?,NULL,'elevated',?,?,?,?,?,?,?) RETURNING *`,
+      [newId(), title, v.summary, snapshot, geoLabel, loc.lat, loc.lon, nowIso()]
+    ).catch(() => []);
+    if (rows[0]) await broadcast(env, "alert", { ...rows[0], metric_snapshot: JSON.parse(snapshot) }).catch(() => null);
+  }
 }
 
 /** The record already held that a new non-armed record is the same incident as, by the AI's reading. */
@@ -1432,6 +1450,10 @@ export interface IncidentComputed {
    *  in that category, the commonest first. */
   masterCategory: MasterCode | null;
   incidentTypes: string[];
+  /** Humanitarian or NGO staff, premises or convoys involved (lib/aidWorkers.ts): alerted with its own sound. */
+  aidWorkers: boolean;
+  /** An abduction, which always escalates. */
+  abduction: boolean;
   location: { lat: number; lon: number; precision: GeoPrecision; label: string | null; admin1: string | null; method: string };
   firstEventDate: string;
   lastEventDate: string;
@@ -1488,18 +1510,27 @@ export function computeIncident(live: StoredReport[]): IncidentComputed {
 
   // Only conflict escalates (13 Dec 2026): a robbery with a shoot-out, a protest, an accident, a flood or an outbreak
   // is a teardrop pin, never an Elevated or Critical alert, whatever indicator the reading attached to it.
+  // Abductions always escalate, and anything involving aid or NGO staff is always flagged (13 Dec 2026).
+  const current = live.filter((r) => r.trajectory !== "de-escalation");
+  const abduction = current.some((r) => isAbduction(r.incidentType, r.whatHappened));
+  const aidWorkers = current.some((r) => involvesAidWorkers(r.whatHappened, r.actors.join("; ")));
   const deadliest = Math.max(0, ...live.map((r) => r.fatalities ?? 0));
+  const conflictRelevant = (r: StoredReport) => escalates(r.masterCategory, deadliest) || isAbduction(r.incidentType, r.whatHappened);
   const decided = decideLevel(
     live.map((r) => ({
       sourceKey: sourceKeyOf.get(r.id) ?? r.domain,
-      indicators: escalates(r.masterCategory, deadliest) ? r.indicators.map((i) => i.id) : [],
-      fatalities: escalates(r.masterCategory, deadliest) ? r.fatalities : null,
+      indicators: conflictRelevant(r) ? r.indicators.map((i) => i.id) : [],
+      fatalities: conflictRelevant(r) ? r.fatalities : null,
       trajectory: r.trajectory,
       confidence: r.confidence,
     }))
   );
   // Still a real event on the map, at Watch.
-  const decision = decided.level === "none" && live.some((r) => r.indicators.length && r.trajectory !== "de-escalation") ? { ...decided, level: "watch" as const } : decided;
+  let decision = decided.level === "none" && live.some((r) => r.indicators.length && r.trajectory !== "de-escalation") ? { ...decided, level: "watch" as const } : decided;
+  if ((abduction || aidWorkers) && decision.level !== "critical") {
+    const why = [abduction && "an abduction reported", aidWorkers && "humanitarian or NGO staff, premises or convoys involved"].filter(Boolean).join("; ");
+    decision = { ...decision, level: "elevated" as const, criteriaMet: [...decision.criteriaMet, `${why.charAt(0).toUpperCase()}${why.slice(1)} — always flagged.`] };
+  }
 
   const indicatorMap = new Map<IndicatorId, IncidentIndicator>();
   for (const r of live) {
@@ -1573,6 +1604,8 @@ export function computeIncident(live: StoredReport[]): IncidentComputed {
     categories: incidentCategories(live),
     masterCategory: incidentMaster(live),
     incidentTypes: incidentTypesOf(live),
+    aidWorkers,
+    abduction,
     location: { lat: anchor.lat, lon: anchor.lon, precision: anchor.geoPrecision, label: anchor.geoLabel, admin1, method: anchor.geoMethod },
     firstEventDate: dates[0],
     lastEventDate: dates[dates.length - 1],
@@ -1879,7 +1912,8 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
     const c = computeIncident(live);
     // An accident (a crash, a collapse) is not an escalation, whoever was on board: it never raises a flag, a
     // triangle or an alert, so it does not change the risk picture (13 Dec 2026).
-    if (live.every((r) => r.masterCategory === "ACC")) (c as { level: string }).level = "watch";
+    // (Unless it involves aid or NGO staff: that is always flagged.)
+    if (live.every((r) => r.masterCategory === "ACC") && !c.aidWorkers) (c as { level: string }).level = "watch";
     const label = locationLabel(c.location);
     const flagged = c.level === "elevated" || c.level === "critical";
     out.active++;
@@ -1984,7 +2018,7 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
     }
     if (!synthesis) continue;
     const geoLabel = label ? `${label}, ${inc.country_name}` : `${inc.country_name} (location not specified in reporting)`;
-    const title = `${c.level === "critical" ? "Critical" : "Elevated"}: ${synthesis.headline}`;
+    const title = `${c.level === "critical" ? "Critical" : "Elevated"}${c.aidWorkers ? " · Aid workers" : ""}: ${synthesis.headline}`;
     const description = [stripCitations(synthesis.summary), stripCitations(synthesis.assessment)].filter(Boolean).join(" ");
     const snapshot = JSON.stringify({
       incidentId: inc.id,
@@ -1993,6 +2027,8 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
       sourceCount: c.sources.length,
       fatalitiesMax: c.fatalitiesMax,
       geoPrecision: c.location.precision,
+      aidWorkers: c.aidWorkers,
+      abduction: c.abduction,
     });
     // An alert is raised only for what is happening now: an incident whose latest event is from an earlier day
     // (reported late, or a feed catching up) stays on the map but raises no alert (lib/freshness.ts).
