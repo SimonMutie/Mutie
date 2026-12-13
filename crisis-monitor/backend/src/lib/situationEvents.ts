@@ -83,6 +83,8 @@ export interface SituationRow {
   confidence: string;
   taxonomy?: TaxonomyCode | null;
   incidentType?: string | null;
+  /** Moved or edited by an analyst (13 Dec 2026). */
+  manual?: boolean;
   masterCategory?: MasterCode | null;
 }
 
@@ -117,6 +119,10 @@ export interface SituationEvent {
   outlets: number;
   confidence: "confirmed" | "single source";
   sources: { title: string; url: string; domain: string; date: string }[];
+  /** The stored rows folded into this event, for editing it as one (13 Dec 2026). */
+  ids: string[];
+  /** Moved or edited by an analyst. */
+  movedByAnalyst: boolean;
 }
 
 const dayMs = (d: string) => Date.parse(`${d.slice(0, 10)}T12:00:00Z`);
@@ -148,7 +154,7 @@ export function groupSituationRows(rows: SituationRow[]): SituationEvent[] {
     .map((g) => {
       const lead = [...g].sort((a, b) => b.severity - a.severity || (b.confidence === "high" ? 1 : 0) - (a.confidence === "high" ? 1 : 0))[0];
       // The pin goes where the most precisely located report puts it.
-      const at = [...g].sort((a, b) => Number(COARSE.has(a.precision)) - Number(COARSE.has(b.precision)))[0];
+      const at = [...g].sort((a, b) => Number(!b.manual) - Number(!a.manual) || Number(COARSE.has(a.precision)) - Number(COARSE.has(b.precision)))[0];
       const outlets = new Set(g.map((r) => r.domain.toLowerCase())).size;
       const max = (f: (r: SituationRow) => number | null) => {
         const v = g.map(f).filter((x): x is number => x !== null);
@@ -188,6 +194,8 @@ export function groupSituationRows(rows: SituationRow[]): SituationEvent[] {
         sources: g
           .filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
           .map((r) => ({ title: r.title, url: r.url, domain: r.domain, date: r.eventDate })),
+        ids: g.map((r) => r.id),
+        movedByAnalyst: g.some((r) => !!r.manual),
       };
     })
     .sort((a, b) => b.severity - a.severity || b.lastDate.localeCompare(a.lastDate));
