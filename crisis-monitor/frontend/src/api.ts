@@ -297,6 +297,12 @@ export interface AlertItem {
    *  backend's escalationIncidents.ts); other alerts carry their own metrics. */
   metric_snapshot?: {
     incidentId?: string;
+    /** Humanitarian or NGO staff, premises or convoys involved: their own sound and badge (13 Dec 2026). */
+    aidWorkers?: boolean;
+    /** An abduction. */
+    abduction?: boolean;
+    /** A flagged non-armed event (an aid-worker crash, a criminal abduction). */
+    situationId?: string;
     criteriaMet?: string[];
     indicators?: string[];
     sourceCount?: number;
