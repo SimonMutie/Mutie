@@ -118,3 +118,23 @@ describe("helpers", () => {
     expect(batch.map((b) => b.id)).toEqual(["a1", "w1", "g2", "a2", "a3"]);
   });
 });
+
+describe("only conflict escalates", () => {
+  it("leaves a robbery with a shoot-out with police as a pin, however it was read", () => {
+    const crime = (domain: string) =>
+      report({
+        domain,
+        url: `https://${domain}/a`,
+        articleId: domain,
+        masterCategory: "CRM",
+        fatalities: 1,
+        indicators: [{ id: "armed_clash", quote: "an exchange of fire between the suspects and SERNIC agents" }, { id: "attack_on_security_forces", quote: "the suspects fired on the agents" }],
+      });
+    expect(computeIncident([crime("jornalnoticias.co.mz"), crime("t.me")]).level).toBe("watch");
+  });
+  it("still escalates the same reading by an armed group", () => {
+    const nsag = (domain: string) =>
+      report({ domain, url: `https://${domain}/a`, articleId: domain, masterCategory: "NSAG", indicators: [{ id: "armed_clash", quote: "insurgents clashed with the army near Macomia" }] });
+    expect(computeIncident([nsag("a.mz"), nsag("b.mz")]).level).toBe("elevated");
+  });
+});
