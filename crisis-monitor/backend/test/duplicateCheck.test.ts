@@ -28,8 +28,13 @@ describe("one incident, one record", () => {
 
   it("asks only about records near enough or coarsely located", () => {
     const c = (id: string, lat: number, lon: number, precision = "place") => ({ id, kind: "situation" as const, date: "2026-12-12", place: id, category: "STF", description: "x", lat, lon, precision });
-    const out = plausibleCandidates({ lat: 13.45, lon: 22.45, precision: "place" }, [c("near", 13.1, 22.9), c("far", 4.85, 31.6), c("state", 4.85, 31.6, "region")]);
+    const out = plausibleCandidates({ lat: 13.45, lon: 22.45, precision: "place" }, [c("near", 13.3, 22.6), c("town60", 13.1, 22.9), c("far", 4.85, 31.6), c("state", 13.0, 24.0, "region")]);
     expect(out.map((x) => x.id)).toEqual(["near", "state"]);
+  });
+
+  it("never offers Mogadishu as the same incident as fighting in Baidoa", () => {
+    const c = (id: string, lat: number, lon: number) => ({ id, kind: "report" as const, date: "2026-12-12", place: id, category: "NSAG", description: "x", lat, lon, precision: "place" });
+    expect(plausibleCandidates({ lat: 3.1167, lon: 43.65, precision: "place" }, [c("Mogadishu", 2.0469, 45.3182)])).toEqual([]);
   });
 
   it("treats no answer from the AI as not a duplicate", async () => {
