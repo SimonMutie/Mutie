@@ -36,7 +36,7 @@ export const BY_SECTOR_CODE: Record<string, ActorCategory> = {
   POL: { color: "#9333ea", label: "Political Violence and Unrest", shape: "political" },
   PRO: { color: "#db2777", label: "Protests and Demonstrations", shape: "protest" },
   HLT: { color: "#0d9488", label: "Health and Disease Outbreaks", shape: "health" },
-  ACC: { color: "#ea580c", label: "Accidents", shape: "accident" },
+  ACC: { color: "#475569", label: "Accidents", shape: "accident" },
   NAT: { color: "#0284c7", label: "Natural Hazards and Disasters", shape: "hazard" },
 };
 
