@@ -41,3 +41,12 @@ describe("following up thin records", () => {
     ).toBeNull();
   });
 });
+
+import { suspectPlacing } from "../src/escalationIncidents";
+describe("re-checking stored placings", () => {
+  it("looks again at fighting in Baidoa placed in Mogadishu", () => {
+    expect(suspectPlacing("Heavy fighting between al-Shabaab and the army in Baidoa killed 12.", "Mogadishu", "place")).toBe(true);
+    expect(suspectPlacing("Heavy fighting in Baidoa killed 12.", "Baidoa", "place")).toBe(false);
+    expect(suspectPlacing("Fighting reported in the region.", "Bay", "region")).toBe(true);
+  });
+});
