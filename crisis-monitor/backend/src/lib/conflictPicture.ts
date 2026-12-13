@@ -410,7 +410,13 @@ export function checkRowPoints(rows: Row[]): number {
 }
 
 /** Pure: turns the rows into the picture and its spotlights (tested on its own). */
-export function summarise(scope: string, day: string, rows: Row[], escalations: PictureEscalation[], awaiting: number): ConflictPicture {
+/** Categories drawn on the map that never raise the risk picture. */
+export const NOT_RISK = new Set<string>(["ACC"]);
+
+export function summarise(scope: string, day: string, allRows: Row[], escalations: PictureEscalation[], awaiting: number): ConflictPicture {
+  // Accidents are drawn but do not count towards the risk picture: its tallies, trends, hotspots and spotlights
+  // (13 Dec 2026). A helicopter crash is not violence.
+  const rows = allRows.filter((r) => !NOT_RISK.has(rowCategory(r) ?? ""));
   const days = Array.from({ length: 30 }, (_, i) => shift(day, i - 29));
   const placeOf = (r: Row) => clean(r.province) || clean(r.county) || clean(r.city) || "Unspecified area";
   const byDay = new Map(days.map((d) => [d, { n: 0, deaths: 0, places: new Set<string>() }]));
@@ -476,7 +482,7 @@ export function summarise(scope: string, day: string, rows: Row[], escalations: 
   const week = days.slice(23); // the 7 days to the day
   const lastWeek = days.slice(16, 23);
   const ageOf = (d: string) => days.length - 1 - days.indexOf(d);
-  const incidents: PictureIncident[] = rows
+  const incidents: PictureIncident[] = allRows
     .filter((r) => week.includes(r.d) && r.latitude !== null && r.longitude !== null && Number.isFinite(r.latitude) && Number.isFinite(r.longitude) && !(r.latitude === 0 && r.longitude === 0))
     .sort((a, b) => ageOf(a.d) - ageOf(b.d))
     .slice(0, 600)
