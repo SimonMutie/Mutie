@@ -137,7 +137,8 @@ export async function getCountryStatus(env: Env, now = new Date()): Promise<Coun
   await ensureCountryStatusTable(env.DB);
   const day = (n: number) => new Date(now.getTime() - n * 86_400_000).toISOString().slice(0, 10);
   const [d30, d60] = [day(30), day(60)];
-  const counts = await env.DB.prepare(
+  const countsWith = (accidentsOut: string) =>
+    env.DB.prepare(
     `SELECT country_code AS code,
             SUM(CASE WHEN ${WHEN} > ? THEN ${WEIGHT} ELSE 0 END) AS recent,
             SUM(CASE WHEN ${WHEN} <= ? THEN ${WEIGHT} ELSE 0 END) AS prior,
@@ -147,11 +148,16 @@ export async function getCountryStatus(env: Env, now = new Date()): Promise<Coun
             COUNT(*) AS n90
        FROM escalation_incidents
       WHERE status != 'dismissed' AND headline IS NOT NULL AND ${WHEN} > ?
+${accidentsOut}
       GROUP BY country_code`
   )
     .bind(d30, d30, d30, d30, d30, day(90))
     .all<Counts>()
-    .then((r) => r.results ?? [])
+    .then((r) => r.results ?? []);
+  // Accidents left out (an older database without the reports table falls back to every incident).
+  const counts = await countsWith(`AND NOT (EXISTS (SELECT 1 FROM escalation_reports r WHERE r.incident_id = escalation_incidents.id)
+             AND NOT EXISTS (SELECT 1 FROM escalation_reports r WHERE r.incident_id = escalation_incidents.id AND COALESCE(r.master_category, '') != 'ACC'))`)
+    .catch(() => countsWith(""))
     .catch(() => [] as Counts[]);
   const assessed = await getAssessments(env).catch(() => new Map());
   const terror = await terrorCounts(env, d30);
