@@ -1008,6 +1008,8 @@ export const REGION_STREAMS: Record<string, { country: string; regions: string[]
       "Ngoutéré", "Mann", "Grimari", "Kouango", "Bakala", "Mbrès", "Dékoa", "Boali", "Damara", "Bossembélé", "Bogangolo", "Boganda", "Gadzi", "Amada-Gaza", "Gamboula",
       "Carnot", "Nola", "Bayanga", "Kembé", "Satéma", "Zangba", "Mobaye", "Ouango", "Gambo", "Pombolo", "Mongoumba", "Boda", "Bimbo", "Bégoua", "PK5", "Tiringoulou",
       "Akoursoulbak", "Sikikédé", "Bamingui", "Ouadda", "Ndassima", "Gaga", "Kaïta", "Mbaïki",
+      // The regions of the 2020 reform, as reports name them (Plateaux, Équateur and Kagas are too common to search).
+      "Yadé", "Fertit", "Haut-Oubangui",
     ],
     fr: 'attaque OR rebelles OR "hommes armés" OR "éléments armés" OR tués OR enlèvement OR affrontements OR exactions OR FACA OR MINUSCA OR "coupeurs de route" OR "engin explosif" OR incursion OR pillage OR incendié OR miliciens OR braquage OR "taxi-moto" OR embuscade OR assaillants',
     en: 'attack OR rebels OR killed OR "armed group" OR clashes OR kidnapped OR MINUSCA OR Wagner',
