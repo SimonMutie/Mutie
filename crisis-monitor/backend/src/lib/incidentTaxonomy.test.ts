@@ -71,7 +71,7 @@ describe("Central African Republic", () => {
     const { regionStreams } = await import("./incidentTaxonomy");
     for (const h of ["Les anti-balaka attaquent un village près de Bossangoa", "Des éléments du 3R signalés à Bocaranga", "Exactions des zaraguinas sur l'axe Bouar-Baboua", "Mbororo armés dans la Nana-Grébizi"]) expect(taxonomyGate(h), h).toBe(true);
     const cf = regionStreams().filter((s) => s.country === "CF");
-    expect(cf.filter((s) => s.lang === "fr").length).toBe(109);
+    expect(cf.filter((s) => s.lang === "fr").length).toBe(112);
     // 13 Dec 2026: the sub-prefectures and villages where CAR incidents are reported are searched too.
     expect(cf.some((s) => s.query.startsWith('"Am Dafok"'))).toBe(true);
     expect(cf.some((s) => s.query.startsWith('"Haut-Mbomou"'))).toBe(true);
