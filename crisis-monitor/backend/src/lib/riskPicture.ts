@@ -127,7 +127,7 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
   // Every pin has one of the nine categories (an incident that fits none is not drawn as an anonymous dot).
   const incidents: Feature[] = picture.incidents.filter((i) => !!i.category && !(i.incidentId && ids.has(i.incidentId)) && !underTriangle(i)).map((i) => ({
     type: "Feature",
-    properties: { ref: i.ref ?? null, place: i.place, country: i.country, group: i.actor, category: i.category, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 280), deaths: i.deaths, age: i.age ?? 0, day: i.day ?? null, url: i.url ?? null, reviewed: i.reviewed },
+    properties: { ref: i.ref ?? null, place: i.place, country: i.country, group: i.actor, category: i.category, shape: pinShape(i), actorName: i.actorName ?? null, color: ACTOR_COLOR[i.actor], tactic: i.tactic, details: i.details.slice(0, 700), deaths: i.deaths, age: i.age ?? 0, day: i.day ?? null, url: i.url ?? null, reviewed: i.reviewed },
     geometry: { type: "Point", coordinates: [i.lon, i.lat] },
   }));
 
