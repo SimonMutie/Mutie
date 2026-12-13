@@ -431,6 +431,29 @@ export interface PlaceQuery {
   modelLon?: number | null;
 }
 
+const SITE_WORDS = /\b(airport|airstrip|air ?base|base|town|city|market|hospital|prison|camp|district|village|port|bridge|checkpoint|university|stadium|neighbou?rhood|centre|center|area|road|highway|junction|outskirts|suburbs?)\b/i;
+const NEAR_WORDS = /\b(near|outside|outskirts|around|close to|vicinity|km|kilometres?|kilometers?|miles?|north|south|east|west|between|road)\b/i;
+
+/** A known town or place named inside a longer place name ("Baidoa airport", "near Baidoa"); null when there is none. */
+export function knownPlaceWithin(countryCode: string, place: string | null | undefined): ResolvedLocation | null {
+  if (!place || place.length > 120) return null;
+  const words = place.replace(/[(),.;:]/g, " ").split(/\s+/).filter(Boolean);
+  if (words.length < 2) return null;
+  // Longest run of words first, so "Dar es Salaam" wins over "Salaam".
+  for (let n = Math.min(4, words.length - 1); n >= 1; n--) {
+    for (let i = 0; i + n <= words.length; i++) {
+      const name = words.slice(i, i + n).join(" ");
+      if (name.replace(/\s/g, "").length < 4 || !/^\p{Lu}/u.test(name)) continue;
+      const known = lookupKnownPlace(countryCode, name);
+      if (!known || known.kind === "region") continue;
+      const near = NEAR_WORDS.test(place);
+      if (!near && !SITE_WORDS.test(place)) continue;
+      return { lat: known.lat, lon: known.lon, precision: near ? "approximate" : "place", label: place, method: known.method };
+    }
+  }
+  return null;
+}
+
 /** Offline resolution: curated gazetteer and GeoNames first, then a border-
  *  checked model estimate, then the named region, then the country centroid.
  *  The online geocoder (lib/geocoder.ts) slots in between the first and
@@ -442,6 +465,12 @@ export function resolvePlaceOffline(q: PlaceQuery): ResolvedLocation {
     // A site is labelled with its town: "King Fahd International Airport, Dammam".
     return { lat: known.lat, lon: known.lon, precision: known.kind === "region" ? "region" : "place", label: known.within ? `${known.name}, ${known.within}` : known.name, method: known.method };
   }
+
+  // "Baidoa airport", "near Baidoa", "outskirts of Baidoa", "20 km north of Baidoa" (13 Dec 2026): the town inside the
+  // name is known, so the pin goes there, not where the model guessed (two reports of one helicopter crash landed
+  // 40 km apart on the model's guesses).
+  const inner = knownPlaceWithin(q.countryCode, q.place);
+  if (inner) return inner;
 
   if (q.place && q.modelLat != null && q.modelLon != null && isInOrNearCountry(q.countryCode, q.modelLat, q.modelLon)) {
     return { lat: q.modelLat, lon: q.modelLon, precision: "approximate", label: q.place, method: "model-estimate" };
