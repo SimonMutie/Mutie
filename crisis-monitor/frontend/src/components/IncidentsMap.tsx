@@ -1,4 +1,5 @@
 import CodebookFilters from "./CodebookFilters";
+import { spreadOverlaps } from "../spreadPins";
 import { glyphForShape } from "../categories";
 import { CATEGORY_GLYPH_PATHS } from "../categories";
 import { exportAllowed, stampCanvas } from "../exportGuard";
@@ -263,6 +264,21 @@ const popupToolBtnStyle: React.CSSProperties = {
 const popupFieldLabelStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 2, fontSize: 10.5, color: "#555" };
 const popupInputStyle: React.CSSProperties = { fontSize: 12, padding: "3px 5px", border: "1px solid #ccc", borderRadius: 3, fontFamily: "inherit" };
 
+/** Where each incident's pin is drawn when several share a spot (spreadPins.ts): id → [lat, lng], set-apart ones only. */
+export function spreadAt(rows: IncidentItem[], taken: { lat: number; lng: number }[] = []): Map<string, [number, number]> {
+  const moved = spreadOverlaps(
+    rows.map((r) => ({ id: r.id, lat: r.latitude ?? NaN, lng: r.longitude ?? NaN })),
+    (p) => (Number.isFinite(p.lat) && Number.isFinite(p.lng) ? p : null),
+    (p, lat, lng) => ({ ...p, lat, lng }),
+    taken
+  );
+  const out = new Map<string, [number, number]>();
+  moved.forEach((p, i) => {
+    if (p.lat !== rows[i].latitude || p.lng !== rows[i].longitude) out.set(p.id, [p.lat, p.lng]);
+  });
+  return out;
+}
+
 export const IncidentMarker = memo(function IncidentMarker({
   incident,
   highlighted,
@@ -271,7 +287,11 @@ export const IncidentMarker = memo(function IncidentMarker({
   onUpdateAnnotation,
   onHide,
   onDeleted,
+  drawAt,
 }: {
+  /** Where to draw the pin when it is set apart from another at the same spot (spreadPins.ts); the incident's own
+   *  coordinates stay as they are. */
+  drawAt?: [number, number];
   incident: IncidentItem;
   highlighted: boolean;
   iconMode: "actor" | "tactic";
@@ -320,7 +340,7 @@ export const IncidentMarker = memo(function IncidentMarker({
   const patch = (p: Partial<PopupAnnotation>) => onUpdateAnnotation(incident.id, p);
 
   return (
-    <Marker position={[incident.latitude!, incident.longitude!]} icon={incidentIcon(displayCategory, highlighted, iconMode === "tactic")}>
+    <Marker position={drawAt ?? [incident.latitude!, incident.longitude!]} icon={incidentIcon(displayCategory, highlighted, iconMode === "tactic")}>
       <LeafletTooltip direction="top" opacity={0.97}>
         <div style={{ width: 300, whiteSpace: "normal", fontSize: 12, lineHeight: 1.4 }}>
           <div style={{ fontWeight: 700 }}>{displayLocation}</div>
@@ -1460,12 +1480,15 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
   // dependencies (those gate whether this is rendered at all, in the JSX
   // below) so toggling those doesn't invalidate this memo unnecessarily.
   const markerElements = useMemo(
-    () =>
-      displayIncidents.map((i) => {
+    () => {
+      // No incident drawn on top of another (spreadPins.ts).
+      const at = spreadAt(displayIncidents);
+      return displayIncidents.map((i) => {
         const highlighted = !nearOverlayIds || nearOverlayIds.has(i.id);
         return (
           <IncidentMarker
             key={i.id}
+            drawAt={at.get(i.id)}
             incident={i}
             highlighted={highlighted}
             iconMode={iconMode}
@@ -1475,7 +1498,8 @@ export default function IncidentsMap({ incidents: initialIncidents, isAdmin, onN
             onDeleted={handleIncidentDeleted}
           />
         );
-      }),
+      });
+    },
     [displayIncidents, nearOverlayIds, iconMode, annotations, updateAnnotation, hidden.hide, handleIncidentDeleted]
   );
 
