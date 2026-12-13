@@ -19,6 +19,7 @@
  * match anywhere (their prefixes attach to the word). These are search vocabulary, not proof that an incident
  * happened or that a group was responsible: the coder decides from the full article.
  */
+import { SAHEL_FRENCH } from "../data/sahelFrench";
 
 export type TaxonomyCode = "CON" | "CRI" | "SEC" | "PRO" | "COM" | "POL" | "DIS" | "ACC" | "HEA" | "MAR" | "BOR" | "KID" | "HUM" | "INF";
 
@@ -576,6 +577,9 @@ export const TAXONOMY: TaxonomyCategory[] = [
     },
   },
 ];
+
+// The Sahel and Central Africa's French, press and street (data/sahelFrench.ts), added to each category's French words.
+for (const c of TAXONOMY) for (const t of SAHEL_FRENCH[c.code] ?? []) if (!c.fr.includes(t)) c.fr.push(t);
 
 export const TAXONOMY_BY_CODE = Object.fromEntries(TAXONOMY.map((c) => [c.code, c])) as Record<TaxonomyCode, TaxonomyCategory>;
 export const TAXONOMY_CODES = TAXONOMY.map((c) => c.code);
