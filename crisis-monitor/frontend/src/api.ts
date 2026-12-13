@@ -1781,6 +1781,9 @@ export interface SituationEvent {
   outlets: number;
   confidence: "confirmed" | "single source";
   sources: { title: string; url: string; domain: string; date: string }[];
+  /** The stored rows folded into this event, and whether an analyst has moved or edited it. */
+  ids?: string[];
+  movedByAnalyst?: boolean;
 }
 
 /** One aircraft's stored track; `current` is [hex, callsign, registration, type, military, lat, lon, altitude ft, speed kt, heading]. */
@@ -2391,6 +2394,8 @@ export interface AlertSubscriptionList {
 }
 
 /** Set after an admin moves an incident, so the next map load skips the 30-second cache. */
+/** Set after an analyst edits a teardrop pin, so the next load skips the cached list. */
+let situationBust = 0;
 let escalationBust = 0;
 
 export interface IncidentCodingStatus {
@@ -2990,7 +2995,16 @@ export const api = {
   /** Per-day fire counts from the stored history (collected every three hours). */
   getIncidentPulses: () => req<{ pulses: IncidentPulse[]; basis: string; fetchedAt: string }>(`/api/live-layers/incident-pulses${escalationBust ? `?v=${escalationBust}` : ""}`),
   getTelegramChannels: () => req<{ channels: TelegramChannelStatus[]; fetchedAt: string }>("/api/live-layers/telegram-channels"),
-  getSituationEvents: (days = 7) => req<{ events: SituationEvent[]; days: number; fetchedAt: string }>(`/api/live-layers/situation-events?days=${days}`),
+  /** Admin: move a teardrop pin (a non-armed event), to a point or a named place. */
+  moveSituation: (id: string, to: { lat: number; lon: number; label?: string } | { place: string }) =>
+    ((situationBust = Date.now()), req<SituationEvent>(`/api/live-layers/situations/${encodeURIComponent(id)}/location`, { method: "PUT", body: JSON.stringify(to) })),
+  /** Admin: correct an event's category, subcategory, description or date. */
+  editSituation: (id: string, edit: { masterCategory?: string | null; incidentType?: string | null; summary?: string; eventDate?: string }) =>
+    ((situationBust = Date.now()), req<SituationEvent>(`/api/live-layers/situations/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(edit) })),
+  /** Admin: take an event off the map. */
+  removeSituation: (id: string) => ((situationBust = Date.now()), req<{ ok: boolean }>(`/api/live-layers/situations/${encodeURIComponent(id)}`, { method: "DELETE" })),
+  getSituationSubcategories: () => req<{ items: { code: string; label: string }[] }>("/api/live-layers/situations-subcategories"),
+  getSituationEvents: (days = 7) => req<{ events: SituationEvent[]; days: number; fetchedAt: string }>(`/api/live-layers/situation-events?days=${days}${situationBust ? `&v=${situationBust}` : ""}`),
   getAircraftTrack: (hex: string, hours = 24) => req<AircraftTrack>(`/api/live-layers/aircraft-track/${hex}?hours=${hours}`),
   getWatchZoneOverrides: () => req<{ overrides: WatchZoneOverride[] }>("/api/live-layers/watch-zones/overrides"),
   setWatchZoneOverride: (id: string, o: WatchZoneEdit) =>
