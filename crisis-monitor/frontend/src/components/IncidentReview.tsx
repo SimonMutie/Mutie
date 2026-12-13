@@ -100,6 +100,18 @@ const SOURCES_BEFORE = EDIT_FIELDS.findIndex((c) => c.key === "reliability_code"
 
 const STATUS_COLOR: Record<StagingStatus, string> = { pending: "#a16207", approved: "#166534", rejected: "#991b1b", pushed: "#475569" };
 
+/** The Monday of a date's week (YYYY-MM-DD). */
+function mondayOf(d: string): string {
+  const t = new Date(`${d}T12:00:00Z`);
+  t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7));
+  return t.toISOString().slice(0, 10);
+}
+function plusDays(d: string, n: number): string {
+  const t = new Date(`${d}T12:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+
 export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
   const [batches, setBatches] = useState<StagingBatch[]>([]);
   const [date, setDate] = useState<string | null>(null);
@@ -110,6 +122,9 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
   const [country, setCountry] = useState<string>("all");
   /** A country collection being reviewed, instead of a day's batch. */
   const [job, setJob] = useState<ReviewJob | null>(null);
+  /** A week's review (Monday's date), instead of a day's batch (13 Dec 2026). */
+  const [week, setWeek] = useState<string | null>(null);
+  const weeks = useMemo(() => [...new Set(batches.map((b) => mondayOf(b.batch_date)))].sort().reverse(), [batches]);
 
   const loadBatches = useCallback(async () => {
     const b = await api.stagingBatches();
@@ -122,9 +137,13 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
       api.stagingListJob(job.id).then(setItems).catch((e) => setMessage(String(e.message ?? e)));
       return;
     }
+    if (week) {
+      api.stagingRange(week, plusDays(week, 6)).then(setItems).catch((e) => setMessage(String(e.message ?? e)));
+      return;
+    }
     if (!date) { setItems([]); return; }
     api.stagingList(date).then(setItems).catch((e) => setMessage(String(e.message ?? e)));
-  }, [date, job]);
+  }, [date, job, week]);
 
   const countries = useMemo(() => [...new Set(items.map((i) => i.row.country).filter(Boolean) as string[])].sort(), [items]);
   const shown = useMemo(() => items.filter((i) => (filter === "all" || i.status === filter) && (country === "all" || i.row.country === country)), [items, filter, country]);
@@ -142,7 +161,7 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
   useEffect(() => {
     api.stagingTaxonomies().then((t) => setTaxNames(t.map((x) => x.name))).catch(() => setTaxNames([]));
   }, []);
-  const reload = async () => { await loadBatches(); if (job) setItems(await api.stagingListJob(job.id)); else if (date) setItems(await api.stagingList(date)); };
+  const reload = async () => { await loadBatches(); if (job) setItems(await api.stagingListJob(job.id)); else if (week) setItems(await api.stagingRange(week, plusDays(week, 6))); else if (date) setItems(await api.stagingList(date)); };
 
   function setStatus(it: StagedIncident, status: StagingStatus) {
     setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, status } : x)));
@@ -180,7 +199,7 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
     },
     [date, job]
   );
-  const fileName = job ? `${job.country_name.replace(/\W+/g, "-")}-${job.batch_date}` : `${date ?? "review"}${country === "all" ? "" : `-${country.replace(/\W+/g, "-")}`}`;
+  const fileName = job ? `${job.country_name.replace(/\W+/g, "-")}-${job.batch_date}` : `${week ? `week-${week}` : date ?? "review"}${country === "all" ? "" : `-${country.replace(/\W+/g, "-")}`}`;
   const approvedShown = items.filter((i) => i.status === "approved");
 
   return (
@@ -195,7 +214,21 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
         </div>
       )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
-        {!job && <select value={date ?? ""} onChange={(e) => setDate(e.target.value || null)} style={{ padding: 4 }}>
+        {!job && (
+          <select value={week ? "week" : "day"} onChange={(e) => setWeek(e.target.value === "week" ? weeks[0] ?? null : null)} style={{ padding: 4 }}>
+            <option value="day">Daily review</option>
+            <option value="week">Weekly review</option>
+          </select>
+        )}
+        {!job && week && (
+          <select value={week} onChange={(e) => setWeek(e.target.value)} style={{ padding: 4 }}>
+            {weeks.map((w) => {
+              const days = batches.filter((b) => mondayOf(b.batch_date) === w);
+              return <option key={w} value={w}>Week of {w} — {days.reduce((n, b) => n + b.total, 0)} found, {days.reduce((n, b) => n + b.pending, 0)} to review</option>;
+            })}
+          </select>
+        )}
+        {!job && !week && <select value={date ?? ""} onChange={(e) => setDate(e.target.value || null)} style={{ padding: 4 }}>
           {batches.length === 0 && <option value="">No collections yet</option>}
           {batches.map((b) => (
             <option key={b.batch_date} value={b.batch_date}>{b.batch_date} — {b.total} found, {b.pending} to review</option>
@@ -242,10 +275,10 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
         <button style={btn} disabled={busy || pendingIds.length === 0} onClick={() => run(async () => { await api.stagingSetStatus(pendingIds, "approved"); await reload(); })}>Approve all to-review ({pendingIds.length})</button>
         <button
           style={{ ...btn, background: counts.approved ? "#166534" : "#f6f6f6", color: counts.approved ? "#fff" : "#888", borderColor: "#166534" }}
-          disabled={busy || counts.approved === 0 || (!date && !job)}
+          disabled={busy || counts.approved === 0 || (!date && !job && !week)}
           onClick={() => {
             if (!window.confirm(`Push ${counts.approved} approved incident${counts.approved === 1 ? "" : "s"} into the database?`)) return;
-            run(async () => { const r = job ? await api.stagingPush(undefined, approvedShown.map((i) => i.id)) : await api.stagingPush(date ?? undefined); await reload(); onPushed(); setMessage(`${r.pushed} incident${r.pushed === 1 ? "" : "s"} pushed to the database.`); });
+            run(async () => { const r = job || week ? await api.stagingPush(undefined, approvedShown.map((i) => i.id)) : await api.stagingPush(date ?? undefined); await reload(); onPushed(); setMessage(`${r.pushed} incident${r.pushed === 1 ? "" : "s"} pushed to the database.`); });
           }}
         >
           Push {counts.approved} approved to database
