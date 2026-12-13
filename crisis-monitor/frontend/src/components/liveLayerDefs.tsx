@@ -1,5 +1,5 @@
 import { taxonomyColor, taxonomyLabel } from "../taxonomy";
-import { CATEGORY_BY_CODE, asCategory, type CategoryCode } from "../categories";
+import { categoryOfShape, CATEGORY_BY_CODE, asCategory, type CategoryCode } from "../categories";
 import { STANDING_HOTSPOTS } from "../standingHotspots";
 import { classifyIncident } from "./actorTheme";
 import { Activity, AlertTriangle, CloudRain, Cloud, WifiOff, Crosshair, Anchor, Bell, Bug, Cable, CloudLightning, Flame, Flag, Landmark, HeartPulse, MapPin, Navigation, Network, Send, Plane, Radar, Radiation, Radio, Satellite, Shield, Siren, Telescope, Tv, Waypoints, type LucideIcon, Skull } from "lucide-react";
@@ -798,8 +798,11 @@ export function dropDuplicatePins<T extends GlobePoint>(points: T[]): T[] {
     for (const w of a) if (b.has(w)) n++;
     return n / Math.min(a.size, b.size);
   };
-  for (const p of [...points].sort((a, b) => (b.subtitle?.length ?? 0) - (a.subtitle?.length ?? 0))) {
-    if (!p.category) {
+  // The incident database's own rows come first and always stay (each is a verified incident of its own); a live pin
+  // repeating one of them is the one dropped.
+  const mine = (p: GlobePoint) => (p.layerKey === "My Incidents" ? 0 : 1);
+  for (const p of [...points].sort((a, b) => mine(a) - mine(b) || (b.subtitle?.length ?? 0) - (a.subtitle?.length ?? 0))) {
+    if (!p.category || p.layerKey === "My Incidents") {
       kept.push(p);
       continue;
     }
@@ -826,12 +829,16 @@ export function dropDuplicatePins<T extends GlobePoint>(points: T[]): T[] {
  *  row set. */
 export function incidentRowToPoint(r: IncidentItem): GlobePoint | null {
   if (r.latitude == null || r.longitude == null) return null;
+  // The same category pin as every Live OSINT incident (categories.ts), so the database and the live layers match.
+  const cls = classifyIncident(r);
+  const category = categoryOfShape(cls.shape) ?? undefined;
   return {
     id: r.id,
     layerKey: "My Incidents",
+    category,
     lat: r.latitude,
     lng: r.longitude,
-    color: classifyIncident(r).color,
+    color: category ? CATEGORY_BY_CODE[category].color : cls.color,
     size: 0.16,
     title: [r.city, r.province].filter(Boolean).join(", ") || r.district || r.precise_location || r.country || "Incident",
     subtitle: [r.sector, r.tactic].filter(Boolean).join(" · "),
