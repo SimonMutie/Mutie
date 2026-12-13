@@ -1,6 +1,6 @@
 import type { Env } from "../bindings";
 import { first, run, nowIso } from "../db";
-import { isInOrNearCountry, lookupKnownPlace, looseKey, resolvePlaceOffline, type PlaceQuery, type ResolvedLocation } from "./africaGeo";
+import { isInOrNearCountry, knownPlaceWithin, lookupKnownPlace, looseKey, resolvePlaceOffline, type PlaceQuery, type ResolvedLocation } from "./africaGeo";
 
 /**
  * Online geocoding for places the article names that are in neither the
@@ -84,7 +84,7 @@ export interface GeocodeBudget {
 export async function resolvePlace(env: Env, q: PlaceQuery, budget: GeocodeBudget): Promise<ResolvedLocation> {
   const offline = resolvePlaceOffline(q);
   // Nothing to geocode, or the place is already known offline.
-  if (!q.place || lookupKnownPlace(q.countryCode, q.place)) return offline;
+  if (!q.place || lookupKnownPlace(q.countryCode, q.place) || knownPlaceWithin(q.countryCode, q.place)) return offline;
   if ((env.GEOCODER_ENABLED ?? "true") === "false") return offline;
 
   const key = `${q.countryCode}:${looseKey(q.place)}:${q.admin1 ? looseKey(q.admin1) : ""}`;
