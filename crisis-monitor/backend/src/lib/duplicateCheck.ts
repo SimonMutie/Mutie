@@ -77,3 +77,61 @@ export async function sameIncident<T extends DupCandidate>(
   const n = res?.data.same_as;
   return typeof n === "number" && n >= 1 && n <= Math.min(cands.length, 30) ? cands[n - 1] : null;
 }
+
+/** One record on the map for the standing duplicate sweep: a non-armed event (its rows) or an armed-conflict incident. */
+export interface SweepItem {
+  key: string;
+  kind: "situation" | "incident";
+  countryCode: string;
+  date: string;
+  lat: number;
+  lon: number;
+  precision: string;
+  category: string | null;
+  description: string;
+  place: string | null;
+  sources: number;
+  manual: boolean;
+}
+
+const STOP = new Set("the a an of in on at to and or for by with from was were is are has have had after near into over about this that their its been be as it they said says reported according des les une dans pour avec sur par".split(" "));
+export const wordSet = (t: string) =>
+  new Set(
+    t
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length > 2 && !STOP.has(w))
+  );
+export function overlap(a: Set<string>, b: Set<string>): number {
+  if (a.size < 3 || b.size < 3) return 0;
+  let n = 0;
+  for (const w of a) if (b.has(w)) n++;
+  return n / Math.min(a.size, b.size);
+}
+
+/**
+ * For each record, the records it could be the same incident as: same country, within three days, two towns within
+ * 40 km (400 km when one is placed only to a state, region or country), and the same category or mostly the same
+ * words. Ranked by shared words, so the likeliest are asked about first.
+ */
+export function sweepCandidates(items: SweepItem[]): { item: SweepItem; cands: SweepItem[] }[] {
+  const words = new Map(items.map((i) => [i.key, wordSet(`${i.place ?? ""} ${i.description}`)]));
+  const day = (d: string) => Date.parse(`${d.slice(0, 10)}T12:00:00Z`);
+  const out: { item: SweepItem; cands: SweepItem[]; best: number }[] = [];
+  for (const [n, a] of items.entries()) {
+    const scored: { c: SweepItem; s: number }[] = [];
+    for (const b of items.slice(0, n)) {
+      if (b.countryCode !== a.countryCode || Math.abs(day(a.date) - day(b.date)) > 3 * 86_400_000) continue;
+      const coarse = COARSE.has(a.precision) || COARSE.has(b.precision);
+      if (km(a, b) > (coarse ? 400 : 40)) continue;
+      const s = overlap(words.get(a.key)!, words.get(b.key)!);
+      if (!(a.category && a.category === b.category) && s < 0.35) continue;
+      scored.push({ c: b, s });
+    }
+    if (scored.length) {
+      scored.sort((x, y) => y.s - x.s);
+      out.push({ item: a, cands: scored.slice(0, 12).map((x) => x.c), best: scored[0].s });
+    }
+  }
+  return out.sort((x, y) => y.best - x.best).map(({ item, cands }) => ({ item, cands }));
+}
