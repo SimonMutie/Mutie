@@ -805,11 +805,14 @@ export function dropDuplicatePins<T extends GlobePoint>(points: T[]): T[] {
     }
     const dup = kept.some(
       (k) =>
-        k.category === p.category &&
-        ((day(k.time) === day(p.time) && km(k, p) <= 5 && (!name(k.title) || !name(p.title) || name(k.title) === name(p.title))) ||
-          // The same incident placed at a town by one outlet and at its state by another (13 Dec 2026): same
-          // category, within a day and 200 km, and mostly the same words.
-          (dayGap(k.time, p.time) <= 1 && km(k, p) <= 200 && overlap(words(k), words(p)) >= 0.5))
+        (k.category === p.category &&
+          ((day(k.time) === day(p.time) && km(k, p) <= 5 && (!name(k.title) || !name(p.title) || name(k.title) === name(p.title))) ||
+            // The same incident placed at a town by one outlet and at its state by another (13 Dec 2026): same
+            // category, within a day and 200 km, and mostly the same words.
+            (dayGap(k.time, p.time) <= 1 && km(k, p) <= 200 && overlap(words(k), words(p)) >= 0.5))) ||
+        // The same incident filed under two categories (a military helicopter crash as an accident and as a
+        // security-forces event): within a day and 40 km, described in mostly the same words.
+        (!!k.category && dayGap(k.time, p.time) <= 1 && km(k, p) <= 40 && overlap(words(k), words(p)) >= 0.6)
     );
     if (!dup) kept.push(p);
   }
