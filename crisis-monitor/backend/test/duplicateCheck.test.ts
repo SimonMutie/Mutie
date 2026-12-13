@@ -29,7 +29,8 @@ describe("one incident, one record", () => {
   it("asks only about records near enough or coarsely located", () => {
     const c = (id: string, lat: number, lon: number, precision = "place") => ({ id, kind: "situation" as const, date: "2026-12-12", place: id, category: "STF", description: "x", lat, lon, precision });
     const out = plausibleCandidates({ lat: 13.45, lon: 22.45, precision: "place" }, [c("near", 13.3, 22.6), c("town60", 13.1, 22.9), c("far", 4.85, 31.6), c("state", 13.0, 24.0, "region")]);
-    expect(out.map((x) => x.id)).toEqual(["near", "state"]);
+    // Within 150 km the AI reads the details and decides (two villages near Baidoa can be one helicopter crash).
+    expect(out.map((x) => x.id)).toEqual(["near", "town60", "state"]);
   });
 
   it("never offers Mogadishu as the same incident as fighting in Baidoa", () => {
@@ -73,5 +74,12 @@ describe("one helicopter crash, one place", () => {
   it("still offers two estimated points 60 km apart to each other", () => {
     const a = { key: "a", kind: "situation" as const, countryCode: "SO", date: "2026-12-12", lat: 3.4, lon: 43.2, precision: "approximate", category: "ACC", description: "Military helicopter crash near Baidoa", place: "near Baidoa", sources: 1, manual: false };
     expect(sweepCandidates([a, { ...a, key: "b", lat: 3.1167, lon: 43.65, precision: "place", place: "Baidoa" }])).toHaveLength(1);
+  });
+});
+
+describe("War Ciise and War Eysho", () => {
+  it("offers two pins on villages 45 km apart to the AI", () => {
+    const a = { key: "a", kind: "situation" as const, countryCode: "SO", date: "2026-12-12", lat: 3.35, lon: 43.35, precision: "place", category: "ACC", description: "Military helicopter crashed near Baidoa", place: "War Ciise", sources: 1, manual: false };
+    expect(sweepCandidates([a, { ...a, key: "b", lat: 3.0, lon: 43.6, place: "War Eysho" }])).toHaveLength(1);
   });
 });
