@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import { GeoJSON } from "react-leaflet";
 import { Popup, type GeoJSONSource, type Map as MapLibreMap, type ExpressionSpecification, type MapLayerMouseEvent } from "maplibre-gl";
@@ -8,6 +8,8 @@ import { FloatingPanel } from "./FloatingPanel";
 import { pinSvg } from "./actorTheme";
 import { CATEGORY_BY_CODE, asCategory, type CategoryCode } from "../categories";
 import { glyphPath, type IconGlyph } from "./IncidentsMap";
+import { viewerIsAdmin } from "../viewer";
+import { PINS_CHANGED, dropPin, openPinEditor } from "./SituationEditor";
 
 /**
  * The risk picture on the Live OSINT front map, drawn the way the daily digests draw it: every state or province with
@@ -26,9 +28,12 @@ export function useRiskPicture(on: boolean) {
     const load = () => api.getRiskPicture().then((d) => live && setData(d)).catch(() => {});
     load();
     const t = window.setInterval(load, 5 * 60_000);
+    // A pin moved, corrected or deleted: drawn again at once.
+    window.addEventListener(PINS_CHANGED, load);
     return () => {
       live = false;
       window.clearInterval(t);
+      window.removeEventListener(PINS_CHANGED, load);
     };
   }, [on]);
   return on ? data : null;
@@ -128,6 +133,8 @@ export function GlobeRiskLayers({ map, data, hiddenGroups, avoid = [] }: { map: 
     };
   }, [data, hiddenGroups, avoid]);
   const [pinsReady, setPinsReady] = useState(0);
+  const shadedRef = useRef(shaded);
+  shadedRef.current = shaded;
   // The pin images, made once per shape and colour present.
   useEffect(() => {
     if (!map || !data) return;
@@ -190,12 +197,51 @@ export function GlobeRiskLayers({ map, data, hiddenGroups, avoid = [] }: { map: 
       let onTop = false;
       map.on("mousemove", "lens-risk-inc", (e) => { onTop = true; hover(incidentHtml)(e); });
       map.on("mouseleave", "lens-risk-inc", () => { onTop = false; leave(); });
-      // A click keeps the card open, with the link to the source.
+      // A click keeps the card open, with the link to the source; an admin also gets the editor (SituationEditor.tsx).
       map.on("click", "lens-risk-inc", (e) => {
         const f = e.features?.[0];
         if (!f) return;
         popup.remove();
         new Popup({ closeButton: true, maxWidth: "300px" }).setLngLat(e.lngLat).setHTML(incidentHtml(f.properties as Record<string, unknown>, true)).addTo(map);
+        const p = f.properties as Record<string, unknown>;
+        if (viewerIsAdmin() && p.ref) openPinEditor({ ref: String(p.ref), title: `${p.tactic ?? ""} · ${p.place ?? ""}`, summary: (p.details as string) ?? null, date: (p.day as string) ?? null });
+      });
+      // Admins drag a pin to where it happened: press, drag, release, confirm.
+      let drag: { ref: string; title: string; x: number; y: number; to: [number, number]; moved: boolean } | null = null;
+      map.on("mousedown", "lens-risk-inc", (e) => {
+        if (!viewerIsAdmin() || e.originalEvent.button !== 0) return;
+        const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
+        if (!p?.ref) return;
+        e.preventDefault();
+        drag = { ref: String(p.ref), title: `${p.tactic ?? ""} · ${p.place ?? ""}`, x: e.point.x, y: e.point.y, to: [e.lngLat.lng, e.lngLat.lat], moved: false };
+      });
+      map.on("mousemove", (e) => {
+        if (!drag) return;
+        if (!drag.moved && Math.hypot(e.point.x - drag.x, e.point.y - drag.y) < 6) return;
+        if (!drag.moved) {
+          drag.moved = true;
+          popup.remove();
+          map.getCanvas().style.cursor = "grabbing";
+        }
+        drag.to = [e.lngLat.lng, e.lngLat.lat];
+        const d = drag;
+        const cur = shadedRef.current;
+        if (cur)
+          (map.getSource("lens-risk-incidents") as GeoJSONSource | undefined)?.setData({
+            ...cur.incidents,
+            features: cur.incidents.features.map((f) => ((f.properties as Record<string, unknown>).ref === d.ref ? { ...f, geometry: { type: "Point", coordinates: d.to } } : f)),
+          } as never);
+      });
+      map.on("mouseup", () => {
+        if (!drag) return;
+        const d = drag;
+        drag = null;
+        if (!d.moved) return;
+        map.getCanvas().style.cursor = "";
+        void dropPin(d.ref, d.title, d.to[1], d.to[0]).then((ok) => {
+          const cur = shadedRef.current;
+          if (!ok && cur) (map.getSource("lens-risk-incidents") as GeoJSONSource | undefined)?.setData(cur.incidents as never);
+        });
       });
       map.on("mousemove", "lens-risk-fill", (e) => { if (onTop || map.queryRenderedFeatures(e.point, { layers: ["lens-risk-inc"] }).length) return; hover(areaHtml)(e); });
       map.on("mouseleave", "lens-risk-fill", leave);
@@ -232,11 +278,24 @@ export function FlatRiskLayers({ data, hiddenGroups, avoid = [] }: { data: RiskP
         data={{ ...data.incidents, features: data.incidents.features.map(styled).filter((f) => !hiddenGroups.includes(groupOf(f))).filter(clear(avoid)) } as never}
         pointToLayer={(f, latlng) => {
           const p = f.properties as Record<string, unknown>;
-          return L.marker(latlng, { icon: pinIcon(String(p.shape ?? "other"), String(p.color), Number(p.deaths) >= 10), opacity: Number(p.age) > 3 ? 0.7 : 1, keyboard: false });
+          // Admins drag a pin to where it happened (SituationEditor.tsx).
+          const editable = viewerIsAdmin() && !!p.ref;
+          const m = L.marker(latlng, { icon: pinIcon(String(p.shape ?? "other"), String(p.color), Number(p.deaths) >= 10), opacity: Number(p.age) > 3 ? 0.7 : 1, keyboard: false, draggable: editable });
+          if (editable)
+            m.on("dragend", () => {
+              const ll = m.getLatLng();
+              void dropPin(String(p.ref), `${p.tactic ?? ""} · ${p.place ?? ""}`, ll.lat, ll.lng).then((ok) => {
+                if (!ok) m.setLatLng(latlng);
+              });
+            });
+          return m;
         }}
         onEachFeature={(f, layer) => {
-          layer.bindTooltip(incidentHtml(f.properties as Record<string, unknown>));
-          layer.bindPopup(incidentHtml(f.properties as Record<string, unknown>, true), { maxWidth: 300 });
+          const p = f.properties as Record<string, unknown>;
+          layer.bindTooltip(incidentHtml(p));
+          layer.bindPopup(incidentHtml(p, true), { maxWidth: 300 });
+          if (viewerIsAdmin() && p.ref)
+            layer.on("click", () => openPinEditor({ ref: String(p.ref), title: `${p.tactic ?? ""} · ${p.place ?? ""}`, summary: (p.details as string) ?? null, date: (p.day as string) ?? null }));
         }}
       />
     </>
