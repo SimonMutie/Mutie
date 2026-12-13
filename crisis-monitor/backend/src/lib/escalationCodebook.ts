@@ -155,13 +155,13 @@ export const INDICATORS: IndicatorDef[] = [
     id: "attack_on_civilians",
     label: "Attack on civilians",
     tier: "contextual",
-    definition: "An armed attack, raid or abduction by an organised armed actor targeting civilians, with fewer than 10 reported killed.",
+    definition: "An armed attack, raid or abduction by an organised armed actor (an armed group, militia or state force) targeting civilians, with fewer than 10 reported killed. Not a robbery, burglary, carjacking, gang crime or kidnapping for ransom by criminals.",
   },
   {
     id: "attack_on_security_forces",
     label: "Attack on security forces",
     tier: "contextual",
-    definition: "An ambush, raid or assault by an armed group on soldiers, police, peacekeepers or their bases or convoys.",
+    definition: "An ambush, raid or assault by an armed group (insurgents, rebels, militias, jihadists) on soldiers, police, peacekeepers or their bases or convoys. Not criminals firing on police during a robbery, an arrest or a chase.",
   },
   {
     id: "ied_or_bombing",
