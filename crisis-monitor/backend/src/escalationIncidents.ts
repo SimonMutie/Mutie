@@ -1,7 +1,9 @@
 import { asTaxonomyCode, classifyText, priorityFor, type Priority, type TaxonomyCode } from "./lib/incidentTaxonomy";
+import { aiCheckPlacement } from "./lib/recordCheck";
+import { followUp, missingDetails, type FollowFound } from "./lib/followUp";
 import { plausibleCandidates, sameIncident, type DupCandidate } from "./lib/duplicateCheck";
 import { isReactionOnly, reviewIncidents, type ReviewCandidate } from "./lib/incidentReview";
-import { MASTER_BY_CODE, asMasterCode, enforceCategoryRules, guessSubcategory, legacyOf, masterOf, subcategoryLabel, type MasterCode } from "./lib/incidentTypes";
+import { MASTER_BY_CODE, asMasterCode, enforceCategoryRules, guessSubcategory, legacyOf, masterOf, masterOfSub, SUBCATEGORY_CODES, subcategoryLabel, type MasterCode } from "./lib/incidentTypes";
 import { all, first, run, nowIso } from "./db";
 import { isTerrorism } from "./lib/terrorism";
 import { gateText, titleIsRelevant } from "./lib/titleGate";
@@ -169,6 +171,33 @@ async function placeChecked(
   if (bad) notes.push(`Location uncertain: ${bad}.`);
   return { q: cur, loc, notes, aiDate, aiUsed };
 }
+/** placeChecked, then the AI's check of the placing against the record and its article (lib/recordCheck.ts): a wrong
+ *  placing is replaced by the one the AI gives, checked the same way. A place an analyst taught is not second-guessed. */
+async function confirmedPlace(
+  env: Env,
+  description: string,
+  q: { countryCode: string; place: string | null; admin1: string | null; modelLat: number | null; modelLon: number | null },
+  text: string,
+  meta: { title: string | null; publishedAt: string | null } | null,
+  budget: GeocodeBudget
+): Promise<Awaited<ReturnType<typeof placeChecked>>> {
+  const checked = await placeChecked(env, q, text, meta, budget);
+  if (!meta || checked.loc.method === "curated" || text.trim().length < 60 || !description.trim()) return checked;
+  const fix = await aiCheckPlacement(env, {
+    description,
+    title: meta.title,
+    text,
+    publishedAt: meta.publishedAt,
+    at: { countryCode: checked.q.countryCode, place: checked.q.place, admin1: checked.q.admin1, label: checked.loc.label, lat: checked.loc.lat, lon: checked.loc.lon, precision: checked.loc.precision },
+  }).catch(() => null);
+  if (!fix) return checked;
+  const again = await placeChecked(env, { countryCode: fix.countryCode, place: fix.place, admin1: fix.admin1, modelLat: fix.lat, modelLon: fix.lon }, text, meta, budget);
+  // A corrected name the gazetteer cannot find is not traded for a located point in the same country.
+  if (again.loc.precision === "country" && checked.loc.precision !== "country" && again.q.countryCode === checked.q.countryCode) return checked;
+  if (again.notes.some((n) => n.startsWith("Location uncertain"))) return checked;
+  return { ...again, notes: [...again.notes, `Placing corrected by an AI check: ${fix.reason}`.slice(0, 300)] };
+}
+
 /** Nothing published longer ago than the active window can be about an
  *  event inside it, so older items are not collected, read or coded. */
 const CANDIDATE_MAX_AGE_HOURS = ACTIVE_WINDOW_HOURS;
@@ -275,7 +304,8 @@ async function ensureTables(env: Env): Promise<void> {
   // the statement fails harmlessly when the column is already there.
   // Taxonomy categories (lib/incidentTaxonomy.ts), added December 2026: each report's primary and secondary codes.
   // master_category and incident_type (its subcategory), added 12 December 2026: the master taxonomy (lib/incidentTypes.ts).
-  for (const col of ["taxonomy TEXT", "taxonomy_secondary TEXT", "incident_type TEXT", "master_category TEXT"]) {
+  // followup_n / followup_at (13 Dec 2026): how often a thin report has been searched for again (lib/followUp.ts).
+  for (const col of ["taxonomy TEXT", "taxonomy_secondary TEXT", "incident_type TEXT", "master_category TEXT", "followup_n INTEGER", "followup_at TEXT"]) {
     try {
       await env.DB.prepare(`ALTER TABLE escalation_reports ADD COLUMN ${col}`).run();
     } catch {
@@ -623,7 +653,7 @@ export function splitByPlace<T extends Pick<VerifiedReport, "countryCode" | "cou
 
 async function storeReports(env: Env, articleId: string, reports: VerifiedReport[], text: string, geocodeBudget: GeocodeBudget, meta: { title: string | null; publishedAt: string | null } | null = null): Promise<void> {
   for (const raw of reports.flatMap(splitByPlace)) {
-    const checked = await placeChecked(env, { countryCode: raw.countryCode, place: raw.place, admin1: raw.admin1, modelLat: raw.modelLat, modelLon: raw.modelLon }, text, meta, geocodeBudget);
+    const checked = await confirmedPlace(env, raw.whatHappened, { countryCode: raw.countryCode, place: raw.place, admin1: raw.admin1, modelLat: raw.modelLat, modelLon: raw.modelLon }, text, meta, geocodeBudget);
     const loc = checked.loc;
     const r = {
       ...raw,
@@ -932,7 +962,9 @@ async function ensureSituationTable(env: Env): Promise<void> {
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_situation_events_date ON situation_events (event_date)`),
   ]);
   // Added December 2026: the taxonomy category and whether the date was stated or is the publication date.
-  for (const col of ["taxonomy TEXT", "date_basis TEXT", "incident_type TEXT", "master_category TEXT"]) {
+  // followup_n / followup_at: searched for again (lib/followUp.ts); manual_by / manual_at: moved or edited by an analyst,
+  // after which nothing automatic changes it (13 Dec 2026).
+  for (const col of ["taxonomy TEXT", "date_basis TEXT", "incident_type TEXT", "master_category TEXT", "followup_n INTEGER", "followup_at TEXT", "manual_by TEXT", "manual_at TEXT"]) {
     try {
       await env.DB.prepare(`ALTER TABLE situation_events ADD COLUMN ${col}`).run();
     } catch {
@@ -984,7 +1016,7 @@ async function storeSituations(env: Env, c: Candidate, article: ArticleForCoding
 
 async function storeSituation(env: Env, c: Candidate, article: ArticleForCoding, v: VerifiedSituation, budget: GeocodeBudget, k = 0): Promise<void> {
   await ensureSituationTable(env);
-  const checked = await placeChecked(env, { countryCode: v.countryCode, place: v.place, admin1: v.admin1, modelLat: v.modelLat, modelLon: v.modelLon }, `${article.title}\n${article.text}`, { title: article.title, publishedAt: article.publishedAt }, budget);
+  const checked = await confirmedPlace(env, v.summary, { countryCode: v.countryCode, place: v.place, admin1: v.admin1, modelLat: v.modelLat, modelLon: v.modelLon }, `${article.title}\n${article.text}`, { title: article.title, publishedAt: article.publishedAt }, budget);
   let loc = checked.loc;
   v = { ...v, countryCode: checked.q.countryCode, countryName: countryName(checked.q.countryCode), place: checked.q.place, admin1: checked.q.admin1 };
   // One incident, one record: the AI compares it with what is already held for the country and days around it
@@ -993,8 +1025,20 @@ async function storeSituation(env: Env, c: Candidate, article: ArticleForCoding,
   const dup = await duplicateOf(env, c.id, { ...v, lat: loc.lat, lon: loc.lon, precision: loc.precision }).catch(() => null);
   if (dup?.kind === "report") return;
   if (dup) {
-    v = { ...v, type: dup.type ?? v.type, place: dup.place };
-    loc = { ...loc, lat: dup.lat, lon: dup.lon, precision: dup.precision as typeof loc.precision, label: dup.place ?? loc.label };
+    v = { ...v, type: dup.type ?? v.type };
+    const manual = await first<{ manual_at: string | null }>(env.DB, `SELECT manual_at FROM situation_events WHERE id = ?`, [dup.id]).catch(() => null);
+    if (!manual?.manual_at && (PRECISION_SCORE[loc.precision] ?? 0) > (PRECISION_SCORE[dup.precision] ?? 0)) {
+      // The new report places it better: the record already held moves to the new place (corrected as new
+      // information becomes available).
+      await run(
+        env.DB,
+        `UPDATE situation_events SET place = ?, lat = ?, lon = ?, precision = ? WHERE type = ? AND country_code = ? AND COALESCE(place, '') = ? AND abs(lat - ?) < 0.05 AND abs(lon - ?) < 0.05 AND manual_at IS NULL`,
+        [loc.precision === "country" ? null : loc.label, loc.lat, loc.lon, loc.precision, dup.type ?? v.type, v.countryCode, dup.place ?? "", dup.lat, dup.lon]
+      );
+    } else {
+      v = { ...v, place: dup.place };
+      loc = { ...loc, lat: dup.lat, lon: dup.lon, precision: dup.precision as typeof loc.precision, label: dup.place ?? loc.label };
+    }
   }
   await run(
     env.DB,
@@ -1055,8 +1099,92 @@ export async function getSituationEvents(env: Env, days = 7): Promise<SituationE
       taxonomy: asTaxonomyCode(r.taxonomy) ?? SITUATION_BY_ID[String(r.type)]?.taxonomy ?? null,
       incidentType: (r.incident_type as string | null | undefined) ?? null,
       masterCategory: asMasterCode(r.master_category) ?? masterOf(String(r.taxonomy ?? SITUATION_BY_ID[String(r.type)]?.taxonomy ?? ""), (r.incident_type as string | null) ?? null),
+      manual: !!r.manual_at,
     }))
   );
+}
+
+/** The event (all its stored rows) a map pin stands for; the pin's id is one of its rows. */
+export async function getSituationEvent(env: Env, id: string): Promise<SituationEvent | null> {
+  await ensureSituationTable(env);
+  const row = await first<{ event_date: string; country_code: string }>(env.DB, `SELECT event_date, country_code FROM situation_events WHERE id = ?`, [id]);
+  if (!row) return null;
+  const day = Date.parse(`${row.event_date}T12:00:00Z`);
+  const from = new Date(day - 6 * 86_400_000).toISOString().slice(0, 10);
+  const to = new Date(day + 6 * 86_400_000).toISOString().slice(0, 10);
+  const rows = await all<Record<string, unknown>>(env.DB, `SELECT * FROM situation_events WHERE country_code = ? AND event_date BETWEEN ? AND ?`, [row.country_code, from, to]);
+  const events = groupSituationRows(
+    rows.map((r) => ({
+      id: String(r.id), articleId: String(r.article_id), url: String(r.url), domain: String(r.domain), title: String(r.title),
+      type: String(r.type), category: r.category as SituationRow["category"], severity: Number(r.severity) as SituationRow["severity"],
+      countryCode: String(r.country_code), countryName: String(r.country_name), place: (r.place as string | null) ?? null,
+      lat: Number(r.lat), lon: Number(r.lon), precision: String(r.precision), eventDate: String(r.event_date),
+      deaths: r.deaths == null ? null : Number(r.deaths), affected: r.affected == null ? null : Number(r.affected),
+      summary: String(r.summary), quote: String(r.quote), confidence: String(r.confidence),
+      taxonomy: asTaxonomyCode(r.taxonomy) ?? null, incidentType: (r.incident_type as string | null) ?? null,
+      masterCategory: asMasterCode(r.master_category), manual: !!r.manual_at,
+    }))
+  );
+  return events.find((e) => e.ids.includes(id)) ?? null;
+}
+
+/** Admin: move an event's pin. Every row of the event moves, and nothing automatic moves it again. */
+export async function relocateSituation(env: Env, id: string, to: { lat: number; lon: number; label: string | null; countryCode?: string | null; userId: string }): Promise<SituationEvent | null> {
+  const ev = await getSituationEvent(env, id);
+  if (!ev) return null;
+  const code = to.countryCode ?? countryAt(to.lat, to.lon) ?? ev.countryCode;
+  const marks = ev.ids.map(() => "?").join(",");
+  await run(
+    env.DB,
+    `UPDATE situation_events SET country_code = ?, country_name = ?, place = ?, lat = ?, lon = ?, precision = 'place', manual_by = ?, manual_at = ? WHERE id IN (${marks})`,
+    [code, countryName(code), to.label ?? ev.place, to.lat, to.lon, to.userId, nowIso(), ...ev.ids]
+  );
+  return getSituationEvent(env, id);
+}
+
+/** Admin: correct an event's category, subcategory, description or date. Fields left out keep their value. */
+export async function editSituation(
+  env: Env,
+  id: string,
+  edit: { masterCategory?: string | null; incidentType?: string | null; summary?: string | null; eventDate?: string | null; userId: string }
+): Promise<SituationEvent | null> {
+  const ev = await getSituationEvent(env, id);
+  if (!ev) return null;
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  if (edit.masterCategory !== undefined) {
+    sets.push("master_category = ?");
+    args.push(asMasterCode(edit.masterCategory) ?? null);
+  }
+  if (edit.incidentType !== undefined) {
+    const sub = edit.incidentType && SUBCATEGORY_CODES.includes(edit.incidentType) ? edit.incidentType : null;
+    sets.push("incident_type = ?");
+    args.push(sub);
+    // A subcategory belongs to one category: choosing it sets the category too.
+    if (sub && edit.masterCategory === undefined) {
+      sets.push("master_category = ?");
+      args.push(masterOfSub(sub));
+    }
+  }
+  if (edit.summary && edit.summary.trim()) {
+    sets.push("summary = ?");
+    args.push(edit.summary.trim().slice(0, 2000));
+  }
+  if (edit.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(edit.eventDate)) {
+    sets.push("event_date = ?, date_basis = 'stated'");
+    args.push(edit.eventDate);
+  }
+  if (!sets.length) return ev;
+  await run(env.DB, `UPDATE situation_events SET ${sets.join(", ")}, manual_by = ?, manual_at = ? WHERE id IN (${ev.ids.map(() => "?").join(",")})`, [...args, edit.userId, nowIso(), ...ev.ids]);
+  return getSituationEvent(env, id);
+}
+
+/** Admin: take an event off the map (not an incident, or wrong). */
+export async function removeSituation(env: Env, id: string): Promise<SituationEvent | null> {
+  const ev = await getSituationEvent(env, id);
+  if (!ev) return null;
+  await run(env.DB, `DELETE FROM situation_events WHERE id IN (${ev.ids.map(() => "?").join(",")})`, ev.ids);
+  return ev;
 }
 
 // ── Incidents ────────────────────────────────────────────────────────────
@@ -2053,6 +2181,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await recategoriseOnce(env).catch((err) => console.error("[escalation] recategorise failed", err));
     await dropReactionsOnce(env).catch((err) => console.error("[escalation] reaction clean-up failed", err));
     await dedupeHeldRecords(env).catch((err) => console.error("[escalation] duplicate clean-up failed", err));
+    await followUpThinRecords(env).catch((err) => console.error("[escalation] follow-up failed", err));
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
     await restoreTsoronaOnce(env).catch((err) => console.error("[escalation] restoring the Tsorona incident failed", err));
     await separateIrobOnce(env).catch((err) => console.error("[escalation] separating the Irob incident failed", err));
@@ -3080,7 +3209,7 @@ export async function dedupeHeldRecords(env: Env, budget = 40): Promise<{ checke
       out.checked++;
       const hit = await sameIncident(env, { description: r.summary, date: r.event_date, place: r.place, category: r.master_category }, near);
       if (!hit) continue;
-      await run(env.DB, `UPDATE situation_events SET type = ?, place = ?, lat = ?, lon = ?, precision = ? WHERE id = ?`, [hit.type ?? r.type, hit.place, hit.lat, hit.lon, hit.precision, r.id]);
+      await run(env.DB, `UPDATE situation_events SET type = ?, place = ?, lat = ?, lon = ?, precision = ? WHERE id = ? AND manual_at IS NULL`, [hit.type ?? r.type, hit.place, hit.lat, hit.lon, hit.precision, r.id]);
       out.merged++;
     }
     await setState(env, sitKey, rows.length < 200 && out.checked < budget ? "done" : cursor);
@@ -3135,6 +3264,170 @@ export async function dedupeHeldRecords(env: Env, budget = 40): Promise<{ checke
   }
   out.done = (await getState(env, sitKey)) === "done" && (await getState(env, incKey)) === "done";
   if (out.checked) console.log("[dedupe]", JSON.stringify(out));
+  return out;
+}
+
+// ── Following up thin records (lib/followUp.ts) ─────────────────────────
+
+const FOLLOW_UP_PER_TICK = 8;
+const FOLLOW_UP_HOURS = 72;
+const FOLLOW_UP_EVERY_HOURS = 3;
+const FOLLOW_UP_MAX = 8;
+/** Marks a record as done with following up. */
+const FOLLOW_UP_DONE = 99;
+
+const urlKey = (u: string) => {
+  let h = 0;
+  for (let i = 0; i < u.length; i++) h = (Math.imul(h, 31) + u.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+};
+
+/**
+ * The standing rule (13 Dec 2026): a record stored without where, when, who or how it happened is searched for again
+ * online, and kept under watch for three days — searched every three hours — and corrected as other publications
+ * give the details. What they add is written into the record (a better place moves the pin); each publication found
+ * is added as a source. Records an analyst has moved or edited are left alone.
+ */
+export async function followUpThinRecords(env: Env, budget = FOLLOW_UP_PER_TICK): Promise<{ checked: number; updated: number }> {
+  await ensureTables(env);
+  await ensureSituationTable(env);
+  const out = { checked: 0, updated: 0 };
+  const since = new Date(Date.now() - FOLLOW_UP_HOURS * 3_600_000).toISOString();
+  const due = new Date(Date.now() - FOLLOW_UP_EVERY_HOURS * 3_600_000).toISOString();
+  const geo: GeocodeBudget = { remaining: 4 };
+
+  // Non-armed records: one per event (rows of one event share type, place and point).
+  type Sit = { id: string; article_id: string; url: string; domain: string; title: string; type: string; category: string; severity: number; country_code: string; country_name: string; place: string | null; lat: number; lon: number; precision: string; event_date: string; deaths: number | null; affected: number | null; summary: string; quote: string; confidence: string; taxonomy: string | null; date_basis: string | null; incident_type: string | null; master_category: string | null };
+  const sits = await all<Sit>(
+    env.DB,
+    `SELECT id, article_id, url, domain, title, type, category, severity, country_code, country_name, place, lat, lon, precision, event_date, deaths, affected, summary, quote, confidence, taxonomy, date_basis, incident_type, master_category
+       FROM situation_events WHERE created_at >= ? AND manual_at IS NULL AND COALESCE(followup_n, 0) < ? AND (followup_at IS NULL OR followup_at < ?)
+      ORDER BY COALESCE(followup_n, 0), created_at DESC LIMIT 80`,
+    [since, FOLLOW_UP_MAX, due]
+  ).catch(() => [] as Sit[]);
+  const seen = new Set<string>();
+  for (const r of sits) {
+    if (out.checked >= budget) break;
+    const key = `${r.type}|${r.place ?? ""}|${r.lat.toFixed(2)},${r.lon.toFixed(2)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const same = `type = ? AND country_code = ? AND COALESCE(place, '') = ? AND abs(lat - ?) < 0.05 AND abs(lon - ?) < 0.05 AND manual_at IS NULL`;
+    const sameArgs = [r.type, r.country_code, r.place ?? "", r.lat, r.lon];
+    const rec = { description: r.summary, countryCode: r.country_code, place: r.place, admin1: null, precision: r.precision, eventDate: r.event_date, dateBasis: r.date_basis, actors: null, category: r.master_category };
+    if (!missingDetails(rec).length) {
+      await run(env.DB, `UPDATE situation_events SET followup_n = ? WHERE ${same}`, [FOLLOW_UP_DONE, ...sameArgs]);
+      continue;
+    }
+    out.checked++;
+    await run(env.DB, `UPDATE situation_events SET followup_n = COALESCE(followup_n, 0) + 1, followup_at = ? WHERE ${same}`, [nowIso(), ...sameArgs]);
+    const known = (await all<{ url: string }>(env.DB, `SELECT url FROM situation_events WHERE ${same}`, sameArgs)).map((x) => x.url);
+    const upd = await followUp(env, rec, known).catch(() => null);
+    if (!upd) continue;
+    out.updated++;
+    let place = r.place, lat = r.lat, lon = r.lon, precision = r.precision, country = r.country_code;
+    if (upd.place || upd.admin1) {
+      const c = await placeChecked(env, { countryCode: upd.countryCode ?? r.country_code, place: upd.place, admin1: upd.admin1, modelLat: upd.lat, modelLon: upd.lon }, upd.description ?? r.summary, null, geo);
+      if (!c.notes.some((n) => n.startsWith("Location uncertain")) && (PRECISION_SCORE[c.loc.precision] ?? 0) > (PRECISION_SCORE[r.precision] ?? 0)) {
+        place = c.loc.precision === "country" ? null : c.loc.label;
+        lat = c.loc.lat;
+        lon = c.loc.lon;
+        precision = c.loc.precision;
+        country = c.q.countryCode;
+      }
+    }
+    const date = upd.eventDate && r.date_basis !== "stated" ? upd.eventDate : r.event_date;
+    const basis = upd.eventDate && r.date_basis !== "stated" ? "stated" : r.date_basis;
+    const summary = upd.description && upd.description.length > r.summary.length ? upd.description : r.summary;
+    const deaths = upd.deaths != null && upd.deaths > (r.deaths ?? 0) ? upd.deaths : r.deaths;
+    const n = upd.missingAfter.length ? null : FOLLOW_UP_DONE;
+    await run(
+      env.DB,
+      `UPDATE situation_events SET country_code = ?, country_name = ?, place = ?, lat = ?, lon = ?, precision = ?, event_date = ?, date_basis = ?, summary = ?, deaths = ?, followup_n = COALESCE(?, followup_n) WHERE ${same}`,
+      [country, countryName(country), place, lat, lon, precision, date, basis, summary, deaths, n, ...sameArgs]
+    );
+    // Each other publication becomes a source of the same event.
+    for (const f of upd.sources) {
+      await run(
+        env.DB,
+        `INSERT OR IGNORE INTO situation_events (id, article_id, url, domain, title, type, category, severity, country_code, country_name, place, lat, lon, precision, event_date, deaths, affected, summary, quote, confidence, created_at, taxonomy, date_basis, incident_type, master_category, followup_n)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [`sit:fu:${urlKey(f.url)}`, `fu:${urlKey(f.url)}`, f.url, f.domain, f.title, r.type, r.category, r.severity, country, countryName(country), place, lat, lon, precision, date, deaths, r.affected, summary, "", "medium", nowIso(), r.taxonomy, basis, r.incident_type, r.master_category, FOLLOW_UP_DONE]
+      );
+    }
+  }
+
+  // Armed-conflict reports: one per incident.
+  type Rep = { id: string; incident_id: string | null; country_code: string; place: string | null; admin1: string | null; lat: number; lon: number; geo_precision: string; event_date: string; date_basis: string; actors: string; what_happened: string; master_category: string | null; fatalities: number | null; notes: string; url: string };
+  const reps = await all<Rep>(
+    env.DB,
+    `SELECT r.id, r.incident_id, r.country_code, r.place, r.admin1, r.lat, r.lon, r.geo_precision, r.event_date, r.date_basis, r.actors, r.what_happened, r.master_category, r.fatalities, r.notes, a.url
+       FROM escalation_reports r JOIN escalation_articles a ON a.id = r.article_id
+      WHERE r.created_at >= ? AND COALESCE(r.followup_n, 0) < ? AND (r.followup_at IS NULL OR r.followup_at < ?) AND COALESCE(r.incident_id, '') != 'stale'
+        AND NOT EXISTS (SELECT 1 FROM escalation_incidents i WHERE i.id = r.incident_id AND i.manual_lat IS NOT NULL)
+      ORDER BY COALESCE(r.followup_n, 0), r.created_at DESC LIMIT 80`,
+    [since, FOLLOW_UP_MAX, due]
+  ).catch(() => [] as Rep[]);
+  const seenInc = new Set<string>();
+  for (const r of reps) {
+    if (out.checked >= budget * 2) break;
+    const k = r.incident_id ?? r.id;
+    if (seenInc.has(k)) continue;
+    seenInc.add(k);
+    let actors: string[] = [];
+    try {
+      actors = (JSON.parse(r.actors) as unknown[]).map((a) => (typeof a === "string" ? a : String((a as { name?: string })?.name ?? ""))).filter(Boolean);
+    } catch {
+      // none
+    }
+    const rec = { description: r.what_happened, countryCode: r.country_code, place: r.place, admin1: r.admin1, precision: r.geo_precision, eventDate: r.event_date.slice(0, 10), dateBasis: r.date_basis, actors, category: r.master_category };
+    const scope = r.incident_id ? `incident_id = ?` : `id = ?`;
+    if (!missingDetails(rec).length) {
+      await run(env.DB, `UPDATE escalation_reports SET followup_n = ? WHERE ${scope}`, [FOLLOW_UP_DONE, k]);
+      continue;
+    }
+    out.checked++;
+    await run(env.DB, `UPDATE escalation_reports SET followup_n = COALESCE(followup_n, 0) + 1, followup_at = ? WHERE ${scope}`, [nowIso(), k]);
+    const known = (await all<{ url: string }>(env.DB, `SELECT a.url FROM escalation_reports r JOIN escalation_articles a ON a.id = r.article_id WHERE r.${scope}`, [k])).map((x) => x.url);
+    const upd = await followUp(env, rec, known).catch(() => null);
+    if (!upd) continue;
+    out.updated++;
+    const note = `Followed up: ${upd.sources.map((f: FollowFound) => f.domain).join(", ")} added ${[upd.place && "the place", upd.eventDate && "the date", upd.actors && "who was involved", upd.description && "details"].filter(Boolean).join(", ") || "detail"}.`;
+    const notes = (() => {
+      try {
+        return JSON.stringify([...(JSON.parse(r.notes) as string[]), note]);
+      } catch {
+        return JSON.stringify([note]);
+      }
+    })();
+    await run(
+      env.DB,
+      `UPDATE escalation_reports SET what_happened = ?, actors = ?, fatalities = ?, event_date = ?, date_basis = ?, notes = ?, followup_n = COALESCE(?, followup_n) WHERE id = ?`,
+      [
+        upd.description && upd.description.length > r.what_happened.length ? upd.description : r.what_happened,
+        upd.actors && !actors.length ? JSON.stringify(upd.actors) : r.actors,
+        upd.deaths != null && upd.deaths > (r.fatalities ?? 0) ? upd.deaths : r.fatalities,
+        upd.eventDate && r.date_basis !== "stated" ? upd.eventDate : r.event_date,
+        upd.eventDate && r.date_basis !== "stated" ? "stated" : r.date_basis,
+        notes,
+        upd.missingAfter.length ? null : FOLLOW_UP_DONE,
+        r.id,
+      ]
+    );
+    if (upd.place || upd.admin1) {
+      const c = await placeChecked(env, { countryCode: upd.countryCode ?? r.country_code, place: upd.place, admin1: upd.admin1, modelLat: upd.lat, modelLon: upd.lon }, upd.description ?? r.what_happened, null, geo);
+      if (!c.notes.some((n) => n.startsWith("Location uncertain")) && (PRECISION_SCORE[c.loc.precision] ?? 0) > (PRECISION_SCORE[r.geo_precision] ?? 0)) {
+        // The incident's vaguer reports move with it; they are placed into an incident again on the next pass.
+        const better = Object.entries(PRECISION_SCORE).filter(([, v]) => v < (PRECISION_SCORE[c.loc.precision] ?? 0)).map(([p]) => p);
+        await run(
+          env.DB,
+          `UPDATE escalation_reports SET country_code = ?, country_name = ?, place = ?, admin1 = ?, lat = ?, lon = ?, geo_precision = ?, geo_method = ?, geo_label = ?, incident_id = NULL
+            WHERE ${scope} AND geo_precision IN (${better.map(() => "?").join(",")})`,
+          [c.q.countryCode, countryName(c.q.countryCode), c.q.place, c.q.admin1, c.loc.lat, c.loc.lon, c.loc.precision, c.loc.method, c.loc.label, k, ...better]
+        );
+      }
+    }
+  }
+  if (out.checked) console.log("[follow-up]", JSON.stringify(out));
   return out;
 }
 
