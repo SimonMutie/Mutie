@@ -42,3 +42,23 @@ describe("one incident, one record", () => {
     expect(await sameIncident(env, { description: "x", date: "2026-12-12", place: null, category: null }, [])).toBeNull();
   });
 });
+
+import { sweepCandidates, type SweepItem } from "../src/lib/duplicateCheck";
+describe("the standing duplicate sweep", () => {
+  const it0 = (key: string, p: Partial<SweepItem> = {}): SweepItem => ({
+    key, kind: "situation", countryCode: "SO", date: "2026-12-12", lat: 3.1167, lon: 43.65, precision: "place", category: "ACC",
+    description: "A military helicopter crashed near Baidoa airport, killing four crew.", place: "Baidoa", sources: 1, manual: false, ...p,
+  });
+  it("offers the three Baidoa helicopter crashes to each other, across layers and categories", () => {
+    const out = sweepCandidates([
+      it0("s:1"),
+      it0("i:2", { kind: "incident", category: "STF", description: "Somali army helicopter crash in Baidoa kills four crew members." }),
+      it0("s:3", { date: "2026-12-13", lat: 3.12, lon: 43.66, description: "Military helicopter crashed at Baidoa airport, four killed" }),
+    ]);
+    const last = out.find((o) => o.item.key === "s:3")!;
+    expect(last.cands.map((c) => c.key).sort()).toEqual(["i:2", "s:1"]);
+  });
+  it("does not offer a crash in Mogadishu", () => {
+    expect(sweepCandidates([it0("a"), it0("b", { lat: 2.0469, lon: 45.3182, place: "Mogadishu" })])).toEqual([]);
+  });
+});
