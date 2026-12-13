@@ -41,7 +41,8 @@ describe("verifying a non-armed event from the coder", () => {
   it("rejects an invented quote, a wrong reason, or an old date, and drops an unquoted figure", () => {
     expect(verifySituation(raw({ quote: "an epidemic swept across the whole country overnight" }), article, now)).toBeNull();
     expect(verifySituation(raw({}, "not_security_related"), article, now)).toBeNull();
-    expect(verifySituation(raw({ event_date: "2026-10-01" }), article, now)).toBeNull();
+    // No window since 13 Dec 2026: an older date is kept.
+    expect(verifySituation(raw({ event_date: "2026-10-01" }), article, now)).not.toBeNull();
     expect(verifySituation(raw({ deaths_quote: "nothing like this" }), article, now)?.deaths).toBeNull();
   });
 });
