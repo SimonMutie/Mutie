@@ -2182,6 +2182,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await dropReactionsOnce(env).catch((err) => console.error("[escalation] reaction clean-up failed", err));
     await dedupeHeldRecords(env).catch((err) => console.error("[escalation] duplicate clean-up failed", err));
     await followUpThinRecords(env).catch((err) => console.error("[escalation] follow-up failed", err));
+    await recheckPlacements(env).catch((err) => console.error("[escalation] placement re-check failed", err));
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
     await restoreTsoronaOnce(env).catch((err) => console.error("[escalation] restoring the Tsorona incident failed", err));
     await separateIrobOnce(env).catch((err) => console.error("[escalation] separating the Irob incident failed", err));
@@ -3264,6 +3265,132 @@ export async function dedupeHeldRecords(env: Env, budget = 40): Promise<{ checke
   }
   out.done = (await getState(env, sitKey)) === "done" && (await getState(env, incKey)) === "done";
   if (out.checked) console.log("[dedupe]", JSON.stringify(out));
+  return out;
+}
+
+// ── Re-checking stored placings (13 Dec 2026, "fighting in Baidoa logged in Mogadishu") ──────────
+
+const SEAT_CITIES = new Set(
+  ["mogadishu", "khartoum", "port sudan", "juba", "addis ababa", "kinshasa", "bamako", "niamey", "ouagadougou", "ndjamena", "n'djamena", "bangui", "abuja", "nairobi", "kampala", "kigali", "bujumbura", "dodoma", "dar es salaam", "maputo", "tripoli", "cairo", "asmara", "djibouti", "hargeisa", "garowe", "yaounde", "yaoundé", "nouakchott", "dakar", "conakry", "lome", "lomé", "cotonou", "accra", "lusaka", "lilongwe", "harare", "luanda", "brazzaville", "libreville", "sanaa", "aden"]
+);
+/** A stored placing worth a second look: placed only at a state, region or country, at a capital, or at a place the
+ *  record's own description does not name. */
+export function suspectPlacing(description: string, place: string | null, precision: string): boolean {
+  if (precision !== "place" && precision !== "approximate") return true;
+  const name = (place ?? "").split(",")[0].trim().toLowerCase();
+  if (!name) return true;
+  if (SEAT_CITIES.has(name)) return true;
+  return !normalizeForMatch(description).includes(normalizeForMatch(name));
+}
+
+/**
+ * Every record of the last 14 days stored before the AI placing check (or placed by an older rule) is looked at
+ * again: one whose placing is suspect (suspectPlacing) has its article read again and the AI says where it happened;
+ * a wrong placing is corrected (a report then finds its incident again). Reports that sit far from the incident they
+ * were joined to — by a place rule or a duplicate match — are taken out of it to find the right one. Done a few
+ * dozen at a time until all are checked; records moved by an analyst are left alone.
+ */
+export async function recheckPlacements(env: Env, budget = 30): Promise<{ checked: number; moved: number; detached: number }> {
+  await ensureTables(env);
+  await ensureSituationTable(env);
+  const out = { checked: 0, moved: 0, detached: 0 };
+  const startKey = "recheck_place_start_2026_12_13";
+  let start = await getState(env, startKey);
+  if (!start) await setState(env, startKey, (start = nowIso()));
+  const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+  const geo: GeocodeBudget = { remaining: 6 };
+  const textOf = async (url: string | null, fallback: string, title: string | null) => {
+    const a = url ? await readArticle(url).catch(() => null) : null;
+    return { text: a?.text && a.text.length > 200 ? `${a.title ?? title ?? ""}\n${a.text}` : fallback, title: a?.title ?? title, publishedAt: a?.publishedAt ?? null };
+  };
+
+  // Reports far from their incident: out of it, to be placed in the right one.
+  if ((await getState(env, "recheck_detach_2026_12_13")) !== "1") {
+    const rows = await all<{ id: string; lat: number; lon: number; geo_precision: string; ilat: number; ilon: number; iprec: string }>(
+      env.DB,
+      `SELECT r.id, r.lat, r.lon, r.geo_precision, i.lat AS ilat, i.lon AS ilon, i.geo_precision AS iprec FROM escalation_reports r JOIN escalation_incidents i ON i.id = r.incident_id
+        WHERE r.created_at >= ? AND i.status = 'active' AND i.manual_lat IS NULL`,
+      [since]
+    );
+    for (const r of rows) {
+      if (!isPointLevel(r.geo_precision as GeoPrecision) || !isPointLevel(r.iprec as GeoPrecision)) continue;
+      if (distanceKm(r.lat, r.lon, r.ilat, r.ilon) <= CLUSTER_RADIUS_KM * 1.5) continue;
+      await run(env.DB, "UPDATE escalation_reports SET incident_id = NULL WHERE id = ?", [r.id]);
+      out.detached++;
+    }
+    await setState(env, "recheck_detach_2026_12_13", "1");
+  }
+
+  // Non-armed records.
+  const sitKey = "recheck_sit_cursor_2026_12_13";
+  let cur = (await getState(env, sitKey)) ?? "";
+  if (cur !== "done") {
+    const rows = await all<{ id: string; url: string; title: string; type: string; country_code: string; place: string | null; lat: number; lon: number; precision: string; summary: string; quote: string; created_at: string; event_date: string }>(
+      env.DB,
+      `SELECT id, url, title, type, country_code, place, lat, lon, precision, summary, quote, created_at, event_date FROM situation_events
+        WHERE created_at >= ? AND created_at > ? AND created_at < ? AND manual_at IS NULL ORDER BY created_at LIMIT 300`,
+      [since, cur, start]
+    );
+    let finished = true;
+    for (const r of rows) {
+      if (out.checked >= budget) {
+        finished = false;
+        break;
+      }
+      cur = r.created_at;
+      if (!suspectPlacing(r.summary, r.place, r.precision)) continue;
+      out.checked++;
+      const a = await textOf(r.url.startsWith("http") ? r.url : null, `${r.title}\n${r.summary}\n${r.quote}`, r.title);
+      const fix = await aiCheckPlacement(env, { description: r.summary, title: a.title, text: a.text, publishedAt: a.publishedAt, at: { countryCode: r.country_code, place: r.place, admin1: null, label: r.place, lat: r.lat, lon: r.lon, precision: r.precision } }).catch(() => null);
+      if (!fix) continue;
+      const c = await placeChecked(env, { countryCode: fix.countryCode, place: fix.place, admin1: fix.admin1, modelLat: fix.lat, modelLon: fix.lon }, a.text, null, geo);
+      if (c.notes.some((n) => n.startsWith("Location uncertain")) || (c.loc.precision === "country" && r.precision !== "country" && c.q.countryCode === r.country_code)) continue;
+      await run(
+        env.DB,
+        `UPDATE situation_events SET country_code = ?, country_name = ?, place = ?, lat = ?, lon = ?, precision = ? WHERE id = ? AND manual_at IS NULL`,
+        [c.q.countryCode, countryName(c.q.countryCode), c.loc.precision === "country" ? null : c.loc.label, c.loc.lat, c.loc.lon, c.loc.precision, r.id]
+      );
+      out.moved++;
+    }
+    await setState(env, sitKey, finished && rows.length < 300 ? "done" : cur);
+  }
+
+  // Armed-conflict reports.
+  const repKey = "recheck_rep_cursor_2026_12_13";
+  let rcur = (await getState(env, repKey)) ?? "";
+  if (rcur !== "done" && out.checked < budget) {
+    const rows = await all<{ id: string; url: string; title: string | null; country_code: string; place: string | null; admin1: string | null; geo_label: string | null; lat: number; lon: number; geo_precision: string; what_happened: string; excerpt: string | null; created_at: string; pinned: number }>(
+      env.DB,
+      `SELECT r.id, a.url, a.title, r.country_code, r.place, r.admin1, r.geo_label, r.lat, r.lon, r.geo_precision, r.what_happened, r.excerpt, r.created_at,
+              (SELECT COUNT(*) FROM escalation_incidents i WHERE i.id = r.incident_id AND i.manual_lat IS NOT NULL) AS pinned
+         FROM escalation_reports r JOIN escalation_articles a ON a.id = r.article_id
+        WHERE r.created_at >= ? AND r.created_at > ? AND r.created_at < ? ORDER BY r.created_at LIMIT 300`,
+      [since, rcur, start]
+    );
+    let finished = true;
+    for (const r of rows) {
+      if (out.checked >= budget) {
+        finished = false;
+        break;
+      }
+      rcur = r.created_at;
+      if (r.pinned || !suspectPlacing(r.what_happened, r.place ?? r.geo_label, r.geo_precision)) continue;
+      out.checked++;
+      const a = await textOf(r.url, `${r.title ?? ""}\n${r.what_happened}\n${r.excerpt ?? ""}`, r.title);
+      const fix = await aiCheckPlacement(env, { description: r.what_happened, title: a.title, text: a.text, publishedAt: a.publishedAt, at: { countryCode: r.country_code, place: r.place, admin1: r.admin1, label: r.geo_label, lat: r.lat, lon: r.lon, precision: r.geo_precision } }).catch(() => null);
+      if (!fix) continue;
+      const c = await placeChecked(env, { countryCode: fix.countryCode, place: fix.place, admin1: fix.admin1, modelLat: fix.lat, modelLon: fix.lon }, a.text, null, geo);
+      if (c.notes.some((n) => n.startsWith("Location uncertain")) || (c.loc.precision === "country" && r.geo_precision !== "country" && c.q.countryCode === r.country_code)) continue;
+      await run(
+        env.DB,
+        `UPDATE escalation_reports SET country_code = ?, country_name = ?, place = ?, admin1 = ?, lat = ?, lon = ?, geo_precision = ?, geo_method = ?, geo_label = ?, incident_id = NULL WHERE id = ?`,
+        [c.q.countryCode, countryName(c.q.countryCode), c.q.place, c.q.admin1, c.loc.lat, c.loc.lon, c.loc.precision, c.loc.method, c.loc.label, r.id]
+      );
+      out.moved++;
+    }
+    await setState(env, repKey, finished && rows.length < 300 ? "done" : rcur);
+  }
+  if (out.checked || out.detached) console.log("[placing re-check]", JSON.stringify(out));
   return out;
 }
 
