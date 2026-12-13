@@ -94,6 +94,8 @@ export interface PictureIncident {
   url?: string | null;
   /** The escalation incident it belongs to (a Lens report), when it does. */
   incidentId?: string | null;
+  /** The record behind the pin, for editing it on the map (lib/pinEdits.ts): sit:, inc:, db: or stg:. */
+  ref?: string | null;
   /** Days before the digest's day (0 = the day itself). */
   age?: number;
   day?: string;
@@ -159,6 +161,8 @@ interface Row {
   url?: string | null;
   /** The escalation incident a Lens report belongs to. */
   incidentId?: string | null;
+  /** The record behind it (lib/pinEdits.ts). */
+  ref?: string | null;
   sector: string | null;
   sector_code?: string | null;
   /** Master taxonomy primary category (lib/incidentTypes.ts), when the source gives it. */
@@ -203,7 +207,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     const hasCode = await env.DB.prepare("SELECT 1 FROM pragma_table_info('incidents') WHERE name = 'sector_code'").first().catch(() => null);
     const hasRaw = await env.DB.prepare("SELECT 1 FROM pragma_table_info('incidents') WHERE name = 'raw_row'").first().catch(() => null);
     const r = await env.DB.prepare(
-      `SELECT ${INCIDENT_DAY_SQL} AS d, country, province, county, city, precise_location, latitude, longitude, sector, ${hasCode ? "sector_code" : "NULL AS sector_code"},
+      `SELECT 'db:' || id AS ref, ${INCIDENT_DAY_SQL} AS d, country, province, county, city, precise_location, latitude, longitude, sector, ${hasCode ? "sector_code" : "NULL AS sector_code"},
               actor, interest_group, tactic, details, ${deaths} AS deaths, COALESCE(kidnappings_ngo,0) AS kidnapped, 1 AS reviewed,
               ${hasRaw ? `CASE WHEN json_valid(raw_row) THEN COALESCE(json_extract(raw_row, '$.source_url'), json_extract(raw_row, '$.url'), json_extract(raw_row, '$.link'),
                 json_extract(raw_row, '$.Link'), json_extract(raw_row, '$.Source URL'), json_extract(raw_row, '$.Source')) END` : "NULL"} AS url
@@ -218,9 +222,9 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
   let awaiting = 0;
   try {
     const r = await env.DB.prepare(
-      `SELECT row_json, source_url FROM incident_staging WHERE status != 'rejected' AND pushed_at IS NULL AND batch_date BETWEEN ? AND ? LIMIT 3000`
-    ).bind(shift(day, -1), shift(day, 1)).all<{ row_json: string; source_url: string | null }>();
-    for (const { row_json, source_url } of r.results ?? []) {
+      `SELECT id, row_json, source_url FROM incident_staging WHERE status != 'rejected' AND pushed_at IS NULL AND batch_date BETWEEN ? AND ? LIMIT 3000`
+    ).bind(shift(day, -1), shift(day, 1)).all<{ id: string; row_json: string; source_url: string | null }>();
+    for (const { id: stagedId, row_json, source_url } of r.results ?? []) {
       let s: Record<string, unknown>;
       try { s = JSON.parse(row_json); } catch { continue; }
       const d = String(s.date ?? "").slice(0, 10);
@@ -236,7 +240,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
         sector: (s.sector as string) ?? null, sector_code: (s.sector_code as string) ?? null, actor: (s.actor as string) ?? null, interest_group: (s.interest_group as string) ?? null,
         tactic: (s.tactic as string) ?? null, details: (s.details as string) ?? null,
         deaths: num("civilian_death_child") + num("civilian_death_female") + num("civilian_death_male") + num("civilian_death_unknown"),
-        kidnapped: num("kidnappings_ngo"), reviewed: 0, url: source_url,
+        kidnapped: num("kidnappings_ngo"), reviewed: 0, url: source_url, ref: `stg:${stagedId}`,
       });
       awaiting++;
     }
@@ -260,17 +264,22 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
   let monitorCount = 0;
   const hasArticles = await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'escalation_articles'").first().catch(() => null);
   const hasMaster = await env.DB.prepare("SELECT 1 FROM pragma_table_info('escalation_reports') WHERE name = 'master_category'").first().catch(() => null);
+  // A deleted or merged incident's reports are not drawn (13 Dec 2026).
+  const hasIncidents = await env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'escalation_incidents'").first().catch(() => null);
   try {
     const r = await env.DB.prepare(
       `SELECT incident_id, event_date, place, admin1, country_name, lat, lon, actors, indicators, fatalities, what_happened, ${hasMaster ? "master_category, taxonomy, incident_type" : "NULL AS master_category, NULL AS taxonomy, NULL AS incident_type"},
               ${hasArticles ? "(SELECT url FROM escalation_articles a WHERE a.id = escalation_reports.article_id)" : "NULL"} AS url
          FROM escalation_reports WHERE country_code IN (${codes.map(lit).join(",")}) AND substr(event_date,1,10) BETWEEN ? AND ?
-           ${hasArticles ? "AND COALESCE((SELECT text_basis FROM escalation_articles a WHERE a.id = escalation_reports.article_id), '') != 'headline'" : ""} LIMIT 5000`
+           ${hasArticles ? "AND COALESCE((SELECT text_basis FROM escalation_articles a WHERE a.id = escalation_reports.article_id), '') != 'headline'" : ""}
+           ${hasIncidents ? "AND (incident_id IS NULL OR incident_id = 'stale' OR NOT EXISTS (SELECT 1 FROM escalation_incidents i WHERE i.id = escalation_reports.incident_id AND i.status = 'dismissed'))" : ""}
+         ORDER BY event_date DESC LIMIT 5000`
     ).bind(from, day).all<{ incident_id: string | null; event_date: string; place: string | null; admin1: string | null; country_name: string; lat: number; lon: number; actors: string; indicators: string; fatalities: number | null; what_happened: string; master_category: string | null; taxonomy: string | null; incident_type: string | null; url: string | null }>();
     const seen = new Set<string>();
     for (const e of r.results ?? []) {
       const d = e.event_date.slice(0, 10);
-      const k = `${e.incident_id ?? ""}|${d}|${Math.round(e.lat * 10)}|${Math.round(e.lon * 10)}`;
+      // One pin per incident (13 Dec 2026): its reports on different days are one incident, not one pin a day.
+      const k = e.incident_id && e.incident_id !== "stale" ? `i:${e.incident_id}` : `${d}|${Math.round(e.lat * 10)}|${Math.round(e.lon * 10)}`;
       if (seen.has(k) || rows.some((x) => near(x, e.lat, e.lon, d, e.place))) continue;
       seen.add(k);
       let actors: string[] = [];
@@ -281,7 +290,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
       rows.push({
         d, country: e.country_name, province: e.admin1, county: null, city: null, precise_location: e.place, latitude: e.lat, longitude: e.lon,
         sector: null, sector_code: null, category: asMasterCode(e.master_category) ?? masterOf(e.taxonomy, e.incident_type), actor: actors.join(", ") || null, interest_group: null, tactic: subcategoryLabel(e.incident_type) ?? INDICATOR_TACTIC[ind] ?? (ind ? ind.replace(/_/g, " ") : null),
-        details: e.what_happened, deaths: e.fatalities ?? 0, kidnapped: 0, reviewed: 0, origin: 2, url: e.url, incidentId: e.incident_id,
+        details: e.what_happened, deaths: e.fatalities ?? 0, kidnapped: 0, reviewed: 0, origin: 2, url: e.url, incidentId: e.incident_id, ref: e.incident_id && e.incident_id !== "stale" ? `inc:${e.incident_id}` : null,
       });
       monitorCount++;
     }
@@ -294,8 +303,9 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
     const r = await env.DB.prepare(
       `SELECT * FROM situation_events
         WHERE country_code IN (${codes.map(lit).join(",")}) AND event_date BETWEEN ? AND ? AND precision != 'country'
+          AND id IN (SELECT MIN(id) FROM situation_events GROUP BY type, country_code, COALESCE(place, ''), round(lat, 2), round(lon, 2))
           AND type IN ('violent_crime', 'property_crime', 'organised_crime', 'kidnapping', 'protest_or_unrest', 'arrest_or_crackdown', 'maritime', 'border', 'rights_restriction', 'disease_outbreak', 'health_emergency', 'accident', 'fire_or_collapse', 'disaster') LIMIT 3000`
-    ).bind(from, day).all<{ event_date: string; place: string | null; country_name: string; lat: number; lon: number; type: string; taxonomy: string | null; incident_type?: string | null; master_category?: string | null; deaths: number | null; summary: string; url: string }>();
+    ).bind(from, day).all<{ id: string; event_date: string; place: string | null; country_name: string; lat: number; lon: number; type: string; taxonomy: string | null; incident_type?: string | null; master_category?: string | null; deaths: number | null; summary: string; url: string }>();
     for (const e of r.results ?? []) {
       const d = e.event_date.slice(0, 10);
       if (rows.some((x) => near(x, e.lat, e.lon, d, e.place))) continue;
@@ -306,7 +316,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
         d, country: e.country_name, province: null, county: null, city: e.place, precise_location: e.place, latitude: e.lat, longitude: e.lon,
         sector, category: m, sector_code: m && m !== "PRO" ? MASTER_BY_CODE[m].sector : m === "PRO" ? null : "CRM", actor: null, interest_group: null,
         tactic: typed ?? (e.type === "kidnapping" ? "Kidnapping" : e.type === "protest_or_unrest" ? "Protest / unrest" : e.type === "maritime" ? "Maritime incident" : e.type === "border" ? "Border incident" : e.type === "property_crime" ? "Burglary, theft or looting" : SITUATION_BY_ID[e.type]?.label ?? "Violent crime"),
-        details: e.summary, deaths: e.deaths ?? 0, kidnapped: 0, reviewed: 0, origin: 4, url: e.url,
+        details: e.summary, deaths: e.deaths ?? 0, kidnapped: 0, reviewed: 0, origin: 4, url: e.url, ref: `sit:${e.id}`,
       });
       monitorCount++;
     }
@@ -490,7 +500,7 @@ export function summarise(scope: string, day: string, allRows: Row[], escalation
       lat: r.latitude!, lon: r.longitude!,
       place: [clean(r.precise_location) || clean(r.city), placeOf(r)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "),
       country: clean(r.country), actor: actorGroup(r), category: rowCategory(r), actorName: clean(r.actor).slice(0, 80) || undefined, url: /^https?:\/\//.test(String(r.url ?? "")) ? String(r.url) : null, incidentId: r.incidentId ?? null, tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 260), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
-      age: ageOf(r.d), day: r.d,
+      age: ageOf(r.d), day: r.d, ref: r.ref ?? null,
     }));
 
   // Two weeks.
