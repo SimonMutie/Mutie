@@ -2,6 +2,7 @@ import type { Env } from "../bindings";
 import placesJson from "../data/africaPlaces.json";
 import { roadRoute } from "./routing";
 import type { ConflictPicture, PictureEscalation, ActorGroup } from "./conflictPicture";
+import { NOT_RISK } from "./conflictPicture";
 
 /**
  * Travel risk for the digest: the key road corridors of the country (or, for the Africa digest, the riskiest across
@@ -213,6 +214,8 @@ export async function travelRisk(
       ? [...new Set(picture.incidents.map((i) => codeOfCountry(i.country)).filter((c): c is string => !!c && !!CORRIDORS[c]))]
       : [scope];
   const budget = { remaining: opts.fetchBudget ?? 10 };
+  // Accidents do not make a road or an area riskier (13 Dec 2026).
+  const risky = picture.incidents.filter((i) => !NOT_RISK.has(i.category ?? ""));
   const corridors: CorridorRisk[] = [];
   for (const code of countries) {
     for (const names of CORRIDORS[code] ?? autoCorridors(code)) {
@@ -220,7 +223,7 @@ export async function travelRisk(
       if (stops.length < 2) continue;
       const key = `${code}:${stops.map((s) => s.name).join(">")}`;
       const { line, approximate } = await roadLine(env, key, stops, budget, opts.fetcher);
-      corridors.push(rateCorridor(key, code, stops, line, approximate, picture.incidents, older, picture.escalations));
+      corridors.push(rateCorridor(key, code, stops, line, approximate, risky, older, picture.escalations));
     }
   }
   corridors.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
@@ -228,7 +231,7 @@ export async function travelRisk(
 
   // Areas: the week's incidents by state or province.
   const byArea = new Map<string, { place: string; country: string; score: number; week: number; tactics: Map<string, number> }>();
-  for (const i of picture.incidents) {
+  for (const i of risky) {
     const place = i.place.split(", ").pop() || i.place;
     const k = `${place}|${i.country}`;
     const a = byArea.get(k) ?? { place, country: i.country, score: 0, week: 0, tactics: new Map() };
