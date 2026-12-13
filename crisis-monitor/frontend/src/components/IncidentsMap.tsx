@@ -1,4 +1,5 @@
 import CodebookFilters from "./CodebookFilters";
+import { glyphForShape } from "../categories";
 import { CATEGORY_GLYPH_PATHS } from "../categories";
 import { exportAllowed, stampCanvas } from "../exportGuard";
 import { roadRouteWithFallback } from "../maptilerServices";
@@ -154,12 +155,13 @@ function shapePathD(shape: IconGlyph): string | null {
   }
 }
 
-// Teardrop pin markers, coloured by actor category (see actorTheme.ts). In Tactic icon mode a small symbol
-// for the tactic sits in the head of the pin; otherwise it is a plain white dot.
-function pinFor(category: { color: string; shape: IconGlyph }, width: number, opacity: number, showGlyph: boolean): string {
-  return basePinSvg(category.color, width, { glyphD: showGlyph ? shapePathD(category.shape) : null, opacity });
+// Teardrop pin markers, the same as Live OSINT's (categories.ts): the category's colour with its symbol in the head
+// (13 Dec 2026: no more plain white dots, so a pin reads the same on every map). In Tactic icon mode the symbol is
+// the tactic's.
+function pinFor(category: { color: string; shape: IconGlyph }, width: number, opacity: number, tacticGlyph: boolean): string {
+  return basePinSvg(category.color, width, { glyphD: tacticGlyph ? shapePathD(category.shape) : glyphForShape(category.shape) ?? shapePathD(category.shape), opacity });
 }
-// Kept for the legend, which always shows the category's plain pin regardless of icon mode.
+// The legend shows each category's pin as the map draws it.
 function pinSvg(category: { color: string; shape: IconGlyph }, size: number, opacity: number): string {
   return pinFor(category, size, opacity, false);
 }
@@ -320,14 +322,16 @@ export const IncidentMarker = memo(function IncidentMarker({
   return (
     <Marker position={[incident.latitude!, incident.longitude!]} icon={incidentIcon(displayCategory, highlighted, iconMode === "tactic")}>
       <LeafletTooltip direction="top" opacity={0.97}>
-        <div style={{ width: 230, whiteSpace: "normal", fontSize: 12, lineHeight: 1.4 }}>
+        <div style={{ width: 300, whiteSpace: "normal", fontSize: 12, lineHeight: 1.4 }}>
           <div style={{ fontWeight: 700 }}>{displayLocation}</div>
           <div style={{ color: "#666" }}>{displayDate || "Date not recorded"}</div>
           <div>
             <span style={{ color: actorCategory.color, fontWeight: 700 }}>{typeLine || actorCategory.label}</span>
             {incident.actor && <span style={{ color: "#666" }}> · {incident.actor}</span>}
           </div>
-          {displayDetails && <div style={{ marginTop: 3, color: "#333" }}>{displayDetails.length > 150 ? `${displayDetails.slice(0, 150)}…` : displayDetails}</div>}
+          {casualties > 0 && <div style={{ color: "#991b1b", fontWeight: 600 }}>{casualties} casualt{casualties === 1 ? "y" : "ies"}</div>}
+          {displayDetails && <div style={{ marginTop: 3, color: "#333" }}>{displayDetails.length > 600 ? `${displayDetails.slice(0, 600)}…` : displayDetails}</div>}
+          <div style={{ marginTop: 3, color: "#888", fontSize: 10.5 }}>Click for full details</div>
           <div style={{ marginTop: 3, color: "#999", fontSize: 10.5 }}>Click for full details</div>
         </div>
       </LeafletTooltip>
