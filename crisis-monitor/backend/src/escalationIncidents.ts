@@ -22,7 +22,7 @@ import { flushLessonUses, lessonsForArticle, taughtPlace, taughtSourceRating } f
 import { isFreshEvent } from "./lib/freshness";
 import { defaultAdvice } from "./lib/incidentAdvice";
 import { restrictedCountries, restrictionFor, type RestrictionReport } from "./lib/commsRestrictions";
-import { countryAt, countryName, distanceKm, isInOrNearCountry, locateText, lookupKnownPlace, looseKey, mentionsAfrica, namedLocations, normalizeName, resolveCountryCode, type GeoPrecision } from "./lib/africaGeo";
+import { countryAt, countryName, distanceKm, knownPlaceWithin, isInOrNearCountry, locateText, lookupKnownPlace, looseKey, mentionsAfrica, namedLocations, normalizeName, resolveCountryCode, type GeoPrecision } from "./lib/africaGeo";
 import { ACTIVE_WINDOW_HOURS, RESTRICTED_WINDOW_HOURS, decideLevel, INDICATOR_BY_ID, MASS_CASUALTY_THRESHOLD, SEVERE_WINDOW_HOURS, type Confidence, type EscalationLevel, type IndicatorId, type Trajectory } from "./lib/escalationCodebook";
 import { CODER_BUDGET_SHARE, describeProvider, getLastModelError } from "./lib/llm";
 import { getAiUsage, type AiUsage } from "./lib/aiBudget";
@@ -3373,6 +3373,30 @@ export async function dedupeHeldRecords(env: Env, budget = 40): Promise<{ checke
   return out;
 }
 
+/** One-off (13 Dec 2026): records placed on the model's own guess for "Baidoa airport", "near Baidoa" and the like
+ *  are moved onto the town (knownPlaceWithin), so reports of one incident sit together and the sweep folds them. */
+async function snapQualifiedPlacesOnce(env: Env): Promise<{ events: number; reports: number }> {
+  const key = "snap_qualified_places_2026_12_13";
+  const out = { events: 0, reports: 0 };
+  if ((await getState(env, key)) === "1") return out;
+  const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  for (const r of await all<{ id: string; country_code: string; place: string | null }>(env.DB, `SELECT id, country_code, place FROM situation_events WHERE created_at >= ? AND precision = 'approximate' AND manual_at IS NULL`, [since])) {
+    const k = knownPlaceWithin(r.country_code, r.place);
+    if (!k) continue;
+    await run(env.DB, `UPDATE situation_events SET lat = ?, lon = ?, precision = ? WHERE id = ?`, [k.lat, k.lon, k.precision, r.id]);
+    out.events++;
+  }
+  for (const r of await all<{ id: string; country_code: string; place: string | null; geo_label: string | null }>(env.DB, `SELECT id, country_code, place, geo_label FROM escalation_reports WHERE created_at >= ? AND geo_precision = 'approximate'`, [since])) {
+    const k = knownPlaceWithin(r.country_code, r.place ?? r.geo_label);
+    if (!k) continue;
+    await run(env.DB, `UPDATE escalation_reports SET lat = ?, lon = ?, geo_precision = ?, geo_method = ?, incident_id = NULL WHERE id = ?`, [k.lat, k.lon, k.precision, k.method, r.id]);
+    out.reports++;
+  }
+  await setState(env, key, "1");
+  console.log("[placing] snapped", JSON.stringify(out));
+  return out;
+}
+
 // ── Re-checking stored placings (13 Dec 2026, "fighting in Baidoa logged in Mogadishu") ──────────
 
 const SEAT_CITIES = new Set(
@@ -3381,7 +3405,7 @@ const SEAT_CITIES = new Set(
 /** A stored placing worth a second look: placed only at a state, region or country, at a capital, or at a place the
  *  record's own description does not name. */
 export function suspectPlacing(description: string, place: string | null, precision: string): boolean {
-  if (precision !== "place" && precision !== "approximate") return true;
+  if (precision !== "place") return true;
   const name = (place ?? "").split(",")[0].trim().toLowerCase();
   if (!name) return true;
   if (SEAT_CITIES.has(name)) return true;
@@ -3399,7 +3423,8 @@ export async function recheckPlacements(env: Env, budget = 30): Promise<{ checke
   await ensureTables(env);
   await ensureSituationTable(env);
   const out = { checked: 0, moved: 0, detached: 0 };
-  const startKey = "recheck_place_start_2026_12_13";
+  const startKey = "recheck_place_start_2026_12_13b";
+  await snapQualifiedPlacesOnce(env).catch((err) => console.error("[placing] snapping failed", err));
   let start = await getState(env, startKey);
   if (!start) await setState(env, startKey, (start = nowIso()));
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
@@ -3427,7 +3452,7 @@ export async function recheckPlacements(env: Env, budget = 30): Promise<{ checke
   }
 
   // Non-armed records.
-  const sitKey = "recheck_sit_cursor_2026_12_13";
+  const sitKey = "recheck_sit_cursor_2026_12_13b";
   let cur = (await getState(env, sitKey)) ?? "";
   if (cur !== "done") {
     const rows = await all<{ id: string; url: string; title: string; type: string; country_code: string; place: string | null; lat: number; lon: number; precision: string; summary: string; quote: string; created_at: string; event_date: string }>(
@@ -3461,7 +3486,7 @@ export async function recheckPlacements(env: Env, budget = 30): Promise<{ checke
   }
 
   // Armed-conflict reports.
-  const repKey = "recheck_rep_cursor_2026_12_13";
+  const repKey = "recheck_rep_cursor_2026_12_13b";
   let rcur = (await getState(env, repKey)) ?? "";
   if (rcur !== "done" && out.checked < budget) {
     const rows = await all<{ id: string; url: string; title: string | null; country_code: string; place: string | null; admin1: string | null; geo_label: string | null; lat: number; lon: number; geo_precision: string; what_happened: string; excerpt: string | null; created_at: string; pinned: number }>(
