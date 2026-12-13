@@ -826,21 +826,24 @@ export default function Map3D({ points, fitKey, paths, territoryChanges, activeC
       };
 
       // Hovering a pin shows the incident's date, place, type and details.
-      const incidentHover = new Popup({ closeButton: false, closeOnClick: false, focusAfterOpen: false, offset: [0, -22], maxWidth: "260px", className: "lens-hover-popup" });
+      const incidentHover = new Popup({ closeButton: false, closeOnClick: false, focusAfterOpen: false, offset: [0, -22], maxWidth: "340px", className: "lens-hover-popup" });
       const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
       map.on("mousemove", "lens-incident-pins", (e) => {
         const f = e.features?.[0];
         if (!f || f.geometry.type !== "Point") return;
-        const p = f.properties as { title?: string; subtitle?: string; time?: string; actor?: string; details?: string };
-        const d = p.details ? (p.details.length > 150 ? `${p.details.slice(0, 150)}…` : p.details) : "";
+        const p = f.properties as { title?: string; subtitle?: string; time?: string; actor?: string; details?: string; url?: string };
+        // The full account on hover (13 Dec 2026), as on every other map.
+        const d = p.details ? (p.details.length > 600 ? `${p.details.slice(0, 600)}…` : p.details) : "";
+        const host = (() => { try { return p.url ? new URL(p.url).hostname.replace(/^www\./, "") : ""; } catch { return ""; } })();
         incidentHover
           .setLngLat((f.geometry as GeoJSON.Point).coordinates as [number, number])
           .setHTML(
-            `<div style="font:12px/1.4 system-ui,sans-serif;color:#e8e6e0;max-width:240px"><div style="font-weight:700">${esc(p.title)}</div>` +
+            `<div style="font:12px/1.4 system-ui,sans-serif;color:#e8e6e0;max-width:320px"><div style="font-weight:700">${esc(p.title)}</div>` +
               `<div style="opacity:.7">${esc(p.time ? formatIncidentDate(p.time) : "Date not recorded")}</div>` +
               `<div style="color:#F0D060">${esc(p.subtitle || "Type not recorded")}${p.actor ? ` <span style="color:#9B978E">· ${esc(p.actor)}</span>` : ""}</div>` +
               (d ? `<div style="margin-top:3px">${esc(d)}</div>` : "") +
-              `<div style="margin-top:3px;opacity:.5;font-size:10.5px">Click for full details</div></div>`
+              (host ? `<div style="margin-top:3px;opacity:.65;font-size:10.5px">Source: ${esc(host)}</div>` : "") +
+              `<div style="margin-top:3px;opacity:.5;font-size:10.5px">Click for full details${viewerIsAdmin() ? ", to edit, move or delete" : ""}</div></div>`
           )
           .addTo(map);
       });
@@ -1327,7 +1330,7 @@ export function Map3DDetailPanel({ feature, onClose }: { feature: Map3DSelectedF
 }
 
 /** A date for an incident: date-only values stay date-only (no invented midnight time). */
-function formatIncidentDate(t: string): string {
+export function formatIncidentDate(t: string): string {
   const d = new Date(t);
   if (Number.isNaN(d.getTime())) return t;
   return /^\d{4}-\d{2}-\d{2}$/.test(t) ? d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : d.toLocaleString();
