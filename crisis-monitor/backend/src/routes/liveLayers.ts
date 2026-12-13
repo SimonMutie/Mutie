@@ -1,4 +1,5 @@
 import { analysisDiagnostics, collectStrategicAnalyses, domainOf, DOMAINS, domainSummary, listAnalyses, REGIONS, sourceStatus } from "../lib/strategicAnalysis";
+import { SUBCATEGORY_CODES, subcategoryLabel } from "../lib/incidentTypes";
 import { locate } from "../lib/afrIntelTasks";
 import { Hono } from "hono";
 import { twoline2satrec, propagate, gstime, eciToGeodetic, degreesLong, degreesLat } from "satellite.js";
@@ -14,7 +15,7 @@ import { queryBulkEvents, TONE_OVERRIDE_THRESHOLD, type BulkEventPoint } from ".
 import { buildRiskPicture } from "../lib/riskPicture";
 import { teach } from "../lib/training";
 import { teacher } from "./training";
-import { getEscalationMarkers, getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, searchIncidents, coverageCheck, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
+import { getEscalationMarkers, getFlaggedIncidents, getMapIncidents, getIncidentHistoryPoints, getSituationEvents, getSituationEvent, relocateSituation, editSituation, removeSituation, getTrendInputs, getIncident, dismissIncident, relocateIncident, resetIncidentLocation, keepIncident, recentlyExpired, searchIncidents, coverageCheck, getAuditLog, getPipelineStatus, type IncidentView } from "../escalationIncidents";
 import { isGeocodeContradictedBySlug } from "../lib/gdeltGeoSanity";
 import { countryName, resolveCountryCode } from "../lib/africaGeo";
 import { roadRoute, type RoadRoute, type RouteMode } from "../lib/routing";
@@ -716,6 +717,76 @@ liveLayersRouter.put("/conflict-escalation/incidents/:id/location", requireAdmin
       await teach(c.env, { kind: "place", country: moved.countryCode, subject: name, detail: { lat, lon, label: label ?? name }, note: "Taught by moving an incident", origin: "correction", authorId: who?.id ?? c.get("userId"), authorName: who?.name ?? null, ref: `incident:${id}` }).catch(() => null);
   }
   return moved ? c.json(moved) : c.json({ error: "Incident not found" }, 404);
+});
+
+// ── Teardrop pins (humanitarian, political, crime and other non-armed events), 13 Dec 2026 ──────────────────────
+
+/** The subcategories an event can be filed under (lib/incidentTypes.ts), for the edit form. */
+liveLayersRouter.get("/situations-subcategories", (c) =>
+  c.json({ items: SUBCATEGORY_CODES.map((code) => ({ code, label: subcategoryLabel(code) ?? code })) })
+);
+
+/** Admin: move an event's pin. Body: { lat, lon, label? } or { place } (a town in its country, or "lat, lon"). */
+liveLayersRouter.put("/situations/:id/location", requireAdmin, async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { lat?: unknown; lon?: unknown; label?: unknown; place?: unknown };
+  const id = c.req.param("id") ?? "";
+  const ev = await getSituationEvent(c.env, id);
+  if (!ev) return c.json({ error: "Event not found" }, 404);
+  let lat = typeof body.lat === "number" ? body.lat : NaN;
+  let lon = typeof body.lon === "number" ? body.lon : NaN;
+  let label = typeof body.label === "string" && body.label.trim() ? body.label.trim() : null;
+  if (typeof body.place === "string" && body.place.trim()) {
+    const text = body.place.trim();
+    const m = text.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (m) {
+      lat = Number(m[1]);
+      lon = Number(m[2]);
+    } else {
+      try {
+        const found = locate({ name: text, country: ev.countryCode, lat: null, lng: null });
+        lat = found.lat;
+        lon = found.lon;
+        label = label ?? text.replace(/,.*$/, "");
+      } catch {
+        return c.json({ error: `Could not find "${text}" in ${ev.countryName}. Drag the pin there or give coordinates.` }, 400);
+      }
+    }
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return c.json({ error: "Give a place, or a latitude and longitude." }, 400);
+  const moved = await relocateSituation(c.env, id, { lat, lon, label, userId: c.get("userId") });
+  if (moved) {
+    // Training: the move teaches where the place is (lib/training.ts).
+    const who = await teacher(c.env, c.get("userId"), c.get("role"));
+    const names = [...new Set([label, ev.place].filter((n): n is string => !!n && n.trim().length >= 2))];
+    for (const name of names.slice(0, 2))
+      await teach(c.env, { kind: "place", country: moved.countryCode, subject: name, detail: { lat, lon, label: label ?? name }, note: "Taught by moving an event", origin: "correction", authorId: who?.id ?? c.get("userId"), authorName: who?.name ?? null, ref: `situation:${id}` }).catch(() => null);
+  }
+  return moved ? c.json(moved) : c.json({ error: "Event not found" }, 404);
+});
+
+/** Admin: correct an event. Body: { masterCategory?, incidentType?, summary?, eventDate? }. */
+liveLayersRouter.put("/situations/:id", requireAdmin, async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const str = (v: unknown) => (v === undefined ? undefined : typeof v === "string" ? v : null);
+  const ev = await editSituation(c.env, c.req.param("id") ?? "", {
+    masterCategory: str(body.masterCategory),
+    incidentType: str(body.incidentType),
+    summary: str(body.summary),
+    eventDate: str(body.eventDate),
+    userId: c.get("userId"),
+  });
+  return ev ? c.json(ev) : c.json({ error: "Event not found" }, 404);
+});
+
+/** Admin: take an event off the map. */
+liveLayersRouter.delete("/situations/:id", requireAdmin, async (c) => {
+  const id = c.req.param("id") ?? "";
+  const ev = await removeSituation(c.env, id);
+  if (ev) {
+    const who = await teacher(c.env, c.get("userId"), c.get("role"));
+    await teach(c.env, { kind: "not_incident", country: ev.countryCode, subject: ev.summary.slice(0, 200), note: "Removed from the map", origin: "correction", authorId: who?.id ?? c.get("userId"), authorName: who?.name ?? null, ref: `situation:${id}` }).catch(() => null);
+  }
+  return ev ? c.json({ ok: true }) : c.json({ error: "Event not found or already removed." }, 404);
 });
 
 /** Admin: undo a move; the incident is placed from its reporting again on the next refresh. */
