@@ -49,8 +49,12 @@ const COARSE = new Set(["region", "admin1", "country", "province", "state"]);
  *  battle in Baidoa is never the same incident as one placed in Mogadishu); where one of the two is located only to
  *  a state, region or the country, within 400 km. */
 export function plausibleCandidates<T extends DupCandidate>(rec: { lat: number; lon: number; precision: string }, cands: T[], maxKm = 400, pointKm = 40): T[] {
-  return cands.filter((c) => km(rec, c) <= (COARSE.has(c.precision) || COARSE.has(rec.precision) ? maxKm : pointKm));
+  return cands.filter((c) => km(rec, c) <= limitKm(rec.precision, c.precision, maxKm, pointKm));
 }
+/** How far apart two records may be and still be one incident: 40 km for two located towns, 120 km when one was
+ *  only estimated ("near X", the model's own coordinates), 400 km when one is only a state, region or country. */
+const limitKm = (a: string, b: string, maxKm = 400, pointKm = 40) =>
+  COARSE.has(a) || COARSE.has(b) ? maxKm : a === "approximate" || b === "approximate" ? 120 : pointKm;
 
 /** The existing record the new one is the same incident as, or null (also when no model answered). */
 export async function sameIncident<T extends DupCandidate>(
@@ -122,8 +126,7 @@ export function sweepCandidates(items: SweepItem[]): { item: SweepItem; cands: S
     const scored: { c: SweepItem; s: number }[] = [];
     for (const b of items.slice(0, n)) {
       if (b.countryCode !== a.countryCode || Math.abs(day(a.date) - day(b.date)) > 3 * 86_400_000) continue;
-      const coarse = COARSE.has(a.precision) || COARSE.has(b.precision);
-      if (km(a, b) > (coarse ? 400 : 40)) continue;
+      if (km(a, b) > limitKm(a.precision, b.precision)) continue;
       const s = overlap(words.get(a.key)!, words.get(b.key)!);
       if (!(a.category && a.category === b.category) && s < 0.35) continue;
       scored.push({ c: b, s });
