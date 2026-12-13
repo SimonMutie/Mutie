@@ -23,13 +23,16 @@ export interface DupCandidate {
   type?: string;
 }
 
-const SYSTEM = `You decide whether a NEW incident record describes the same real-world incident as one of the EXISTING records.
+const SYSTEM = `You decide whether a NEW incident record describes the same real-world incident as one of the EXISTING records. Read the details and make sense of them: what happened, to whom, by whom, the aircraft, vehicle, unit or group, the toll, the time of day, the town it is said to be in or near.
+
+The place a record was pinned to may be wrong: a village near the town, the model's guess, the state capital. Two records pinned to different villages tens of kilometres apart are still the same incident when their details say so (one military helicopter crash near Baidoa reported by two outlets is one incident, wherever each was pinned).
 
 The SAME incident: the same act (the same attack, clash, curfew, arrest, robbery, accident, flood, outbreak report…) by the same actors, in the same place or the same area named at a different level (a town and its province or state, a neighbourhood and its city), on the same date or within two days (reports often differ by a day), even if worded differently, in another language, from another outlet, with different tolls, or one record more detailed than the other.
 
 DIFFERENT incidents: the same kind of event in different places, on clearly different days, by different actors, or a later development that is itself a new incident (a second attack, a new arrest, a curfew extended after a new clash is the same curfew only if nothing new happened).
 
-Answer with the number of the existing record it duplicates, or null if it duplicates none. When unsure, null.`;
+Answer with the number of the existing record it duplicates, or null if it duplicates none. When unsure, null.
+When it is a duplicate, also say where the incident happened according to the details of both records: the town, village or site, and its state or region.`;
 
 const SCHEMA = {
   type: "object",
@@ -37,6 +40,8 @@ const SCHEMA = {
   required: ["same_as"],
   properties: {
     same_as: { type: ["integer", "null"], description: "The number of the existing record this is the same incident as, or null." },
+    where_place: { type: ["string", "null"], description: "When a duplicate: the town, village or site where it happened, by the records' details." },
+    where_admin1: { type: ["string", "null"], description: "Its state, province or region." },
     reason: { type: "string" },
   },
 };
@@ -45,16 +50,14 @@ const km = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
   Math.hypot((a.lat - b.lat) * 110.6, (a.lon - b.lon) * 111.3 * Math.cos((a.lat * Math.PI) / 180));
 const COARSE = new Set(["region", "admin1", "country", "province", "state"]);
 
-/** The candidates worth asking about: two records located to a town or site must be within 40 km of each other (a
- *  battle in Baidoa is never the same incident as one placed in Mogadishu); where one of the two is located only to
- *  a state, region or the country, within 400 km. */
-export function plausibleCandidates<T extends DupCandidate>(rec: { lat: number; lon: number; precision: string }, cands: T[], maxKm = 400, pointKm = 40): T[] {
+/** The candidates worth asking about: within 150 km of each other (pins can sit on the wrong village; the AI reads
+ *  the details and decides), or 400 km when one of the two is located only to a state, region or the country. */
+export function plausibleCandidates<T extends DupCandidate>(rec: { lat: number; lon: number; precision: string }, cands: T[], maxKm = 400, pointKm = 150): T[] {
   return cands.filter((c) => km(rec, c) <= limitKm(rec.precision, c.precision, maxKm, pointKm));
 }
-/** How far apart two records may be and still be one incident: 40 km for two located towns, 120 km when one was
- *  only estimated ("near X", the model's own coordinates), 400 km when one is only a state, region or country. */
-const limitKm = (a: string, b: string, maxKm = 400, pointKm = 40) =>
-  COARSE.has(a) || COARSE.has(b) ? maxKm : a === "approximate" || b === "approximate" ? 120 : pointKm;
+/** How far apart two records may be and still be asked about as one incident. */
+const limitKm = (a: string, b: string, maxKm = 400, pointKm = 150) =>
+  COARSE.has(a) || COARSE.has(b) ? maxKm : pointKm;
 
 /** The existing record the new one is the same incident as, or null (also when no model answered). */
 export async function sameIncident<T extends DupCandidate>(
@@ -62,24 +65,35 @@ export async function sameIncident<T extends DupCandidate>(
   rec: { description: string; date: string; place: string | null; category: string | null },
   cands: T[]
 ): Promise<T | null> {
+  return (await sameIncidentWhere(env, rec, cands))?.match ?? null;
+}
+
+/** As sameIncident, with where the incident happened by the two records' details. */
+export async function sameIncidentWhere<T extends DupCandidate>(
+  env: Env,
+  rec: { description: string; date: string; place: string | null; category: string | null },
+  cands: T[]
+): Promise<{ match: T; place: string | null; admin1: string | null } | null> {
   if (!cands.length) return null;
   const list = cands
     .slice(0, 30)
     .map((c, i) => `${i + 1}. [${c.category ?? "?"}] ${c.date}${c.place ? `, ${c.place}` : ""}: ${c.description.replace(/\s+/g, " ").slice(0, 500)}`)
     .join("\n");
   const user = `NEW RECORD\n[${rec.category ?? "?"}] ${rec.date}${rec.place ? `, ${rec.place}` : ""}: ${rec.description.replace(/\s+/g, " ").slice(0, 700)}\n\nEXISTING RECORDS\n${list}`;
-  const res = await callStructured<{ same_as?: number | null }>(env, {
+  const res = await callStructured<{ same_as?: number | null; where_place?: string | null; where_admin1?: string | null }>(env, {
     system: SYSTEM,
     user,
     schema: SCHEMA,
     toolName: "match_incident",
     toolDescription: "Say which existing record, if any, is the same incident.",
-    maxTokens: 300,
+    maxTokens: 400,
     role: "coder",
     feature: "duplicate check",
   }).catch(() => null);
   const n = res?.data.same_as;
-  return typeof n === "number" && n >= 1 && n <= Math.min(cands.length, 30) ? cands[n - 1] : null;
+  if (!(typeof n === "number" && n >= 1 && n <= Math.min(cands.length, 30))) return null;
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 120) : null);
+  return { match: cands[n - 1], place: str(res?.data.where_place), admin1: str(res?.data.where_admin1) };
 }
 
 /** One record on the map for the standing duplicate sweep: a non-armed event (its rows) or an armed-conflict incident. */
@@ -115,7 +129,7 @@ export function overlap(a: Set<string>, b: Set<string>): number {
 
 /**
  * For each record, the records it could be the same incident as: same country, within three days, two towns within
- * 40 km (400 km when one is placed only to a state, region or country), and the same category or mostly the same
+ * 150 km (400 km when one is placed only to a state, region or country), and the same category or mostly the same
  * words. Ranked by shared words, so the likeliest are asked about first.
  */
 export function sweepCandidates(items: SweepItem[]): { item: SweepItem; cands: SweepItem[] }[] {
