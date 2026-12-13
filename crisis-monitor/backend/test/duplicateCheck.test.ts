@@ -62,3 +62,16 @@ describe("the standing duplicate sweep", () => {
     expect(sweepCandidates([it0("a"), it0("b", { lat: 2.0469, lon: 45.3182, place: "Mogadishu" })])).toEqual([]);
   });
 });
+
+import { knownPlaceWithin } from "../src/lib/africaGeo";
+describe("one helicopter crash, one place", () => {
+  it("places 'Baidoa airport' and 'near Baidoa' on Baidoa, not on the model's guess", () => {
+    expect(knownPlaceWithin("SO", "Baidoa airport")).toMatchObject({ lat: 3.1167, lon: 43.65, precision: "place" });
+    expect(knownPlaceWithin("SO", "near Baidoa")).toMatchObject({ lat: 3.1167, lon: 43.65, precision: "approximate" });
+    expect(knownPlaceWithin("SO", "Baidoa")).toBeNull();
+  });
+  it("still offers two estimated points 60 km apart to each other", () => {
+    const a = { key: "a", kind: "situation" as const, countryCode: "SO", date: "2026-12-12", lat: 3.4, lon: 43.2, precision: "approximate", category: "ACC", description: "Military helicopter crash near Baidoa", place: "near Baidoa", sources: 1, manual: false };
+    expect(sweepCandidates([a, { ...a, key: "b", lat: 3.1167, lon: 43.65, precision: "place", place: "Baidoa" }])).toHaveLength(1);
+  });
+});
