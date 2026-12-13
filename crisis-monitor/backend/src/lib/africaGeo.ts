@@ -431,8 +431,9 @@ export interface PlaceQuery {
   modelLon?: number | null;
 }
 
-const SITE_WORDS = /\b(airport|airstrip|air ?base|base|town|city|market|hospital|prison|camp|district|village|port|bridge|checkpoint|university|stadium|neighbou?rhood|centre|center|area|road|highway|junction|outskirts|suburbs?)\b/i;
-const NEAR_WORDS = /\b(near|outside|outskirts|around|close to|vicinity|km|kilometres?|kilometers?|miles?|north|south|east|west|between|road)\b/i;
+// English and French (13 Dec 2026: "axe Zémio-Djemah", "village de Kamanda, à 50 km de Zémio", "sous-préfecture de Boali").
+const SITE_WORDS = /\b(airport|airstrip|air ?base|base|town|city|market|hospital|prison|camp|district|village|port|bridge|checkpoint|university|stadium|neighbou?rhood|centre|center|area|road|highway|junction|outskirts|suburbs?|aéroport|aérodrome|marché|hôpital|prison|camp|quartier|ville|localité|commune|sous-préfecture|préfecture|arrondissement|base|poste|pont|barrière|chantier|site minier|mine|route|axe|tronçon|piste|carrefour|centre-ville)\b/i;
+const NEAR_WORDS = /\b(near|outside|outskirts|around|close to|vicinity|km|kilometres?|kilometers?|miles?|north|south|east|west|between|road|près de|proche de|environs|alentours|périphérie|non loin|à la sortie|nord|sud|est|ouest|entre|axe|route|tronçon|piste)\b/i;
 
 /** A known town or place named inside a longer place name ("Baidoa airport", "near Baidoa"); null when there is none. */
 export function knownPlaceWithin(countryCode: string, place: string | null | undefined): ResolvedLocation | null {
@@ -449,6 +450,16 @@ export function knownPlaceWithin(countryCode: string, place: string | null | und
       const near = NEAR_WORDS.test(place);
       if (!near && !SITE_WORDS.test(place)) continue;
       return { lat: known.lat, lon: known.lon, precision: near ? "approximate" : "place", label: place, method: known.method };
+    }
+  }
+  // A road named by its two ends ("axe Zémio-Djemah", "route Bouar-Baboua"): the first known end.
+  if (/\b(axe|route|tronçon|piste|road|highway)\b/i.test(place)) {
+    for (const w of words) {
+      if (!w.includes("-")) continue;
+      for (const part of w.split("-")) {
+        const known = part.length >= 3 ? lookupKnownPlace(countryCode, part) : null;
+        if (known && known.kind !== "region") return { lat: known.lat, lon: known.lon, precision: "approximate", label: place, method: known.method };
+      }
     }
   }
   return null;
