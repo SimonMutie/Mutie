@@ -2,7 +2,7 @@ import { triangleIncidents } from "../escalationIncidents";
 import { MASTER_CATEGORIES, type MasterCode } from "./incidentTypes";
 import type { Env } from "../bindings";
 import { provinceAt, type Province } from "./conflictZones";
-import { ACTOR_COLOR, conflictPicture, type ActorGroup } from "./conflictPicture";
+import { ACTOR_COLOR, NOT_RISK, conflictPicture, type ActorGroup } from "./conflictPicture";
 import type { TravelLevel } from "./travelRisk";
 
 /**
@@ -83,6 +83,7 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
     return s;
   };
   for (const i of picture.incidents) {
+    if (NOT_RISK.has(i.category ?? "")) continue; // accidents do not shade an area
     const p = provinceAt(i.lat, i.lon);
     if (!p) continue;
     const s = slot(p);
@@ -131,7 +132,7 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
   }));
 
   const counts = new Map<ActorGroup, number>();
-  for (const i of picture.incidents) counts.set(i.actor, (counts.get(i.actor) ?? 0) + 1);
+  for (const i of picture.incidents) if (!NOT_RISK.has(i.category ?? "")) counts.set(i.actor, (counts.get(i.actor) ?? 0) + 1);
   return {
     day,
     areas: { type: "FeatureCollection", features: areas },
