@@ -1,4 +1,5 @@
 import { asTaxonomyCode, classifyText, priorityFor, type Priority, type TaxonomyCode } from "./lib/incidentTaxonomy";
+import { plausibleCandidates, sameIncident, type DupCandidate } from "./lib/duplicateCheck";
 import { isReactionOnly, reviewIncidents, type ReviewCandidate } from "./lib/incidentReview";
 import { MASTER_BY_CODE, asMasterCode, enforceCategoryRules, guessSubcategory, legacyOf, masterOf, subcategoryLabel, type MasterCode } from "./lib/incidentTypes";
 import { all, first, run, nowIso } from "./db";
@@ -984,14 +985,58 @@ async function storeSituations(env: Env, c: Candidate, article: ArticleForCoding
 async function storeSituation(env: Env, c: Candidate, article: ArticleForCoding, v: VerifiedSituation, budget: GeocodeBudget, k = 0): Promise<void> {
   await ensureSituationTable(env);
   const checked = await placeChecked(env, { countryCode: v.countryCode, place: v.place, admin1: v.admin1, modelLat: v.modelLat, modelLon: v.modelLon }, `${article.title}\n${article.text}`, { title: article.title, publishedAt: article.publishedAt }, budget);
-  const loc = checked.loc;
+  let loc = checked.loc;
   v = { ...v, countryCode: checked.q.countryCode, countryName: countryName(checked.q.countryCode), place: checked.q.place, admin1: checked.q.admin1 };
+  // One incident, one record: the AI compares it with what is already held for the country and days around it
+  // (lib/duplicateCheck.ts). A duplicate of an armed-conflict report is not stored again; a duplicate of another
+  // record takes that record's type and place, so the two are shown as one incident with both sources.
+  const dup = await duplicateOf(env, c.id, { ...v, lat: loc.lat, lon: loc.lon, precision: loc.precision }).catch(() => null);
+  if (dup?.kind === "report") return;
+  if (dup) {
+    v = { ...v, type: dup.type ?? v.type, place: dup.place };
+    loc = { ...loc, lat: dup.lat, lon: dup.lon, precision: dup.precision as typeof loc.precision, label: dup.place ?? loc.label };
+  }
   await run(
     env.DB,
     `INSERT OR REPLACE INTO situation_events (id, article_id, url, domain, title, type, category, severity, country_code, country_name, place, lat, lon, precision, event_date, deaths, affected, summary, quote, confidence, created_at, taxonomy, date_basis, incident_type, master_category)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [k === 0 ? `sit:${c.id}` : `sit:${c.id}:${k}`, c.id, c.url, c.domain, article.title, v.type, v.category, v.severity, v.countryCode, v.countryName, loc.precision === "country" ? null : loc.label, loc.lat, loc.lon, loc.precision, v.eventDate, v.deaths, v.affected, v.summary, v.quote, v.confidence, nowIso(), v.taxonomy, v.dateBasis, v.incidentType ?? null, v.masterCategory ?? null]
   );
+}
+
+/** The record already held that a new non-armed record is the same incident as, by the AI's reading. */
+async function duplicateOf(
+  env: Env,
+  articleId: string,
+  v: { countryCode: string; eventDate: string; summary: string; place: string | null; masterCategory?: string | null; lat: number; lon: number; precision: string }
+): Promise<DupCandidate | null> {
+  const day = Date.parse(`${v.eventDate}T12:00:00Z`);
+  const from = new Date(day - 3 * 86_400_000).toISOString().slice(0, 10);
+  const to = new Date(day + 3 * 86_400_000).toISOString().slice(0, 10);
+  const sits = await all<{ id: string; type: string; event_date: string; place: string | null; master_category: string | null; summary: string; lat: number; lon: number; precision: string }>(
+    env.DB,
+    `SELECT id, type, event_date, place, master_category, summary, lat, lon, precision FROM situation_events
+      WHERE country_code = ? AND event_date BETWEEN ? AND ? AND article_id != ? ORDER BY created_at DESC LIMIT 40`,
+    [v.countryCode, from, to, articleId]
+  ).catch(() => []);
+  const reps = await all<{ id: string; event_date: string; place: string | null; master_category: string | null; what_happened: string; lat: number; lon: number; geo_precision: string }>(
+    env.DB,
+    `SELECT id, event_date, place, master_category, what_happened, lat, lon, geo_precision FROM escalation_reports
+      WHERE country_code = ? AND substr(event_date, 1, 10) BETWEEN ? AND ? AND article_id != ? ORDER BY created_at DESC LIMIT 20`,
+    [v.countryCode, from, to, articleId]
+  ).catch(() => []);
+  // Only one row per already-merged incident (the rows that share a place and type are one incident).
+  const seen = new Set<string>();
+  const cands: DupCandidate[] = [];
+  for (const r of sits) {
+    const k = `${r.type}|${r.place ?? ""}|${r.lat.toFixed(2)},${r.lon.toFixed(2)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    cands.push({ id: r.id, kind: "situation", date: r.event_date, place: r.place, category: r.master_category, description: r.summary, lat: r.lat, lon: r.lon, precision: r.precision, type: r.type });
+  }
+  for (const r of reps) cands.push({ id: r.id, kind: "report", date: r.event_date.slice(0, 10), place: r.place, category: r.master_category, description: r.what_happened, lat: r.lat, lon: r.lon, precision: r.geo_precision });
+  const near = plausibleCandidates({ lat: v.lat, lon: v.lon, precision: v.precision }, cands);
+  return sameIncident(env, { description: v.summary, date: v.eventDate, place: v.place, category: v.masterCategory ?? null }, near);
 }
 
 /** Humanitarian and political events of the last `days` days, with reports of the same event folded together. */
@@ -1581,7 +1626,7 @@ async function assignNewReports(env: Env): Promise<void> {
       await run(env.DB, "UPDATE escalation_reports SET incident_id = 'stale' WHERE id = ?", [r.id]);
       continue;
     }
-    let incidentId = assignIncident(r, anchors);
+    let incidentId = assignIncident(r, anchors) ?? (await sameIncidentAs(env, r, anchors).catch(() => null));
     if (!incidentId) {
       incidentId = newId();
       const regionKey = r.geoPrecision === "region" && !r.admin1 ? looseKey(r.geoLabel ?? "") : regionKeyOf(r.countryCode, r.admin1);
@@ -1604,6 +1649,36 @@ async function assignNewReports(env: Env): Promise<void> {
     }
     await run(env.DB, "UPDATE escalation_reports SET incident_id = ? WHERE id = ?", [incidentId, r.id]);
   }
+}
+
+/**
+ * The active incident a report describes when the place rules found none: two outlets often place one attack at
+ * different levels (a town and its state) or under different names, so the AI reads the report against the other
+ * incidents of the country in the days around it (lib/duplicateCheck.ts).
+ */
+async function sameIncidentAs(env: Env, r: StoredReport, anchors: IncidentAnchor[]): Promise<string | null> {
+  const ids = anchors.filter((a) => a.countryCode === r.countryCode).map((a) => a.id);
+  if (!ids.length) return null;
+  const day = Date.parse(`${r.eventDate.slice(0, 10)}T12:00:00Z`);
+  const from = new Date(day - 3 * 86_400_000).toISOString().slice(0, 10);
+  const to = new Date(day + 3 * 86_400_000).toISOString().slice(0, 10);
+  const rows = await all<{ incident_id: string; event_date: string; place: string | null; master_category: string | null; what_happened: string; lat: number; lon: number; geo_precision: string }>(
+    env.DB,
+    `SELECT incident_id, event_date, place, master_category, what_happened, lat, lon, geo_precision FROM escalation_reports
+      WHERE country_code = ? AND incident_id IS NOT NULL AND incident_id != 'stale' AND substr(event_date, 1, 10) BETWEEN ? AND ? AND id != ?
+      ORDER BY created_at DESC LIMIT 80`,
+    [r.countryCode, from, to, r.id]
+  );
+  const seen = new Set<string>();
+  const cands: DupCandidate[] = [];
+  for (const x of rows) {
+    if (seen.has(x.incident_id) || !ids.includes(x.incident_id)) continue;
+    seen.add(x.incident_id);
+    cands.push({ id: x.incident_id, kind: "report", date: x.event_date.slice(0, 10), place: x.place, category: x.master_category, description: x.what_happened, lat: x.lat, lon: x.lon, precision: x.geo_precision });
+  }
+  const near = plausibleCandidates({ lat: r.lat, lon: r.lon, precision: r.geoPrecision }, cands);
+  const hit = await sameIncident(env, { description: r.whatHappened, date: r.eventDate.slice(0, 10), place: r.place, category: r.masterCategory ?? null }, near);
+  return hit?.id ?? null;
 }
 
 async function resolveAlert(env: Env, alertId: string | null): Promise<void> {
@@ -1977,6 +2052,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await relabelNsagOnce(env).catch((err) => console.error("[escalation] NSAG relabel failed", err));
     await recategoriseOnce(env).catch((err) => console.error("[escalation] recategorise failed", err));
     await dropReactionsOnce(env).catch((err) => console.error("[escalation] reaction clean-up failed", err));
+    await dedupeHeldRecords(env).catch((err) => console.error("[escalation] duplicate clean-up failed", err));
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
     await restoreTsoronaOnce(env).catch((err) => console.error("[escalation] restoring the Tsorona incident failed", err));
     await separateIrobOnce(env).catch((err) => console.error("[escalation] separating the Irob incident failed", err));
@@ -2942,6 +3018,123 @@ export async function dropReactionsOnce(env: Env): Promise<{ events: number; rep
   }
   await setState(env, key, "1");
   console.log("[reactions]", JSON.stringify(out));
+  return out;
+}
+
+/**
+ * The records held before the AI duplicate check existed (13 Dec 2026), the last 14 days, checked the same way a
+ * few dozen at a time until all are done: a non-armed record that the AI reads as one already held takes that
+ * record's type and place (so the two show as one, with both sources); an armed-conflict incident that is the same
+ * as an earlier one hands it its reports and is closed.
+ */
+export async function dedupeHeldRecords(env: Env, budget = 40): Promise<{ checked: number; merged: number; done: boolean }> {
+  const startKey = "dedupe_start_2026_12_13";
+  const sitKey = "dedupe_sit_cursor_2026_12_13";
+  const incKey = "dedupe_inc_cursor_2026_12_13";
+  const out = { checked: 0, merged: 0, done: false };
+  await ensureTables(env);
+  await ensureSituationTable(env);
+  let start = await getState(env, startKey);
+  if (!start) await setState(env, startKey, (start = nowIso()));
+  const since = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
+  const window = (d: string) => {
+    const day = Date.parse(`${d.slice(0, 10)}T12:00:00Z`);
+    return [new Date(day - 3 * 86_400_000).toISOString().slice(0, 10), new Date(day + 3 * 86_400_000).toISOString().slice(0, 10)];
+  };
+
+  // Non-armed records.
+  let cursor = (await getState(env, sitKey)) ?? "";
+  if (cursor !== "done") {
+    type Row = { id: string; type: string; event_date: string; place: string | null; master_category: string | null; summary: string; lat: number; lon: number; precision: string; country_code: string; created_at: string; article_id: string };
+    const rows = await all<Row>(
+      env.DB,
+      `SELECT id, type, event_date, place, master_category, summary, lat, lon, precision, country_code, created_at, article_id FROM situation_events
+        WHERE event_date >= ? AND created_at > ? AND created_at < ? ORDER BY created_at LIMIT 200`,
+      [since, cursor, start]
+    );
+    for (const r of rows) {
+      if (out.checked >= budget) break;
+      cursor = r.created_at;
+      const [from, to] = window(r.event_date);
+      const prior = await all<Row>(
+        env.DB,
+        `SELECT id, type, event_date, place, master_category, summary, lat, lon, precision, country_code, created_at, article_id FROM situation_events
+          WHERE country_code = ? AND event_date BETWEEN ? AND ? AND created_at < ? AND article_id != ? ORDER BY created_at DESC LIMIT 60`,
+        [r.country_code, from, to, r.created_at, r.article_id]
+      );
+      const seen = new Set<string>();
+      const cands: DupCandidate[] = [];
+      for (const x of prior) {
+        const k = `${x.type}|${x.place ?? ""}|${x.lat.toFixed(2)},${x.lon.toFixed(2)}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        // Already shown as one with this record: nothing to ask.
+        if (x.type === r.type && (x.place ?? "") === (r.place ?? "") && Math.abs(x.lat - r.lat) < 0.05 && Math.abs(x.lon - r.lon) < 0.05) {
+          cands.length = 0;
+          break;
+        }
+        cands.push({ id: x.id, kind: "situation", date: x.event_date, place: x.place, category: x.master_category, description: x.summary, lat: x.lat, lon: x.lon, precision: x.precision, type: x.type });
+      }
+      const near = plausibleCandidates({ lat: r.lat, lon: r.lon, precision: r.precision }, cands);
+      if (!near.length) continue;
+      out.checked++;
+      const hit = await sameIncident(env, { description: r.summary, date: r.event_date, place: r.place, category: r.master_category }, near);
+      if (!hit) continue;
+      await run(env.DB, `UPDATE situation_events SET type = ?, place = ?, lat = ?, lon = ?, precision = ? WHERE id = ?`, [hit.type ?? r.type, hit.place, hit.lat, hit.lon, hit.precision, r.id]);
+      out.merged++;
+    }
+    await setState(env, sitKey, rows.length < 200 && out.checked < budget ? "done" : cursor);
+  }
+
+  // Armed-conflict incidents.
+  let incCursor = (await getState(env, incKey)) ?? "";
+  if (incCursor !== "done" && out.checked < budget) {
+    type Inc = { id: string; country_code: string; created_at: string };
+    const incs = await all<Inc>(
+      env.DB,
+      `SELECT id, country_code, created_at FROM escalation_incidents WHERE status = 'active' AND created_at > ? AND created_at < ? AND created_at >= ? ORDER BY created_at LIMIT 200`,
+      [incCursor, start, since]
+    );
+    const describe = async (id: string) =>
+      (await all<{ event_date: string; place: string | null; master_category: string | null; what_happened: string; lat: number; lon: number; geo_precision: string }>(
+        env.DB,
+        `SELECT event_date, place, master_category, what_happened, lat, lon, geo_precision FROM escalation_reports WHERE incident_id = ? ORDER BY created_at LIMIT 1`,
+        [id]
+      ))[0];
+    let finished = true;
+    for (const inc of incs) {
+      if (out.checked >= budget) {
+        finished = false;
+        break;
+      }
+      incCursor = inc.created_at;
+      const me = await describe(inc.id);
+      if (!me) continue;
+      const [from, to] = window(me.event_date);
+      const others = await all<{ id: string }>(
+        env.DB,
+        `SELECT DISTINCT i.id FROM escalation_incidents i JOIN escalation_reports r ON r.incident_id = i.id
+          WHERE i.status = 'active' AND i.country_code = ? AND i.created_at < ? AND substr(r.event_date, 1, 10) BETWEEN ? AND ? LIMIT 30`,
+        [inc.country_code, inc.created_at, from, to]
+      );
+      const cands: DupCandidate[] = [];
+      for (const o of others) {
+        const d = await describe(o.id);
+        if (d) cands.push({ id: o.id, kind: "report", date: d.event_date.slice(0, 10), place: d.place, category: d.master_category, description: d.what_happened, lat: d.lat, lon: d.lon, precision: d.geo_precision });
+      }
+      const near = plausibleCandidates({ lat: me.lat, lon: me.lon, precision: me.geo_precision }, cands);
+      if (!near.length) continue;
+      out.checked++;
+      const hit = await sameIncident(env, { description: me.what_happened, date: me.event_date.slice(0, 10), place: me.place, category: me.master_category }, near);
+      if (!hit) continue;
+      await run(env.DB, `UPDATE escalation_reports SET incident_id = ? WHERE incident_id = ?`, [hit.id, inc.id]);
+      await run(env.DB, `UPDATE escalation_incidents SET status = 'dismissed', updated_at = ? WHERE id = ?`, [nowIso(), inc.id]);
+      out.merged++;
+    }
+    await setState(env, incKey, finished && incs.length < 200 ? "done" : incCursor);
+  }
+  out.done = (await getState(env, sitKey)) === "done" && (await getState(env, incKey)) === "done";
+  if (out.checked) console.log("[dedupe]", JSON.stringify(out));
   return out;
 }
 
