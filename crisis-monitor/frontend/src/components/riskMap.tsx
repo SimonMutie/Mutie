@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { spreadOverlaps } from "../spreadPins";
 import L from "leaflet";
 import { GeoJSON } from "react-leaflet";
 import { Popup, type GeoJSONSource, type Map as MapLibreMap, type ExpressionSpecification, type MapLayerMouseEvent } from "maplibre-gl";
@@ -40,6 +41,17 @@ export function useRiskPicture(on: boolean) {
 }
 
 type Spot = { lat: number; lng: number };
+/** No pin drawn on top of another (spreadPins.ts): pins at one spot are drawn a little apart. */
+function spreadFeatures<F extends { geometry: { coordinates: unknown }; properties: Record<string, unknown> }>(features: F[]): F[] {
+  return spreadOverlaps(
+    features,
+    (f) => {
+      const [lng, lat] = f.geometry.coordinates as [number, number];
+      return { lat, lng, id: String(f.properties.ref ?? `${f.properties.day ?? ""}|${f.properties.place ?? ""}|${String(f.properties.details ?? "").slice(0, 40)}`) };
+    },
+    (f, lat, lng) => ({ ...f, geometry: { ...f.geometry, coordinates: [lng, lat] } })
+  );
+}
 /** Not under a live escalation triangle (within 5 km): the triangle stands alone until it becomes this pin. */
 const clear = (avoid: Spot[]) => (f: { geometry: { coordinates: unknown } }) => {
   const [lon, lat] = f.geometry.coordinates as [number, number];
@@ -129,7 +141,7 @@ export function GlobeRiskLayers({ map, data, hiddenGroups, avoid = [] }: { map: 
     if (!data) return null;
     return {
       areas: { ...data.areas, features: data.areas.features.map((f) => ({ ...f, properties: { ...f.properties, fill: rampFor(Number(f.properties.share) || 0) } })) },
-      incidents: { ...data.incidents, features: data.incidents.features.map(styled).filter((f) => !hiddenGroups.includes(groupOf(f))).filter(clear(avoid)).map((f) => ({ ...f, properties: { ...f.properties, pin: pinId(String(f.properties.shape ?? "other"), String(f.properties.color)) } })) },
+      incidents: { ...data.incidents, features: spreadFeatures(data.incidents.features.map(styled).filter((f) => !hiddenGroups.includes(groupOf(f))).filter(clear(avoid))).map((f) => ({ ...f, properties: { ...f.properties, pin: pinId(String(f.properties.shape ?? "other"), String(f.properties.color)) } })) },
     };
   }, [data, hiddenGroups, avoid]);
   const [pinsReady, setPinsReady] = useState(0);
@@ -275,7 +287,7 @@ export function FlatRiskLayers({ data, hiddenGroups, avoid = [] }: { data: RiskP
       />
       <GeoJSON
         key={`i:${key}`}
-        data={{ ...data.incidents, features: data.incidents.features.map(styled).filter((f) => !hiddenGroups.includes(groupOf(f))).filter(clear(avoid)) } as never}
+        data={{ ...data.incidents, features: spreadFeatures(data.incidents.features.map(styled).filter((f) => !hiddenGroups.includes(groupOf(f))).filter(clear(avoid))) } as never}
         pointToLayer={(f, latlng) => {
           const p = f.properties as Record<string, unknown>;
           // Admins drag a pin to where it happened (SituationEditor.tsx).
