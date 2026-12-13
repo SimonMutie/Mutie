@@ -20,9 +20,11 @@ export const ACTOR_CATEGORIES: { pattern: RegExp; color: string; label: string; 
   { pattern: /\b(tribal|tribe|tribes|clan|clans|clan-?based|intercommunal|inter-?communal|communal|inter-?ethnic|ethnic\w*|farmer-?herder|pastoralist.?(farmer)?|cattle (?:rustl\w*|rais\w*|keepers?|camps?)|armed youth|youth groups?|community (?:members?|youth)|murle|nuer|dinka|mundari|toposa|jie|lou nuer|bor dinka|fulani|herders?|misseriya|rizeigat|pokot|turkana|borana|samburu|nyangatom)\b/i, color: ACTOR_THEME.tribal, label: "Tribal", shape: "intercommunal" },
   { pattern: /\b(criminal\w*|crime|gang\w*|organi[sz]ed crime|bandit\w*|robber\w*|thie(?:f|ves)|highway|carjack\w*|kidnap\w*|smuggl\w*|traffick\w*|unknown gunmen|armed men|gunmen)\b/i, color: ACTOR_THEME.crime, label: "Criminal", shape: "criminal" },
   { pattern: /\b(security forces?|police|military|army|state forces?|law enforcement|sspdf|splm?-?a\b|spla|nss|national security|nps|npssf|ssnps|upd?f|kdf|fardc|saf|sudan armed forces|nigerian army|soldiers?|troops?|gendarmerie|presidential guard|amisom|atmis|monusco|minusca|unmiss|peacekeep\w*|wildlife rangers?|rangers?|government forces?|joint (?:task )?force|gok)\b/i, color: ACTOR_THEME.security, label: "Security Forces", shape: "security" },
-  { pattern: /\b(militia|self-?defen[cs]e|community defense|vigilante|civil defen[cs]e|home guards?)\b/i, color: "#7c3aed", label: "Militia", shape: "militia" },
+  // Militias are non-state armed groups: one NSAG category, drawn as on Live OSINT (13 Dec 2026).
+  { pattern: /\b(militia|self-?defen[cs]e|community defense|vigilante|civil defen[cs]e|home guards?)\b/i, color: ACTOR_THEME.aog, label: "Non-State Armed Group (NSAG)", shape: "aog" },
 ];
-export const OTHER_CATEGORY: ActorCategory = { color: "#64748b", label: "Other / Unspecified", shape: "other" };
+// Light grey, apart from the accidents' slate (13 Dec 2026).
+export const OTHER_CATEGORY: ActorCategory = { color: "#9ca3af", label: "Other / Unspecified", shape: "other" };
 
 /** Classifies an incident row: the Actor column first, then the other columns that name who was involved
  *  (interest group, sector, operation, target), so a row with a blank or unusual Actor still gets its colour. */
