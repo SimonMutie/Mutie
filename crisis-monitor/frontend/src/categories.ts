@@ -26,7 +26,8 @@ export const CATEGORIES: CategoryStyle[] = [
   { code: "POL", label: "Political Violence and Unrest", short: "Political", color: "#9333ea", glyph: "political", sector: "POL" },
   { code: "PRO", label: "Protests and Demonstrations", short: "Protests", color: "#db2777", glyph: "protest", sector: "PRO" },
   { code: "HLT", label: "Health and Disease Outbreaks", short: "Health", color: "#0d9488", glyph: "health", sector: "HLT" },
-  { code: "ACC", label: "Accidents", short: "Accidents", color: "#ea580c", glyph: "accident", sector: "ACC" },
+  // Slate grey (13 Dec 2026): the old orange read too close to the NSAG red.
+  { code: "ACC", label: "Accidents", short: "Accidents", color: "#475569", glyph: "accident", sector: "ACC" },
   { code: "NAT", label: "Natural Hazards and Disasters", short: "Natural hazards", color: "#0284c7", glyph: "hazard", sector: "NAT" },
 ];
 export const OTHER_STYLE = { label: "Other / humanitarian", color: "#64748b", glyph: "other" as CategoryGlyph };
