@@ -1,5 +1,5 @@
 import { exportAllowed, stampCanvas } from "../exportGuard";
-import { SituationEditor, dropSituationPin, situationRowId } from "./SituationEditor";
+import { EDIT_PIN, PinEditor, SituationEditor, dropSituationPin, situationRowId, type EditPinDetail } from "./SituationEditor";
 import { setViewerIsAdmin, viewerIsAdmin } from "../viewer";
 import MapBrand, { brandMapImage } from "./MapBrand";
 import { roadRouteWithFallback } from "../maptilerServices";
@@ -684,6 +684,13 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
   // itself, per Simon's direction. Cleared whenever the mode switches away
   // from 3D so a stale selection doesn't linger invisibly in state.
   const [map3DSelectedFeature, setMap3DSelectedFeature] = useState<Map3DSelectedFeature | null>(null);
+  // The pin editor, opened by clicking any teardrop pin as an admin (SituationEditor.tsx).
+  const [pinEdit, setPinEdit] = useState<EditPinDetail | null>(null);
+  useEffect(() => {
+    const open = (e: Event) => setPinEdit((e as CustomEvent<EditPinDetail>).detail);
+    window.addEventListener(EDIT_PIN, open);
+    return () => window.removeEventListener(EDIT_PIN, open);
+  }, []);
   useEffect(() => {
     if (mapMode !== "3d") setMap3DSelectedFeature(null);
   }, [mapMode]);
@@ -2522,7 +2529,20 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
         <MaritimeRiskLegend />
         <StrategicLegend />
         <TimelineFilter />
-        <PanelDock />
+        {pinEdit && viewerIsAdmin() && (
+        <div
+          key={pinEdit.ref}
+          style={{ position: "fixed", right: 16, top: 90, width: 330, maxHeight: "75vh", overflowY: "auto", zIndex: 2000, background: "rgba(14,18,28,0.97)", color: "#e8e6e0", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 10, padding: 12, boxShadow: "0 12px 32px rgba(0,0,0,0.45)", fontSize: 12.5 }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
+            <b style={{ lineHeight: 1.35 }}>{pinEdit.title || "Incident"}</b>
+            <button onClick={() => setPinEdit(null)} aria-label="Close" style={{ background: "none", border: "none", color: "#aaa", fontSize: 18, cursor: "pointer", lineHeight: 1 }}>×</button>
+          </div>
+          <div style={{ fontSize: 11, color: "#8a93a6", marginTop: 2 }}>Edit, move or delete this incident. You can also drag its pin on the map.</div>
+          <PinEditor pinRef={pinEdit.ref} summary={pinEdit.summary} date={pinEdit.date} startOpen onClose={() => setPinEdit(null)} />
+        </div>
+      )}
+      <PanelDock />
         {libraryOpen && (
           <BoundaryLibraryPanel
             lib={boundaryLib}
@@ -5612,7 +5632,7 @@ function IncidentsToolPanel({
       <div style={{ display: "flex", gap: 6 }}>
         <ToolButton onClick={onAdd}>+ Add one</ToolButton>
         <ToolButton onClick={onBulkUpload}>Bulk upload</ToolButton>
-        <ToolButton onClick={onDailyReview}>Daily review</ToolButton>
+        <ToolButton onClick={onDailyReview}>Daily &amp; weekly review</ToolButton>
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 6, borderTop: "1px solid rgba(212,175,55,0.12)" }}>
@@ -6400,7 +6420,7 @@ function IncidentIntakeModal({
               Bulk upload
             </ToolButton>
             <ToolButton active={tab === "review"} onClick={() => onTabChange("review")}>
-              Daily review
+              Daily &amp; weekly review
             </ToolButton>
           </div>
           <button onClick={onClose} title="Close" style={iconOnlyBtnStyle}>
