@@ -1,7 +1,7 @@
 import { asTaxonomyCode, classifyText, priorityFor, type Priority, type TaxonomyCode } from "./lib/incidentTaxonomy";
 import { aiCheckPlacement } from "./lib/recordCheck";
 import { followUp, missingDetails, type FollowFound } from "./lib/followUp";
-import { plausibleCandidates, sameIncident, type DupCandidate } from "./lib/duplicateCheck";
+import { plausibleCandidates, sameIncident, sweepCandidates, type DupCandidate, type SweepItem } from "./lib/duplicateCheck";
 import { isReactionOnly, reviewIncidents, type ReviewCandidate } from "./lib/incidentReview";
 import { MASTER_BY_CODE, asMasterCode, enforceCategoryRules, guessSubcategory, legacyOf, masterOf, masterOfSub, SUBCATEGORY_CODES, subcategoryLabel, type MasterCode } from "./lib/incidentTypes";
 import { all, first, run, nowIso } from "./db";
@@ -1845,6 +1845,9 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
     }
 
     const c = computeIncident(live);
+    // An accident (a crash, a collapse) is not an escalation, whoever was on board: it never raises a flag, a
+    // triangle or an alert, so it does not change the risk picture (13 Dec 2026).
+    if (live.every((r) => r.masterCategory === "ACC")) (c as { level: string }).level = "watch";
     const label = locationLabel(c.location);
     const flagged = c.level === "elevated" || c.level === "critical";
     out.active++;
@@ -2181,6 +2184,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await recategoriseOnce(env).catch((err) => console.error("[escalation] recategorise failed", err));
     await dropReactionsOnce(env).catch((err) => console.error("[escalation] reaction clean-up failed", err));
     await dedupeHeldRecords(env).catch((err) => console.error("[escalation] duplicate clean-up failed", err));
+    await sweepDuplicates(env).catch((err) => console.error("[escalation] duplicate sweep failed", err));
     await followUpThinRecords(env).catch((err) => console.error("[escalation] follow-up failed", err));
     await recheckPlacements(env).catch((err) => console.error("[escalation] placement re-check failed", err));
     await releaseStrayReportsOnce(env).catch((err) => console.error("[escalation] releasing stray reports failed", err));
@@ -3157,6 +3161,107 @@ export async function dropReactionsOnce(env: Env): Promise<{ events: number; rep
  * record's type and place (so the two show as one, with both sources); an armed-conflict incident that is the same
  * as an earlier one hands it its reports and is closed.
  */
+/**
+ * The standing duplicate sweep (13 Dec 2026, "three helicopter crashes in Baidoa"): every tick, every record on the
+ * map from the last 14 days — non-armed events and armed-conflict incidents alike, across both — is compared with
+ * the others that could be the same incident (sweepCandidates), and the AI decides. Each pair is asked about once
+ * (dedupe_pairs); a duplicate is folded into the record that is better placed or better sourced:
+ *  - two events: the other's rows take the kept one's type, category and place, so they show as one with all sources;
+ *  - two incidents: the other's reports move to the kept one, and it is closed;
+ *  - an event and an incident: the one with fewer sources goes (an accident stays an event, never an escalation).
+ * An analyst's moved or edited record is always the one kept.
+ */
+export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: number; merged: number }> {
+  await ensureTables(env);
+  await ensureSituationTable(env);
+  await run(env.DB, `CREATE TABLE IF NOT EXISTS dedupe_pairs (a TEXT NOT NULL, b TEXT NOT NULL, same INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (a, b))`);
+  const out = { asked: 0, merged: 0 };
+  const since = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
+  const events = await getSituationEvents(env, 14);
+  const evById = new Map<string, SituationEvent>();
+  const items: SweepItem[] = [];
+  for (const e of events) {
+    const key = `s:${[...e.ids].sort()[0]}`;
+    evById.set(key, e);
+    items.push({ key, kind: "situation", countryCode: e.countryCode, date: e.lastDate, lat: e.lat, lon: e.lon, precision: e.precision, category: e.masterCategory, description: e.summary, place: e.place, sources: e.outlets, manual: e.movedByAnalyst });
+  }
+  const incs = await all<{ id: string; country_code: string; lat: number; lon: number; geo_precision: string; location_label: string | null; manual_lat: number | null; date: string; what: string; cat: string | null; n: number }>(
+    env.DB,
+    `SELECT i.id, i.country_code, COALESCE(i.manual_lat, i.lat) AS lat, COALESCE(i.manual_lon, i.lon) AS lon, i.geo_precision, i.location_label, i.manual_lat,
+            (SELECT MAX(substr(r.event_date, 1, 10)) FROM escalation_reports r WHERE r.incident_id = i.id) AS date,
+            (SELECT r.what_happened FROM escalation_reports r WHERE r.incident_id = i.id ORDER BY length(r.what_happened) DESC LIMIT 1) AS what,
+            (SELECT r.master_category FROM escalation_reports r WHERE r.incident_id = i.id AND r.master_category IS NOT NULL LIMIT 1) AS cat,
+            (SELECT COUNT(*) FROM escalation_reports r WHERE r.incident_id = i.id) AS n
+       FROM escalation_incidents i WHERE i.status = 'active'`
+  );
+  for (const i of incs) {
+    if (!i.date || i.date < since || !i.what) continue;
+    items.push({ key: `i:${i.id}`, kind: "incident", countryCode: i.country_code, date: i.date, lat: i.lat, lon: i.lon, precision: i.manual_lat != null ? "place" : i.geo_precision, category: i.cat, description: i.what, place: i.location_label, sources: i.n, manual: i.manual_lat != null });
+  }
+  items.sort((a, b) => a.date.localeCompare(b.date));
+  const judged = new Set((await all<{ a: string; b: string }>(env.DB, `SELECT a, b FROM dedupe_pairs`)).map((p) => `${p.a}|${p.b}`));
+  const pairKey = (x: string, y: string) => (x < y ? [x, y] : [y, x]);
+  const gone = new Set<string>();
+  const better = (a: SweepItem, b: SweepItem) =>
+    Number(a.manual) - Number(b.manual) ||
+    (a.kind === "situation" && a.category === "ACC" ? 1 : 0) - (b.kind === "situation" && b.category === "ACC" ? 1 : 0) ||
+    (PRECISION_SCORE[a.precision] ?? 0) - (PRECISION_SCORE[b.precision] ?? 0) ||
+    a.sources - b.sources;
+  for (const { item, cands } of sweepCandidates(items)) {
+    if (out.asked >= budget) break;
+    if (gone.has(item.key)) continue;
+    const open = cands.filter((c) => !gone.has(c.key) && !judged.has(pairKey(item.key, c.key).join("|")));
+    if (!open.length) continue;
+    out.asked++;
+    const hit = await sameIncident(
+      env,
+      { description: item.description, date: item.date, place: item.place, category: item.category },
+      open.map((c) => ({ id: c.key, kind: c.kind === "incident" ? ("report" as const) : ("situation" as const), date: c.date, place: c.place, category: c.category, description: c.description, lat: c.lat, lon: c.lon, precision: c.precision }))
+    );
+    for (const c of open) {
+      const [a, b] = pairKey(item.key, c.key);
+      await run(env.DB, `INSERT OR REPLACE INTO dedupe_pairs (a, b, same, at) VALUES (?, ?, ?, ?)`, [a, b, hit?.id === c.key ? 1 : 0, nowIso()]);
+      judged.add(`${a}|${b}`);
+    }
+    if (!hit) continue;
+    const other = open.find((c) => c.key === hit.id)!;
+    const [keep, drop] = better(item, other) >= 0 ? [item, other] : [other, item];
+    if (drop.manual) continue; // two records an analyst has edited are left for the analyst
+    await mergeInto(env, keep, drop, evById);
+    gone.add(drop.key);
+    out.merged++;
+  }
+  // Old verdicts are forgotten after three weeks, with the records they were about.
+  await run(env.DB, `DELETE FROM dedupe_pairs WHERE at < ?`, [new Date(Date.now() - 21 * 86_400_000).toISOString()]);
+  if (out.asked) console.log("[duplicate sweep]", JSON.stringify(out));
+  return out;
+}
+
+async function mergeInto(env: Env, keep: SweepItem, drop: SweepItem, evById: Map<string, SituationEvent>): Promise<void> {
+  const dropIds = drop.kind === "situation" ? evById.get(drop.key)?.ids ?? [] : [];
+  const marks = dropIds.map(() => "?").join(",");
+  if (keep.kind === "situation" && drop.kind === "situation") {
+    const k = evById.get(keep.key);
+    if (!k || !dropIds.length) return;
+    const lead = await first<{ type: string; incident_type: string | null; master_category: string | null; taxonomy: string | null }>(env.DB, `SELECT type, incident_type, master_category, taxonomy FROM situation_events WHERE id = ?`, [k.ids[0]]);
+    if (!lead) return;
+    await run(
+      env.DB,
+      `UPDATE situation_events SET type = ?, incident_type = ?, master_category = ?, taxonomy = ?, place = ?, lat = ?, lon = ?, precision = ? WHERE id IN (${marks})`,
+      [lead.type, lead.incident_type, lead.master_category, lead.taxonomy, k.place, k.lat, k.lon, k.precision, ...dropIds]
+    );
+  } else if (keep.kind === "incident" && drop.kind === "incident") {
+    const keepId = keep.key.slice(2), dropId = drop.key.slice(2);
+    await run(env.DB, `UPDATE escalation_reports SET incident_id = ? WHERE incident_id = ?`, [keepId, dropId]);
+    await run(env.DB, `UPDATE escalation_incidents SET status = 'dismissed', updated_at = ? WHERE id = ?`, [nowIso(), dropId]);
+  } else if (drop.kind === "situation") {
+    if (dropIds.length) await run(env.DB, `DELETE FROM situation_events WHERE id IN (${marks})`, dropIds);
+  } else {
+    // The incident duplicates an event that is kept: it is closed, its reports stay with it so it does not return.
+    await run(env.DB, `UPDATE escalation_incidents SET status = 'dismissed', updated_at = ? WHERE id = ?`, [nowIso(), drop.key.slice(2)]);
+  }
+}
+
 export async function dedupeHeldRecords(env: Env, budget = 40): Promise<{ checked: number; merged: number; done: boolean }> {
   const startKey = "dedupe_start_2026_12_13";
   const sitKey = "dedupe_sit_cursor_2026_12_13";
