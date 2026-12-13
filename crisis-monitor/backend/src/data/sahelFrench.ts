@@ -20,6 +20,10 @@ export const SAHEL_FRENCH: Record<string, string[]> = {
     "levée du blocus", "axe miné", "pont détruit", "pylône détruit", "attaque de convoi", "convoi attaqué", "camions incendiés", "rezzou", "rezzous", "razzia", "razzias",
     "faction rebelle", "rebelles armés", "combattants rebelles", "ex-combattants", "groupe d'autodéfense", "milice d'autodéfense", "milices d'autodéfense", "chasseurs traditionnels", "chasseurs dozos",
     "mercenaires russes", "paramilitaires russes", "les russes", "partenaires russes", "instructeurs russes",
+    // Early warning and remote violence (13 Dec 2026).
+    "abandon de position", "prise de position", "position armée", "regroupement d'hommes armés", "mouvement des rebelles", "déploiement de troupes", "circulation d'armes",
+    "recrutement de combattants", "défections", "désertion", "reddition", "pilonnage", "mines antipersonnel", "engins non explosés", "restes explosifs de guerre", "engin suspect",
+    "découverte d'un engin", "sévices", "menaces de mort", "intimidations",
   ],
   // Security forces, as communiqués and the street call them, and what they do.
   SEC: [
@@ -31,6 +35,8 @@ export const SAHEL_FRENCH: Record<string, string[]> = {
     "balles réelles", "gaz lacrymogène", "gaz lacrymogènes", "matraqués", "rafle", "rafles", "interpellés", "interpellation", "gardés à vue", "placé en garde à vue", "déférés", "écroués",
     "arrestation arbitraire", "arrestations arbitraires", "enlevé par des hommes en civil", "disparition forcée", "disparitions forcées", "torturés", "exécutions extrajudiciaires",
     "barrières illégales", "taxes illégales", "postes de contrôle illégaux", "racket policier", "rackettés", "rançonnement",
+    "évasion de prison", "évasion", "évadés", "mutinerie", "fouilles et perquisitions", "disparitions en détention", "rançonnement aux barrières", "taxation illégale", "extorsion minière",
+    "vol de minerais",
   ],
   // Crime, in the street's words.
   CRI: [
@@ -51,6 +57,9 @@ export const SAHEL_FRENCH: Record<string, string[]> = {
   COM: [
     "affrontements entre communautés", "affrontements communautaires", "querelle foncière", "litige foncier", "conflit de chefferie", "expédition punitive", "vendetta", "conflit entre éleveurs",
     "éleveurs et agriculteurs", "agriculteurs et éleveurs", "champs dévastés", "champs saccagés", "bœufs abattus", "troupeaux abattus",
+    // Transhumance, its own family in CAR (13 Dec 2026).
+    "destruction de champs", "dégâts aux cultures", "champs détruits", "cultures détruites", "couloirs de transhumance", "couloir de transhumance", "marché à bétail", "marché de bétail",
+    "razzia de bétail", "vol de troupeaux", "bœufs volés", "boeufs volés", "tensions liées à la transhumance", "représailles communautaires", "vengeance communautaire", "représailles collectives",
   ],
   // Accidents.
   ACC: [
@@ -61,6 +70,14 @@ export const SAHEL_FRENCH: Record<string, string[]> = {
   DIS: ["eaux en furie", "maisons effondrées", "cases effondrées", "vents violents", "tornade", "pluie diluvienne", "montée des eaux", "quartiers inondés", "routes coupées par les eaux"],
   // Health.
   HEA: ["décès suspects", "maladie mystérieuse", "mal mystérieux", "épidémie de", "cas de choléra", "cas de rougeole", "cas de méningite", "cas positifs"],
+  // 13 Dec 2026 (CAR monitoring framework): incidents told in humanitarian or everyday words, never named as attacks.
+  HUM: [
+    "ont fait irruption", "fait irruption", "fui leurs localités", "fui leur village", "ont fui leurs villages", "maisons incendiées", "maisons brûlées", "cases brûlées", "portés disparus",
+    "personnes disparues", "troupeaux emportés", "axe impraticable", "se réfugient dans la brousse", "réfugiés dans la brousse", "réfugiée en brousse", "fuite dans la brousse", "départs massifs",
+    "population en fuite", "villages désertés", "village déserté", "entraves à l'accès humanitaire", "refus d'accès", "humanitaires menacés", "école incendiée", "écoles attaquées",
+    "centre de santé pillé", "centre de santé incendié", "hôpital pillé", "déplacements forcés",
+  ],
+  INF: ["fermeture d'axe", "axe coupé", "blocage de route", "route bloquée", "destruction de pont", "incendie de marché", "marché incendié", "site minier attaqué", "chantier minier attaqué", "véhicule humanitaire volé"],
   // Kidnapping.
-  KID: ["enlevés par des hommes armés", "enlevé par des hommes armés", "pris en otage", "ont été enlevés", "a été enlevé", "rapt d'enfants", "enlèvement d'élèves", "otages libérés"],
+  KID: ["personnes portées disparues", "recrutement forcé", "enrôlement d'enfants", "enfants enrôlés", "enlevés par des hommes armés", "enlevé par des hommes armés", "pris en otage", "ont été enlevés", "a été enlevé", "rapt d'enfants", "enlèvement d'élèves", "otages libérés"],
 };
