@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
+import { viewerIsAdmin } from "../viewer";
+import { dropPin, openPinEditor } from "../components/SituationEditor";
 import L, { type Map as LeafletMap } from "leaflet";
 import { Popup as GlPopup, type GeoJSONSource, type Map as MapLibreMap, type MapLayerMouseEvent } from "maplibre-gl";
 import type { IncidentHistoryPoint } from "../api";
@@ -89,8 +91,18 @@ export function useFlatIncidentCircles(map: LeafletMap | null) {
         const h = Math.round(w * (32 / 24));
         const badge = c.n > 1 ? `<span style="position:absolute;left:${w - 2}px;top:-2px;background:#0b1220;color:#fff;font:700 9.5px/1 system-ui;padding:2px 3px;border-radius:3px;border:1px solid ${CATEGORY_BY_CODE[c.cat].color}">${c.n}</span>` : "";
         const html = `<div style="position:relative;width:${w}px;height:${h}px">${categoryPinSvg(c.cat, w, categoryGlyph(c.cat))}${badge}</div>`;
-        const m = L.marker(ll, { pane: "lens-incident-circles", icon: L.divIcon({ className: "", html, iconSize: [w, h], iconAnchor: [w / 2, h - 1] }) });
+        const editable = c.n === 1 && viewerIsAdmin() && !c.one.id.startsWith("hybrid:");
+        const m = L.marker(ll, { pane: "lens-incident-circles", icon: L.divIcon({ className: "", html, iconSize: [w, h], iconAnchor: [w / 2, h - 1] }), draggable: editable });
         if (c.n === 1) m.bindPopup(popupHtml(c.one), { maxWidth: 320 });
+        if (editable) {
+          // Admins drag the pin to where it happened, or click it to edit or delete (components/SituationEditor.tsx).
+          const one = c.one;
+          m.on("click", () => openPinEditor({ ref: `inc:${one.id}`, title: one.headline, summary: one.headline, date: one.date }));
+          m.on("dragend", () => {
+            const to = m.getLatLng();
+            void dropPin(`inc:${one.id}`, one.headline, to.lat, to.lng).then((ok) => (ok ? undefined : m.setLatLng(ll)));
+          });
+        }
         else m.on("click", () => map.setView(ll, Math.min(map.getZoom() + 2, 12)));
         m.bindTooltip(c.n === 1 ? esc(c.one.headline) : `${c.n} ${CATEGORY_BY_CODE[c.cat].label} incidents`, { direction: "top" });
         group.addLayer(m);
@@ -179,6 +191,7 @@ export function GlobeIncidentCircles({ map }: { map: MapLibreMap | null }) {
           if (!p) return;
           popup.current?.remove();
           popup.current = new GlPopup({ maxWidth: "320px" }).setLngLat([p.lon, p.lat]).setHTML(popupHtml(p)).addTo(map);
+          if (viewerIsAdmin() && !p.id.startsWith("hybrid:")) openPinEditor({ ref: `inc:${p.id}`, title: p.headline, summary: p.headline, date: p.date });
         });
         map.on("mouseenter", `${id}-c`, () => (map.getCanvas().style.cursor = "pointer"));
         map.on("mouseleave", `${id}-c`, () => (map.getCanvas().style.cursor = ""));
