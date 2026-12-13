@@ -29,6 +29,8 @@ The place a record was pinned to may be wrong: a village near the town, the mode
 
 The SAME incident: the same act (the same attack, clash, curfew, arrest, robbery, accident, flood, outbreak report…) by the same actors, in the same place or the same area named at a different level (a town and its province or state, a neighbourhood and its city), on the same date or within two days (reports often differ by a day), even if worded differently, in another language, from another outlet, with different tolls, or one record more detailed than the other.
 
+Never treat two incidents as one only because they involve the same armed group, the same locality or the same conflict.
+
 DIFFERENT incidents: the same kind of event in different places, on clearly different days, by different actors, or a later development that is itself a new incident (a second attack, a new arrest, a curfew extended after a new clash is the same curfew only if nothing new happened).
 
 Answer with the number of the existing record it duplicates, or null if it duplicates none. When unsure, null.
