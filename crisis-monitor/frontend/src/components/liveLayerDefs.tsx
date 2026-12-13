@@ -36,6 +36,7 @@ export function situationPoints(events: SituationEvent[], layerKey: string, colo
       subtitle: `${e.summary} (${e.lastDate}${e.firstDate !== e.lastDate ? `, first reported ${e.firstDate}` : ""}; ${e.confidence === "confirmed" ? `${e.outlets} outlets` : "single source"}${e.precision === "country" ? "; placed at the country's centre" : ""})`,
       time: e.lastDate,
       url: e.sources[0]?.url ?? null,
+      details: e.summary,
     };
   });
 }
