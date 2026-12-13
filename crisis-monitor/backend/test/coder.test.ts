@@ -96,10 +96,10 @@ describe("verifyCoding", () => {
     expect(out.reports[0].confidence).toBe("medium");
   });
 
-  it("rejects background and week-old events", () => {
+  it("rejects background, but collects an incident however old (no window since 13 Dec 2026)", () => {
     const ind = [{ id: "air_or_drone_strike", quote: "carried out a drone strike near Mekelle" }];
     expect(verifyCoding(coding(event({ novelty: "background", indicators: ind })), article(TIGRAY), NOW).rejectionReason).toBe("retrospective");
-    expect(verifyCoding(coding(event({ event_date: "2026-09-10", date_in_text: "on Wednesday", indicators: ind })), article(TIGRAY), NOW).rejectionReason).toBe("retrospective");
+    expect(verifyCoding(coding(event({ event_date: "2026-09-10", date_in_text: "on Wednesday", indicators: ind })), article(TIGRAY), NOW).reports).toHaveLength(1);
   });
 
   it("takes the date only when the body confirms it, or when it is the ordinary near-publication case", () => {
@@ -110,10 +110,10 @@ describe("verifyCoding", () => {
     expect(out.reports[0].notes.join(" ")).toMatch(/not confirmed by the article's text/);
   });
 
-  it("drops an old event re-published recently, and an undated one with no publication date", () => {
+  it("collects an old event dated as the article dates it, and drops an undated one with no publication date", () => {
     const ind = [{ id: "air_or_drone_strike", quote: "carried out a drone strike near Mekelle" }];
-    // Published long ago and dated then: more than a week before today.
-    expect(verifyCoding(coding(event({ event_date: "2026-08-01", indicators: ind })), article(TIGRAY, { publishedAt: "2026-08-02T08:00:00Z" }), NOW).rejectionReason).toBe("retrospective");
+    // Published long ago and dated then: collected, with its own date.
+    expect(verifyCoding(coding(event({ event_date: "2026-08-01", indicators: ind })), article(TIGRAY, { publishedAt: "2026-08-02T08:00:00Z" }), NOW).reports[0]?.eventDate).toBe("2026-08-01");
     // Neither the event nor the article dated: nothing shows it is recent.
     expect(verifyCoding(coding(event({ event_date: null, indicators: ind })), article(TIGRAY, { publishedAt: null }), NOW).rejectionReason).toBe("retrospective");
   });
