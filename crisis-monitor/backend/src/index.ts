@@ -443,7 +443,7 @@ export default {
             // analysis and the spotlight's live map (lib/electionReport.ts), so both stay current on their own.
             .then(() =>
               W === KE_WATCH && new Date(controller.scheduledTime).getUTCMinutes() < 15
-                ? refreshElectionIncidents(env, { from: new Date(Date.now() - 89 * 86_400_000).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10), max: 60 }).then((r) => console.log(`[election-incidents] read ${r.read}, added ${r.added}, joined ${r.joined} of ${r.candidates} candidates`))
+                ? refreshElectionIncidents(env, { from: new Date(Date.now() - 89 * 86_400_000).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10), max: 90 }).then((r) => console.log(`[election-incidents] read ${r.read}, added ${r.added}, joined ${r.joined} of ${r.candidates} candidates`))
                 : null
             )
             .catch((err) => console.error(`[election-watch:${W.key}] collection failed`, err))
