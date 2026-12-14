@@ -728,12 +728,10 @@ ${dist.length ? `<div class="exdist">${dist.map((x) => `<i style="--l:${LEVEL_CO
     spanLabel: `the ${periodWord}`,
   });
   const hl = highlightsSvg(c, opts.tileBase);
-  const mapSec = `<section class="sec">${opener("map", `Highlights · ${span(c.from, c.to)}`, `The ${periodWord}'s highlights and key incidents`, `The ${Math.min(8, c.incidents.length)} incidents that defined the ${periodWord}, where they happened; then the ${c.incidents.length} most significant of ${s.cur.incidents} security incidents on the operational map: hover any marker for its full details, click a numbered pin for its source.`)}
+  const mapSec = `<section class="sec">${opener("map", `Highlights · ${span(c.from, c.to)}`, `The ${periodWord}'s highlights and key incidents`, `The ${Math.min(8, c.incidents.length)} incidents that defined the ${periodWord}, where they happened; then the ${c.incidents.length} most significant of ${s.cur.incidents} security incidents on the operational map: hover any marker for its full details, click a numbered pin for its source. Every incident is listed in date order in the incident log (Annex A).`)}
 ${hl ? `<div class="hlframe rv">${hl}</div>` : ""}
 <div class="mapframe rv">${map?.svg ?? `<p class="none">No located incident.</p>`}</div>
-<div class="inclist">${c.incidents
-    .map((i) => `<article class="inc" style="--c:${CATEGORY_STYLE[i.category]?.color ?? "#9ca3af"}"><span class="n">${i.n}</span><div><span class="im">${esc(shortDay(i.day))} · ${esc(i.place)} · ${esc(CATEGORY_STYLE[i.category]?.label ?? "")}${i.deaths ? ` · <b>${i.deaths} killed</b>` : ""}${i.abduction ? ` · <b class="ab">abduction</b>` : ""}${i.aidWorkers ? ` · <b class="aid">aid workers</b>` : ""}</span><p>${esc(i.details)}</p>${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener">Source ↗</a>` : ""}</div></article>`)
-    .join("")}</div></section>`;
+</section>`;
 
   // The period in brief.
   const overviewSec = c.overview?.length
