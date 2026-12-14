@@ -1,6 +1,7 @@
 import { PROVINCES, type Province } from "./conflictZones";
 import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
 import { wrap, type DigestMap, type MapSpot } from "./digestMap";
+import { attributionSvg, basemapSvg, mercatorFrame, tilesFor } from "./basemap";
 
 /**
  * Two more briefing plates for the digest, in the same style as the conflict map (lib/digestMap.ts), each one SVG
@@ -41,7 +42,7 @@ export function fitList(titles: string[], width: number, space: number, extraPer
 const countryName = (c: string) => AFRICA_GEO_COUNTRIES[c]?.name ?? c;
 
 /** The projection, frame and drawing helpers shared by both maps. */
-function canvas(countries: string[], root: string, pad = 0.08) {
+function canvas(countries: string[], root: string, pad = 0.08, basemap?: string) {
   const provs = PROVINCES.filter((p) => countries.includes(p.country));
   let [minLon, minLat, maxLon, maxLat] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const p of provs) {
@@ -54,16 +55,15 @@ function canvas(countries: string[], root: string, pad = 0.08) {
   if (!Number.isFinite(minLon)) return null;
   const m = Math.max(maxLon - minLon, maxLat - minLat) * pad;
   minLon -= m; maxLon += m; minLat -= m; maxLat += m;
-  const k = Math.cos((((minLat + maxLat) / 2) * Math.PI) / 180);
-  let spanX = (maxLon - minLon) * k;
-  let spanY = maxLat - minLat;
-  if (spanX / spanY < MAP.w / MAP.h) spanX = spanY * (MAP.w / MAP.h);
-  else spanY = spanX * (MAP.h / MAP.w);
-  const cx = ((minLon + maxLon) / 2) * k;
-  const cy = (minLat + maxLat) / 2;
-  const scale = MAP.w / spanX;
-  const px = (lon: number, lat: number): [number, number] => [MAP.x + (lon * k - (cx - spanX / 2)) * scale, MAP.y + (cy + spanY / 2 - lat) * scale];
-  const view = { w: (cx - spanX / 2) / k, e: (cx + spanX / 2) / k, s: cy - spanY / 2, n: cy + spanY / 2 };
+  // Web Mercator, so the MapTiler base map sits exactly under the drawing (14 Dec 2026).
+  const frame = mercatorFrame(minLon, minLat, maxLon, maxLat, MAP);
+  const { px, view } = frame;
+  const base = basemapSvg(frame, basemap);
+  const tiles = tilesFor(frame).map((t) => t.key);
+  /** Opens and closes the see-through layer of country fills over the base map. */
+  const shadeOpen = (o: string[]) => o.push(base, base ? `<g opacity="0.55">` : "");
+  const shadeClose = (o: string[]) => o.push(base ? `</g>` : "");
+  const attribution = (o: string[]) => o.push(base ? attributionSvg(MAP) : "");
   const pathOf = (p: Province) =>
     p.rings
       .map((ring) => {
@@ -115,7 +115,7 @@ function canvas(countries: string[], root: string, pad = 0.08) {
     return d;
   };
   const visible = PROVINCES.filter((p) => !(p.bbox[2] < view.w || p.bbox[0] > view.e || p.bbox[3] < view.s || p.bbox[1] > view.n));
-  const kmPx = 111.32 / scale;
+  const kmPx = frame.kmPx;
   const cards: string[] = [];
   const css: string[] = [];
   const spots: MapSpot[] = [];
@@ -192,7 +192,7 @@ function canvas(countries: string[], root: string, pad = 0.08) {
     return a ? [y / a, x / a] : null;
   };
   const inFrame = (lat: number, lon: number) => lon >= view.w && lon <= view.e && lat >= view.s && lat <= view.n;
-  return { px, view, pathOf, outlineOf, visible, kmPx, card, cards, css, spots, open, close, titleStrip, scaleBar, countryLabels, centreOf, inFrame };
+  return { px, view, pathOf, outlineOf, visible, kmPx, card, cards, css, spots, open, close, titleStrip, scaleBar, countryLabels, centreOf, inFrame, tiles, shadeOpen, shadeClose, attribution };
 }
 
 export interface RegionalPin {
@@ -218,13 +218,13 @@ const marker = (kind: RegionalPin["kind"], x: number, y: number, color: string) 
       : `<circle cx="${f(x)}" cy="${f(y - 22)}" r="12.5" fill="#0b1626" stroke="${color}" stroke-width="2.8"/><path d="M${f(x - 4)},${f(y - 10)} L${f(x)},${f(y - 2)} L${f(x + 4)},${f(y - 10)}z" fill="${color}"/>`;
 
 /** The neighbours' developments around the focus country (or, for the Africa digest, those beyond the continent). */
-export function regionalMap(opts: { scope: string; scopeName: string; dayLabel: string; neighbours: string[]; pins: RegionalPin[] }): DigestMap | null {
+export function regionalMap(opts: { scope: string; scopeName: string; dayLabel: string; neighbours: string[]; pins: RegionalPin[]; basemap?: string }): DigestMap | null {
   if (!opts.pins.length) return null;
   const continent = opts.scope === "AFR";
   const countries = continent
     ? [...new Set([...opts.pins.map((p) => p.country), ...Object.keys(AFRICA_GEO_COUNTRIES)])]
     : [...new Set([opts.scope, ...opts.neighbours, ...opts.pins.map((p) => p.country)])];
-  const c = canvas(countries.filter((x) => PROVINCES.some((p) => p.country === x)), "rgmap", continent ? 0.04 : 0.06);
+  const c = canvas(countries.filter((x) => PROVINCES.some((p) => p.country === x)), "rgmap", continent ? 0.04 : 0.06, opts.basemap);
   if (!c) return null;
   const RANK = ["Extreme", "High", "Moderate", "Low"];
   const worst = new Map<string, string>();
@@ -234,6 +234,7 @@ export function regionalMap(opts: { scope: string; scopeName: string; dayLabel: 
   }
   const o: string[] = [c.open(`${opts.scopeName}: regional developments`)];
   o.push(`<g clip-path="url(#rgmapClip)">`);
+  c.shadeOpen(o);
   // Layered so only outer borders show: every state neutral; then each neighbour with developments drawn with a wide
   // border line in its risk colour and filled again on top in an opaque tint, which hides the lines between its own
   // states and leaves the outer half of its border; the focus country the same way in gold.
@@ -257,6 +258,7 @@ export function regionalMap(opts: { scope: string; scopeName: string; dayLabel: 
   for (const [code, r] of [...worst].filter(([k]) => k !== opts.scope).sort((a, b) => RANKS.indexOf(a[1]) - RANKS.indexOf(b[1])))
     layer(code, RISK[r], blend(RISK[r], r === "Extreme" ? 0.2 : r === "High" ? 0.15 : 0.1), 4, false);
   if (!continent) layer(opts.scope, "#d4af37", "#1b3253", 5, true);
+  c.shadeClose(o);
   c.countryLabels(o, continent ? [...worst.keys()].filter((k) => !africa.has(k)) : countries, "#7f9cc0", continent ? 13 : 15);
 
   // Distance to the focus country's border, for violent developments nearby.
@@ -312,6 +314,7 @@ export function regionalMap(opts: { scope: string; scopeName: string; dayLabel: 
     c.spots.push({ id, kind: "development", x, y: y - 20, r: 16, title: `${p.n}. ${p.title}`, lines: body, url: p.url, color, meta: body.slice(0, toBorder != null ? 3 : 2), full: p.summary });
   }
   o.push(lines.join(""), marks.join(""), tags.join(""), `</g>`);
+  c.attribution(o);
   c.scaleBar(o);
   c.titleStrip(o, continent ? "INTERNATIONAL DEVELOPMENTS AFFECTING AFRICA" : "REGIONAL & NEIGHBOURING COUNTRIES", `Around ${opts.scopeName} — ${opts.dayLabel}`, "Hover a marker for details · click to open its source");
 
@@ -354,7 +357,7 @@ export function regionalMap(opts: { scope: string; scopeName: string; dayLabel: 
     o.push(`<line x1="${P + 20}" y1="${ly - 4}" x2="${P + 46}" y2="${ly - 4}" stroke="#e6edf7" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#rgmapArr)"/><text x="${P + 54}" y="${ly}" font-size="10.5" fill="#c9d6e8">Distance to the ${esc(opts.scopeName)} border</text>`);
   }
   o.push(c.close());
-  return { svg: o.join(""), w: W, h: H, spots: c.spots };
+  return { svg: o.join(""), w: W, h: H, spots: c.spots, tiles: c.tiles };
 }
 
 export interface WarningZone {
@@ -372,15 +375,16 @@ export interface WarningZone {
 }
 
 /** The early warnings as zones over the past week's incidents. */
-export function warningMap(opts: { scope: string; scopeName: string; dayLabel: string; zones: WarningZone[]; context: { lat: number; lon: number }[] }): DigestMap | null {
+export function warningMap(opts: { scope: string; scopeName: string; dayLabel: string; zones: WarningZone[]; context: { lat: number; lon: number }[]; basemap?: string }): DigestMap | null {
   const zones = opts.zones.filter((z) => z.lat != null && z.lon != null);
   if (!zones.length) return null;
   const continent = opts.scope === "AFR";
   const countries = continent ? Object.keys(AFRICA_GEO_COUNTRIES) : [...new Set([opts.scope, ...zones.map((z) => z.country ?? opts.scope)])];
-  const c = canvas(countries, "ewmap", continent ? 0.04 : 0.1);
+  const c = canvas(countries, "ewmap", continent ? 0.04 : 0.1, opts.basemap);
   if (!c) return null;
   const o: string[] = [c.open(`${opts.scopeName}: early warning`)];
   o.push(`<g clip-path="url(#ewmapClip)">`);
+  c.shadeOpen(o);
   const focus = new Set(continent ? Object.keys(AFRICA_GEO_COUNTRIES) : [opts.scope]);
   for (const p of c.visible.filter((q) => !focus.has(q.country))) {
     const d = c.pathOf(p);
@@ -392,6 +396,7 @@ export function warningMap(opts: { scope: string; scopeName: string; dayLabel: s
     const d = c.pathOf(p);
     if (d) o.push(`<path d="${d}" fill="#18304f" stroke="#18304f" stroke-width="0.8" fill-rule="evenodd"/><path d="${d}" fill="none" stroke="#2f4d72" stroke-width="0.6"/>`);
   }
+  c.shadeClose(o);
   c.countryLabels(o, continent ? countries : new Set(c.visible.map((p) => p.country).filter((x) => x !== opts.scope)), "#4f6f97", 14);
   // Context: the past week's incidents, faint.
   for (const i of opts.context) {
@@ -425,6 +430,7 @@ export function warningMap(opts: { scope: string; scopeName: string; dayLabel: s
       meta: [`${z.confidence} confidence`, `${z.scale} reach`, z.geography], full: `Evidence: ${z.evidence} Could mean: ${z.implications} Watch next: ${z.watch}` });
   }
   o.push(labels.join(""), `</g>`);
+  c.attribution(o);
   c.scaleBar(o);
   c.titleStrip(o, "EARLY WARNING & EMERGING RISKS", `${opts.scopeName} — ${opts.dayLabel}`, "Assessments, not confirmed events · hover a zone for details");
 
@@ -460,5 +466,5 @@ export function warningMap(opts: { scope: string; scopeName: string; dayLabel: s
   ly += 26;
   o.push(`<circle cx="${P + 26}" cy="${ly - 4}" r="2.6" fill="#9fb2c8" fill-opacity="0.6"/><text x="${P + 38}" y="${ly}" font-size="10.5" fill="#c9d6e8">Incidents of the past 7 days, for context</text>`);
   o.push(c.close());
-  return { svg: o.join(""), w: W, h: H, spots: c.spots };
+  return { svg: o.join(""), w: W, h: H, spots: c.spots, tiles: c.tiles };
 }
