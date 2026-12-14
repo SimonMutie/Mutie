@@ -41,6 +41,7 @@ const PublicSpotlightView = lazyView(() => import("./components/PublicSpotlightV
 const SharedReport = lazyView(() => import("./components/SharedReport"));
 const SharedDigest = lazyView(() => import("./components/SharedDigest"));
 const SharedAssessment = lazyView(() => import("./components/SharedAssessment"));
+const SharedScenarios = lazyView(() => import("./components/SharedScenarios"));
 const DutyOfCareView = lazyView(() => import("./components/duty/DutyOfCareView"));
 const DutyAlertPopups = lazyView(() => import("./components/duty/DutyAlertPopups"));
 
@@ -87,6 +88,12 @@ function usePublicAssessmentToken(): string | null {
   return match ? match[1] : null;
 }
 
+/** A scenario study, opened by its published link (/shared-scenarios/<token>). */
+function usePublicScenarioToken(): string | null {
+  const match = /^\/shared-scenarios\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
+  return match ? match[1] : null;
+}
+
 /** One published visual, opened by its link (/visual/<token>). */
 function usePublicVisualToken(): string | null {
   const match = /^\/visual\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
@@ -124,6 +131,7 @@ export default function App() {
   const sharedReportToken = usePublicReportToken();
   const sharedDigestToken = usePublicDigestToken();
   const sharedAssessmentToken = usePublicAssessmentToken();
+  const sharedScenarioToken = usePublicScenarioToken();
   const sharedVisualToken = usePublicVisualToken();
   const sharedPoiToken = usePublicPoiToken();
   const sharedMapToken = usePublicMapToken();
@@ -272,6 +280,14 @@ export default function App() {
     return (
       <Suspense fallback={viewLoadingFallback}>
         <SharedVisual token={sharedVisualToken} />
+      </Suspense>
+    );
+  }
+
+  if (sharedScenarioToken) {
+    return (
+      <Suspense fallback={viewLoadingFallback}>
+        <SharedScenarios token={sharedScenarioToken} />
       </Suspense>
     );
   }
