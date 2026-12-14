@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type AppNotification } from "../api";
 import TaskMapViewer from "./TaskMapViewer";
 import DigestViewer from "./DigestViewer";
+import ElectionAnalysis from "./ElectionAnalysis";
 
 /**
  * The bell beside the account name: AfrIntel's finished tasks (maps) and other notices. Shows how many are unread,
@@ -21,6 +22,7 @@ export default function NotificationBell({ isAdmin = false }: { isAdmin?: boolea
   const [viewing, setViewing] = useState<string | null>(null);
   // A digest to open: its id, or "" for the latest.
   const [digest, setDigest] = useState<string | null>(null);
+  const [election, setElection] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
@@ -90,6 +92,9 @@ export default function NotificationBell({ isAdmin = false }: { isAdmin?: boolea
             <button onClick={() => (setDigest(""), setOpen(false))} title="Daily country digests" style={{ background: "none", border: "none", color: "var(--signal, #d4af37)", cursor: "pointer", fontSize: 12, marginRight: 8 }}>
               📰 Daily digests
             </button>
+            <button onClick={() => (setElection(true), setOpen(false))} title="Election analysis: Kenya 2027" style={{ background: "none", border: "none", color: "var(--signal, #d4af37)", cursor: "pointer", fontSize: 12, marginRight: 8 }}>
+              🗳 Election
+            </button>
             {unread > 0 && (
               <button onClick={() => void api.notificationsRead().then(load)} style={{ background: "none", border: "none", color: "var(--signal, #d4af37)", cursor: "pointer", fontSize: 12 }}>
                 Mark all read
@@ -112,6 +117,7 @@ export default function NotificationBell({ isAdmin = false }: { isAdmin?: boolea
 
       {viewing && <TaskMapViewer taskId={viewing} onClose={() => setViewing(null)} />}
       {digest !== null && <DigestViewer initialId={digest || null} isAdmin={isAdmin} onClose={() => setDigest(null)} />}
+      {election && <ElectionAnalysis isAdmin={isAdmin} onClose={() => setElection(false)} onSwitch={(k) => { setElection(false); if (k !== "election") setDigest(""); }} />}
     </div>
   );
 }
