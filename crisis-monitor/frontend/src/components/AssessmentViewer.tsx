@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ProductSwitch, TypePicker } from "./DigestViewer";
+import StyleLibrary from "./StyleLibrary";
 import { api, type AssessmentContent, type AssessmentPageEdits, type AssessmentSummary } from "../api";
 
 /**
@@ -46,6 +47,7 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
       .catch((e) => setMsg(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(null));
   };
+  const [styleOpen, setStyleOpen] = useState(false);
   const [pick, setPick] = useState(initialCountry && initialCountry !== "AFR" ? initialCountry : "KE");
   const [kind, setKind] = useState<"week" | "month">(initialKind);
   const [period, setPeriod] = useState<"last" | "current">("last");
@@ -82,10 +84,10 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
     if (id) void open(id);
   }, [id, open]);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && !editing && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !editing && !styleOpen && onClose();
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [onClose, editing]);
+  }, [onClose, editing, styleOpen]);
 
   const ready = useMemo(() => list.filter((r) => r.status === "ready"), [list]);
   const nameOf = (code: string) => available.find((a) => a.code === code)?.name ?? code;
@@ -191,6 +193,7 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
           </select>
           <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
             {msg && <span style={{ fontSize: 12, color: "#9fb2c8", maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{msg}</span>}
+{isAdmin && <button style={btn(styleOpen)} onClick={() => setStyleOpen(true)} title="What the platform has learned about how you write: your rewrites and the articles you admire. Add articles here.">House style</button>}
             {isAdmin && <button style={btn(editing)} disabled={!content || busy === "edit"} onClick={() => setEditing(!editing)} title="Edit on the report itself: click any text and type, click a level or confidence chip to change it, ▲▼ to move sections, articles and regions">{busy === "edit" ? "Opening…" : editing ? "Stop editing" : "✎ Edit"}</button>}
             <button style={btn(true)} disabled={!html || editing} onClick={pdf} title="Save the report as a PDF in its own design: in the print window choose “Save as PDF” (A4; turn on “Background graphics” if your browser asks)">PDF (as designed)</button>
             {isAdmin && (
@@ -233,6 +236,7 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
           </div>
         </div>
       </div>
+      {styleOpen && <StyleLibrary onClose={() => setStyleOpen(false)} />}
     </div>,
     document.body
   );
