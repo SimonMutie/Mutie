@@ -106,6 +106,38 @@ describe("weekly and monthly reports", () => {
     const m = await P.composeReport(env, "KE", "month", "2026-11-01", "2026-11-30", "2026-10-01", "2026-10-31");
     expect(m.matrix.periods).toHaveLength(4);
     writeFileSync("/tmp/rep/month.html", reportHtml(m));
+
+    // Editing on the page itself: the editing copy marks what can be typed, changed and moved; the published page does not.
+    const ed = reportHtml(c, { editable: true });
+    writeFileSync("/tmp/rep/edit.html", ed);
+    for (const t of ['data-edit="title"', 'data-edit="executiveSummary.0"', 'data-edit="articles.0.paragraphs.0"', 'data-edit="regions.0.notep.0"', 'data-cycle="overall"', 'data-cycle="regions.0.level"', 'data-move="sec:context"', 'data-move="art:', 'data-move="reg:', "lens-edit-save"]) expect(ed).toContain(t);
+    expect(html).not.toContain("data-edit");
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("§§");
+    expect(html).toMatch(/<span class="no">01<\/span>/);
+
+    // Saving what was typed, changed and moved.
+    const second = c.regions[1].name;
+    const saved = P.applyEdits(c, {
+      paths: { title: "New title", "executiveSummary.0": "Edited summary.", "executiveSummary.1": "", "articles.0.paragraphs.1": "Rewritten paragraph.", "regions.0.notep.0": "First.", "regions.0.notep.1": "Second." },
+      cycles: { overall: "Critical", "regions.0.level": "Low", "articles.0.confidence": "Low" },
+      order: { sec: ["regions", "map", "context"], art: [c.articles[1].id, c.articles[0].id], reg: [second] },
+    }, "a");
+    expect(saved.title).toBe("New title");
+    expect(saved.executiveSummary![0]).toBe("Edited summary.");
+    expect(saved.executiveSummary!.includes("")).toBe(false);
+    expect(saved.overall).toBe("Critical");
+    expect(saved.sectionOrder).toEqual(["regions", "map", "context"]);
+    expect(saved.articles[0].id).toBe(c.articles[1].id);
+    expect(saved.articles[1].paragraphs[1]).toBe("Rewritten paragraph.");
+    expect(saved.articles[1].confidence).toBe("Low");
+    expect(saved.regions[0].name).toBe(second);
+    const r0 = saved.regions.find((r) => r.name === c.regions[0].name)!;
+    expect(r0.note).toBe("First.\n\nSecond.");
+    expect(r0.level).toBe("Low");
+    expect(c.title).not.toBe("New title");
+    const moved = reportHtml(saved);
+    expect(moved.indexOf('id="regions"')).toBeLessThan(moved.indexOf('id="map"'));
   });
 
   it("is still made, with its figures, when the model does not answer; the analyst writes the rest", async () => {
