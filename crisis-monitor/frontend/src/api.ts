@@ -3069,6 +3069,12 @@ export const api = {
   assessment: (id: string) => req<{ report: AssessmentSummary; title: string | null; html: string | null; content: AssessmentContent | null; share: string | null }>(`/api/periodic-reports/${id}`),
   assessmentRun: (country: string, kind: "week" | "month", period: "last" | "current" | string = "last") =>
     req<{ report: { id: string; status: string; error: string | null } }>("/api/periodic-reports/run", { method: "POST", body: JSON.stringify({ country, kind, period }) }),
+  // The style library (backend routes/houseStyle.ts): the house style the writers learn from the analyst.
+  houseStyle: () => req<{ guide: HouseStyleGuide; examples: HouseStyleExample[] }>("/api/house-style"),
+  houseStyleAddArticle: (a: { title?: string; text?: string; url?: string }) => req<{ ok: boolean; guide: HouseStyleGuide | null }>("/api/house-style/articles", { method: "POST", body: JSON.stringify(a) }),
+  houseStyleDelete: (id: string) => req<{ ok: boolean }>(`/api/house-style/examples/${id}`, { method: "DELETE" }),
+  houseStyleSetGuide: (guide: string) => req<{ guide: HouseStyleGuide }>("/api/house-style/guide", { method: "PUT", body: JSON.stringify({ guide }) }),
+  houseStyleLearn: () => req<{ guide: HouseStyleGuide }>("/api/house-style/learn", { method: "POST" }),
   /** The copy of the report drawn for editing on the page itself (admins). */
   assessmentForEditing: (id: string) => req<{ editHtml: string | null }>(`/api/periodic-reports/${id}?edit=1`),
   assessmentEdit: (id: string, edits: AssessmentEdits | AssessmentPageEdits) => req<{ ok: boolean; content: AssessmentContent; html: string }>(`/api/periodic-reports/${id}`, { method: "PUT", body: JSON.stringify(edits) }),
@@ -3781,4 +3787,22 @@ export interface EscalationProfileResponse {
   defaults: EscalationProfile;
   sounds: AlertSound[];
   categories: string[];
+}
+
+export interface HouseStyleGuide {
+  guide: string;
+  prefs: { sectionOrder?: string[] };
+  updated_at: string | null;
+  learned_from: { edits: number; articles: number };
+}
+export interface HouseStyleExample {
+  id: string;
+  kind: "edit" | "article";
+  product: string;
+  title: string;
+  url: string | null;
+  before_text: string | null;
+  after_text: string;
+  words: number;
+  created_at: string;
 }
