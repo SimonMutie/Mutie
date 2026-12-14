@@ -1,0 +1,105 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
+import type { Env } from "../bindings";
+import { applyElectionEdits, electionTexts, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
+import { electionHtml } from "../lib/electionPage";
+import { maptilerKey } from "../lib/basemap";
+import { learn, recordRewrites, rewritesOf, setPrefs } from "../lib/houseStyle";
+
+/**
+ * Election analysis (lib/electionReport.ts): read, write (admins: the period and the analyst's write-ups), edit on
+ * the page, and publish a link anyone can open.
+ */
+export const electionReportsRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }>();
+electionReportsRouter.use("*", requireAuth);
+
+async function page(env: Env, content: ElectionContent, apiOrigin: string, editable = false) {
+  const tileBase = (await maptilerKey(env).catch(() => null)) ? `${apiOrigin}/api/basemap/tile` : undefined;
+  return electionHtml(content, { tileBase, editable });
+}
+const titleOf = (c: ElectionContent) => `Election Analysis — ${c.countryName} ${c.electionDay.slice(0, 4)}`;
+const activeShare = (env: Env, id: string) => env.DB.prepare("SELECT token FROM election_report_shares WHERE report_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1").bind(id).first<{ token: string }>();
+
+electionReportsRouter.get("/", async (c) => c.json({ reports: await listElectionReports(c.env), writeups: c.get("role") === "admin" ? await lastWriteups(c.env) : "" }));
+
+electionReportsRouter.get("/:id", async (c) => {
+  const row = await getElectionReport(c.env, c.req.param("id") ?? "");
+  if (!row) return c.json({ error: "Report not found" }, 404);
+  const content = row.content ? (JSON.parse(row.content) as ElectionContent) : null;
+  const share = await activeShare(c.env, row.id);
+  const origin = new URL(c.req.url).origin;
+  const { content: _c, writeups: _w, ...meta } = row;
+  return c.json({
+    report: meta,
+    title: content ? titleOf(content) : null,
+    html: content ? await page(c.env, content, origin) : null,
+    editHtml: content && c.req.query("edit") === "1" && c.get("role") === "admin" ? await page(c.env, content, origin, true) : null,
+    content,
+    share: share ? `/shared-election/${share.token}` : null,
+  });
+});
+
+const runSchema = z.object({ days: z.number().int().min(14).max(120).optional(), writeups: z.string().max(120_000).optional(), topUp: z.boolean().optional() });
+/** Writes the analysis now: the collection topped up, the incidents curated, the write-ups set in, the analysis written. */
+electionReportsRouter.post("/run", requireAdmin, async (c) => {
+  const p = runSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return c.json({ error: "days (14 to 120) and the write-ups as text" }, 400);
+  const row = await writeElectionReport(c.env, { days: p.data.days ?? 60, writeups: p.data.writeups ?? "", by: c.get("userId"), topUp: p.data.topUp });
+  if (!row.content) return c.json({ error: `The election analysis could not be written: ${row.error ?? "no reason was recorded"}.`, report: { id: row.id, status: row.status } }, 502);
+  return c.json({ report: { id: row.id, status: row.status } });
+});
+
+const editSchema = z.object({
+  paths: z.record(z.string().max(80), z.string().max(8000)).optional(),
+  cycles: z.record(z.string().max(60), z.string().max(20)).optional(),
+  order: z.object({ sec: z.array(z.string().max(20)).max(30).optional(), art: z.array(z.string().max(40)).max(80).optional() }).optional(),
+});
+electionReportsRouter.put("/:id", requireAdmin, async (c) => {
+  const row = await getElectionReport(c.env, c.req.param("id") ?? "");
+  if (!row?.content) return c.json({ error: "Report not found" }, 404);
+  const p = editSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? "Invalid edits" }, 400);
+  const before = JSON.parse(row.content) as ElectionContent;
+  const next = applyElectionEdits(before, p.data, c.get("userId"));
+  await c.env.DB.prepare("UPDATE election_reports SET content = ?, edited_at = ?, edited_by = ? WHERE id = ?").bind(JSON.stringify(next), new Date().toISOString(), c.get("userId"), row.id).run();
+  // The platform learns from the analyst's rewrites, and keeps the section order for the next analysis.
+  const teach = async () => {
+    const n = await recordRewrites(c.env, "election", `Election analysis ${next.to}`, rewritesOf(electionTexts(before), electionTexts(next)), c.get("userId"));
+    if (next.sectionOrder?.length && JSON.stringify(next.sectionOrder) !== JSON.stringify(before.sectionOrder)) await setPrefs(c.env, { electionOrder: next.sectionOrder.filter((k) => !/^w\d+$/.test(k)) });
+    if (n) await learn(c.env);
+  };
+  try {
+    c.executionCtx.waitUntil(teach().catch((e) => console.error("[house-style]", e)));
+  } catch {
+    await teach().catch(() => undefined);
+  }
+  return c.json({ ok: true, content: next, html: await page(c.env, next, new URL(c.req.url).origin) });
+});
+
+electionReportsRouter.post("/:id/share", requireAdmin, async (c) => {
+  const row = await getElectionReport(c.env, c.req.param("id") ?? "");
+  if (!row?.content) return c.json({ error: "This report is not ready to share" }, 400);
+  const existing = await activeShare(c.env, row.id);
+  if (existing) return c.json({ path: `/shared-election/${existing.token}` });
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  await c.env.DB.prepare("INSERT INTO election_report_shares (token, report_id, created_by, created_at) VALUES (?,?,?,?)").bind(token, row.id, c.get("userId"), new Date().toISOString()).run();
+  return c.json({ path: `/shared-election/${token}` });
+});
+electionReportsRouter.delete("/:id/share", requireAdmin, async (c) => {
+  await ensureElectionReportTables(c.env);
+  await c.env.DB.prepare("UPDATE election_report_shares SET revoked_at = ? WHERE report_id = ? AND revoked_at IS NULL").bind(new Date().toISOString(), c.req.param("id") ?? "").run();
+  return c.json({ ok: true });
+});
+
+/** The published link: anyone with it, no account. */
+export const publicElectionReportsRouter = new Hono<{ Bindings: Env }>();
+publicElectionReportsRouter.get("/:token", async (c) => {
+  await ensureElectionReportTables(c.env);
+  const s = await c.env.DB.prepare("SELECT report_id FROM election_report_shares WHERE token = ? AND revoked_at IS NULL").bind(c.req.param("token")).first<{ report_id: string }>();
+  const row = s ? await getElectionReport(c.env, s.report_id) : null;
+  if (!row?.content) return c.json({ error: "This link is not active" }, 404);
+  const content = JSON.parse(row.content) as ElectionContent;
+  return c.json({ title: titleOf(content), from: content.from, to: content.to, html: await page(c.env, content, new URL(c.req.url).origin) });
+});
