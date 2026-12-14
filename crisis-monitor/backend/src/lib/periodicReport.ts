@@ -101,6 +101,8 @@ export interface RegionBrief {
   places: string[];
   series: number[];
   incidents: { day: string; title: string; place: string; details: string; deaths: number; category: string; url: string | null; lat: number; lon: number }[];
+  /** Measured: the region's period in one line of statistics. */
+  stat?: string;
   /** Written: a headline and a note on the region's period, and its outlook. Editable. */
   headline: string;
   note: string;
@@ -115,11 +117,26 @@ export interface Article {
   id: string;
   kicker: string;
   title: string;
+  /** Two or three short points read before the article (the "highlights" box). */
+  highlights?: string[];
   paragraphs: string[];
   reflections: string[];
   confidence: Confidence;
   regions: string[];
 }
+export type DomainLevel = "Severe" | "Significant" | "Moderate" | "Negligible";
+export const DOMAINS = ["Political", "Security", "Economic", "Social", "Information"] as const;
+export type Trend = "up" | "steady" | "down";
+export const THREAT_TYPES = ["Armed conflict", "Intercommunal", "Crime", "Civil unrest"] as const;
+const THREAT_OF: Record<string, (typeof THREAT_TYPES)[number]> = { NSAG: "Armed conflict", STF: "Armed conflict", ICV: "Intercommunal", CRM: "Crime", POL: "Civil unrest", PRO: "Civil unrest" };
+/** What each alert level means, for the reader (the report's key). */
+export const LEVEL_DEFINITIONS: Record<RiskLevel, string> = {
+  Critical: "Attacks, armed clashes or serious violent crime are occurring or highly likely; lethal threat to anyone present. Movement only if essential, with full mitigation.",
+  High: "Violence is frequent and could well affect anyone in the area; deadly incidents recur. Essential movement with planning, communications and daylight travel.",
+  Elevated: "Violent incidents are regular but localised; a threat to those exposed to the wrong place or time. Heightened awareness and journey planning.",
+  Moderate: "Incidents occur but are mostly opportunistic or isolated. Normal activity with standard precautions.",
+  Low: "Few or no security incidents; violence is unlikely. Normal precautions.",
+};
 export interface ReportContent {
   version: 1;
   kind: ReportKind;
@@ -146,6 +163,30 @@ export interface ReportContent {
   matrix: { periods: string[]; rows: MatrixRow[] };
   outlook: string;
   indicators: string[];
+  /** The longer view: the last 12 weeks (weekly) or 6 months (monthly), by category, this period last. */
+  trend?: { labels: string[]; series: { code: string; label: string; color: string; counts: number[] }[]; deaths: number[] };
+  /** The same period a year before, for scale. */
+  yoy?: { incidents: number; deaths: number; from: string; to: string } | null;
+  /** The headline figures, as large callouts ("46% … of armed-group incidents were in Mandera"). */
+  callouts?: { value: string; text: string }[];
+  /** Incidents by day of the week, Monday first. */
+  weekdays?: number[];
+  /** Each region's level for each kind of threat, and its trend. */
+  threatMatrix?: { types: string[]; rows: { region: string; cells: { level: RiskLevel; trend: Trend; n: number }[] }[] };
+  /** Every security incident of the period, in date order. */
+  log?: { day: string; region: string | null; place: string; category: string; tactic: string; deaths: number; details: string; url: string | null }[];
+  /** Written: the summary's points, each pointing to its section ("overview", "stats", "article:a1", "region:<name>", "neighbours", "outlook"). */
+  summary?: { text: string; target: string }[];
+  /** Written: the period in brief (politics, governance, economy, humanitarian, international). */
+  overview?: string[];
+  /** Written: the neighbourhood: the main development next door and its effect on the country. */
+  neighbours?: { title: string; paragraphs: string[]; reflections: string[]; countries: string[] } | null;
+  /** Written: the threat outlook in five domains. */
+  domains?: { domain: string; level: DomainLevel; trend: Trend; note: string }[];
+  /** Written: the dates ahead that matter for security, with an alert level. */
+  calendar?: { date: string; event: string; note: string; alert: "Low" | "Moderate" | "High" | "Extreme" }[];
+  /** The numbered sources the articles cite as [n]. */
+  sourceList?: { n: number; title: string; outlet: string; url: string; day: string }[];
   sources: { database: number; awaitingReview: number; monitor: number; digests: number };
   writtenBy: "model" | "figures";
   edited?: { by: string; at: string } | null;
@@ -189,7 +230,8 @@ export function reportPeriod(kind: ReportKind, which: "last" | "current" | strin
 
 const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-const tacticName = (t: string | null) => cap(clean(t).replace(/^[A-Z]{2,4}-\d{2}-\d{2}\s*[-–:]?\s*/, "")) || "Unspecified";
+const ACRONYMS = /\b(ied|ieds|rpg|rsf|saf|kdf|sna|updf|fardc|nsag|ngo|ngos|un|au|idp|idps|svbied|vbied)\b/gi;
+const tacticName = (t: string | null) => cap(clean(t).replace(/^[A-Z]{2,4}-\d{2}-\d{2}\s*[-–:]?\s*/, "")).replace(ACRONYMS, (m) => (m.toLowerCase().endsWith("s") && m.length > 3 ? m.slice(0, -1).toUpperCase() + "s" : m.toUpperCase())) || "Unspecified";
 
 interface Ev {
   row: Row;
@@ -366,6 +408,24 @@ function matrixPeriods(kind: ReportKind, from: string, to: string): { label: str
   return out;
 }
 
+/** The longer view's periods: the 12 weeks or 6 months to the report's end, the report's own last. */
+function trendPeriods(kind: ReportKind, from: string, to: string): { label: string; from: string; to: string }[] {
+  if (kind === "week")
+    return Array.from({ length: 12 }, (_, k) => {
+      const i = 11 - k;
+      const f = shift(from, -7 * i), t = shift(to, -7 * i);
+      return { label: new Date(`${f}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }), from: f, to: t };
+    });
+  const out: { label: string; from: string; to: string }[] = [];
+  let f = from, t = to;
+  for (let i = 0; i < 6; i++) {
+    out.unshift({ label: new Date(`${f}T12:00:00Z`).toLocaleDateString("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" }), from: f, to: t });
+    t = shift(f, -1);
+    f = monthStart(t);
+  }
+  return out;
+}
+
 // ── Writing ─────────────────────────────────────────────────────────────
 
 const STYLE =
@@ -386,6 +446,19 @@ const ASSESS_SCHEMA = {
       items: { type: "object", properties: { text: { type: "string", description: "one or two sentences in estimative language" }, confidence: { type: "string", enum: ["High", "Moderate", "Low"] } }, required: ["text", "confidence"] },
       description: "3 to 5 key judgements",
     },
+    summary: {
+      type: "array",
+      description: "the executive summary: 5 to 8 points, each 1 or 2 sentences, in the order of the report, each pointing to the section that develops it",
+      items: {
+        type: "object",
+        properties: {
+          text: { type: "string" },
+          target: { type: "string", description: "'overview', 'stats', 'article:1' (2, 3: the article's number), 'region:<exact region name>', 'neighbours' or 'outlook'" },
+        },
+        required: ["text", "target"],
+      },
+    },
+    overview: { type: "array", items: { type: "string" }, description: "the period in brief: 3 or 4 paragraphs of 70 to 120 words on politics and governance, the economy, the humanitarian situation and international relations, as they bear on security and operations" },
     articles: {
       type: "array",
       description: "2 or 3 strategic context articles on the period's major themes, the most consequential first",
@@ -394,7 +467,8 @@ const ASSESS_SCHEMA = {
         properties: {
           kicker: { type: "string", description: "2 to 4 word theme label, e.g. 'Jubaland', 'Security forces', 'Cross-border'" },
           title: { type: "string", description: "analytical headline, at most 14 words" },
-          paragraphs: { type: "array", items: { type: "string" }, description: "exactly 3 paragraphs of descriptive analysis, each 90 to 150 words: what happened and what it means; patterns, trends and nuances" },
+          highlights: { type: "array", items: { type: "string" }, description: "2 or 3 one-line points of fact the article rests on, read before it" },
+          paragraphs: { type: "array", items: { type: "string" }, description: "exactly 3 paragraphs of descriptive analysis, each 90 to 150 words: what happened and what it means; patterns, trends and nuances. Cite the numbered SOURCES as [n] after the facts they support" },
           reflections: { type: "array", items: { type: "string" }, description: "exactly 3 analytical reflections: interpretive and predictive, each one or two sentences, estimative language" },
           confidence: { type: "string", enum: ["High", "Moderate", "Low"] },
           regions: { type: "array", items: { type: "string" }, description: "the regions it concerns, as named in the figures" },
@@ -402,16 +476,55 @@ const ASSESS_SCHEMA = {
         required: ["kicker", "title", "paragraphs", "reflections", "confidence"],
       },
     },
+    neighbours: {
+      type: "object",
+      description: "the neighbourhood: the single most consequential development in a neighbouring country in the period and what it means for this country (spill-over, refugees, cross-border armed groups, trade, diplomacy). Omit the fields' content (empty strings) if the period's reporting has nothing material",
+      properties: {
+        title: { type: "string" },
+        paragraphs: { type: "array", items: { type: "string" }, description: "2 paragraphs of 70 to 120 words" },
+        reflections: { type: "array", items: { type: "string" }, description: "2 analytical reflections on the effect on this country, estimative" },
+        countries: { type: "array", items: { type: "string" }, description: "ISO codes of the neighbours concerned" },
+      },
+      required: ["title", "paragraphs", "reflections"],
+    },
+    domains: {
+      type: "array",
+      description: "the threat outlook in exactly five domains: Political, Security, Economic, Social, Information; each with its current threat level, its direction and one sentence on why",
+      items: {
+        type: "object",
+        properties: {
+          domain: { type: "string", enum: ["Political", "Security", "Economic", "Social", "Information"] },
+          level: { type: "string", enum: ["Severe", "Significant", "Moderate", "Negligible"] },
+          trend: { type: "string", enum: ["up", "steady", "down"], description: "up: the threat is rising" },
+          note: { type: "string" },
+        },
+        required: ["domain", "level", "trend", "note"],
+      },
+    },
+    calendar: {
+      type: "array",
+      description: "0 to 6 dated events in the coming week (weekly) or month (monthly) that matter for security: scheduled political events, elections, court rulings, protests called, anniversaries of major attacks, public holidays. ONLY events you are confident are scheduled or recur on that date; never invent one",
+      items: {
+        type: "object",
+        properties: { date: { type: "string", description: "e.g. '2 April' or '12–14 December'" }, event: { type: "string" }, note: { type: "string", description: "why it matters for security" }, alert: { type: "string", enum: ["Low", "Moderate", "High", "Extreme"] } },
+        required: ["date", "event", "note", "alert"],
+      },
+    },
     outlook: { type: "string", description: "outlook for the next week (weekly) or month (monthly): 4 to 6 sentences, estimative, with the most likely course and the main alternative" },
     indicators: { type: "array", items: { type: "string" }, description: "4 to 6 indicators and warnings to watch, each specific and observable" },
   },
-  required: ["title", "bluf", "key_judgements", "articles", "outlook", "indicators"],
+  required: ["title", "bluf", "key_judgements", "summary", "overview", "articles", "domains", "outlook", "indicators"],
 };
 interface Assessed {
   title: string;
   bluf: string;
   key_judgements: { text: string; confidence: Confidence }[];
-  articles: { kicker: string; title: string; paragraphs: string[]; reflections: string[]; confidence: Confidence; regions?: string[] }[];
+  summary?: { text: string; target: string }[];
+  overview?: string[];
+  articles: { kicker: string; title: string; highlights?: string[]; paragraphs: string[]; reflections: string[]; confidence: Confidence; regions?: string[] }[];
+  neighbours?: { title: string; paragraphs: string[]; reflections: string[]; countries?: string[] };
+  domains?: { domain: string; level: DomainLevel; trend: Trend; note: string }[];
+  calendar?: { date: string; event: string; note: string; alert: "Low" | "Moderate" | "High" | "Extreme" }[];
   outlook: string;
   indicators: string[];
 }
@@ -438,23 +551,37 @@ const REGION_SCHEMA = {
 const CONFS: Confidence[] = ["High", "Moderate", "Low"];
 const conf = (c: unknown): Confidence => (CONFS.includes(c as Confidence) ? (c as Confidence) : "Moderate");
 
-/** The period's daily digests for the country: what the news reported, as context for the analysis. */
-async function digestContext(env: Env, code: string, from: string, to: string): Promise<{ lines: string[]; count: number }> {
+/** The period's daily digests for the country: what the news reported, as context for the analysis, with each
+ *  development's first source numbered for citation, and the neighbours' developments apart. */
+async function digestContext(env: Env, code: string, from: string, to: string) {
+  const lines: string[] = [];
+  const neighbours: string[] = [];
+  const sources: { title: string; outlet: string; url: string; day: string }[] = [];
+  let count = 0;
   try {
     const r = await env.DB.prepare("SELECT day, content FROM daily_digests WHERE country_code = ? AND day BETWEEN ? AND ? AND content IS NOT NULL ORDER BY day").bind(code, from, to).all<{ day: string; content: string }>();
-    const lines: string[] = [];
+    count = r.results?.length ?? 0;
     for (const row of r.results ?? []) {
       try {
-        const c = JSON.parse(row.content) as { entries?: { section: string; title: string; summary: string }[] };
-        for (const e of c.entries ?? []) if (e.section !== "neighbours") lines.push(`${row.day} [${e.section}] ${e.title}: ${clean(e.summary).slice(0, 420)}`);
+        const c = JSON.parse(row.content) as { entries?: { section: string; title: string; summary: string; country?: string | null; sources?: { title: string; outlet: string; url: string }[] }[] };
+        for (const e of c.entries ?? []) {
+          const src = e.sources?.[0];
+          let tag = "";
+          if (src?.url && sources.length < 80) {
+            sources.push({ title: clean(src.title), outlet: src.outlet, url: src.url, day: row.day });
+            tag = ` [${sources.length}]`;
+          }
+          const line = `${row.day} [${e.section}${e.country && e.section === "neighbours" ? ` ${e.country}` : ""}] ${e.title}: ${clean(e.summary).slice(0, 420)}${tag}`;
+          (e.section === "neighbours" ? neighbours : lines).push(line);
+        }
       } catch {
         /* unreadable */
       }
     }
-    return { lines: lines.slice(-90), count: r.results?.length ?? 0 };
   } catch {
-    return { lines: [], count: 0 };
+    /* no digests table */
   }
+  return { lines: lines.slice(-90), neighbours: neighbours.slice(-30), sources, count };
 }
 
 // ── Storage ─────────────────────────────────────────────────────────────
@@ -521,7 +648,8 @@ export async function writeReport(env: Env, code: string, kind: ReportKind, whic
 export async function composeReport(env: Env, code: string, kind: ReportKind, from: string, to: string, prevFrom: string, prevTo: string): Promise<ReportContent> {
   const countryName = AFRICA_GEO_COUNTRIES[code]?.name ?? code;
   const periods = matrixPeriods(kind, from, to);
-  const loadFrom = [periods[0].from, prevFrom].sort()[0];
+  const trendSpans = trendPeriods(kind, from, to);
+  const loadFrom = [periods[0].from, prevFrom, trendSpans[0].from].sort()[0];
   const { rows, escalations, sources } = await conflictRows(env, code, loadFrom, to, from);
   const evs = toEvents(rows, code);
   const inSpan = (a: string, b: string) => evs.filter((e) => e.day >= a && e.day <= b);
@@ -529,6 +657,52 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
   const days = daysBetween(from, to), prevDays = daysBetween(prevFrom, prevTo);
   const stats = measure(cur, prev, from, to, prevFrom);
   const incidents = keyIncidents(cur, kind === "week" ? 24 : 40);
+  const secOf = (list: Ev[]) => list.filter((e) => e.security);
+  const catKey = (e: Ev) => (CATEGORY_STYLE[e.category] ? e.category : "OTHER");
+
+  // The longer view: 12 weeks or 6 months by category.
+  const trend = {
+    labels: trendSpans.map((t) => t.label),
+    series: Object.entries(CATEGORY_STYLE)
+      .map(([c, st]) => ({ code: c, label: st.label, color: st.color, counts: trendSpans.map((t) => secOf(inSpan(t.from, t.to)).filter((e) => catKey(e) === c).length) }))
+      .filter((x) => x.counts.some(Boolean)),
+    deaths: trendSpans.map((t) => secOf(inSpan(t.from, t.to)).reduce((a, e) => a + e.deaths, 0)),
+  };
+  // The same period a year before.
+  let yoy: ReportContent["yoy"] = null;
+  try {
+    const yFrom = shift(from, kind === "week" ? -364 : -365), yTo = shift(to, kind === "week" ? -364 : -365);
+    const y = await conflictRows(env, code, yFrom, yTo, yTo);
+    const t = totals(toEvents(y.rows, code));
+    yoy = { incidents: t.incidents, deaths: t.deaths, from: yFrom, to: yTo };
+  } catch {
+    yoy = null;
+  }
+  // Days of the week.
+  const weekdays = [0, 1, 2, 3, 4, 5, 6].map((k) => secOf(cur).filter((e) => (new Date(`${e.day}T12:00:00Z`).getUTCDay() + 6) % 7 === k).length);
+  // The headline figures.
+  const callouts: { value: string; text: string }[] = [];
+  const sc = secOf(cur);
+  if (sc.length) {
+    const top = stats.categories[0];
+    if (top) callouts.push({ value: `${Math.round((top.cur / sc.length) * 100)}%`, text: `of security incidents were ${top.label.toLowerCase()}` });
+    if (top) {
+      const inTop = sc.filter((e) => catKey(e) === top.code && e.region);
+      const byRegion = [...inTop.reduce((m, e) => m.set(e.region!, (m.get(e.region!) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1])[0];
+      if (byRegion && inTop.length >= 3) callouts.push({ value: `${Math.round((byRegion[1] / inTop.length) * 100)}%`, text: `of ${top.label.toLowerCase()} incidents occurred in ${byRegion[0]}` });
+    }
+    if (stats.cur.fatal) callouts.push({ value: `${Math.round((stats.cur.fatal / sc.length) * 100)}%`, text: `of incidents were deadly: ${stats.cur.deaths} people reported killed` });
+    const wk = weekdays.indexOf(Math.max(...weekdays));
+    const DAY = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"];
+    if (kind === "month" && sc.length >= 10) callouts.push({ value: `${Math.round((weekdays[wk] / sc.length) * 100)}%`, text: `of incidents fell on ${DAY[wk]}` });
+    if (yoy && (yoy.incidents || yoy.deaths)) callouts.push({ value: `${stats.cur.incidents >= yoy.incidents ? "+" : "−"}${Math.abs(pct(stats.cur.incidents, yoy.incidents))}%`, text: `incidents against the same ${kind} a year ago (${yoy.incidents})` });
+    if (stats.cur.abductions) callouts.push({ value: String(stats.cur.abductions), text: `abduction${stats.cur.abductions === 1 ? "" : "s"}${stats.cur.aidWorkers ? `; ${stats.cur.aidWorkers} incident${stats.cur.aidWorkers === 1 ? "" : "s"} involved aid workers` : ""}` });
+  }
+  // Every security incident, in date order.
+  const log = [...sc]
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .slice(0, kind === "week" ? 200 : 400)
+    .map((e) => ({ day: e.day, region: e.region, place: e.place, category: catKey(e), tactic: tacticName(e.row.tactic), deaths: e.deaths, details: clean(e.row.details) || tacticName(e.row.tactic), url: e.row.url ?? null }));
 
   // Regions: the busiest briefed one by one; the rest in figures.
   const briefCount = kind === "week" ? 6 : 8;
@@ -543,8 +717,20 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
       .sort((a, b) => b.n - a.n);
     const places = [...c.reduce((m, e) => m.set(e.place, (m.get(e.place) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]).map(([pl]) => pl).slice(0, 4);
     const top = [...c].filter((e) => e.row.latitude != null).sort((a, b) => b.deaths - a.deaths || (b.abduction ? 1 : 0) - (a.abduction ? 1 : 0) || b.day.localeCompare(a.day));
+    const d = pct(c.length, p.length);
+    const topPlace = places[0] ? c.filter((e) => e.place === places[0]).length : 0;
+    const stat = [
+      !p.length && c.length
+        ? `New activity: ${c.length} incident${c.length === 1 ? "" : "s"}, none the ${kind} before.`
+        : p.length || c.length
+        ? `${c.length === p.length ? "No change in" : `A ${Math.abs(d)}% ${c.length > p.length ? "increase" : "decrease"} in`} activity against the ${kind} before (${c.length} incident${c.length === 1 ? "" : "s"}, ${p.length} before).`
+        : "",
+      topPlace >= 2 && c.length >= 3 ? `${Math.round((topPlace / c.length) * 100)}% of incidents were in ${places[0]}.` : "",
+      cats[0] && c.length >= 3 ? `${CATEGORY_STYLE[cats[0].code]?.label ?? "Other"} accounted for ${Math.round((cats[0].n / c.length) * 100)}% of incidents.` : "",
+    ].filter(Boolean).join(" ");
     return {
       name,
+      stat,
       cur: c.length,
       prev: p.length,
       deaths: c.reduce((s, e) => s + e.deaths, 0),
@@ -580,6 +766,23 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
       return { region, levels: per.map((list, i) => riskOf(list, daysBetween(periods[i].from, periods[i].to))), counts: per.map((l) => l.length) };
     }),
   };
+  // Each region's level for each kind of threat, this period against the one before.
+  const typeRisk = (list: Ev[], type: string, d: number) => riskOf(list.filter((e) => e.security && THREAT_OF[e.category] === type), d);
+  const threatMatrix = {
+    types: [...THREAT_TYPES],
+    rows: matrixRegions.map((region) => ({
+      region,
+      cells: THREAT_TYPES.map((type) => {
+        const nowL = typeRisk(regionOfEv(region, cur), type, days), beforeL = typeRisk(regionOfEv(region, prev), type, prevDays);
+        return {
+          level: nowL,
+          trend: (RISK_LEVELS.indexOf(nowL) < RISK_LEVELS.indexOf(beforeL) ? "up" : RISK_LEVELS.indexOf(nowL) > RISK_LEVELS.indexOf(beforeL) ? "down" : "steady") as Trend,
+          n: regionOfEv(region, cur).filter((e) => e.security && THREAT_OF[e.category] === type).length,
+        };
+      }),
+    })),
+  };
+
   // The country's level: its worst region's (a country is as dangerous as its most dangerous area for those there).
   const allLevels = stats.regions.map((r) => riskOf(regionOfEv(r.name, cur), days));
   const allPrev = stats.regions.map((r) => riskOf(regionOfEv(r.name, prev), prevDays));
@@ -602,17 +805,21 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
   const escLines = escalations.slice(0, 20).map((e) => `${e.level.toUpperCase()} | ${e.headline} (${e.place}): ${e.summary.slice(0, 400)}`).join("\n");
   const user =
     `FIGURES\n${figures}\n\nKEY INCIDENTS OF THE ${periodLabel.toUpperCase()}\n${incidentLines || "(none recorded)"}\n\nESCALATIONS FLAGGED BY THE LENS\n${escLines || "(none)"}\n\n` +
-    `THE ${periodLabel.toUpperCase()}'S DAILY DIGESTS (news reporting)\n${ctx.lines.join("\n") || "(no daily digest written for the period)"}`;
+    `THE ${periodLabel.toUpperCase()}'S DAILY DIGESTS (news reporting; [n] is the number of its source in SOURCES)\n${ctx.lines.join("\n") || "(no daily digest written for the period)"}\n\n` +
+    `THE NEIGHBOURS (for the neighbourhood section only)\n${ctx.neighbours.join("\n") || "(none reported)"}\n\n` +
+    `SOURCES (cite as [n])\n${ctx.sources.map((x, i) => `[${i + 1}] ${x.outlet}, ${x.day}: ${x.title}`).join("\n") || "(none)"}\n\n` +
+    `REGIONS (exact names, for summary targets): ${regions.map((r) => r.name).join("; ")}`;
   const [assessed, regionNotes] = await Promise.all([
     callStructured<Assessed>(env, {
       role: "analyst",
       feature: "reports",
       toolName: "write_assessment",
       toolDescription: `Write the ${countryName} ${periodLabel}ly security assessment`,
-      maxTokens: 9000,
+      maxTokens: 14000,
       schema: ASSESS_SCHEMA,
       system:
         `You write the ${countryName} ${kind === "week" ? "Weekly" : "Monthly"} Security Assessment for Afrilens Consulting, read by security managers, humanitarian leaders, diplomats and investors. ${STYLE} ` +
+        `The executive summary indexes the whole report: one point each for the period in brief, the statistics, each article, the regions that matter most, the neighbourhood and the outlook. ` +
         `The strategic context articles must each take a major theme of the ${periodLabel} (a conflict dynamic, an actor's shift, a region, a political process, a cross-border effect), not repeat the incident list: three paragraphs of descriptive analysis (what happened and what it means, the patterns, trends and nuances), then three analytical reflections that interpret and anticipate. ` +
         `Cover only ${countryName}; a neighbour matters only through its effect on ${countryName}.`,
       user,
@@ -643,6 +850,7 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
     id: `a${i + 1}`,
     kicker: clean(x.kicker),
     title: clean(x.title),
+    highlights: (x.highlights ?? []).map(clean).filter(Boolean).slice(0, 3),
     paragraphs: (x.paragraphs ?? []).map(clean).filter(Boolean).slice(0, 3),
     reflections: (x.reflections ?? []).map(clean).filter(Boolean).slice(0, 3),
     confidence: conf(x.confidence),
@@ -679,6 +887,23 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
     matrix,
     outlook: clean(a?.outlook),
     indicators: (a?.indicators ?? []).map(clean).filter(Boolean).slice(0, 6),
+    trend,
+    yoy,
+    callouts: callouts.slice(0, 4),
+    weekdays,
+    threatMatrix,
+    log,
+    summary: (a?.summary ?? []).map((x) => ({ text: clean(x.text), target: clean(x.target) })).filter((x) => x.text).slice(0, 9),
+    overview: (a?.overview ?? []).map(clean).filter(Boolean).slice(0, 5),
+    neighbours: a?.neighbours?.title && a.neighbours.paragraphs?.some(Boolean)
+      ? { title: clean(a.neighbours.title), paragraphs: a.neighbours.paragraphs.map(clean).filter(Boolean).slice(0, 3), reflections: (a.neighbours.reflections ?? []).map(clean).filter(Boolean).slice(0, 3), countries: a.neighbours.countries ?? [] }
+      : null,
+    domains: DOMAINS.map((dn) => {
+      const x = a?.domains?.find((y) => y.domain === dn);
+      return { domain: dn, level: (["Severe", "Significant", "Moderate", "Negligible"].includes(x?.level ?? "") ? x!.level : "Moderate") as DomainLevel, trend: (["up", "steady", "down"].includes(x?.trend ?? "") ? x!.trend : "steady") as Trend, note: clean(x?.note) };
+    }),
+    calendar: (a?.calendar ?? []).filter((x) => x.date && x.event).slice(0, 6).map((x) => ({ date: clean(x.date), event: clean(x.event), note: clean(x.note), alert: (["Low", "Moderate", "High", "Extreme"].includes(x.alert) ? x.alert : "Moderate") as "Low" | "Moderate" | "High" | "Extreme" })),
+    sourceList: ctx.sources.map((x, i) => ({ n: i + 1, ...x })),
     sources: { database: sources.database, awaitingReview: sources.awaitingReview, monitor: sources.monitor, digests: ctx.count },
     writtenBy: a ? "model" : "figures",
     edited: null,
@@ -696,11 +921,17 @@ export interface ReportEdits {
   title?: string;
   bluf?: string;
   keyJudgements?: { text: string; confidence: Confidence }[];
-  articles?: { id: string; kicker: string; title: string; paragraphs: string[]; reflections: string[]; confidence: Confidence }[];
+  articles?: { id: string; kicker: string; title: string; highlights?: string[]; paragraphs: string[]; reflections: string[]; confidence: Confidence }[];
   regions?: { name: string; headline: string; note: string; outlook: string; level?: RiskLevel }[];
   outlook?: string;
   indicators?: string[];
   overall?: RiskLevel;
+  summary?: { text: string; target: string }[];
+  overview?: string[];
+  neighbours?: { title: string; paragraphs: string[]; reflections: string[] } | null;
+  domains?: { domain: string; level: DomainLevel; trend: Trend; note: string }[];
+  calendar?: { date: string; event: string; note: string; alert: "Low" | "Moderate" | "High" | "Extreme" }[];
+  highlights?: Record<string, string[]>;
 }
 export function applyEdits(c: ReportContent, e: ReportEdits, by: string): ReportContent {
   const out: ReportContent = { ...c };
@@ -721,6 +952,7 @@ export function applyEdits(c: ReportContent, e: ReportEdits, by: string): Report
         reflections: (x.reflections ?? []).map((p) => t(p, 1200)).slice(0, 6),
         confidence: conf(x.confidence),
         regions: c.articles.find((o) => o.id === x.id)?.regions ?? [],
+        highlights: ((x as { highlights?: string[] }).highlights ?? c.articles.find((o) => o.id === x.id)?.highlights ?? []).map((h) => t(h, 400)).filter(Boolean).slice(0, 5),
       }))
       .filter((x) => x.title || x.paragraphs.some(Boolean));
   if (e.regions)
@@ -728,6 +960,12 @@ export function applyEdits(c: ReportContent, e: ReportEdits, by: string): Report
       const w = e.regions!.find((x) => x.name === r.name);
       return w ? { ...r, headline: t(w.headline, 200), note: t(w.note), outlook: t(w.outlook, 1200), level: w.level && RISK_LEVELS.includes(w.level) ? w.level : r.level } : r;
     });
+  if (e.summary) out.summary = e.summary.map((x) => ({ text: t(x.text, 1200), target: t(x.target, 120) })).filter((x) => x.text).slice(0, 12);
+  if (e.overview) out.overview = e.overview.map((x) => t(x)).filter(Boolean).slice(0, 8);
+  if (e.neighbours !== undefined) out.neighbours = e.neighbours && e.neighbours.title ? { title: t(e.neighbours.title, 200), paragraphs: e.neighbours.paragraphs.map((x) => t(x)).filter(Boolean), reflections: e.neighbours.reflections.map((x) => t(x, 1200)).filter(Boolean), countries: c.neighbours?.countries ?? [] } : null;
+  if (e.domains) out.domains = e.domains.map((d) => ({ domain: t(d.domain, 40), level: (["Severe", "Significant", "Moderate", "Negligible"].includes(d.level) ? d.level : "Moderate") as DomainLevel, trend: (["up", "steady", "down"].includes(d.trend) ? d.trend : "steady") as Trend, note: t(d.note, 800) }));
+  if (e.calendar) out.calendar = e.calendar.map((x) => ({ date: t(x.date, 60), event: t(x.event, 200), note: t(x.note, 600), alert: (["Low", "Moderate", "High", "Extreme"].includes(x.alert) ? x.alert : "Moderate") as "Low" | "Moderate" | "High" | "Extreme" })).filter((x) => x.event).slice(0, 12);
+  if (e.highlights) out.articles = out.articles.map((a) => (e.highlights![a.id] ? { ...a, highlights: e.highlights![a.id].map((x) => t(x, 400)).filter(Boolean).slice(0, 5) } : a));
   out.edited = { by, at: new Date().toISOString() };
   return out;
 }
