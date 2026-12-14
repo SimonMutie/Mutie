@@ -3056,6 +3056,14 @@ export const api = {
   shareDigest: (id: string) => req<{ path: string }>(`/api/digests/${id}/share`, { method: "POST" }),
   unshareDigest: (id: string) => req<{ ok: boolean }>(`/api/digests/${id}/share`, { method: "DELETE" }),
   digestFollow: (country: string, following: boolean) => req<{ ok: boolean }>("/api/digests/follow", { method: "POST", body: JSON.stringify({ country, following }) }),
+  // Weekly and monthly security assessments (backend routes/periodicReports.ts).
+  assessments: () => req<{ reports: AssessmentSummary[]; available: { code: string; name: string }[] }>("/api/periodic-reports"),
+  assessment: (id: string) => req<{ report: AssessmentSummary; title: string | null; html: string | null; content: AssessmentContent | null; share: string | null }>(`/api/periodic-reports/${id}`),
+  assessmentRun: (country: string, kind: "week" | "month", period: "last" | "current" | string = "last") =>
+    req<{ report: { id: string; status: string; error: string | null } }>("/api/periodic-reports/run", { method: "POST", body: JSON.stringify({ country, kind, period }) }),
+  assessmentEdit: (id: string, edits: AssessmentEdits) => req<{ ok: boolean; content: AssessmentContent; html: string }>(`/api/periodic-reports/${id}`, { method: "PUT", body: JSON.stringify(edits) }),
+  shareAssessment: (id: string) => req<{ path: string }>(`/api/periodic-reports/${id}/share`, { method: "POST" }),
+  unshareAssessment: (id: string) => req<{ ok: boolean }>(`/api/periodic-reports/${id}/share`, { method: "DELETE" }),
   digestRun: (country: string, day?: "today" | "yesterday" | string) => req<{ digest: { id: string; status: string; error: string | null } }>("/api/digests/run", { method: "POST", body: JSON.stringify({ country, day }) }),
   afrIntelTasks: () => req<{ tasks: AfrTask[] }>("/api/afrintel/tasks"),
   afrIntelTask: (id: string) => req<AfrTask>(`/api/afrintel/tasks/${id}`),
@@ -3320,6 +3328,45 @@ export interface SharedReportPayload {
 }
 
 /** Public, no sign-in: the report behind a share link. */
+export interface AssessmentSummary {
+  id: string;
+  country_code: string;
+  kind: "week" | "month";
+  period_from: string;
+  period_to: string;
+  status: string;
+  error: string | null;
+  written_at: string | null;
+  edited_at: string | null;
+}
+export type AssessmentConfidence = "High" | "Moderate" | "Low";
+export type AssessmentLevel = "Critical" | "High" | "Elevated" | "Moderate" | "Low";
+/** The written parts of an assessment (the figures, maps and incidents are not edited). */
+export interface AssessmentEdits {
+  title?: string;
+  bluf?: string;
+  keyJudgements?: { text: string; confidence: AssessmentConfidence }[];
+  articles?: { id: string; kicker: string; title: string; paragraphs: string[]; reflections: string[]; confidence: AssessmentConfidence }[];
+  regions?: { name: string; headline: string; note: string; outlook: string; level?: AssessmentLevel }[];
+  outlook?: string;
+  indicators?: string[];
+  overall?: AssessmentLevel;
+}
+export interface AssessmentContent extends Required<Omit<AssessmentEdits, "regions">> {
+  kind: "week" | "month";
+  country: string;
+  countryName: string;
+  from: string;
+  to: string;
+  regions: { name: string; headline: string; note: string; outlook: string; level: AssessmentLevel; cur: number; prev: number }[];
+  writtenBy: "model" | "figures";
+  edited?: { by: string; at: string } | null;
+}
+/** A weekly or monthly assessment opened from its published link (/shared-assessment/<token>). */
+export const publicAssessmentApi = {
+  get: (token: string) => req<{ title: string; from: string; to: string; html: string | null }>(`/api/public/periodic-reports/${token}`),
+};
+
 /** A daily digest opened from its published link (/shared-digest/<token>). */
 export const publicDigestApi = {
   get: (token: string) => req<{ title: string; day: string; html: string | null; pdf: import("./components/digestPdf").DigestPdfData | null }>(`/api/public/digests/${token}`),
