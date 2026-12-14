@@ -165,9 +165,10 @@ export default function KenyaElection({ onBack, isAdmin = false }: { onBack: () 
   );
 }
 
-function Section({ id, kicker, title, intro, children }: { id: string; kicker: string; title: string; intro?: React.ReactNode; children: React.ReactNode }) {
+function Section({ id, kicker, title, children }: { id: string; kicker: string; title: string; intro?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <SectionFrame id={id} prefix="el" kicker={kicker} title={title} intro={intro}>
+    // No introductory text above the dashboards (14 Dec 2026): the sections speak for themselves.
+    <SectionFrame id={id} prefix="el" kicker={kicker} title={title}>
       {children}
     </SectionFrame>
   );
@@ -397,10 +398,10 @@ function TimelineSection() {
         start="2026-10-01"
         end="2027-09-15"
         today={new Date().toLocaleDateString("en-CA")}
+        todayNote={`${Math.max(0, Math.ceil((at(ELECTION_DAY) - Date.now()) / DAY))} days to polls`}
         phases={[
           { from: "2026-10-01", to: "2027-03-16", label: "Parties prepare", tone: "#2f66f0" },
-          { from: "2027-03-16", to: "2027-05-09", label: "Primaries", tone: "#8a3ffc" },
-          { from: "2027-05-09", to: "2027-06-11", label: "Nominations", tone: "#b3690b" },
+          { from: "2027-03-16", to: "2027-06-11", label: "Primaries and nominations", tone: "#8a3ffc" },
           { from: "2027-06-11", to: "2027-08-10", label: "Campaign", tone: "#d1352b" },
           { from: "2027-08-10", to: "2027-09-09", label: "After the vote", tone: "#0d9488" },
         ]}
