@@ -6,11 +6,11 @@ import { COUNTIES } from "../data/kenyaElection";
  * the Kenya Election spotlight's live map shows it, and into the open election report when there is one.
  */
 export const INCIDENT_KINDS: [string, string][] = [
-  ["political_violence", "Fighting between political groups"],
-  ["protest_policing", "Political protest"],
-  ["abduction", "Political abduction"],
-  ["hate_speech", "Open call for violence"],
-  ["incitement_arrest", "Arrest for incitement"],
+  ["political_violence", "Political clashes"],
+  ["protest_policing", "Protests"],
+  ["abduction", "Abductions"],
+  ["hate_speech", "Calls for violence"],
+  ["incitement_arrest", "Incitement arrests"],
 ];
 export interface NewIncident {
   day: string;
