@@ -27,15 +27,19 @@ import countiesJson from "../data/kenyaCounties.json";
  *    outlook and the indicators. Everything an infographic shows is checked against the text it comes from.
  */
 
-/** The five kinds of politically motivated incident the product covers, and nothing more. */
+/**
+ * The five kinds of politically motivated incident the product covers, and nothing more. One name per kind, used the
+ * same way in every chart, legend, card and table (14 Dec 2026): Political clashes, Protests, Abductions, Calls for
+ * violence, Incitement arrests. What each covers is in `def`.
+ */
 export const EL_CATEGORIES = ["political_violence", "protest_policing", "abduction", "hate_speech", "incitement_arrest"] as const;
 export type ElCategory = (typeof EL_CATEGORIES)[number];
 export const EL_STYLE: Record<ElCategory, { label: string; short: string; color: string; group: "violence" | "incitement"; def: string }> = {
-  political_violence: { label: "Fighting between political groups", short: "Political clashes", color: "#b42318", group: "violence", def: "clashes between rival supporters or political groups; attacks on rallies, meetings, politicians, aspirants, their homes, aides or supporters, or party offices, by hired gangs or by unknown people (teargas lobbed into a rally, a meeting stormed, a convoy stoned); politically motivated killings and assaults" },
-  protest_policing: { label: "Political protests", short: "Protests", color: "#e2611b", group: "violence", def: "protests and demonstrations over politics or the elections, including how police met them and any violence at them" },
-  abduction: { label: "Political abductions", short: "Abductions", color: "#7a1f5c", group: "violence", def: "abductions and enforced disappearances of politically connected people (politicians, aspirants, their aides, staff and supporters, activists, critics, journalists, protesters, and foreign dissidents and students taken in Kenya), and any abduction with the marks of enforced disappearance (armed men in plain clothes or resembling police, unmarked vehicles, victims held incommunicado, found far away or released after public pressure) even when no motive is reported; not kidnapping for ransom, of children or of livestock" },
-  hate_speech: { label: "Open calls for violence", short: "Calls for violence", color: "#6d28d9", group: "incitement", def: "a specific, public call for violence against certain groups or communities because of politics or the elections" },
-  incitement_arrest: { label: "Arrests for incitement", short: "Incitement arrests", color: "#1d4ed8", group: "incitement", def: "police arrests of people accused of incitement or hate speech" },
+  political_violence: { label: "Political clashes", short: "Political clashes", color: "#b42318", group: "violence", def: "clashes between rival supporters or political groups; attacks on rallies, meetings, politicians, aspirants, their homes, aides or supporters, or party offices, by hired gangs or by unknown people (teargas lobbed into a rally, a meeting stormed, a convoy stoned); politically motivated killings and assaults" },
+  protest_policing: { label: "Protests", short: "Protests", color: "#e2611b", group: "violence", def: "protests and demonstrations over politics or the elections, including how police met them and any violence at them" },
+  abduction: { label: "Abductions", short: "Abductions", color: "#7a1f5c", group: "violence", def: "abductions and enforced disappearances of politically connected people (politicians, aspirants, their aides, staff and supporters, activists, critics, journalists, protesters, and foreign dissidents and students taken in Kenya), and any abduction with the marks of enforced disappearance (armed men in plain clothes or resembling police, unmarked vehicles, victims held incommunicado, found far away or released after public pressure) even when no motive is reported; not kidnapping for ransom, of children or of livestock" },
+  hate_speech: { label: "Calls for violence", short: "Calls for violence", color: "#6d28d9", group: "incitement", def: "a specific, public call for violence against certain groups or communities because of politics or the elections" },
+  incitement_arrest: { label: "Incitement arrests", short: "Incitement arrests", color: "#1d4ed8", group: "incitement", def: "police arrests of people accused of incitement or hate speech" },
 };
 const isCategory = (c: unknown): c is ElCategory => (EL_CATEGORIES as readonly string[]).includes(String(c));
 /** Election Watch's own categories, read into the product's: what is out of scope has none. */
@@ -719,6 +723,45 @@ export function withIncident(c: ElectionContent, e: ElEvent): ElectionContent {
   const out = normaliseElection(c);
   if (e.day < out.from || e.day > out.to) return out;
   return recount({ ...out, events: [...out.events, e].sort((a, b) => a.day.localeCompare(b.day)) });
+}
+
+/**
+ * The analyst's changes to incidents carried into every written report that holds them (14 Dec 2026), so the
+ * spotlight and the reports never disagree: an incident corrected is corrected, one removed is removed, one added
+ * joins each report whose period includes it; each report's map, figures and hotspots are counted again.
+ */
+export async function syncReports(env: Env, ch: { edited?: ElEvent[]; removed?: string[]; added?: ElEvent[] }, skipId?: string): Promise<number> {
+  const edited = new Map((ch.edited ?? []).map((e) => [e.id, e]));
+  const removed = new Set(ch.removed ?? []);
+  const added = ch.added ?? [];
+  if (!edited.size && !removed.size && !added.length) return 0;
+  await ensureElectionReportTables(env);
+  const rows = (await env.DB.prepare("SELECT id, content FROM election_reports WHERE status = 'ready' AND content IS NOT NULL ORDER BY created_at DESC LIMIT 30").all<{ id: string; content: string }>()).results ?? [];
+  let n = 0;
+  for (const r of rows) {
+    if (r.id === skipId) continue;
+    const c = normaliseElection(JSON.parse(r.content) as ElectionContent);
+    let changed = false;
+    let events = c.events.map((e) => {
+      const x = edited.get(e.id);
+      if (x && JSON.stringify(x) !== JSON.stringify(e)) changed = true;
+      return x ?? e;
+    });
+    const before = events.length;
+    events = events.filter((e) => !removed.has(e.id));
+    if (events.length !== before) changed = true;
+    for (const a of added) {
+      if (a.day >= c.from && a.day <= c.to && !events.some((e) => e.id === a.id)) {
+        events.push(a);
+        changed = true;
+      }
+    }
+    if (!changed) continue;
+    const next = recount({ ...c, events: events.filter((e) => e.day >= c.from && e.day <= c.to).sort((a, b) => a.day.localeCompare(b.day)) });
+    await env.DB.prepare("UPDATE election_reports SET content = ?, edited_at = ? WHERE id = ?").bind(JSON.stringify(next), new Date().toISOString(), r.id).run();
+    n++;
+  }
+  return n;
 }
 
 /** Incidents the analyst removed: gone from every report and the spotlight, and never read in again. */
