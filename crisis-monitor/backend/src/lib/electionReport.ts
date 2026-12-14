@@ -15,25 +15,33 @@ import countiesJson from "../data/kenyaCounties.json";
  *    incident records for Kenya that are political. Election Watch is topped up first (the feeds, and GDELT's
  *    archive for the period). Reports of the same incident are merged.
  * 2. Curation. The AI reads every candidate and decides whether it is a real incident of political violence,
- *    protest violence, abduction, an attack on election administration, intimidation, hate speech and incitement or
- *    election disinformation in Kenya in the period; and codes its date, county, place, actor, target and toll.
+ *    politically motivated incident of the five kinds the product covers (EL_CATEGORIES, 14 Dec 2026: fighting between
+ *    political groups, political protests, political abductions, open calls for violence against groups or communities,
+ *    arrests for incitement) in Kenya in the period, and nothing else; and codes its date, county, place, actor,
+ *    target and toll. The analyst can remove any incident on the page; the map and every figure are counted again,
+ *    and the incidents removed teach the curation what to leave out next time.
  * 3. Statistics and maps from the curated incidents; the electoral timeline; the analyst's own write-ups, kept word
  *    for word, with infographics drawn from their own figures; and the written analysis: the executive summary,
  *    the patterns of violence and incitement, the hotspot counties, the period's other key developments, the
  *    outlook and the indicators. Everything an infographic shows is checked against the text it comes from.
  */
 
-export const EL_CATEGORIES = ["political_violence", "protest_policing", "abduction", "election_admin", "intimidation", "hate_speech", "disinformation"] as const;
+/** The five kinds of politically motivated incident the product covers, and nothing more. */
+export const EL_CATEGORIES = ["political_violence", "protest_policing", "abduction", "hate_speech", "incitement_arrest"] as const;
 export type ElCategory = (typeof EL_CATEGORIES)[number];
-export const EL_STYLE: Record<ElCategory, { label: string; short: string; color: string; group: "violence" | "incitement" }> = {
-  political_violence: { label: "Political violence", short: "Violence", color: "#b42318", group: "violence" },
-  protest_policing: { label: "Protest violence and policing", short: "Protests", color: "#e2611b", group: "violence" },
-  abduction: { label: "Abductions and disappearances", short: "Abductions", color: "#7a1f5c", group: "violence" },
-  election_admin: { label: "Attacks on election administration", short: "Election admin", color: "#1d4ed8", group: "violence" },
-  intimidation: { label: "Threats and intimidation", short: "Intimidation", color: "#d99a0b", group: "incitement" },
-  hate_speech: { label: "Hate speech and incitement", short: "Hate speech", color: "#6d28d9", group: "incitement" },
-  disinformation: { label: "Election disinformation", short: "Disinformation", color: "#0f766e", group: "incitement" },
+export const EL_STYLE: Record<ElCategory, { label: string; short: string; color: string; group: "violence" | "incitement"; def: string }> = {
+  political_violence: { label: "Fighting between political groups", short: "Political clashes", color: "#b42318", group: "violence", def: "clashes between rival supporters or political groups; attacks by politically hired gangs on rallies, politicians, aspirants, supporters or party offices; politically motivated killings and assaults" },
+  protest_policing: { label: "Political protests", short: "Protests", color: "#e2611b", group: "violence", def: "protests and demonstrations over politics or the elections, including how police met them and any violence at them" },
+  abduction: { label: "Political abductions", short: "Abductions", color: "#7a1f5c", group: "violence", def: "abductions and enforced disappearances of politicians, aspirants, activists, critics or supporters" },
+  hate_speech: { label: "Open calls for violence", short: "Calls for violence", color: "#6d28d9", group: "incitement", def: "a specific, public call for violence against certain groups or communities because of politics or the elections" },
+  incitement_arrest: { label: "Arrests for incitement", short: "Incitement arrests", color: "#1d4ed8", group: "incitement", def: "police arrests of people accused of incitement or hate speech" },
 };
+const isCategory = (c: unknown): c is ElCategory => (EL_CATEGORIES as readonly string[]).includes(String(c));
+/** Election Watch's own categories, read into the product's: what is out of scope has none. */
+function fromWatch(category: string, text: string): ElCategory | null {
+  if (category === "hate_speech" || category === "intimidation") return /\b(arrest\w*|detain\w*|charged|nabbed|held|in custody|arraign\w*)\b/i.test(text) ? "incitement_arrest" : "hate_speech";
+  return isCategory(category) ? category : null;
+}
 export const ACTORS = ["Party supporters", "Hired gangs and goons", "Police and security forces", "Politicians", "Online actors", "Unknown assailants", "Other"] as const;
 export const TARGETS = ["Rallies and campaign events", "Politicians and aspirants", "Party supporters", "Protesters", "Journalists and activists", "Election officials and offices", "Communities", "The public"] as const;
 export const EL_LEVELS = ["Critical", "High", "Elevated", "Moderate", "Low"] as const;
@@ -372,7 +380,7 @@ async function watchCandidates(env: Env, from: string, to: string): Promise<{ li
   const list: Candidate[] = [];
   for (const g of byCluster.values()) {
     const lead = [...g].sort((a, b) => (b.summary?.length ?? 0) - (a.summary?.length ?? 0))[0];
-    const cat = (EL_CATEGORIES as readonly string[]).includes(lead.category) ? (lead.category as ElCategory) : null;
+    const cat = fromWatch(lead.category, g.map((x) => x.title).join(" "));
     if (!cat) continue;
     const county = g.map((x) => x.county_code).find(Boolean) ?? null;
     list.push({
@@ -398,7 +406,7 @@ function lensCandidates(rows: Row[]): Candidate[] {
   for (const r of rows) {
     const text = `${r.tactic ?? ""}. ${r.details ?? ""}`.trim();
     const coded = codeReport(r.details ?? r.tactic ?? "", r.tactic ?? "", "");
-    let cat = coded && (EL_CATEGORIES as readonly string[]).includes(coded.category) ? (coded.category as ElCategory) : null;
+    let cat = coded ? fromWatch(coded.category, text) : null;
     if (!cat && r.category === "POL") cat = "political_violence";
     if (!cat) continue;
     const county = (r.latitude != null && r.longitude != null ? countyAt(r.latitude, r.longitude) : null) ?? countyCodeOf(r.county) ?? countyCodeOf(r.province) ?? findCounty(r.details ?? "", r.precise_location ?? r.city ?? "");
@@ -450,7 +458,7 @@ const CURATE_SCHEMA = {
           n: { type: "integer", description: "the candidate's number" },
           keep: { type: "boolean" },
           duplicate_of: { type: "integer", description: "the number of an earlier candidate in this list describing the same incident, else 0" },
-          category: { type: "string", enum: [...EL_CATEGORIES] },
+          category: { type: "string", enum: [...EL_CATEGORIES], description: "the kind; only meaningful when keep is true" },
           day: { type: "string", description: "YYYY-MM-DD the incident happened (the report's date when the text does not say)" },
           county: { type: "string", description: "one of Kenya's 47 counties, exactly, or '' if not stated" },
           place: { type: "string", description: "the town, estate, village or venue, or ''" },
@@ -470,7 +478,7 @@ const CURATE_SCHEMA = {
 };
 
 /** The AI reads each candidate and keeps the real incidents, coded. Candidates it does not answer for are kept as the rules coded them. */
-async function curate(env: Env, cands: Candidate[], from: string, to: string): Promise<{ events: ElEvent[]; curated: boolean }> {
+async function curate(env: Env, cands: Candidate[], from: string, to: string, opts: { rejected?: string[] } = {}): Promise<{ events: ElEvent[]; curated: boolean }> {
   const events: ElEvent[] = [];
   let curated = false;
   const asFallback = (c: Candidate): ElEvent => ({
@@ -502,8 +510,10 @@ async function curate(env: Env, cands: Candidate[], from: string, to: string): P
       maxTokens: 9000,
       schema: CURATE_SCHEMA,
       system:
-        `You curate the incident dataset of an election-monitoring report on Kenya's 2027 General Election, for ${from} to ${to}. For each numbered candidate decide whether it is a real INCIDENT in Kenya in that period of one of: political violence (attacks on or by politicians, aspirants, supporters, rallies; clashes between rival supporters; politically linked killings, arson, goons), protest violence and policing (violence at political protests, police use of force against them), political abductions and disappearances, attacks on election administration (IEBC offices, staff, registration), threats and intimidation of political actors, voters, journalists or activists, hate speech and incitement (a specific inflammatory statement, an NCIC action, an arrest for incitement), election disinformation (a specific false claim or doctored content in circulation). ` +
-        `Reject: opinion and analysis pieces, general commentary, polls, policy debates, court rulings with no incident, events outside Kenya, ordinary crime without a political link, and duplicates (mark duplicate_of the earlier candidate). ` +
+        `You curate the incident dataset of an election-monitoring report on Kenya's 2027 General Election, for ${from} to ${to}. Keep a candidate ONLY if it is a real, politically motivated INCIDENT in Kenya in that period of one of these five kinds, and nothing more:\n` +
+        EL_CATEGORIES.map((k) => `- ${k}: ${EL_STYLE[k].label}: ${EL_STYLE[k].def}.`).join("\n") +
+        `\nReject everything else, however political: threats or intimidation with no violence and no call for violence; disinformation; attacks on election offices or staff not by political groups; administrative, legal and court matters; polls, declarations, coalition talks; opinion and analysis; protests over prices, wages, services or other non-political grievances; ordinary crime without a political motive; anything outside Kenya; and duplicates (mark duplicate_of the earlier candidate). ` +
+        (opts.rejected?.length ? `\nThe analyst removed these from earlier reports as out of scope; reject incidents like them:\n${opts.rejected.slice(0, 30).map((x) => `- ${x}`).join("\n")}\n` : "") +
         `Code what the report says; never invent a toll, a place or an actor; county must be one of Kenya's 47 counties or ''. Plain British English.`,
       user: batch.map((c, k) => `#${k + 1} [${c.day}] (${EL_STYLE[c.category].label}; ${countyNameOf(c.countyCode) ?? "county not coded"}${c.place ? `; ${c.place}` : ""}${c.deaths ? `; ${c.deaths} dead` : ""}) ${c.title}\n   ${c.text.slice(0, 600)}`).join("\n"),
     }).catch(() => null);
@@ -529,7 +539,7 @@ async function curate(env: Env, cands: Candidate[], from: string, to: string): P
       events.push({
         ...asFallback(c),
         day,
-        category: (EL_CATEGORIES as readonly string[]).includes(x.category) ? (x.category as ElCategory) : c.category,
+        category: isCategory(x.category) ? x.category : c.category,
         title: String(x.title || c.title).slice(0, 140),
         summary: String(x.summary || c.text).slice(0, 400),
         countyCode: code,
@@ -696,7 +706,8 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
   const { rows } = await conflictRows(env, "KE", from, to, from).catch(() => ({ rows: [] as Row[] }));
   const lens = lensCandidates(rows);
   const cands = mergeCandidates([...lens, ...watch.list]);
-  const { events, curated } = await curate(env, cands.slice(0, 240), from, to);
+  const prefs = (await getGuide(env).catch(() => null))?.prefs;
+  const { events, curated } = await curate(env, cands.slice(0, 240), from, to, { rejected: prefs?.electionRejected });
   const stats = measure(events, from, to);
 
   // 3. The write-ups, word for word, with their infographics.
@@ -717,7 +728,7 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
   const wuText = writeups.map((s) => `== ${s.heading}\n${s.intro.join("\n")}\n${s.articles.map((a) => `-- ${a.title}\n${a.paragraphs.join("\n")}`).join("\n")}`).join("\n\n");
   const figures =
     `PERIOD ${from} to ${to} (${days} days); polling day 10 August 2027 (${Math.round(dayDiff(today, "2027-08-10"))} days away).\n` +
-    `INCIDENTS OF POLITICAL VIOLENCE AND INCITEMENT (curated): ${stats.events}; deaths ${stats.deaths}; injured ${stats.injured}; deadly incidents ${stats.fatal}; counties affected ${stats.counties}; violent ${stats.violent}; incitement, intimidation and disinformation ${stats.incitement}.\n` +
+    `INCIDENTS OF POLITICAL VIOLENCE AND INCITEMENT (curated): ${stats.events}; deaths ${stats.deaths}; injured ${stats.injured}; deadly incidents ${stats.fatal}; counties affected ${stats.counties}; violent ${stats.violent}; calls for violence and arrests for incitement ${stats.incitement}.\n` +
     `BY KIND: ${stats.byCategory.map((x) => `${EL_STYLE[x.code].label} ${x.n}${x.deaths ? ` (${x.deaths} dead)` : ""}`).join("; ")}\n` +
     `BY COUNTY: ${stats.byCounty.slice(0, 15).map((x) => `${x.name} ${x.n}${x.deaths ? ` (${x.deaths} dead)` : ""}`).join("; ")}\n` +
     `BY WEEK (from ${stats.weekly.labels[0] ?? from}): ${stats.weekly.labels.map((l, i) => `${l}: ${stats.weekly.series.reduce((a, s) => a + s.counts[i], 0)}`).join(", ")}\n` +
@@ -855,8 +866,14 @@ export const EL_SECTIONS = ["timeline", "violence", "hotspots", "writeups", "dev
  * What the analyst typed, changed and moved on the page: a text at a path is set only where the content already
  * holds a text (or a list of texts); emptied paragraphs and bullets go.
  */
-export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<string, string>; cycles?: Record<string, string>; order?: { sec?: string[]; art?: string[] } }, by: string): ElectionContent {
-  const out = structuredClone(c) as ElectionContent;
+export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<string, string>; cycles?: Record<string, string>; order?: { sec?: string[]; art?: string[] }; removed?: string[] }, by: string): ElectionContent {
+  let out = structuredClone(normaliseElection(c)) as ElectionContent;
+  // Incidents the analyst removed: gone from the map, the figures, the hotspots and the log.
+  if (e.removed?.length) {
+    const gone = new Set(e.removed);
+    out.events = out.events.filter((x) => !gone.has(x.id));
+    out = recount(out);
+  }
   const isText = new Set(["title", "executiveSummary", "riskNote", "outlook", "indicators", "violence", "developments", "hotspots", "writeups", "timeline"]);
   for (const [path, raw] of Object.entries(e.paths ?? {})) {
     const k = path.split(".");
@@ -899,6 +916,21 @@ export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<strin
   }
   out.edited = { by, at: new Date().toISOString() };
   return out;
+}
+
+/** The figures and hotspots counted again from the incidents as they stand. */
+function recount(c: ElectionContent): ElectionContent {
+  const stats = measure(c.events, c.from, c.to);
+  return { ...c, stats, hotspots: c.hotspots.filter((h) => c.events.some((e) => e.countyCode === h.code)) };
+}
+/**
+ * A report as the product now defines it: only the five kinds of incident (a report written before 14 December 2026
+ * also counted threats, disinformation and attacks on election offices), with its figures counted from them.
+ */
+export function normaliseElection(c: ElectionContent): ElectionContent {
+  const events = c.events.filter((e) => isCategory(e.category));
+  if (events.length === c.events.length && c.stats.byCategory.every((x) => isCategory(x.code))) return c;
+  return recount({ ...c, events });
 }
 
 /** The written parts by where they sit, for the house style to learn from. */
