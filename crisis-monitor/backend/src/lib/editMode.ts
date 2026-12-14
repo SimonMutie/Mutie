@@ -1,0 +1,86 @@
+/**
+ * Editing on the report itself (14 Dec 2026): when a report page is drawn for editing, every written part carries
+ * data-edit="<path>" (click and type), every level, confidence or trend chip data-cycle="<path>" (click to change), and
+ * every section, article and region that can be moved data-move="<kind>:<key>" (▲▼ handles). This script, added only
+ * to the editing copy, turns those on and, on Save, posts the changes to the Lens page that holds the report, which
+ * saves them. The published page, the shared link and the PDF never carry it.
+ */
+
+export const attr = (on: boolean) => ({
+  edit: (path: string) => (on ? ` data-edit="${path}"` : ""),
+  cycle: (path: string, value: string, opts: string[], show?: string[], colors?: string[], suffix = "") =>
+    on ? ` data-cycle="${path}" data-value="${value}" data-opts="${opts.join("|")}"${show ? ` data-show="${show.join("|")}"` : ""}${colors ? ` data-colors="${colors.join("|")}"` : ""}${suffix ? ` data-suffix="${suffix}"` : ""}` : "",
+  move: (key: string) => (on ? ` data-move="${key}"` : ""),
+});
+
+export const EDIT_CSS = `
+body.editing{padding-top:58px}
+.edbar{position:fixed;top:0;left:0;right:0;z-index:99;display:flex;gap:12px;align-items:center;padding:10px 18px;background:#0d1b2a;color:#e6edf6;font:13px Inter,system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35);border-bottom:2px solid #c9a227}
+.edbar b{color:#c9a227;letter-spacing:.14em;text-transform:uppercase;font-size:11px}.edbar span{flex:1;color:#9fb2c8;font-size:12px}
+.edbar button{font:inherit;font-weight:700;border-radius:6px;padding:7px 14px;cursor:pointer;border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff}.edbar button.pri{background:#c9a227;border-color:#c9a227;color:#0d1b2a}
+.editing [data-edit]{outline:1px dashed rgba(29,78,216,.45);outline-offset:3px;border-radius:2px;cursor:text;min-height:1em}
+.editing [data-edit]:hover{outline-color:#1d4ed8;background:rgba(29,78,216,.04)}
+.editing [data-edit]:focus{outline:2px solid #c9a227;background:#fffdf3;color:#17202b}
+.editing [data-edit]:empty:before{content:"Type here…";color:#9aa4b1;font-style:italic}
+.editing [data-cycle]{cursor:pointer;outline:1px dashed rgba(201,162,39,.8);outline-offset:3px}.editing [data-cycle]:hover{outline-style:solid}
+.editing [data-move]{position:relative;outline:1px dashed transparent;transition:outline-color .15s}.editing [data-move]:hover{outline-color:rgba(201,162,39,.6)}
+.edmv{position:absolute;top:8px;right:8px;z-index:20;display:flex;gap:4px}.edmv button{width:30px;height:28px;border-radius:6px;border:1px solid #c9a227;background:#0d1b2a;color:#f3d77a;font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)}.edmv button:hover{background:#c9a227;color:#0d1b2a}
+.edmv i{font:700 10px Inter,system-ui,sans-serif;letter-spacing:.12em;color:#8a6d00;background:#fff8e6;border:1px solid #e9d48a;border-radius:6px;padding:6px 8px;font-style:normal;text-transform:uppercase}
+.editing .rv,.editing .pop,.editing .barx,.editing .grow{animation:none!important}
+.edmoved{animation:edflash 1s ease-out}@keyframes edflash{from{box-shadow:0 0 0 4px #c9a227}}
+`;
+
+export const EDIT_SCRIPT = `
+(function(){
+  var bar=document.createElement('div');bar.className='edbar';
+  bar.innerHTML='<b>Editing</b><span>Click any outlined text and type · click a level, confidence or trend chip to change it · ▲▼ move sections, articles and regions · empty a paragraph to remove it</span><button data-a="cancel">Cancel</button><button data-a="save" class="pri">Save &amp; republish</button>';
+  document.body.appendChild(bar);document.body.classList.add('editing');
+  document.querySelectorAll('[data-edit]').forEach(function(el){
+    el.setAttribute('contenteditable','plaintext-only');
+    if(el.contentEditable!=='plaintext-only')el.setAttribute('contenteditable','true');
+    el.spellcheck=true;
+    el.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();});
+    el.addEventListener('keydown',function(e){if(e.key==='Enter'&&el.tagName!=='P'&&el.tagName!=='LI'){e.preventDefault();}});
+    el.addEventListener('paste',function(e){e.preventDefault();var t=(e.clipboardData||window.clipboardData).getData('text');document.execCommand('insertText',false,t);});
+  });
+  document.querySelectorAll('[data-cycle]').forEach(function(el){
+    el.addEventListener('click',function(e){
+      e.preventDefault();e.stopPropagation();
+      var o=el.dataset.opts.split('|'),show=(el.dataset.show||el.dataset.opts).split('|'),cols=el.dataset.colors?el.dataset.colors.split('|'):null;
+      var i=(o.indexOf(el.dataset.value)+1)%o.length;el.dataset.value=o[i];
+      el.textContent=show[i]+(el.dataset.suffix||'');
+      if(cols){el.style.setProperty('--l',cols[i]);el.style.setProperty('--c',cols[i]);el.style.setProperty('--d',cols[i]);var box=el.closest('[style*="--d"]');if(box&&box!==el)box.style.setProperty('--d',cols[i]);}
+    });
+  });
+  var label={sec:'section',art:'article',reg:'region',sto:'storyline'};
+  document.querySelectorAll('[data-move]').forEach(function(el){
+    var kind=el.dataset.move.split(':')[0];
+    var h=document.createElement('div');h.className='edmv';
+    h.innerHTML='<i>Move '+(label[kind]||'')+'</i><button title="Move up">▲</button><button title="Move down">▼</button>';
+    var b=h.querySelectorAll('button');
+    function sib(dir){var s=dir<0?el.previousElementSibling:el.nextElementSibling;while(s&&!(s.dataset&&s.dataset.move&&s.dataset.move.split(':')[0]===kind))s=dir<0?s.previousElementSibling:s.nextElementSibling;return s;}
+    b[0].onclick=function(e){e.preventDefault();var s=sib(-1);if(s){s.parentNode.insertBefore(el,s);flash();}};
+    b[1].onclick=function(e){e.preventDefault();var s=sib(1);if(s){s.parentNode.insertBefore(el,s.nextSibling);flash();}};
+    function flash(){el.classList.remove('edmoved');void el.offsetWidth;el.classList.add('edmoved');el.scrollIntoView({block:'nearest',behavior:'smooth'});}
+    el.insertBefore(h,el.firstChild);
+  });
+  bar.addEventListener('click',function(e){
+    var a=e.target&&e.target.dataset&&e.target.dataset.a;if(!a)return;
+    if(a==='cancel'){parent.postMessage({type:'lens-edit-cancel'},'*');return;}
+    var edits={},cycles={},order={};
+    document.querySelectorAll('[data-edit]').forEach(function(el){edits[el.dataset.edit]=(el.innerText||'').replace(/\\u00a0/g,' ').trim();});
+    document.querySelectorAll('[data-cycle]').forEach(function(el){cycles[el.dataset.cycle]=el.dataset.value;});
+    document.querySelectorAll('[data-move]').forEach(function(el){var m=el.dataset.move,k=m.split(':')[0],v=m.slice(k.length+1);(order[k]=order[k]||[]).push(v);});
+    e.target.textContent='Saving…';e.target.disabled=true;
+    parent.postMessage({type:'lens-edit-save',edits:edits,cycles:cycles,order:order},'*');
+  });
+  window.addEventListener('message',function(e){
+    if(!e.data||e.data.type!=='lens-edit-failed')return;
+    var b=bar.querySelector('[data-a="save"]');b.disabled=false;b.textContent='Save & republish';
+    bar.querySelector('span').textContent='Not saved: '+(e.data.why||'try again')+'. Your changes are still here.';
+  });
+})();
+`;
+
+/** Adds the editing bar and script to a page drawn for editing. */
+export const withEditing = (html: string) => html.replace("</head>", `<style>${EDIT_CSS}</style></head>`).replace("</body>", `<script>${EDIT_SCRIPT}</script></body>`);
