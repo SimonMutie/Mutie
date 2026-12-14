@@ -15,6 +15,7 @@ vi.mock("../src/lib/llm", () => ({
       provider: "test", model: "t",
       data: {
         title: "Al-Shabaab shifts its weight to the north-east border",
+        executive_summary: ["Violence in the north-east rose sharply as al-Shabaab moved its effort onto the roads of Mandera, striking police convoys twice; incidents rose by half on the week before.", "We assess the group is very likely to sustain the campaign while the KDF thins its posture; banditry in the Kerio Valley is likely to ease with the rains."],
         bluf: "Violence rose sharply in the north-east. We assess al-Shabaab is very likely to sustain IED attacks on the Mandera corridor.",
         key_judgements: [{ text: "Al-Shabaab will very likely keep up IED attacks on the Mandera–Elwak road.", confidence: "Moderate" }, { text: "Banditry in the Kerio Valley is likely to ease with the rains.", confidence: "Low" }],
         articles: [
@@ -99,7 +100,7 @@ describe("weekly and monthly reports", () => {
     expect(c.domains).toHaveLength(5);
     expect(c.neighbours?.title).toContain("Jubaland");
     expect(c.regions[0].stat).toMatch(/activity/);
-    for (const t of ["Executive summary", "ANNEX A", "Incident log", "The neighbourhood", "THREAT OUTLOOK BY DOMAIN", "RISK BY THREAT", "THE LONGER VIEW", "HIGHLIGHTS", "BOTTOM LINE UP FRONT", "Key judgements", "highlights and key incidents", "The week in statistics", "Strategic analysis", "ANALYTIC REFLECTIONS", "Regions at a glance", "RISK OVER TIME", "INDICATORS AND WARNINGS", "machine researched and analyst curated"]) expect(html).toContain(t);
+    for (const t of ["Executive summary", "ANNEX A", "Incident log", "The neighbourhood", "THREAT OUTLOOK BY DOMAIN", "RISK BY THREAT", "THE LONGER VIEW", "HIGHLIGHTS", "Executive summary", "KEY STATISTICS", "OVERALL RISK RATING", "LEVELS OF JUDGEMENT", "Roughly even chance", "very likely to sustain the campaign", "highlights and key incidents", "The week in statistics", "Strategic analysis", "ANALYTIC REFLECTIONS", "Regions at a glance", "RISK OVER TIME", "INDICATORS AND WARNINGS", "machine researched and analyst curated"]) expect(html).toContain(t);
     expect(html).toContain("api.example/api/basemap/tile/streets-v2-dark/");
     writeFileSync("/tmp/rep/week.html", reportHtml(c));
     const m = await P.composeReport(env, "KE", "month", "2026-11-01", "2026-11-30", "2026-10-01", "2026-10-31");
