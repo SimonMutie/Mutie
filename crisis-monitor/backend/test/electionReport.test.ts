@@ -171,7 +171,7 @@ describe("election analysis", () => {
     expect(write.user).toContain("ODM and UDA sign cooperation pact");
 
     const html = electionHtml(c);
-    for (const t of ["Election<br>Analysis", "Executive summary", "The electoral timeline", "Political violence and incitement", "Hotspot counties", "Electoral Calendar Progress", "Opinion Polls", "Key developments", "Outlook", "ANNEX A", "General Election", "machine researched and analyst curated", "days to polling day"]) expect(html).toContain(t);
+    for (const t of ["Election<br>Analysis", "Executive summary", "The electoral timeline", "Political violence, incitement, arrests and an emerging pattern of abductions", "Hotspot counties", "Electoral Calendar Progress", "Opinion Polls", "Key developments", "Outlook", "ANNEX A", "General Election", "machine researched and analyst curated", "days to polling day"]) expect(html).toContain(t);
     expect(html).not.toContain("§§");
     expect(html).not.toContain("data-edit");
     const ed = electionHtml(c, { editable: true });
@@ -265,7 +265,7 @@ describe("election analysis", () => {
     const old = { ...c, events: [...c.events, { ...c.events[0], id: "old1", category: "disinformation" as never }] };
     old.stats = { ...old.stats, byCategory: [...old.stats.byCategory, { code: "disinformation" as never, n: 1, deaths: 0 }] };
     expect(R.normaliseElection(old).events).toHaveLength(c.events.length);
-    expect(electionHtml(old)).toContain("Political violence and incitement");
+    expect(electionHtml(old)).toContain("Political violence, incitement, arrests and an emerging pattern of abductions");
 
     // Editing on the page.
     const e2 = R.applyElectionEdits(c, { paths: { "executiveSummary.0": "Edited.", "writeups.0.articles.0.paragraphs.1": "", "violence.0.title": "New title", "events.0.title": "hack" }, cycles: { risk: "High" }, order: { sec: ["violence", "timeline"], art: ["v2", "v1"] } }, "u");
