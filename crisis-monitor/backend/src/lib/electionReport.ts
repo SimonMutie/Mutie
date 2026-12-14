@@ -30,7 +30,7 @@ import countiesJson from "../data/kenyaCounties.json";
 /**
  * The five kinds of politically motivated incident the product covers, and nothing more. One name per kind, used the
  * same way in every chart, legend, card and table (14 Dec 2026): Political clashes, Protests, Abductions, Calls for
- * violence, Incitement arrests. What each covers is in `def`.
+ * violence, Incitement & arrests. What each covers is in `def`.
  */
 export const EL_CATEGORIES = ["political_violence", "protest_policing", "abduction", "hate_speech", "incitement_arrest"] as const;
 export type ElCategory = (typeof EL_CATEGORIES)[number];
@@ -39,7 +39,7 @@ export const EL_STYLE: Record<ElCategory, { label: string; short: string; color:
   protest_policing: { label: "Protests", short: "Protests", color: "#e2611b", group: "violence", def: "protests and demonstrations over politics or the elections, including how police met them and any violence at them" },
   abduction: { label: "Abductions", short: "Abductions", color: "#7a1f5c", group: "violence", def: "abductions and enforced disappearances of politically connected people (politicians, aspirants, their aides, staff and supporters, activists, critics, journalists, protesters, and foreign dissidents and students taken in Kenya), and any abduction with the marks of enforced disappearance (armed men in plain clothes or resembling police, unmarked vehicles, victims held incommunicado, found far away or released after public pressure) even when no motive is reported; not kidnapping for ransom, of children or of livestock" },
   hate_speech: { label: "Calls for violence", short: "Calls for violence", color: "#6d28d9", group: "incitement", def: "a specific, public call for violence against certain groups or communities because of politics or the elections" },
-  incitement_arrest: { label: "Incitement arrests", short: "Incitement arrests", color: "#1d4ed8", group: "incitement", def: "police arrests of people accused of incitement or hate speech" },
+  incitement_arrest: { label: "Incitement & arrests", short: "Incitement & arrests", color: "#1d4ed8", group: "incitement", def: "police arrests of people accused of incitement or hate speech" },
 };
 const isCategory = (c: unknown): c is ElCategory => (EL_CATEGORIES as readonly string[]).includes(String(c));
 /** Election Watch's own categories, read into the product's: what is out of scope has none. */
