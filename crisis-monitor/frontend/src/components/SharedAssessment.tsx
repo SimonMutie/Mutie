@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { publicAssessmentApi, publicElectionApi } from "../api";
+import { publicAssessmentApi, publicElectionApi, publicElectionLiveApi } from "../api";
 
 /**
  * A weekly or monthly assessment opened from its published link (/shared-assessment/<token>), for anyone with the
  * link and no account: the report full page, animated, with its maps and hover cards, and its PDF in the same design.
  */
-export default function SharedAssessment({ token, source = "assessment" }: { token: string; source?: "assessment" | "election" }) {
+export default function SharedAssessment({ token, source = "assessment" }: { token: string; source?: "assessment" | "election" | "election-live" }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof publicAssessmentApi.get>> | null | undefined>(undefined);
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
-    (source === "election" ? publicElectionApi : publicAssessmentApi)
+    (source === "election-live" ? publicElectionLiveApi : source === "election" ? publicElectionApi : publicAssessmentApi)
       .get(token)
       .then((d) => {
         setData(d);
