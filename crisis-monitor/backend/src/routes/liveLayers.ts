@@ -1,4 +1,5 @@
 import { analysisDiagnostics, collectStrategicAnalyses, domainOf, DOMAINS, domainSummary, listAnalyses, REGIONS, sourceStatus } from "../lib/strategicAnalysis";
+import { profileForUser, relevelIncidents } from "../lib/clientEscalation";
 import { deletePin, editPin, movePin, pinInfo } from "../lib/pinEdits";
 import { SUBCATEGORY_CODES, subcategoryLabel } from "../lib/incidentTypes";
 import { locate } from "../lib/afrIntelTasks";
@@ -492,12 +493,18 @@ function incidentToFeature(i: IncidentView) {
  *  Every feature carries the criteria it met, the indicators with their
  *  supporting quotes, its sources, and how precisely it is located. */
 liveLayersRouter.get("/conflict-escalation", async (c) => {
+  // A client with its own escalation profile sees the levels its profile gives (lib/clientEscalation.ts); cached
+  // apart per client.
+  const mine = await profileForUser(c.env, c.get("userId"), c.get("role"));
+  const url = new URL(c.req.url);
+  if (mine) url.searchParams.set("profile", mine.clientId);
   return cachedJson(
-    c.req.raw,
+    new Request(url.toString(), c.req.raw),
     async () => {
       // Triangles for the first 36 hours only; then the incident is a pin of its kind on the risk picture.
-      const incidents = await getEscalationMarkers(c.env);
-      return { type: "FeatureCollection", features: incidents.map(incidentToFeature), fetchedAt: new Date().toISOString() };
+      let incidents = await getEscalationMarkers(c.env);
+      if (mine) incidents = await relevelIncidents(c.env, incidents, mine.profile);
+      return { type: "FeatureCollection", features: incidents.map(incidentToFeature), fetchedAt: new Date().toISOString(), profile: mine ? "client" : "platform" };
     },
     30
   );
