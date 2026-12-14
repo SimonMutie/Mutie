@@ -1,0 +1,111 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Env } from "../src/bindings";
+import { fakeD1 } from "./fakeD1";
+
+const llm = vi.hoisted(() => ({ calls: [] as { toolName: string; user: string; system: string }[], fail: false }));
+vi.mock("../src/lib/llm", () => ({
+  callStructured: vi.fn(async (_env: unknown, call: { toolName: string; user: string; system: string }) => {
+    llm.calls.push(call);
+    if (llm.fail) return null;
+    if (call.toolName === "write_region_notes") {
+      const names = [...call.user.matchAll(/^== ([^:]+):/gm)].map((m) => m[1]);
+      return { provider: "test", model: "t", data: { regions: names.map((n) => ({ region: n, headline: `${n}: attacks on the move`, note: `Militants struck along the main roads of ${n}, shifting from fixed positions to mobile ambushes.`, outlook: "Further attacks are likely." })) } };
+    }
+    return {
+      provider: "test", model: "t",
+      data: {
+        title: "Al-Shabaab shifts its weight to the north-east border",
+        bluf: "Violence rose sharply in the north-east. We assess al-Shabaab is very likely to sustain IED attacks on the Mandera corridor.",
+        key_judgements: [{ text: "Al-Shabaab will very likely keep up IED attacks on the Mandera–Elwak road.", confidence: "Moderate" }, { text: "Banditry in the Kerio Valley is likely to ease with the rains.", confidence: "Low" }],
+        articles: [
+          { kicker: "North-east", title: "The border war moves onto the roads", paragraphs: ["P1 north-east.", "P2.", "P3."], reflections: ["R1.", "R2.", "R3."], confidence: "Moderate", regions: ["Mandera"] },
+          { kicker: "Rift Valley", title: "Banditry and the disarmament dilemma", paragraphs: ["Q1.", "Q2.", "Q3."], reflections: ["S1.", "S2.", "S3."], confidence: "Low" },
+        ],
+        outlook: "Over the next week attacks on the border roads are likely to continue.",
+        indicators: ["IED finds on the Mandera–Elwak road", "KDF redeployments"],
+      },
+    };
+  }),
+}));
+
+import * as P from "../src/lib/periodicReport";
+import { reportHtml } from "../src/lib/reportPage";
+import { writeFileSync } from "node:fs";
+
+const PLACES: [string, string, number, number, string, string][] = [
+  ["Mandera", "Mandera", 3.94, 41.86, "ied_attack", "An IED struck a police vehicle on the Mandera–Elwak road, killing officers; al-Shabaab claimed it."],
+  ["Elwak", "Mandera", 2.8, 40.93, "armed_clash", "Militants attacked a police camp at Elwak overnight."],
+  ["Garissa", "Garissa", -0.45, 39.65, "abduction", "Gunmen abducted two NGO staff near Dadaab refugee camp."],
+  ["Lamu", "Lamu", -2.27, 40.9, "ied_attack", "A roadside bomb hit a bus on the Lamu–Garsen road."],
+  ["Kapedo", "Turkana", 1.18, 36.1, "banditry", "Bandits ambushed herders in Kapedo, stealing 300 cattle."],
+  ["Tiaty", "Baringo", 0.65, 35.95, "armed_clash", "Security officers opened fire during a disarmament operation near Tiaty."],
+  ["Kilimani", "Nairobi", -1.29, 36.79, "robbery", "Masked gunmen abducted a man and woman from a taxi on Ngong Road."],
+  ["Wajir", "Wajir", 1.75, 40.06, "armed_clash", "Clan militias clashed over a water point near Wajir."],
+];
+describe("weekly and monthly reports", () => {
+  let env: Env;
+  beforeEach(async () => {
+    const d1 = fakeD1();
+    env = { DB: d1.DB } as unknown as Env;
+    P.resetReportTables();
+    llm.calls.length = 0;
+    llm.fail = false;
+    await d1.DB.prepare(`CREATE TABLE IF NOT EXISTS escalation_reports (id TEXT PRIMARY KEY, article_id TEXT, incident_id TEXT, country_code TEXT, country_name TEXT, place TEXT, admin1 TEXT,
+      lat REAL, lon REAL, event_date TEXT, actors TEXT, indicators TEXT, fatalities INTEGER, what_happened TEXT)`).run();
+    let k = 0;
+    // Eight weeks of incidents, rising in the north-east in the last week.
+    for (let d = 0; d < 56; d++) {
+      const day = new Date(Date.parse("2026-12-07T00:00:00Z") - d * 86_400_000).toISOString().slice(0, 10);
+      const n = d < 7 ? 3 : 1;
+      for (let j = 0; j < n; j++) {
+        const [place, admin1, lat, lon, ind, what] = PLACES[(d * 3 + j) % PLACES.length];
+        if (d >= 7 && admin1 === "Mandera" && j > 0) continue;
+        k++;
+        await d1.DB.prepare("INSERT INTO escalation_reports VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(`r${k}`, `a${k}`, `i${k}`, "KE", "Kenya", place, admin1, lat + j * 0.03, lon + j * 0.03, `${day}T10:00:00Z`, '["al-Shabaab"]', `[{"id":"${ind}"}]`, ind === "ied_attack" ? 4 : (d + j) % 3, what).run();
+      }
+    }
+  });
+
+  it("works out the periods", () => {
+    const now = Date.parse("2026-12-10T08:00:00Z");
+    expect(P.reportPeriod("week", "last", now)).toMatchObject({ from: "2026-11-30", to: "2026-12-06", prevFrom: "2026-11-23", prevTo: "2026-11-29" });
+    expect(P.reportPeriod("month", "last", now)).toMatchObject({ from: "2026-11-01", to: "2026-11-30", prevFrom: "2026-10-01", prevTo: "2026-10-31" });
+    expect(P.reportPeriod("week", "current", now)).toMatchObject({ from: "2026-12-07", to: "2026-12-09" });
+  });
+
+  it("measures, briefs the regions, writes the analysis and renders the page", async () => {
+    const c = await P.composeReport(env, "KE", "week", "2026-12-01", "2026-12-07", "2026-11-24", "2026-11-30");
+    expect(c.stats.cur.incidents).toBeGreaterThan(c.stats.prev.incidents);
+    expect(c.incidents.length).toBeGreaterThan(5);
+    expect(c.regions.length).toBeGreaterThan(2);
+    expect(c.regions[0].note).toContain("Militants struck");
+    expect(c.matrix.periods).toHaveLength(6);
+    expect(c.matrix.rows.length).toBeGreaterThan(2);
+    expect(c.articles).toHaveLength(2);
+    expect(c.writtenBy).toBe("model");
+    // The analyst model is told to cover the country only, and gets the figures and incidents.
+    expect(llm.calls[0].user).toContain("KEY INCIDENTS");
+    const html = reportHtml(c, { tileBase: "https://api.example/api/basemap/tile" });
+    for (const t of ["BOTTOM LINE UP FRONT", "Key judgements", "Key incidents of the week", "The week in statistics", "Strategic context", "ANALYTIC REFLECTIONS", "Regions at a glance", "RISK MATRIX", "Outlook and indicators", "machine researched and analyst curated"]) expect(html).toContain(t);
+    expect(html).toContain("api.example/api/basemap/tile/streets-v2-dark/");
+    writeFileSync("/tmp/rep/week.html", html);
+    const m = await P.composeReport(env, "KE", "month", "2026-11-01", "2026-11-30", "2026-10-01", "2026-10-31");
+    expect(m.matrix.periods).toHaveLength(4);
+    writeFileSync("/tmp/rep/month.html", reportHtml(m));
+  });
+
+  it("is still made, with its figures, when the model does not answer; the analyst writes the rest", async () => {
+    llm.fail = true;
+    const row = await P.writeReport(env, "KE", "week", "2026-12-03", "a");
+    expect(row.status).toBe("ready");
+    const c = JSON.parse(row.content!) as P.ReportContent;
+    expect(c.writtenBy).toBe("figures");
+    expect(c.articles).toHaveLength(2);
+    const edited = P.applyEdits(c, { title: "Analyst title", articles: [{ id: "a1", kicker: "North-east", title: "T", paragraphs: ["x", "y", "z"], reflections: ["1", "2", "3"], confidence: "High" }] }, "a");
+    expect(edited.title).toBe("Analyst title");
+    expect(edited.articles).toHaveLength(1);
+    expect(edited.edited?.by).toBe("a");
+    expect(edited.stats).toEqual(c.stats);
+  });
+});
