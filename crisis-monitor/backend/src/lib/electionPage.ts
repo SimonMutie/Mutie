@@ -2,7 +2,7 @@ import { attr, withEditing } from "./editMode";
 import { basemapSvg, mercatorFrame } from "./basemap";
 import { PROVINCES } from "./conflictZones";
 import { afrilensMark, coverPlateOf, CSS, CSS2, esc, f, GOLD, longDay, NAVY, ringPath, shortDay, span, wrapWords } from "./reportPage";
-import { EL_LEVELS, EL_STYLE, KE_COUNTIES, type ElArticle, type ElEvent, type ElectionContent, type ElLevel, type Figure, type Milestone } from "./electionReport";
+import { EL_CATEGORIES, EL_LEVELS, EL_STYLE, KE_COUNTIES, normaliseElection, type ElArticle, type ElEvent, type ElectionContent, type ElLevel, type Figure, type Milestone } from "./electionReport";
 
 /**
  * The election analysis page (lib/electionReport.ts): the cover plate, the executive summary, the electoral timeline,
@@ -152,7 +152,7 @@ function placeEvents(events: ElEvent[], px: (lon: number, lat: number) => [numbe
   });
 }
 
-function countyMapSvg(c: ElectionContent, tileBase?: string): string {
+function countyMapSvg(c: ElectionContent, tileBase?: string, editable = false): string {
   const W = 760, H = 860;
   const fr = mercatorFrame(33.8, -4.8, 42.0, 5.1, { x: 10, y: 10, w: W - 20, h: H - 20 });
   const id = "elmap";
@@ -183,9 +183,9 @@ function countyMapSvg(c: ElectionContent, tileBase?: string): string {
     if (!p) return;
     const [x, y] = p, col = EL_STYLE[e.category].color, r = 4.5 + e.severity * 1.3 + Math.min(6, e.deaths);
     const pid = `${id}p${i}`;
-    let dot = `<g id="${pid}" class="rmhv pop" style="--i:${Math.min(i, 60)}" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="${f(r + 6)}" fill="transparent"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${col}" stroke="#fff" stroke-width="1.6" filter="url(#${id}s)"/>${e.deaths ? `<text x="${f(x)}" y="${f(y + 3.5)}" text-anchor="middle" font-size="9" font-weight="800" fill="#fff">${e.deaths}</text>` : ""}</g>`;
+    let dot = `<g id="${pid}" class="rmhv pop" style="--i:${Math.min(i, 60)}" tabindex="0"${editable ? ` data-ev="${esc(e.id)}"` : ""}><circle cx="${f(x)}" cy="${f(y)}" r="${f(r + 6)}" fill="transparent"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${col}" stroke="#fff" stroke-width="1.6" filter="url(#${id}s)"/>${e.deaths ? `<text x="${f(x)}" y="${f(y + 3.5)}" text-anchor="middle" font-size="9" font-weight="800" fill="#fff">${e.deaths}</text>` : ""}</g>`;
     const src = e.sources[0]?.url;
-    if (src) dot = `<a href="${esc(src)}" target="_blank" rel="noopener">${dot}</a>`;
+    if (src && !editable) dot = `<a href="${esc(src)}" target="_blank" rel="noopener">${dot}</a>`;
     o.push(dot);
     const toll = [e.deaths ? `${e.deaths} dead` : "", e.injured ? `${e.injured} injured` : ""].filter(Boolean).join(", ");
     const cd = card(id, pid, x, y, W, H, col, `${shortDay(e.day)} · ${EL_STYLE[e.category].short}${e.county ? ` · ${e.county}` : ""}`, e.title, `${e.summary}${toll ? ` (${toll}.)` : ""} ${e.actor} → ${e.target}.${e.precise ? "" : " Placed at the county."}`, src);
@@ -201,7 +201,7 @@ function countyMapSvg(c: ElectionContent, tileBase?: string): string {
 }
 
 /** A county's own small map: its outline lit, its incidents as dots. */
-function miniCounty(code: string, events: ElEvent[], level: ElLevel, idx: number): string {
+function miniCounty(code: string, events: ElEvent[], level: ElLevel, idx: number, editable = false): string {
   const k = KE_COUNTIES.find((x) => x.code === code);
   if (!k) return "";
   const pad = Math.max(0.05, Math.max(k.bbox[2] - k.bbox[0], k.bbox[3] - k.bbox[1]) * 0.08);
@@ -218,7 +218,7 @@ function miniCounty(code: string, events: ElEvent[], level: ElLevel, idx: number
     const p = pos[i];
     if (!p) return;
     const pid = `${id}p${i}`;
-    o.push(`<g id="${pid}" class="rmhv" tabindex="0"><circle cx="${f(p[0])}" cy="${f(p[1])}" r="${4 + e.severity}" fill="${EL_STYLE[e.category].color}" stroke="#fff" stroke-width="1.2"/></g>`);
+    o.push(`<g id="${pid}" class="rmhv" tabindex="0"${editable ? ` data-ev="${esc(e.id)}"` : ""}><circle cx="${f(p[0])}" cy="${f(p[1])}" r="${4 + e.severity}" fill="${EL_STYLE[e.category].color}" stroke="#fff" stroke-width="1.2"/></g>`);
     const cd = card(id, pid, p[0], p[1], W, H, EL_STYLE[e.category].color, shortDay(e.day), e.title, "");
     cards.push(cd.svg.replace(/width="360"/g, 'width="230"'));
     css.push(cd.css);
@@ -312,7 +312,8 @@ export function figureHtml(fig: Figure): string {
 
 // ── The page ─────────────────────────────────────────────────────────────
 
-export function electionHtml(c: ElectionContent, opts: { tileBase?: string; editable?: boolean } = {}): string {
+export function electionHtml(content: ElectionContent, opts: { tileBase?: string; editable?: boolean } = {}): string {
+  const c = normaliseElection(content);
   const E = !!opts.editable;
   const A = attr(E);
   const s = c.stats;
@@ -350,7 +351,7 @@ export function electionHtml(c: ElectionContent, opts: { tileBase?: string; edit
     ["Deaths", s.deaths],
     ["Injured", s.injured],
     ["Counties affected", s.counties],
-    ["Incitement and intimidation", s.incitement],
+    ["Calls for violence and incitement arrests", s.incitement],
   ] as const;
   const exec = `<section class="sec exec" id="summary">
 <div class="exhd"><span>${afrilensMark(20)} AFRILENS · ELECTION ANALYSIS · ${esc(c.countryName.toUpperCase())} ${esc(c.electionDay.slice(0, 4))}</span><span>${esc(span(c.from, c.to).toUpperCase())}</span></div>
@@ -379,11 +380,11 @@ export function electionHtml(c: ElectionContent, opts: { tileBase?: string; edit
 ${a.reflections.length || E ? `<aside class="refl"><span class="tag">ANALYTIC REFLECTIONS</span><ul>${(E && !a.reflections.length ? [""] : a.reflections).map((r, k) => `<li${A.edit(`${base}.${i}.reflections.${k}`)}>${esc(r)}</li>`).join("")}</ul></aside>` : ""}
 ${a.figure ? `<div class="artfig">${figureHtml(a.figure)}</div>` : ""}</article>`;
   const group = (g: "violence" | "incitement") => s.byCategory.filter((x) => EL_STYLE[x.code].group === g).reduce((a, x) => a + x.n, 0);
-  const violenceSec = `<section class="sec">${opener("violence", `Collected and curated · ${span(c.from, c.to)}`, "Political violence and incitement", `Every incident of political violence, protest violence, political abduction, attack on election administration, intimidation, hate speech and incitement and election disinformation the Lens recorded in the period: collected from the news and the Lens's own monitoring, each read and coded, each counted once. Hover any dot for the incident; click it for the source.`)}
+  const violenceSec = `<section class="sec">${opener("violence", `Collected and curated · ${span(c.from, c.to)}`, "Political violence and incitement", `Politically motivated incidents only, of five kinds: ${EL_CATEGORIES.map((k) => EL_STYLE[k].label.toLowerCase()).join(", ").replace(/, ([^,]*)$/, " and $1")}. Collected from the news and the Lens's own monitoring, each read and coded, each counted once. Hover any dot for the incident; click it for the source.${E ? " <b>Editing: click a dot (or ✕ in the incident log) to remove an incident that does not belong; the map and every figure are counted again when you save.</b>" : ""}`)}
 <div class="elgrid">
-<div class="elmapw rv">${countyMapSvg(c, opts.tileBase)}${s.unplaced ? `<p class="elnote">${s.unplaced} incident${s.unplaced === 1 ? "" : "s"} without a stated county ${s.unplaced === 1 ? "is" : "are"} counted but not mapped.</p>` : ""}</div>
+<div class="elmapw rv">${countyMapSvg(c, opts.tileBase, E)}${s.unplaced ? `<p class="elnote">${s.unplaced} incident${s.unplaced === 1 ? "" : "s"} without a stated county ${s.unplaced === 1 ? "is" : "are"} counted but not mapped.</p>` : ""}</div>
 <div class="elside">
-<div class="panel rv"><h4>VIOLENCE AND INCITEMENT</h4><div class="elvd">${donut([{ label: "Violence", n: group("violence"), color: "#b42318" }, { label: "Incitement, intimidation, disinformation", n: group("incitement"), color: "#6d28d9" }], n0(s.events), "incidents")}<ul><li><i style="background:#b42318"></i><b>${group("violence")}</b> violent incidents${s.fatal ? `, ${s.fatal} deadly` : ""}</li><li><i style="background:#6d28d9"></i><b>${group("incitement")}</b> of incitement, intimidation and disinformation</li></ul></div></div>
+<div class="panel rv"><h4>VIOLENCE AND INCITEMENT</h4><div class="elvd">${donut([{ label: "Violence", n: group("violence"), color: "#b42318" }, { label: "Calls for violence and arrests for incitement", n: group("incitement"), color: "#6d28d9" }], n0(s.events), "incidents")}<ul><li><i style="background:#b42318"></i><b>${group("violence")}</b> violent incidents${s.fatal ? `, ${s.fatal} deadly` : ""}</li><li><i style="background:#6d28d9"></i><b>${group("incitement")}</b> calls for violence and arrests for incitement</li></ul></div></div>
 <div class="panel rv"><h4>BY KIND</h4>${barsHtml(s.byCategory.map((x) => ({ label: EL_STYLE[x.code].label, n: x.n, color: EL_STYLE[x.code].color, sub: x.deaths ? `${x.deaths} dead` : "" })))}</div>
 <div class="panel rv"><h4>THE MOST AFFECTED COUNTIES</h4>${barsHtml(s.byCounty.slice(0, 8).map((x) => ({ label: x.name, n: x.n, color: EL_STYLE[x.top].color, sub: x.deaths ? `${x.deaths} dead` : "" })))}</div>
 </div></div>
@@ -401,7 +402,7 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
         .map((h, i) => {
           const es = c.events.filter((e) => e.countyCode === h.code);
           const st = s.byCounty.find((x) => x.code === h.code);
-          return `<article class="hot rv" style="--i:${i}"><div class="hmap">${miniCounty(h.code, es, h.level, i)}</div><div class="htx"><div class="hhd"><h3>${esc(h.county)}</h3>${lvChip(h.level, `hotspots.${i}.level`)}</div><span class="hst">${st?.n ?? 0} incident${st?.n === 1 ? "" : "s"}${st?.deaths ? ` · ${st.deaths} dead` : ""}${st ? ` · mostly ${esc(EL_STYLE[st.top].short.toLowerCase())}` : ""}</span>${h.headline || E ? `<b class="hhl"${A.edit(`hotspots.${i}.headline`)}>${esc(h.headline)}</b>` : ""}<p${A.edit(`hotspots.${i}.note`)}>${esc(h.note)}</p></div></article>`;
+          return `<article class="hot rv" style="--i:${i}"><div class="hmap">${miniCounty(h.code, es, h.level, i, E)}</div><div class="htx"><div class="hhd"><h3>${esc(h.county)}</h3>${lvChip(h.level, `hotspots.${i}.level`)}</div><span class="hst">${st?.n ?? 0} incident${st?.n === 1 ? "" : "s"}${st?.deaths ? ` · ${st.deaths} dead` : ""}${st ? ` · mostly ${esc(EL_STYLE[st.top].short.toLowerCase())}` : ""}</span>${h.headline || E ? `<b class="hhl"${A.edit(`hotspots.${i}.headline`)}>${esc(h.headline)}</b>` : ""}<p${A.edit(`hotspots.${i}.note`)}>${esc(h.note)}</p></div></article>`;
         })
         .join("")}</div></section>`
     : "";
@@ -424,15 +425,15 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
 <div class="outl rv"><p${A.edit("outlook")}>${esc(c.outlook)}</p></div>
 <div class="ind rv"><h4>INDICATORS OF ESCALATION TO WATCH</h4><ul>${(E ? [...c.indicators, ""] : c.indicators).map((x, i) => `<li${A.edit(`indicators.${i}`)}>${esc(x)}</li>`).join("")}</ul></div></section>`;
 
-  const log = `<section class="sec annex" id="log"><header class="ax-h"><span>ANNEX A</span><h2>Incident log</h2><p class="lead">Every incident of political violence and incitement in the period, in date order (${s.events}).</p></header>${s.events ? `<table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>Who → whom</th><th>What happened</th><th>Sources</th></tr></thead><tbody>${c.events
-    .map((e) => `<tr><td>${esc(shortDay(e.day))}</td><td>${esc(e.county ?? "—")}${e.place && e.place !== e.county ? `<br><span class="mute">${esc(e.place)}</span>` : ""}</td><td><span class="lt" style="--c:${EL_STYLE[e.category].color}">${esc(EL_STYLE[e.category].short)}</span></td><td>${esc(e.actor)} → ${esc(e.target)}</td><td><b>${esc(e.title)}.</b> ${esc(e.summary)}${e.deaths ? ` <b class="k">${e.deaths} killed.</b>` : ""}${e.injured ? ` <b class="k">${e.injured} injured.</b>` : ""}</td><td>${e.sources.slice(0, 3).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.outlet || "Source")}</a>`).join("<br>")}</td></tr>`)
+  const log = `<section class="sec annex" id="log"><header class="ax-h"><span>ANNEX A</span><h2>Incident log</h2><p class="lead">Every incident of political violence and incitement in the period, in date order (${s.events}).${E ? " Editing: ✕ removes an incident; press it again to keep it." : ""}</p></header>${s.events ? `<table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>Who → whom</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${c.events
+    .map((e) => `<tr${E ? ` data-evrow="${esc(e.id)}"` : ""}><td>${esc(shortDay(e.day))}</td><td>${esc(e.county ?? "—")}${e.place && e.place !== e.county ? `<br><span class="mute">${esc(e.place)}</span>` : ""}</td><td><span class="lt" style="--c:${EL_STYLE[e.category].color}">${esc(EL_STYLE[e.category].short)}</span></td><td>${esc(e.actor)} → ${esc(e.target)}</td><td><b>${esc(e.title)}.</b> ${esc(e.summary)}${e.deaths ? ` <b class="k">${e.deaths} killed.</b>` : ""}${e.injured ? ` <b class="k">${e.injured} injured.</b>` : ""}</td><td>${e.sources.slice(0, 3).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.outlet || "Source")}</a>`).join("<br>")}</td>${E ? `<td><button class="edrm" data-remove="${esc(e.id)}" title="Remove this incident: not politically motivated violence of the five kinds">✕</button></td>` : ""}</tr>`)
     .join("")}</tbody></table>` : `<p class="none">No incident was recorded in the period.</p>`}</section>`;
 
   const col = c.collection;
   const method = `<section class="sec annex"><header class="ax-h"><span>ANNEX B</span><h2>Definitions, levels and method</h2></header>
 <div class="eldefs">${Object.entries(EL_STYLE).map(([, v]) => `<div><i style="background:${v.color}"></i><b>${esc(v.label)}</b></div>`).join("")}</div>
 <table class="log"><thead><tr><th>Level</th><th>What it means for a county or the country</th></tr></thead><tbody>${EL_LEVELS.map((l) => `<tr><td>${lvChip(l, null)}</td><td>${esc({ Critical: "Sustained or deadly political violence; rallies and offices attacked; movement and operations seriously disrupted.", High: "Repeated violent incidents, injuries or deaths; organised gangs active; incitement with offline effects.", Elevated: "Recurrent clashes, disruptions and intimidation; isolated serious incidents.", Moderate: "Sporadic scuffles, threats or inflammatory speech without lasting disruption.", Low: "Little or no political violence or incitement reported." }[l])}</td></tr>`).join("")}</tbody></table>
-<p class="meth2">Collection: ${n0(col.watchReports)} news reports from Election Watch (the platform's feeds and GDELT's archive, ${esc(col.topUp)}) and ${n0(col.lensRecords)} political incident records from the Lens's own monitoring became ${n0(col.candidates)} candidate incidents once reports of the same event were merged; ${col.curated ? `each was read and coded by the AI analyst (kind, date, county, place, actor, target, toll) and ${n0(col.kept)} were kept as incidents` : `${n0(col.kept)} are shown as the rules coded them (the AI analyst did not answer)`}. Incidents are counted once each. The analyst's own write-ups are published as written; their infographics show only the figures stated in them. The calendar follows the IEBC's gazette notices and operations plan, the institutions' own programmes and the Constitution.</p></section>`;
+<p class="meth2">Scope: politically motivated incidents of five kinds only, ${EL_CATEGORIES.map((k) => `${EL_STYLE[k].label.toLowerCase()} (${EL_STYLE[k].def})`).join("; ")}. Collection: ${n0(col.watchReports)} news reports from Election Watch (the platform's feeds and GDELT's archive, ${esc(col.topUp)}) and ${n0(col.lensRecords)} political incident records from the Lens's own monitoring became ${n0(col.candidates)} candidate incidents once reports of the same event were merged; ${col.curated ? `each was read and coded by the AI analyst (kind, date, county, place, actor, target, toll) and ${n0(col.kept)} were kept as incidents` : `${n0(col.kept)} are shown as the rules coded them (the AI analyst did not answer)`}. Incidents are counted once each. The analyst's own write-ups are published as written; their infographics show only the figures stated in them. The calendar follows the IEBC's gazette notices and operations plan, the institutions' own programmes and the Constitution.</p></section>`;
 
   const closing = `<section class="sec closing"><p class="made">This report is machine researched and analyst curated to ensure accuracy and alignment with reality.</p>
 <p class="meth">${c.edited ? `Edited by the analyst on ${esc(longDay(c.edited.at.slice(0, 10)))}. ` : ""}Issued ${esc(longDay(today))}.</p>
