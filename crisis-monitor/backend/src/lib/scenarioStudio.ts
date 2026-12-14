@@ -1,6 +1,7 @@
 import type { Env } from "../bindings";
 import { newId } from "../ids";
 import { callStructured } from "./llm";
+import { houseStyle } from "./houseStyle";
 import { conflictRows, rowCategory, type Row } from "./conflictPicture";
 import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
 import { PROVINCES, provinceAt } from "./conflictZones";
@@ -383,7 +384,7 @@ export async function composeStudy(env: Env, spec: StudySpec): Promise<StudyCont
   const countryName = AFRICA_GEO_COUNTRIES[spec.country]?.name ?? spec.country;
   const ev = await evidence(env, spec.country);
   const user = evidenceText(ev, spec, countryName);
-  const written = await callStructured<Written>(env, { role: "analyst", feature: "scenarios", toolName: "write_scenario_study", toolDescription: "Write the scenario study", maxTokens: 16000, schema: SCHEMA, system: SYSTEM, user }).catch(() => null);
+  const written = await callStructured<Written>(env, { role: "analyst", feature: "scenarios", toolName: "write_scenario_study", toolDescription: "Write the scenario study", maxTokens: 16000, schema: SCHEMA, system: SYSTEM + (await houseStyle(env, "scenario")), user }).catch(() => null);
   const w = written?.data;
   const seed = [...`${spec.country}${spec.question}`].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
   const storylines: Storyline[] = (w?.storylines ?? []).slice(0, 4).map((s, i) => {
@@ -594,3 +595,14 @@ export function applyStudyEdits(c: StudyContent, e: StudyEdits, by: string): Stu
 }
 
 export const studyRegions = (code: string) => PROVINCES.filter((p) => p.country === code).map((p) => p.name);
+
+/** The study's written parts, by where they sit: what the house style learns from when the analyst rewrites them. */
+export function studyTexts(c: StudyContent): Record<string, string> {
+  const out: Record<string, string> = { "study title": c.title, "bottom line": c.bottomLine };
+  c.storylines.forEach((s) => {
+    out[`storyline ${s.id} name`] = s.name;
+    out[`storyline ${s.id} narrative`] = s.narrative;
+  });
+  c.actions.forEach((a, i) => (out[`action ${i + 1}`] = a.action));
+  return out;
+}
