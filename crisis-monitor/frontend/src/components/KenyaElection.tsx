@@ -22,6 +22,7 @@ import { GroupedHBars, HBars } from "./charts";
 import ElectionManage from "./ElectionManage";
 import ElectionReviewPanel from "./ElectionReviewPanel";
 import ElectionSimulator from "./ElectionSimulator";
+import ElectionIncidentForm from "./ElectionIncidentForm";
 import KenyaCountyOutlook from "./KenyaCountyOutlook";
 import MonthlyReport from "./MonthlyReport";
 import { SectionFrame } from "./SectionToggle";
@@ -253,6 +254,7 @@ function ViolenceLive({ isAdmin }: { isAdmin: boolean }) {
   const [data, setData] = useState<{ html: string; updatedAt: string | null; incidents: number } | null>(null);
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [msg, setMsg] = useState("");
   const [height, setHeight] = useState(1400);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -280,13 +282,13 @@ function ViolenceLive({ isAdmin }: { isAdmin: boolean }) {
     if (!editing) return;
     const on = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
-      const m = e.data as { type?: string; removed?: string[] };
+      const m = e.data as { type?: string; removed?: string[]; edits?: Record<string, string>; cycles?: Record<string, string> };
       if (m?.type === "lens-edit-cancel") setEditing(false);
       if (m?.type === "lens-edit-save") {
-        const ids = m.removed ?? [];
-        (ids.length ? api.electionLiveRemove(ids) : Promise.resolve({ removed: 0 }))
+        api
+          .electionLiveEdit({ removed: m.removed ?? [], paths: m.edits ?? {}, cycles: m.cycles ?? {} })
           .then((r) => {
-            setMsg(r.removed ? `${r.removed} incident${r.removed === 1 ? "" : "s"} removed; the map and figures are counted again` : "Nothing removed");
+            setMsg([r.edited ? `${r.edited} incident${r.edited === 1 ? "" : "s"} corrected` : "", r.removed ? `${r.removed} removed` : ""].filter(Boolean).join(", ") + (r.edited || r.removed ? "; the map and figures are counted again" : "Nothing changed"));
             setEditing(false);
           })
           .catch((err) => frame.current?.contentWindow?.postMessage({ type: "lens-edit-failed", why: err instanceof Error ? err.message : String(err) }, "*"));
@@ -317,11 +319,24 @@ function ViolenceLive({ isAdmin }: { isAdmin: boolean }) {
           {data && <span className="el-faint">{data.incidents} incident{data.incidents === 1 ? "" : "s"}{data.updatedAt ? ` · updated ${new Date(data.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span>}
           {msg && <span className="el-small" style={{ color: "var(--signal)" }}>{msg}</span>}
           {isAdmin && (
-            <button type="button" className="el-link" style={{ marginLeft: "auto" }} onClick={() => { setMsg(""); setEditing(!editing); }}>
-              {editing ? "Stop removing" : "Remove incidents"}
-            </button>
+            <span style={{ marginLeft: "auto", display: "inline-flex", gap: 14 }}>
+              <button type="button" className="el-link" onClick={() => setAdding(!adding)}>{adding ? "Close" : "＋ Add incident"}</button>
+              <button type="button" className="el-link" onClick={() => { setMsg(""); setEditing(!editing); }}>{editing ? "Stop editing" : "✎ Correct or remove incidents"}</button>
+            </span>
           )}
         </div>
+        {isAdmin && adding && (
+          <div style={{ padding: "14px", borderBottom: "1px solid var(--border-soft)" }}>
+            <ElectionIncidentForm
+              onAdd={async (x) => {
+                await api.electionAddIncident(x);
+                await load();
+                return "Added to the live map and to every report written after.";
+              }}
+              onCancel={() => setAdding(false)}
+            />
+          </div>
+        )}
         {failed && !data && <p className="el-notice">The live map could not be loaded. It will try again in a few minutes.</p>}
         {!failed && !data && <p className="el-notice">Loading the live map…</p>}
         {data && (
@@ -332,7 +347,7 @@ function ViolenceLive({ isAdmin }: { isAdmin: boolean }) {
             srcDoc={data.html}
             sandbox={editing ? "allow-scripts allow-modals" : "allow-same-origin allow-popups allow-popups-to-escape-sandbox"}
             onLoad={fit}
-            style={{ height: editing ? 1900 : height }}
+            style={{ height: editing ? 2600 : height }}
           />
         )}
       </div>
