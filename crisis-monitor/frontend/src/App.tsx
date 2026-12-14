@@ -13,7 +13,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 
 /** A view's code, loaded when first opened. If the browser holds a failed copy of the file (for example from the
  *  minute a new version was going live), it is asked for once more with a fresh address, which bypasses that copy. */
-import { isStaleBuildError, reloadForNewVersion } from "./staleBuild";
+import { freshReload, isStaleBuildError, reloadForNewVersion } from "./staleBuild";
 function lazyView<T extends React.ComponentType<any>>(load: () => Promise<{ default: T }>) {
   return lazy(() =>
     load().catch((err: unknown) => {
@@ -475,7 +475,7 @@ export default function App() {
               <pre style={{ fontSize: 11, color: "var(--text-faint)", whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}>{error.message}</pre>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button type="button" onClick={() => { retry(); setView("live-osint"); }} style={{ padding: "6px 14px", cursor: "pointer", border: "1px solid var(--border)", borderRadius: 6, background: "transparent", color: "var(--text-primary)", fontSize: 13 }}>Back to Live OSINT</button>
-                <button type="button" onClick={() => (isStaleBuildError(error) ? window.location.reload() : retry())} title={isStaleBuildError(error) ? "Reloads The Lens to get the latest version" : undefined} style={{ padding: "6px 14px", cursor: "pointer", border: "1px solid var(--border)", borderRadius: 6, background: "var(--panel-raised)", color: "var(--text-primary)", fontSize: 13 }}>Try again</button>
+                <button type="button" onClick={() => (isStaleBuildError(error) ? freshReload() : retry())} title={isStaleBuildError(error) ? "Reloads The Lens to get the latest version" : undefined} style={{ padding: "6px 14px", cursor: "pointer", border: "1px solid var(--border)", borderRadius: 6, background: "var(--panel-raised)", color: "var(--text-primary)", fontSize: 13 }}>Try again</button>
               </div>
             </div>
           </div>
