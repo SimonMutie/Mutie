@@ -175,6 +175,8 @@ export interface ReportContent {
   threatMatrix?: { types: string[]; rows: { region: string; cells: { level: RiskLevel; trend: Trend; n: number }[] }[] };
   /** Every security incident of the period, in date order. */
   log?: { day: string; region: string | null; place: string; category: string; tactic: string; deaths: number; details: string; url: string | null }[];
+  /** The analyst's order of the movable sections (map, overview, stats, context, regions, neighbours, outlook). */
+  sectionOrder?: string[];
   /** Written: the executive summary, 2 or 3 paragraphs of prose (the second page). */
   executiveSummary?: string[];
   /** Written: the summary's points, each pointing to its section ("overview", "stats", "article:a1", "region:<name>", "neighbours", "outlook"). */
@@ -938,14 +940,98 @@ export interface ReportEdits {
   overall?: RiskLevel;
   summary?: { text: string; target: string }[];
   executiveSummary?: string[];
+  sectionOrder?: string[];
+  regionOrder?: string[];
   overview?: string[];
   neighbours?: { title: string; paragraphs: string[]; reflections: string[] } | null;
   domains?: { domain: string; level: DomainLevel; trend: Trend; note: string }[];
   calendar?: { date: string; event: string; note: string; alert: "Low" | "Moderate" | "High" | "Extreme" }[];
   highlights?: Record<string, string[]>;
+  /** Typed on the page itself: path → text (e.g. "articles.0.paragraphs.2"). */
+  paths?: Record<string, string>;
+  /** Chips changed on the page itself: path → value (e.g. "regions.3.level"). */
+  cycles?: Record<string, string>;
+  /** The page's order after moving: sec → section keys, art → article ids, reg → region names. */
+  order?: { sec?: string[]; art?: string[]; reg?: string[] };
 }
+
+const SECTION_KEYS = ["map", "overview", "stats", "context", "regions", "neighbours", "outlook"];
+
+/**
+ * Applies what the analyst typed and changed on the page itself. Paths name the place in the report's content;
+ * anything else is ignored. A paragraph or bullet emptied on the page is removed; region notes come back as paragraphs.
+ */
+function applyPageEdits(c: ReportContent, e: ReportEdits): ReportContent {
+  const out: ReportContent = structuredClone(c);
+  const t = (s: unknown, max = 6000) => (typeof s === "string" ? s.replace(/\s+\n/g, "\n").trim().slice(0, max) : "");
+  const list = (arr: string[] | undefined, j: number, v: string, max: number) => {
+    const a = [...(arr ?? [])];
+    while (a.length <= j) a.push("");
+    a[j] = t(v, max);
+    return a;
+  };
+  const notes = new Map<number, string[]>();
+  for (const [path, raw] of Object.entries(e.paths ?? {})) {
+    const k = path.split(".");
+    const i = Number(k[1]), j = Number(k[3]);
+    if (k[0] === "title") out.title = t(raw, 200) || c.title;
+    else if (k[0] === "outlook") out.outlook = t(raw);
+    else if (k[0] === "executiveSummary") out.executiveSummary = list(out.executiveSummary, i, raw, 6000);
+    else if (k[0] === "overview") out.overview = list(out.overview, i, raw, 6000);
+    else if (k[0] === "indicators") out.indicators = list(out.indicators, i, raw, 600);
+    else if (k[0] === "articles" && out.articles[i]) {
+      const a = out.articles[i];
+      if (k[2] === "kicker") a.kicker = t(raw, 60);
+      else if (k[2] === "title") a.title = t(raw, 200) || a.title;
+      else if (k[2] === "paragraphs") a.paragraphs = list(a.paragraphs, j, raw, 6000);
+      else if (k[2] === "reflections") a.reflections = list(a.reflections, j, raw, 1200);
+      else if (k[2] === "highlights") a.highlights = list(a.highlights, j, raw, 400);
+    } else if (k[0] === "regions" && out.regions[i]) {
+      const r = out.regions[i];
+      if (k[2] === "headline") r.headline = t(raw, 200);
+      else if (k[2] === "outlook") r.outlook = t(raw, 1200);
+      else if (k[2] === "notep") notes.set(i, list(notes.get(i), j, raw, 6000));
+    } else if (k[0] === "neighbours" && out.neighbours) {
+      const n = out.neighbours;
+      if (k[1] === "title") n.title = t(raw, 200) || n.title;
+      else if (k[1] === "paragraphs") n.paragraphs = list(n.paragraphs, Number(k[2]), raw, 6000);
+      else if (k[1] === "reflections") n.reflections = list(n.reflections, Number(k[2]), raw, 1200);
+    } else if (k[0] === "domains" && out.domains?.[i] && k[2] === "note") out.domains[i].note = t(raw, 800);
+    else if (k[0] === "calendar" && out.calendar?.[i] && ["date", "event", "note"].includes(k[2])) (out.calendar[i] as Record<string, string>)[k[2]] = t(raw, k[2] === "note" ? 600 : 200);
+  }
+  for (const [i, ps] of notes) out.regions[i].note = ps.filter(Boolean).join("\n\n");
+  for (const [path, v] of Object.entries(e.cycles ?? {})) {
+    const k = path.split(".");
+    const i = Number(k[1]);
+    if (k[0] === "overall" && RISK_LEVELS.includes(v as RiskLevel)) out.overall = v as RiskLevel;
+    else if (k[0] === "regions" && out.regions[i] && RISK_LEVELS.includes(v as RiskLevel)) out.regions[i].level = v as RiskLevel;
+    else if (k[0] === "articles" && out.articles[i] && ["High", "Moderate", "Low"].includes(v)) out.articles[i].confidence = v as Confidence;
+    else if (k[0] === "domains" && out.domains?.[i] && k[2] === "level" && ["Severe", "Significant", "Moderate", "Negligible"].includes(v)) out.domains[i].level = v as DomainLevel;
+    else if (k[0] === "domains" && out.domains?.[i] && k[2] === "trend" && ["up", "steady", "down"].includes(v)) out.domains[i].trend = v as Trend;
+    else if (k[0] === "calendar" && out.calendar?.[i] && ["Low", "Moderate", "High", "Extreme"].includes(v)) out.calendar[i].alert = v as "Low" | "Moderate" | "High" | "Extreme";
+  }
+  // Emptied paragraphs and bullets go.
+  const keep = (a?: string[]) => (a ?? []).filter(Boolean);
+  out.executiveSummary = keep(out.executiveSummary);
+  out.overview = keep(out.overview);
+  out.indicators = keep(out.indicators);
+  out.articles = out.articles.map((a) => ({ ...a, paragraphs: keep(a.paragraphs), reflections: keep(a.reflections), highlights: keep(a.highlights) }));
+  if (out.neighbours) out.neighbours = { ...out.neighbours, paragraphs: keep(out.neighbours.paragraphs), reflections: keep(out.neighbours.reflections) };
+  // Order, as left on the page.
+  const o = e.order ?? {};
+  const byOrder = <T,>(items: T[], key: (x: T) => string, order?: string[]) => {
+    if (!order?.length) return items;
+    const pos = new Map(order.map((n, i) => [n, i]));
+    return [...items].sort((a, b) => (pos.get(key(a)) ?? 999) - (pos.get(key(b)) ?? 999));
+  };
+  if (o.sec?.length) out.sectionOrder = o.sec.filter((k) => SECTION_KEYS.includes(k));
+  out.articles = byOrder(out.articles, (a) => a.id, o.art);
+  out.regions = byOrder(out.regions, (r) => r.name, o.reg);
+  return out;
+}
+
 export function applyEdits(c: ReportContent, e: ReportEdits, by: string): ReportContent {
-  const out: ReportContent = { ...c };
+  const out: ReportContent = e.paths || e.cycles || e.order ? applyPageEdits(c, e) : { ...c };
   const t = (s: unknown, max = 6000) => (typeof s === "string" ? s.trim().slice(0, max) : "");
   if (e.title !== undefined) out.title = t(e.title, 200) || c.title;
   if (e.bluf !== undefined) out.bluf = t(e.bluf);
@@ -973,6 +1059,11 @@ export function applyEdits(c: ReportContent, e: ReportEdits, by: string): Report
     });
   if (e.summary) out.summary = e.summary.map((x) => ({ text: t(x.text, 1200), target: t(x.target, 120) })).filter((x) => x.text).slice(0, 12);
   if (e.overview) out.overview = e.overview.map((x) => t(x)).filter(Boolean).slice(0, 8);
+  if (e.sectionOrder) out.sectionOrder = e.sectionOrder.filter((k) => SECTION_KEYS.includes(k));
+  if (e.regionOrder) {
+    const pos = new Map(e.regionOrder.map((n, i) => [n, i]));
+    out.regions = [...out.regions].sort((a, b) => (pos.get(a.name) ?? 99) - (pos.get(b.name) ?? 99));
+  }
   if (e.executiveSummary) out.executiveSummary = e.executiveSummary.map((x) => t(x)).filter(Boolean).slice(0, 5);
   if (e.neighbours !== undefined) out.neighbours = e.neighbours && e.neighbours.title ? { title: t(e.neighbours.title, 200), paragraphs: e.neighbours.paragraphs.map((x) => t(x)).filter(Boolean), reflections: e.neighbours.reflections.map((x) => t(x, 1200)).filter(Boolean), countries: c.neighbours?.countries ?? [] } : null;
   if (e.domains) out.domains = e.domains.map((d) => ({ domain: t(d.domain, 40), level: (["Severe", "Significant", "Moderate", "Negligible"].includes(d.level) ? d.level : "Moderate") as DomainLevel, trend: (["up", "steady", "down"].includes(d.trend) ? d.trend : "steady") as Trend, note: t(d.note, 800) }));
