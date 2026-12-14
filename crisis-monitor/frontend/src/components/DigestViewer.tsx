@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { api, type DigestSummary } from "../api";
 import AssessmentViewer from "./AssessmentViewer";
 import ScenarioStudio from "./ScenarioStudio";
+import StyleLibrary from "./StyleLibrary";
 
 /**
  * Daily country digests (backend lib/dailyDigest.ts): yesterday's major security, political and humanitarian
@@ -51,6 +52,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
   // The other product: the weekly or monthly analysis report (components/AssessmentViewer.tsx), opened on the kind chosen.
   const [assessments, setAssessments] = useState<null | "week" | "month">(null);
   const [scenarios, setScenarios] = useState(false);
+  const [styleOpen, setStyleOpen] = useState(false);
   /** Moves between the three products: the digest (here), the analysis reports and the scenario studio. */
   const switchTo = (k: "digest" | "week" | "month" | "scenarios") => {
     setScenarios(k === "scenarios");
@@ -92,10 +94,10 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
   }, [id]);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !styleOpen && onClose();
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
+  }, [onClose, styleOpen]);
 
   const country = current?.country_code ?? countries[0] ?? "SS";
   useEffect(() => setPick(country), [country]);
@@ -212,6 +214,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
             {shareUrl && <button style={btn()} onClick={() => void unshare()} title="Turn the published link off">Unpublish</button>}
             {shareMsg && <span style={{ fontSize: 12, color: "#9fb2c8", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{shareMsg}</span>}
             <button style={btn()} disabled={!html} onClick={print}>Print</button>
+{isAdmin && <button style={btn(styleOpen)} onClick={() => setStyleOpen(true)} title="What the platform has learned about how you write: your rewrites and the articles you admire. Add articles here.">House style</button>}
             <button style={btn()} disabled={!html} onClick={download}>Download</button>
             <button style={btn()} onClick={onClose} aria-label="Close">✕</button>
           </span>
@@ -249,6 +252,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
         </div>
       </div>
       {assessments && <AssessmentViewer isAdmin={isAdmin} initialKind={assessments} initialCountry={pick} onClose={() => setAssessments(null)} onSwitch={switchTo} />}
+      {styleOpen && <StyleLibrary onClose={() => setStyleOpen(false)} />}
       {scenarios && <ScenarioStudio isAdmin={isAdmin} initialCountry={pick} onClose={() => setScenarios(false)} onSwitch={switchTo} />}
     </div>,
     document.body
