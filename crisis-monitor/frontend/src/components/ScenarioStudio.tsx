@@ -37,7 +37,7 @@ const VIEWPOINTS: [ScenarioViewpoint, string][] = [
 const PURPOSES = ["Strategic planning", "Operational risk", "Resilience & crisis plans", "Duty of care", "Programme continuity", "Investment decision", "Insurance & stress testing"];
 const blankSpec = (country: string): ScenarioSpec => ({ country, question: "", horizonMonths: 3, type: "stress", viewpoint: "trajectory", purposes: ["Resilience & crisis plans"], scope: "", audience: "", organisation: "", notes: "" });
 
-export default function ScenarioStudio({ isAdmin, onClose, onSwitch, initialCountry }: { isAdmin: boolean; onClose: () => void; onSwitch: (k: "digest" | "week" | "month") => void; initialCountry?: string }) {
+export default function ScenarioStudio({ isAdmin, onClose, onSwitch, initialCountry }: { isAdmin: boolean; onClose: () => void; onSwitch: (k: "digest" | "week" | "month" | "election") => void; initialCountry?: string }) {
   const [list, setList] = useState<ScenarioStudySummary[]>([]);
   const [available, setAvailable] = useState<{ code: string; name: string }[]>([]);
   const [id, setId] = useState<string | null>(null);
