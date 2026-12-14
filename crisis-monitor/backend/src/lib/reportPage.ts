@@ -13,17 +13,17 @@ import { CATEGORY_STYLE, LEVEL_DEFINITIONS, RISK_LEVELS, type ReportContent, typ
  * out under each map.
  */
 
-const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const f = (n: number) => (Math.round(n * 10) / 10).toString();
-const LEVEL_COLOR: Record<RiskLevel, string> = { Critical: "#b42318", High: "#e2611b", Elevated: "#d99a0b", Moderate: "#6b9e3c", Low: "#3f8f5f" };
+export const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+export const f = (n: number) => (Math.round(n * 10) / 10).toString();
+export const LEVEL_COLOR: Record<RiskLevel, string> = { Critical: "#b42318", High: "#e2611b", Elevated: "#d99a0b", Moderate: "#6b9e3c", Low: "#3f8f5f" };
 const CONF_COLOR = { High: "#0f5132", Moderate: "#8a5a00", Low: "#7a271a" } as const;
-const NAVY = "#0d1b2a", GOLD = "#c9a227", INK = "#17202b", INK2 = "#3a4655", MUTE = "#6b7684", RULE = "#d9dee5", PAPER = "#f6f4ef";
+export const NAVY = "#0d1b2a", GOLD = "#c9a227", INK = "#17202b", INK2 = "#3a4655", MUTE = "#6b7684", RULE = "#d9dee5", PAPER = "#f6f4ef";
 const SANS = "Inter,'Segoe UI',system-ui,-apple-system,Arial,sans-serif";
 const SERIF = "'Source Serif 4',Georgia,'Times New Roman',serif";
 
-const longDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-const span = (a: string, b: string) => {
+export const longDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+export const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+export const span = (a: string, b: string) => {
   const A = new Date(`${a}T12:00:00Z`), B = new Date(`${b}T12:00:00Z`);
   const sameMonth = A.getUTCMonth() === B.getUTCMonth() && A.getUTCFullYear() === B.getUTCFullYear();
   return sameMonth ? `${A.getUTCDate()}–${longDay(b)}` : `${longDay(a)} – ${longDay(b)}`;
@@ -347,7 +347,7 @@ function sparkSvg(series: number[], color: string): string {
 
 // ── Highlights, risk and trend graphics ─────────────────────────────────
 
-const wrapWords = (t: string, n: number, max = 99) => {
+export const wrapWords = (t: string, n: number, max = 99) => {
   const out: string[] = [];
   let line = "";
   for (const w of t.split(/\s+/).filter(Boolean)) {
@@ -364,7 +364,7 @@ const wrapWords = (t: string, n: number, max = 99) => {
   }
   return out;
 };
-const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+export const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 /** The country's frame for a map: its states fitted into the box, a margin around. */
 function countryFrame(code: string, box: { x: number; y: number; w: number; h: number }, pad = 0.06) {
@@ -375,7 +375,7 @@ function countryFrame(code: string, box: { x: number; y: number; w: number; h: n
   const m = Math.max(cc - a, d - b) * pad;
   return { fr: mercatorFrame(a - m, b - m, cc + m, d + m, box), own };
 }
-const ringPath = (fr: ReturnType<typeof mercatorFrame>, rings: [number, number][][]) =>
+export const ringPath = (fr: ReturnType<typeof mercatorFrame>, rings: [number, number][][]) =>
   rings
     .map((ring) => {
       let dd = "";
@@ -601,8 +601,41 @@ const dms = (v: number, pos: string, neg: string) => {
  * the period's incidents glowing where they happened, the key ones pulsing), the Afrilens mark, the title, the
  * period and the date of publication. Nothing else.
  */
+/** What a cover plate shows: the country lit, the period's incidents glowing, the title and the edition's details. */
+export interface CoverSpec {
+  country: string;
+  points: { lat: number; lon: number; deaths: number; color: string }[];
+  /** The few that pulse. */
+  highlights: { lat: number; lon: number }[];
+  kicker: string;
+  /** The title, as HTML (line breaks allowed). */
+  titleHtml: string;
+  /** The gold line under the title (the country). */
+  sub: string;
+  meta: [string, string][];
+  ref: string;
+}
+
 function coverPlate(c: ReportContent): string {
   const Kind = c.kind === "week" ? "Weekly" : "Monthly";
+  const wk = isoWeek(c.to);
+  return coverPlateOf({
+    country: c.country,
+    points: c.points.map((pt) => ({ lat: pt.lat, lon: pt.lon, deaths: pt.deaths, color: CATEGORY_STYLE[pt.category]?.color ?? GOLD })),
+    highlights: c.incidents.slice().sort((x, y) => y.deaths - x.deaths).slice(0, 10),
+    kicker: "The Lens · Strategic Intelligence",
+    titleHtml: `Strategic ${Kind}<br>Analysis`,
+    sub: c.countryName,
+    meta: [
+      ["Period covered", span(c.from, c.to)],
+      ["Published", longDay(c.generatedAt.slice(0, 10))],
+      ["Edition", c.kind === "week" ? `Week ${wk.week} · ${wk.year}` : new Date(`${c.from}T12:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })],
+    ],
+    ref: `AFL-${c.country}-${c.kind === "week" ? `W${String(wk.week).padStart(2, "0")}` : `M${c.from.slice(5, 7)}`}-${c.to.slice(0, 4)}`,
+  });
+}
+
+export function coverPlateOf(c: CoverSpec): string {
   const own = PROVINCES.filter((p) => p.country === c.country);
   let coord = "";
   let bb: [number, number, number, number] | null = null;
@@ -650,14 +683,11 @@ function coverPlate(c: ReportContent): string {
     // The period's incidents: light where they happened; the key ones pulse.
     const glow = c.points.map((pt) => {
       const [x, y] = fr.px(pt.lon, pt.lat);
-      return `<circle cx="${f(x)}" cy="${f(y)}" r="${f(3 + Math.min(6, pt.deaths))}" fill="${CATEGORY_STYLE[pt.category]?.color ?? GOLD}"/>`;
+      return `<circle cx="${f(x)}" cy="${f(y)}" r="${f(3 + Math.min(6, pt.deaths))}" fill="${pt.color}"/>`;
     });
     o.push(`<g filter="url(#pglow${id})" opacity=".9">${glow.join("")}</g>`);
     o.push(
-      c.incidents
-        .slice()
-        .sort((x, y) => y.deaths - x.deaths)
-        .slice(0, 10)
+      c.highlights
         .map((i, k) => {
           const [x, y] = fr.px(i.lon, i.lat);
           return `<g><circle cx="${f(x)}" cy="${f(y)}" r="5" fill="#fff"/><circle cx="${f(x)}" cy="${f(y)}" r="5" fill="none" stroke="#fff" stroke-width="1.5" class="ppulse" style="animation-delay:${k * 0.45}s"/></g>`;
@@ -680,17 +710,13 @@ ${svgMap}
 <g fill="none" stroke="${GOLD}" stroke-opacity=".55" stroke-width="1.2"><path d="M40,40h60M40,40v60M${W - 40},40h-60M${W - 40},40v60M40,${H - 40}h60M40,${H - 40}v-60M${W - 40},${H - 40}h-60M${W - 40},${H - 40}v-60"/></g>
 </svg>`;
   };
-  const pub = c.generatedAt.slice(0, 10);
-  const wk = isoWeek(c.to);
-  const edition = c.kind === "week" ? `Week ${wk.week} · ${wk.year}` : new Date(`${c.from}T12:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
-  const ref = `AFL-${c.country}-${c.kind === "week" ? `W${String(wk.week).padStart(2, "0")}` : `M${c.from.slice(5, 7)}`}-${c.to.slice(0, 4)}`;
   return `<section class="plate" aria-label="Cover">
 ${field(1600, 900, { x: 900, y: 90, w: 620, h: 720 }, "land")}${field(1180, 1669, { x: 380, y: 520, w: 820, h: 1000 }, "port")}
 <div class="pin">
 <header class="pbrand">${afrilensMark(66)}<div><b>AFRILENS</b><span>CONSULTING</span></div></header>
-<div class="ptitle"><span class="pkick">The Lens · Strategic Intelligence</span><h1>Strategic ${Kind}<br>Analysis</h1><div class="pcountry">${esc(c.countryName)}</div><i class="prule"></i></div>
-<dl class="pmeta"><div><dt>Period covered</dt><dd>${esc(span(c.from, c.to))}</dd></div><div><dt>Published</dt><dd>${esc(longDay(pub))}</dd></div><div><dt>Edition</dt><dd>${esc(edition)}</dd></div></dl>
-<footer class="pfoot"><span>${esc(ref)}</span><span>${esc(coord)}</span><span>For client use</span><span>afrilensconsulting.com · Nairobi</span></footer>
+<div class="ptitle"><span class="pkick">${esc(c.kicker)}</span><h1>${c.titleHtml}</h1><div class="pcountry">${esc(c.sub)}</div><i class="prule"></i></div>
+<dl class="pmeta">${c.meta.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+<footer class="pfoot"><span>${esc(c.ref)}</span><span>${esc(coord)}</span><span>For client use</span><span>afrilensconsulting.com · Nairobi</span></footer>
 </div>
 </section>`;
 }
