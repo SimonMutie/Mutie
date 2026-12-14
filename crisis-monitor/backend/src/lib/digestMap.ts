@@ -1,6 +1,7 @@
 import { PROVINCES, provinceAt, type Province } from "./conflictZones";
 import { fitList } from "./briefMaps";
 import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
+import { attributionSvg, basemapSvg, mercatorFrame, tilesFor } from "./basemap";
 
 /**
  * The digest's conflict and security map, one self-contained SVG: only conflict and security. Drawn like a
@@ -84,6 +85,8 @@ export interface DigestMap {
   w: number;
   h: number;
   spots: MapSpot[];
+  /** The MapTiler tiles the map would sit on (lib/basemap.ts). */
+  tiles?: string[];
 }
 
 export const W = 1200;
@@ -125,6 +128,8 @@ export function digestMap(opts: {
   incidents: MapIncident[];
   escalations: MapEscalation[];
   roads?: MapRoad[];
+  /** Where the page gets the MapTiler tiles (lib/basemap.ts); no base map without it. */
+  basemap?: string;
 }): DigestMap | null {
   const continent = opts.scope === "AFR";
   const africa = new Set(Object.keys(AFRICA_GEO_COUNTRIES));
@@ -142,16 +147,10 @@ export function digestMap(opts: {
   }
   const pad = Math.max(maxLon - minLon, maxLat - minLat) * (continent ? 0.03 : 0.12);
   minLon -= pad; maxLon += pad; minLat -= pad; maxLat += pad;
-  const k = Math.cos((((minLat + maxLat) / 2) * Math.PI) / 180);
-  let spanX = (maxLon - minLon) * k;
-  let spanY = maxLat - minLat;
-  if (spanX / spanY < MAP.w / MAP.h) spanX = spanY * (MAP.w / MAP.h);
-  else spanY = spanX * (MAP.h / MAP.w);
-  const cx = ((minLon + maxLon) / 2) * k;
-  const cy = (minLat + maxLat) / 2;
-  const scale = MAP.w / spanX;
-  const px = (lon: number, lat: number): [number, number] => [MAP.x + (lon * k - (cx - spanX / 2)) * scale, MAP.y + (cy + spanY / 2 - lat) * scale];
-  const view = { w: (cx - spanX / 2) / k, e: (cx + spanX / 2) / k, s: cy - spanY / 2, n: cy + spanY / 2 };
+  // Web Mercator, so the MapTiler base map sits exactly under the drawing (14 Dec 2026).
+  const frame = mercatorFrame(minLon, minLat, maxLon, maxLat, MAP);
+  const { px, view } = frame;
+  const base = basemapSvg(frame, opts.basemap);
   const inFrame = (lat: number, lon: number) => lon >= view.w && lon <= view.e && lat >= view.s && lat <= view.n;
   const pathOf = (p: Province, proj = px, tol = 1.1) =>
     p.rings
@@ -197,7 +196,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
 <clipPath id="dgClip"><rect x="${MAP.x}" y="${MAP.y}" width="${MAP.w}" height="${MAP.h}"/></clipPath>
 </defs>`);
   o.push(`<rect width="${W}" height="${H}" fill="#0b1626"/><rect x="${MAP.x}" y="${MAP.y}" width="${MAP.w}" height="${MAP.h}" fill="url(#dgSea)"/>`);
-  o.push(`<g clip-path="url(#dgClip)">`);
+  o.push(`<g clip-path="url(#dgClip)">`, base);
   // Graticule every 1° (5° for the continent), labelled at the frame's edges.
   const step = continent ? 10 : view.e - view.w > 14 ? 2 : 1;
   for (let lon = Math.ceil(view.w / step) * step; lon <= view.e; lon += step) {
@@ -210,6 +209,8 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
   }
   const visible = PROVINCES.filter((p) => !(p.bbox[2] < view.w || p.bbox[0] > view.e || p.bbox[3] < view.s || p.bbox[1] > view.n));
   const ownSet = new Set(own);
+  // Over a base map the shading is see-through, so towns, roads and terrain show under it.
+  if (base) o.push(`<g opacity="0.5">`);
   // Borderlands, dimmed, still shaded by the day's incidents.
   for (const p of visible.filter((q) => !ownSet.has(q))) {
     const n = heat.get(`${p.country}|${p.name}`) ?? 0;
@@ -228,6 +229,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     if (escalated.has(key)) o.push(`<path d="${d}" fill="url(#dgHatch)" fill-rule="evenodd"/>`);
     o.push(`<path d="${d}" fill="none" stroke="${continent ? "#2f4d72" : "#5a7ca4"}" stroke-width="${continent ? 0.4 : 0.8}" stroke-opacity="0.85"/>`);
   }
+  if (base) o.push(`</g>`);
   // Labels: neighbouring countries, or the countries of the continent; then the focus country's states.
   const byCountry = new Map<string, { x: number; y: number; n: number; area: number }>();
   for (const p of continent ? own : visible.filter((q) => !ownSet.has(q))) {
@@ -359,6 +361,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     spots.push({ id, kind: "development", x, y: y - 18, r: 15, title: `${pin.n}. ${pin.title}`, lines: body, url: pin.url ?? null, color, meta: body.slice(0, 2), full: pin.summary ?? "" });
   }
   o.push(`</g>`);
+  if (base) o.push(attributionSvg(MAP));
 
   // Developments beyond the frame: edge chips pointing towards them.
   const cxm = MAP.x + MAP.w / 2;
@@ -401,7 +404,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
 
   // Scale bar and north arrow.
   const sx = MAP.x + 22, sy = MAP.y + MAP.h - 20;
-  const kmPx = 111.32 / scale;
+  const kmPx = frame.kmPx;
   const niceKm = [25, 50, 100, 200, 250, 500, 1000].find((km) => km / kmPx > 80) ?? 1000;
   o.push(`<g style="pointer-events:none"><rect x="${sx - 8}" y="${sy - 22}" width="${f(niceKm / kmPx + 46)}" height="30" rx="5" fill="#07111e" fill-opacity="0.75"/><line x1="${sx}" y1="${sy}" x2="${f(sx + niceKm / kmPx)}" y2="${sy}" stroke="#c9d6e8" stroke-width="2"/><line x1="${sx}" y1="${sy - 5}" x2="${sx}" y2="${sy + 4}" stroke="#c9d6e8" stroke-width="2"/><line x1="${f(sx + niceKm / kmPx)}" y1="${sy - 5}" x2="${f(sx + niceKm / kmPx)}" y2="${sy + 4}" stroke="#c9d6e8" stroke-width="2"/><text x="${sx}" y="${sy - 8}" font-size="10.5" fill="#c9d6e8">${niceKm} km</text></g>`);
   const nx = MAP.x + MAP.w - 30, ny = MAP.y + 34;
@@ -472,7 +475,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
   o.push(`<g class="dgcards">${cards.join("")}</g>`);
   o.push(`<style>@keyframes anDrop{from{transform:translateY(-26px);opacity:0}}@keyframes anIn{from{opacity:0}}.an-drop{transform-box:fill-box;animation:anDrop .65s cubic-bezier(.2,.9,.3,1.25) both;animation-delay:calc(var(--i,0)*70ms + .2s)}.an-in{animation:anIn 1.2s ease-out both;animation-delay:calc(var(--i,0)*120ms)}@supports (animation-timeline: view()){.an-drop,.an-in{animation-timeline:view();animation-range:entry 0% cover 35%;animation-delay:0s}}@media print,(prefers-reduced-motion:reduce){.an-drop,.an-in{animation:none}}.dgcard{opacity:0;pointer-events:none;transition:opacity .12s}.dghv{cursor:pointer;outline:none}.dgpin:hover path{stroke-width:3.6}${css.length ? `${css.join(",")}{opacity:1}` : ""}@keyframes dgPulse{0%{opacity:.95;transform:scale(.85)}70%{opacity:.2;transform:scale(1.2)}100%{opacity:.95;transform:scale(.85)}}.dgPulse{transform-box:fill-box;transform-origin:center;animation:dgPulse 2.4s ease-out infinite}@media print{.dgPulse{animation:none}.dgcard{display:none}}</style>`);
   o.push(`</svg>`);
-  return { svg: o.join(""), w: W, h: H, spots };
+  return { svg: o.join(""), w: W, h: H, spots, tiles: tilesFor(frame).map((t) => t.key) };
 }
 
 /** Kept for older callers: the map's SVG alone. */
