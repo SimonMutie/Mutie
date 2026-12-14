@@ -3369,6 +3369,8 @@ export type AssessmentLevel = "Critical" | "High" | "Elevated" | "Moderate" | "L
 /** What the analyst typed, changed and moved on the report page itself. */
 export interface AssessmentPageEdits {
   paths: Record<string, string>;
+  /** Incidents removed on the page (election analysis). */
+  removed?: string[];
   cycles: Record<string, string>;
   order: { sec?: string[]; art?: string[]; reg?: string[] };
 }
