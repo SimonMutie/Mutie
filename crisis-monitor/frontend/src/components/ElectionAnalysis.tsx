@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ProductSwitch } from "./DigestViewer";
 import StyleLibrary from "./StyleLibrary";
-import { api, type AssessmentPageEdits, type ElectionReportSummary } from "../api";
+import { api, ApiError, type AssessmentPageEdits, type ElectionReportSummary } from "../api";
+import ElectionIncidentForm from "./ElectionIncidentForm";
 
 /**
  * Election analysis (backend lib/electionReport.ts), first for Kenya's 2027 General Election: political violence and
@@ -23,6 +24,13 @@ const btn = (on = false): React.CSSProperties => ({
   fontFamily: "inherit",
 });
 const PERIODS = [30, 60, 90] as const;
+const whyNotSaved = (e: unknown) =>
+  e instanceof ApiError && e.status === 401
+    ? "Your sign-in has lapsed. Sign in again in another tab, then press Save here again: your changes are kept."
+    : e instanceof Error
+      ? e.message
+      : String(e);
+
 
 export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdmin: boolean; onClose: () => void; onSwitch?: (k: "digest" | "week" | "month" | "scenarios" | "election") => void }) {
   const [list, setList] = useState<ElectionReportSummary[]>([]);
@@ -38,6 +46,7 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
   const [showWriteups, setShowWriteups] = useState(false);
   const [editHtml, setEditHtml] = useState<string | null>(null);
   const [styleOpen, setStyleOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const editFrame = useRef<HTMLIFrameElement>(null);
   const editing = editHtml !== null;
@@ -111,7 +120,7 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
       setEditHtml(null);
       setMsg(edits.removed?.length ? `Saved: ${edits.removed.length} incident${edits.removed.length === 1 ? "" : "s"} removed, map and figures recounted` : "Saved and republished");
     } catch (e) {
-      const why = e instanceof Error ? e.message : String(e);
+      const why = whyNotSaved(e);
       setMsg(why);
       editFrame.current?.contentWindow?.postMessage({ type: "lens-edit-failed", why }, "*");
     }
@@ -212,6 +221,20 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
               Your assessments{wuWords ? ` (${wuWords.toLocaleString()} words)` : ""} {showWriteups ? "▴" : "▾"}
             </button>
             <button style={{ ...btn(true), fontWeight: 700 }} disabled={!!busy} onClick={() => void write()}>{busy === "write" ? "Writing…" : "Write the election analysis"}</button>
+            <button style={{ ...btn(adding), marginLeft: "auto" }} disabled={!html} onClick={() => setAdding(!adding)} title="Add an incident the collection missed: it joins this report's map, figures and log, and the spotlight's live map">＋ Add incident</button>
+          </div>
+        )}
+        {isAdmin && adding && id && (
+          <div style={{ padding: "12px 14px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", background: "#0f1624" }}>
+            <ElectionIncidentForm
+              dark
+              onAdd={async (x) => {
+                const r = await api.electionAddIncident({ ...x, reportId: id });
+                if (r.html) setHtml(r.html);
+                return r.inReport ? "Added: this report's map, figures and log now include it, and so does the spotlight." : "Added to the spotlight's live map; its date is outside this report's period.";
+              }}
+              onCancel={() => setAdding(false)}
+            />
           </div>
         )}
         {isAdmin && showWriteups && (
