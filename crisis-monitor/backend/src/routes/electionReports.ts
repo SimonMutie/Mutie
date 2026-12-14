@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
-import { ensureIncidentStore, removeIncidents, storedIncidents } from "../lib/electionReport";
+import { addIncident, editIncidentField, EL_CATEGORIES, ensureIncidentStore, removeIncidents, storedIncidents, updateStoredIncidents, withIncident, type ElEvent } from "../lib/electionReport";
 import { applyElectionEdits, electionTexts, normaliseElection, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
 import { electionHtml, liveViolenceHtml } from "../lib/electionPage";
 import { maptilerKey } from "../lib/basemap";
@@ -36,19 +36,66 @@ electionReportsRouter.get("/live", async (c) => {
   const editable = c.req.query("edit") === "1" && c.get("role") === "admin";
   return c.json({ from, to, updatedAt, incidents: events.length, html: liveViolenceHtml(events, from, to, { tileBase, editable, updatedAt }) });
 });
-/** Removes incidents from the store (admins, from the spotlight): gone everywhere; the curation learns from them. */
-electionReportsRouter.post("/live/remove", requireAdmin, async (c) => {
-  const p = z.object({ removed: z.array(z.string().max(40)).min(1).max(500) }).safeParse(await c.req.json().catch(() => ({})));
-  if (!p.success) return c.json({ error: "removed: the incidents' ids" }, 400);
+/**
+ * Corrections and removals from the spotlight (admins), straight into the store: the spotlight, and every report
+ * written after, show them. Removed incidents also teach the curation what to leave out.
+ */
+electionReportsRouter.post("/live/edit", requireAdmin, async (c) => {
+  const p = z
+    .object({ removed: z.array(z.string().max(40)).max(500).optional(), paths: z.record(z.string().max(80), z.string().max(4000)).optional(), cycles: z.record(z.string().max(80), z.string().max(40)).optional() })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return c.json({ error: "Invalid changes" }, 400);
   await ensureIncidentStore(c.env);
-  const rows = (await c.env.DB.prepare(`SELECT data FROM election_incidents WHERE id IN (${p.data.removed.map(() => "?").join(",")})`).bind(...p.data.removed).all<{ data: string }>()).results ?? [];
-  await removeIncidents(c.env, p.data.removed);
+  const changes = [...Object.entries(p.data.paths ?? {}), ...Object.entries(p.data.cycles ?? {})].map(([k, v]) => [k.split("."), v] as const).filter(([k]) => k[0] === "events" && k.length === 3);
+  const ids = [...new Set(changes.map(([k]) => k[1]))];
+  const edited: ElEvent[] = [];
+  if (ids.length) {
+    const rows = (await c.env.DB.prepare(`SELECT data FROM election_incidents WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<{ data: string }>()).results ?? [];
+    for (const r of rows) {
+      let e = JSON.parse(r.data) as ElEvent, changed = false;
+      for (const [k, v] of changes.filter(([k]) => k[1] === e.id)) {
+        const next = editIncidentField(e, k[2], v);
+        if (next) [e, changed] = [next, true];
+      }
+      if (changed) edited.push(e);
+    }
+    await updateStoredIncidents(c.env, edited);
+  }
+  const removedIds = p.data.removed ?? [];
+  if (!removedIds.length) return c.json({ ok: true, removed: 0, edited: edited.length });
+  const rows = (await c.env.DB.prepare(`SELECT data FROM election_incidents WHERE id IN (${removedIds.map(() => "?").join(",")})`).bind(...removedIds).all<{ data: string }>()).results ?? [];
+  await removeIncidents(c.env, removedIds);
   const gone = rows.map((r) => JSON.parse(r.data) as { title: string; summary: string }).map((e) => `${e.title} — ${e.summary}`.slice(0, 220));
   if (gone.length) {
     const g = await getGuide(c.env);
     await setPrefs(c.env, { electionRejected: [...gone, ...(g.prefs.electionRejected ?? [])].slice(0, 60) });
   }
-  return c.json({ ok: true, removed: rows.length });
+  return c.json({ ok: true, removed: rows.length, edited: edited.length });
+});
+
+const addSchema = z.object({
+  reportId: z.string().max(40).optional(),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  category: z.enum(EL_CATEGORIES),
+  county: z.string().max(40),
+  place: z.string().max(80).optional(),
+  title: z.string().min(4).max(160),
+  summary: z.string().min(4).max(800),
+  deaths: z.number().int().min(0).max(5000).optional(),
+  injured: z.number().int().min(0).max(5000).optional(),
+  sourceUrl: z.string().url().max(1000).optional().or(z.literal("")),
+});
+/** Adds an incident the collection missed (admins): into the store, and into the open report when one is given. */
+electionReportsRouter.post("/incidents", requireAdmin, async (c) => {
+  const p = addSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return c.json({ error: `Check the incident: ${p.error.issues[0]?.path.join(".")} ${p.error.issues[0]?.message ?? ""}`.trim() }, 400);
+  const e = await addIncident(c.env, { ...p.data, sourceUrl: p.data.sourceUrl || undefined });
+  if (!p.data.reportId) return c.json({ ok: true, incident: e });
+  const row = await getElectionReport(c.env, p.data.reportId);
+  if (!row?.content) return c.json({ ok: true, incident: e });
+  const next = withIncident(JSON.parse(row.content) as ElectionContent, e);
+  await c.env.DB.prepare("UPDATE election_reports SET content = ?, edited_at = ?, edited_by = ? WHERE id = ?").bind(JSON.stringify(next), new Date().toISOString(), c.get("userId"), row.id).run();
+  return c.json({ ok: true, incident: e, inReport: next.events.some((x) => x.id === e.id), html: await page(c.env, next, new URL(c.req.url).origin) });
 });
 
 electionReportsRouter.get("/:id", async (c) => {
@@ -80,7 +127,7 @@ electionReportsRouter.post("/run", requireAdmin, async (c) => {
 
 const editSchema = z.object({
   paths: z.record(z.string().max(80), z.string().max(8000)).optional(),
-  cycles: z.record(z.string().max(60), z.string().max(20)).optional(),
+  cycles: z.record(z.string().max(80), z.string().max(40)).optional(),
   order: z.object({ sec: z.array(z.string().max(20)).max(30).optional(), art: z.array(z.string().max(40)).max(80).optional() }).optional(),
   removed: z.array(z.string().max(40)).max(500).optional(),
 });
@@ -92,8 +139,11 @@ electionReportsRouter.put("/:id", requireAdmin, async (c) => {
   const before = JSON.parse(row.content) as ElectionContent;
   const next = applyElectionEdits(before, p.data, c.get("userId"));
   await c.env.DB.prepare("UPDATE election_reports SET content = ?, edited_at = ?, edited_by = ? WHERE id = ?").bind(JSON.stringify(next), new Date().toISOString(), c.get("userId"), row.id).run();
-  // Removed from the report: removed from the store too, so the spotlight and later reports leave them out.
+  // Removed from the report: removed from the store too, so the spotlight and later reports leave them out; and the
+  // incidents corrected in it are corrected in the store.
   if (p.data.removed?.length) await removeIncidents(c.env, p.data.removed);
+  const was = new Map(before.events.map((x) => [x.id, JSON.stringify(x)]));
+  await updateStoredIncidents(c.env, next.events.filter((x) => was.has(x.id) && was.get(x.id) !== JSON.stringify(x)));
   // The platform learns from the analyst's rewrites, and keeps the section order for the next analysis.
   const teach = async () => {
     const n = await recordRewrites(c.env, "election", `Election analysis ${next.to}`, rewritesOf(electionTexts(before), electionTexts(next)), c.get("userId"));
