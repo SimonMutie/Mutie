@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { freshReload } from "../staleBuild";
 import { RefreshCw } from "lucide-react";
 
 /**
@@ -51,7 +52,7 @@ export default function UpdateBanner() {
   return (
     <div role="status" style={{ position: "fixed", top: 12, left: "50%", transform: "translateX(-50%)", zIndex: 10000, display: "flex", alignItems: "center", gap: 12, padding: "9px 14px", borderRadius: 10, background: "#0b1220", border: "1px solid rgba(212,175,55,0.6)", color: "#e6edf7", font: "13px system-ui, sans-serif", boxShadow: "0 8px 28px rgba(0,0,0,0.45)" }}>
       <span>{stale === "broken" ? "The Lens was updated while this page was open, so part of it could not load." : "A new version of the Lens is available."} Reload to continue; your saved work stays.</span>
-      <button onClick={() => window.location.reload()} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#d4af37", color: "#0b1220", border: "none", borderRadius: 6, padding: "6px 12px", fontWeight: 700, cursor: "pointer" }}>
+      <button onClick={() => freshReload()} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#d4af37", color: "#0b1220", border: "none", borderRadius: 6, padding: "6px 12px", fontWeight: 700, cursor: "pointer" }}>
         <RefreshCw size={13} /> Reload
       </button>
     </div>
