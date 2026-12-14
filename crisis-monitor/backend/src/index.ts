@@ -50,7 +50,7 @@ import { contactsRouter } from "./routes/contacts";
 import { electionWatchRouter, southSudanWatchRouter } from "./routes/electionWatch";
 import { keReportRouter, publicReportRouter, ssReportRouter } from "./routes/monthlyReports";
 import { publicVisualsRouter, visualsRouter } from "./routes/visuals";
-import { archiveJob, backfillElectionIfNeeded, collectElectionItems, KE_WATCH, runArchiveJob } from "./lib/electionWatch";
+import { archiveJob, backfillElectionIfNeeded, collectElectionItems, KE_WATCH, recollectOnce, runArchiveJob } from "./lib/electionWatch";
 import { proposeFromLeads } from "./lib/electionProposals";
 import { SS_WATCH } from "./lib/southSudanWatch";
 import { dueDiligenceRouter } from "./routes/dueDiligence";
@@ -94,7 +94,8 @@ export { AfricaWireActor } from "./durableObjects/africaWireActor";
 
 const app = new Hono<{ Bindings: Env }>();
 
-app.use("*", cors());
+// The renewed session token (middleware.ts) must be readable by the page across origins.
+app.use("*", cors({ origin: "*", exposeHeaders: ["X-Lens-Token", "Retry-After"] }));
 // The admin's AI choices (lib/aiSettings.ts), refreshed at most once a minute, so every route sees them.
 app.use("*", async (c, next) => {
   await loadAiSettings(c.env).catch(() => undefined);
@@ -435,6 +436,9 @@ export default {
             // A period read that was rate-limited or is still going moves forward a little each tick, without a click.
             .then(() => archiveJob(env, W).then((j) => (j && j.status !== "done" ? runArchiveJob(env, W, { maxSlices: 2 }) : null)))
             .then((j) => j && console.log(`[election-watch:${W.key}] archive read ${j.slicesDone}/${j.slicesTotal} slices (${j.status})`))
+            // Once, after the abduction rules changed (14 Dec 2026): five weeks of feeds and two months of archive read again.
+            .then(() => (W === KE_WATCH ? recollectOnce(env, W, "recollect_abductions_2026_12_14", 24 * 35, 2) : null))
+            .then((r) => r && console.log(`[election-watch:ke] re-read: ${r.inserted} new items from ${r.scanned}`))
             // Once an hour, Kenya: the AI reads the new reports into the curated incident store behind the election
             // analysis and the spotlight's live map (lib/electionReport.ts), so both stay current on their own.
             .then(() =>
