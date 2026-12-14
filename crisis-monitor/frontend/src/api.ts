@@ -3076,6 +3076,8 @@ export const api = {
   houseStyleSetGuide: (guide: string) => req<{ guide: HouseStyleGuide }>("/api/house-style/guide", { method: "PUT", body: JSON.stringify({ guide }) }),
   houseStyleLearn: () => req<{ guide: HouseStyleGuide }>("/api/house-style/learn", { method: "POST" }),
   // Election analysis (backend routes/electionReports.ts).
+  electionLive: (days: number, edit = false) => req<{ from: string; to: string; updatedAt: string | null; incidents: number; html: string }>(`/api/election-reports/live?days=${days}${edit ? "&edit=1" : ""}`),
+  electionLiveRemove: (removed: string[]) => req<{ ok: boolean; removed: number }>("/api/election-reports/live/remove", { method: "POST", body: JSON.stringify({ removed }) }),
   electionReports: () => req<{ reports: ElectionReportSummary[]; writeups: string }>("/api/election-reports"),
   electionReport: (id: string) => req<{ report: ElectionReportSummary; title: string | null; html: string | null; share: string | null }>(`/api/election-reports/${id}`),
   electionForEditing: (id: string) => req<{ editHtml: string | null }>(`/api/election-reports/${id}?edit=1`),
