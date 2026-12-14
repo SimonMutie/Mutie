@@ -16,3 +16,19 @@ describe("Election Watch: political abductions", () => {
     expect(cat("Businessman kidnapped for ransom in Nakuru", "Kenya police say the gang demanded Sh2m ransom")).toBe(null);
   });
 });
+
+import { lensCandidates } from "../src/lib/electionReport";
+describe("Election analysis: the Lens's own records are read in wide", () => {
+  const row = (details: string, extra: Record<string, unknown> = {}) => ({ d: "2026-12-10", country: "KE", province: null, county: null, city: null, precise_location: null, latitude: null, longitude: null, sector: null, actor: null, interest_group: null, tactic: "", details, deaths: 0, kidnapped: 0, reviewed: 0, url: "https://lens.example/1", ...extra }) as never;
+  it("takes abductions with the marks of enforced disappearance and attacks on rallies", () => {
+    const got = lensCandidates([
+      row("Unidentified men in unmarked vehicles raided the Bumula home of an MP's team and took five people."),
+      row("An armed group abducted a South Sudanese student from an office block in Ngara, Nairobi."),
+      row("Unknown individuals hurled teargas canisters into the crowd at a Jubilee rally in Kisii town."),
+      row("Armed men in plain clothes seized activist Patrick Osoi at Zidali Estate in Ruai.", { kidnapped: 1 }),
+      row("A 13-year-old boy was abducted near Bungoma town."),
+      row("Robbers attacked a shop in Kisumu and stole phones."),
+    ]);
+    expect(got.map((c) => c.category)).toEqual(["abduction", "abduction", "protest_policing", "abduction"]);
+  });
+});
