@@ -1,0 +1,166 @@
+import { describe, expect, it, vi } from "vitest";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import type { Env } from "../src/bindings";
+import { fakeD1 } from "./fakeD1";
+
+const llm = vi.hoisted(() => ({ calls: [] as { toolName: string; user: string; system: string }[] }));
+vi.mock("../src/lib/llm", () => ({
+  callStructured: vi.fn(async (_env: unknown, call: { toolName: string; user: string; system: string }) => {
+    llm.calls.push(call);
+    if (call.toolName === "curate_election_incidents") {
+      const lines = [...call.user.matchAll(/^#(\d+) \[(\d{4}-\d{2}-\d{2})\] \(([^;)]+)(?:; ([^;)]+))?/gm)];
+      const cat: Record<string, string> = { "Political violence": "political_violence", "Protest violence and policing": "protest_policing", "Hate speech and incitement": "hate_speech", "Threats and intimidation": "intimidation", "Abductions and disappearances": "abduction", "Election disinformation": "disinformation", "Attacks on election administration": "election_admin" };
+      return {
+        provider: "t", model: "t",
+        data: {
+          incidents: lines.map((m) => ({
+            n: Number(m[1]), keep: !/opinion/i.test(call.user.split("\n").find((l) => l.startsWith(`#${m[1]} `)) ?? ""), duplicate_of: 0, category: cat[m[3]] ?? "political_violence", day: m[2],
+            county: m[4] && m[4] !== "county not coded" ? m[4] : "", place: "", actor: /police/i.test(m[0]) ? "Police and security forces" : "Hired gangs and goons", target: "Rallies and campaign events",
+            deaths: /killed/i.test(call.user.split("\n").find((l) => l.startsWith(`#${m[1]} `)) ?? "") ? 2 : 0, injured: 3, severity: 2,
+            title: (call.user.split("\n").find((l) => l.startsWith(`#${m[1]} `)) ?? "").replace(/^#\d+ \[[^\]]+\] \([^)]*\) /, "").slice(0, 80),
+            summary: "Rival supporters clashed at a rally; police dispersed the crowd with teargas.",
+          })),
+        },
+      };
+    }
+    if (call.toolName === "draw_writeup_figures") {
+      const no = (key: string) => Number(new RegExp(`^ARTICLE (\\d+): [^\\n]*${key}`, "m").exec(call.user)?.[1] ?? 0);
+      return { provider: "t", model: "t", data: { figures: [
+        { article: no("94 of 105"), kind: "share", title: "Nomination rules: IEBC compliance review", unit: "parties", note: "IEBC, 20 November", items: [{ label: "Cleared", value: 11 }, { label: "Flagged", value: 94 }] },
+        { article: no("Judiciary"), kind: "gap", title: "Judiciary budget, FY 2027/28", unit: "KES bn", note: "Chief Registrar, November", items: [{ label: "Allocated", value: 30.41 }, { label: "Required", value: 50.76 }] },
+        { article: no("IEBC:"), kind: "stat", title: "The IEBC's readiness gaps", unit: "", items: [{ label: "Ageing KIEMS kits", value: 60000 }, { label: "Vacant posts", value: 319 }] },
+        { article: no("Opposition Fragmentation"), kind: "bars", title: "Presidential preference, TIFA", unit: "%", note: "TIFA Research, 12 November", beforeLabel: "June", afterLabel: "November", items: [{ label: "Ruto", value: 31, before: 24 }, { label: "Sifuna", value: 31, before: 15 }, { label: "Kalonzo", value: 9, before: 13 }, { label: "Matiang'i", value: 5, before: 14 }, { label: "Gachagua", value: 4, before: 7 }] },
+        { article: no("94 of 105"), kind: "bars", title: "Invented", unit: "%", items: [{ label: "A", value: 77 }, { label: "B", value: 66 }] },
+      ] } };
+    }
+    const art = (k: string, t: string) => ({ kicker: k, title: t, paragraphs: ["Clashes between rival supporters at rallies in Nairobi and Kisumu set the period's pattern: hired youths disrupted gatherings and police answered with teargas.", "Incitement moved online first and offline after.", "The pattern mirrors 2017."], reflections: ["Violence is likely to rise as primaries near.", "Policing will shape escalation.", "Online incitement is a leading indicator."] });
+    return { provider: "t", model: "t", data: {
+      title: "Rally violence and a fractured opposition set the tone for 2027",
+      executive_summary: ["Political violence clustered around rallies in Nairobi and Kisumu.", "The IEBC advanced its calendar while parties stumbled.", "Risks will rise with the primaries."],
+      risk: "Elevated", risk_note: "Localised but recurrent violence around rallies.",
+      violence: [art("Rallies", "Goons and teargas: the rally as flashpoint"), art("Online", "From hate speech to the street")],
+      hotspots: [{ county: "Nairobi", headline: "The capital's estates as battleground", note: "Nairobi's estates saw the most clashes." }, { county: "Kisumu", headline: "ODM's split turns local", note: "Kisumu saw rival factions clash." }],
+      developments: [{ ...art("Coalitions", "The opposition's unity talks stall"), figure: { kind: "bars", title: "Party support", unit: "%", items: [{ label: "UDA", value: 25, before: 17 }, { label: "ODM", value: 10, before: 20 }] } }],
+      outlook: "Violence is likely to rise into the primaries.",
+      indicators: ["Attacks on party offices.", "Recruitment of youths by aspirants."],
+    } };
+  }),
+}));
+
+import * as R from "../src/lib/electionReport";
+import { electionHtml } from "../src/lib/electionPage";
+import { ensureElectionWatchTables, KE_WATCH } from "../src/lib/electionWatch";
+
+const SAMPLE = `Electoral Calendar Progress
+IEBC Advances 2027 Election Calendar as 94 of 105 Parties Fail Initial Nomination Rules Review
+The IEBC confirmed on 11 November that all 105 fully registered political parties submitted certified nomination rules. On 20 November, the IEBC cleared only 11 parties while flagging 94 for non-compliance.
+The widespread non-compliance suggests that parties are less prepared than the Commission's progress might indicate.
+
+Preparedness of key institutions
+Key institutions have made steady progress, but funding constraints could undermine them.
+IEBC: Budget Deficits Threaten Readiness
+The IEBC faces replacing approximately 60,000 ageing KIEMS kits, with 319 vacant staff positions.
+Judiciary: KES 20.35 Billion Budget Shortfall
+The Judiciary was allocated KES 30.41 billion against a KES 50.76 billion requirement.
+
+Opinion Polls
+Opposition Fragmentation Reshapes Presidential Race
+A TIFA Research survey released on 12 November places President Ruto and Senator Sifuna tied at 31%, up from 24% and 15% respectively in June. Kalonzo Musyoka fell from 13% to 9%, Matiang'i from 14% to 5% and Gachagua from 7% to 4%.`;
+
+describe("election analysis", () => {
+  it("keeps the analyst's write-ups word for word, in sections and articles", () => {
+    const w = R.parseWriteups(SAMPLE);
+    expect(w.map((s) => s.heading)).toEqual(["Electoral Calendar Progress", "Preparedness of key institutions", "Opinion Polls"]);
+    expect(w[0].articles[0].title).toContain("94 of 105");
+    expect(w[0].articles[0].paragraphs).toHaveLength(2);
+    expect(w[1].intro[0]).toContain("steady progress");
+    expect(w[1].articles.map((a) => a.title)).toEqual(["IEBC: Budget Deficits Threaten Readiness", "Judiciary: KES 20.35 Billion Budget Shortfall"]);
+    const all = w.flatMap((s) => [s.heading, ...s.intro, ...s.articles.flatMap((a) => [a.title, ...a.paragraphs])]).join("\n");
+    for (const line of SAMPLE.split("\n").filter(Boolean)) expect(all).toContain(line);
+  });
+
+  it("draws only figures the text states", () => {
+    expect(R.figureGrounded({ kind: "bars", title: "", unit: "%", items: [{ label: "Ruto", value: 31, before: 24 }, { label: "Sifuna", value: 31, before: 15 }] }, "Ruto and Sifuna tied at 31%, up from 24% and 15%")).toBe(true);
+    expect(R.figureGrounded({ kind: "bars", title: "", unit: "%", items: [{ label: "Ruto", value: 32 }, { label: "Sifuna", value: 31 }] }, "tied at 31%")).toBe(false);
+    expect(R.figureGrounded({ kind: "stat", title: "", unit: "", items: [{ label: "kits", value: 60000 }] }, "approximately 60,000 ageing kits")).toBe(true);
+  });
+
+  it("places incidents in counties and counts them once", () => {
+    expect(R.countyAt(-1.286, 36.817)).toBe("047");
+    expect(R.countyAt(-0.0917, 34.768)).toBe("042");
+    expect(R.countyCodeOf("Uasin Gishu County")).toBe("027");
+    const m = R.mergeCandidates([
+      { day: "2026-11-02", countyCode: "047", title: "Goons disrupt rally in Kibra", text: "Hired goons disrupted a rally in Kibra, Nairobi, injuring five", sources: [{ outlet: "a", url: "u1", title: "" }], deaths: 0, lat: null, lon: null, category: "political_violence" },
+      { day: "2026-11-03", countyCode: "047", title: "Rally in Kibra disrupted by goons", text: "Goons disrupted a rally in Kibra Nairobi; five injured", sources: [{ outlet: "b", url: "u2", title: "" }], deaths: 1, lat: null, lon: null, category: "political_violence" },
+      { day: "2026-11-03", countyCode: "042", title: "Teargas in Kisumu", text: "Police fired teargas at protesters in Kisumu", sources: [], deaths: 0, lat: null, lon: null, category: "protest_policing" },
+    ]);
+    expect(m).toHaveLength(2);
+    expect(m[0].sources).toHaveLength(2);
+    expect(m[0].deaths).toBe(1);
+  });
+
+  it("collects, curates, measures, writes and renders the analysis", async () => {
+    const d1 = fakeD1();
+    const env = { DB: d1.DB } as unknown as Env;
+    await ensureElectionWatchTables(env, KE_WATCH);
+    const items: [string, string, string, string | null, number | null][] = [
+      ["2026-10-20", "political_violence", "Goons disrupt Sifuna rally in Kibra, five injured", "047", null],
+      ["2026-10-21", "political_violence", "Rally in Kibra disrupted by goons", "047", null],
+      ["2026-10-28", "protest_policing", "Police teargas Linda Mwananchi protesters in Kisumu", "042", null],
+      ["2026-11-04", "political_violence", "Two killed as rival supporters clash in Eldoret", "027", 2],
+      ["2026-11-09", "hate_speech", "NCIC summons MP over ethnic remarks at Nakuru rally", "032", null],
+      ["2026-11-12", "intimidation", "Aspirant receives death threats in Mombasa", "001", null],
+      ["2026-11-19", "disinformation", "Doctored video of IEBC chair circulates online", null, null],
+      ["2026-11-22", "abduction", "Youth activist abducted in Nairobi after protest", "047", null],
+      ["2026-11-30", "election_admin", "IEBC registration centre vandalised in Migori", "044", null],
+      ["2026-12-05", "political_violence", "Gunshots at Gachagua meeting in Murang'a", "021", null],
+      ["2026-12-08", "protest_policing", "Police fire live bullets at protesters in Kisumu, one killed", "042", 1],
+      ["2026-12-10", "hate_speech", "Opinion: the danger of tribal rhetoric", null, null],
+    ];
+    for (const [i, [d, cat, title, cty, dead]] of items.entries())
+      await d1.DB.prepare(`INSERT INTO ${KE_WATCH.t.items} (id,url,title,summary,domain,published_at,category,severity,county_code,fatalities,cluster_id,method,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'rules','auto',?)`)
+        .bind(`i${i}`, `https://news.example/${i}`, title, `${title}.`, "nation.africa", `${d}T08:00:00.000Z`, cat, 2, cty, dead, i === 1 ? "i0" : `i${i}`, d).run();
+    await d1.DB.prepare(`INSERT INTO ${KE_WATCH.t.items} (id,url,title,summary,domain,published_at,category,severity,county_code,fatalities,cluster_id,method,status,created_at) VALUES ('c1','https://news.example/c1','ODM and UDA sign cooperation pact','The pact formalises talks','nation.africa','2026-11-15T08:00:00.000Z','coverage',1,NULL,NULL,'c1','rules','auto','x')`).run();
+
+    const real = process.env.WRITEUPS_FILE && existsSync(process.env.WRITEUPS_FILE) ? readFileSync(process.env.WRITEUPS_FILE, "utf8") : SAMPLE;
+    const c = await R.composeElection(env, { from: "2026-10-16", to: "2026-12-14", writeups: real, topUp: false });
+    // Reports of the same rally are one incident; the opinion piece is not an incident.
+    expect(c.collection.watchReports).toBe(12);
+    expect(c.events.length).toBe(10);
+    expect(c.stats.deaths).toBe(c.events.reduce((a, e) => a + e.deaths, 0));
+    expect(c.stats.byCounty.slice(0, 2).map((x) => x.name).sort()).toEqual(["Kisumu", "Nairobi"]);
+    expect(c.hotspots.map((h) => h.county)).toContain("Nairobi");
+    expect(c.hotspots.find((h) => h.county === "Nairobi")!.note).toContain("estates");
+    expect(c.writtenBy).toBe("model");
+    // Figures: only those grounded in their article.
+    const figs = c.writeups.flatMap((s) => s.articles.flatMap((a) => a.figures));
+    expect(figs.some((x) => x.title === "Invented")).toBe(false);
+    if (!process.env.WRITEUPS_FILE) {
+      expect(figs.map((x) => x.kind).sort()).toEqual(["bars", "gap", "share", "stat"]);
+      // The development's figure was not in the material: dropped.
+      expect(c.developments[0].figure).toBeNull();
+    }
+    const write = llm.calls.find((x) => x.toolName === "write_election_analysis")!;
+    expect(write.user).toContain("THE ANALYST'S OWN WRITE-UPS");
+    expect(write.user).toContain("ODM and UDA sign cooperation pact");
+
+    const html = electionHtml(c);
+    for (const t of ["Election<br>Analysis", "Executive summary", "The electoral timeline", "Political violence and incitement", "Hotspot counties", "Electoral Calendar Progress", "Opinion Polls", "Key developments", "Outlook", "ANNEX A", "General Election", "machine researched and analyst curated", "days to polling day"]) expect(html).toContain(t);
+    expect(html).not.toContain("§§");
+    expect(html).not.toContain("data-edit");
+    const ed = electionHtml(c, { editable: true });
+    for (const t of ['data-edit="executiveSummary.0"', 'data-edit="writeups.0.articles.0.paragraphs.0"', 'data-cycle="risk"', 'data-move="sec:timeline"', 'data-move="art:v1"']) expect(ed).toContain(t);
+    writeFileSync("/tmp/rep/election.html", html);
+    writeFileSync("/tmp/rep/election-edit.html", ed);
+
+    // Editing on the page.
+    const e2 = R.applyElectionEdits(c, { paths: { "executiveSummary.0": "Edited.", "writeups.0.articles.0.paragraphs.1": "", "violence.0.title": "New title", "events.0.title": "hack" }, cycles: { risk: "High" }, order: { sec: ["violence", "timeline"], art: ["v2", "v1"] } }, "u");
+    expect(e2.executiveSummary[0]).toBe("Edited.");
+    expect(e2.writeups[0].articles[0].paragraphs).toHaveLength(c.writeups[0].articles[0].paragraphs.length - 1);
+    expect(e2.violence[0].id).toBe("v2");
+    expect(e2.violence.find((v) => v.id === "v1")!.title).toBe("New title");
+    expect(e2.events[0].title).toBe(c.events[0].title);
+    expect(e2.risk).toBe("High");
+    expect(electionHtml(e2).indexOf('id="violence"')).toBeLessThan(electionHtml(e2).indexOf('id="timeline"'));
+  });
+});
