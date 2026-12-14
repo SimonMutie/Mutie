@@ -1,0 +1,888 @@
+import type { Env } from "../bindings";
+import { newId } from "../ids";
+import { callStructured } from "./llm";
+import { conflictRows, type Row } from "./conflictPicture";
+import { codeReport, collectElectionItems, COUNTY_LIST, ensureElectionWatchTables, findCounty, KE_WATCH, runArchiveJob } from "./electionWatch";
+import { wordSet, overlap } from "./duplicateCheck";
+import { houseStyle, getGuide } from "./houseStyle";
+import countiesJson from "../data/kenyaCounties.json";
+
+/**
+ * Election analysis (14 Dec 2026): the Lens's election product, first for Kenya's 10 August 2027 General Election.
+ *
+ * 1. Collection. The incidents of political violence and incitement over the period (two months by default): what
+ *    Election Watch collected from the news (coded by rules from headlines, clustered by event), and the Lens's own
+ *    incident records for Kenya that are political. Election Watch is topped up first (the feeds, and GDELT's
+ *    archive for the period). Reports of the same incident are merged.
+ * 2. Curation. The AI reads every candidate and decides whether it is a real incident of political violence,
+ *    protest violence, abduction, an attack on election administration, intimidation, hate speech and incitement or
+ *    election disinformation in Kenya in the period; and codes its date, county, place, actor, target and toll.
+ * 3. Statistics and maps from the curated incidents; the electoral timeline; the analyst's own write-ups, kept word
+ *    for word, with infographics drawn from their own figures; and the written analysis: the executive summary,
+ *    the patterns of violence and incitement, the hotspot counties, the period's other key developments, the
+ *    outlook and the indicators. Everything an infographic shows is checked against the text it comes from.
+ */
+
+export const EL_CATEGORIES = ["political_violence", "protest_policing", "abduction", "election_admin", "intimidation", "hate_speech", "disinformation"] as const;
+export type ElCategory = (typeof EL_CATEGORIES)[number];
+export const EL_STYLE: Record<ElCategory, { label: string; short: string; color: string; group: "violence" | "incitement" }> = {
+  political_violence: { label: "Political violence", short: "Violence", color: "#b42318", group: "violence" },
+  protest_policing: { label: "Protest violence and policing", short: "Protests", color: "#e2611b", group: "violence" },
+  abduction: { label: "Abductions and disappearances", short: "Abductions", color: "#7a1f5c", group: "violence" },
+  election_admin: { label: "Attacks on election administration", short: "Election admin", color: "#1d4ed8", group: "violence" },
+  intimidation: { label: "Threats and intimidation", short: "Intimidation", color: "#d99a0b", group: "incitement" },
+  hate_speech: { label: "Hate speech and incitement", short: "Hate speech", color: "#6d28d9", group: "incitement" },
+  disinformation: { label: "Election disinformation", short: "Disinformation", color: "#0f766e", group: "incitement" },
+};
+export const ACTORS = ["Party supporters", "Hired gangs and goons", "Police and security forces", "Politicians", "Online actors", "Unknown assailants", "Other"] as const;
+export const TARGETS = ["Rallies and campaign events", "Politicians and aspirants", "Party supporters", "Protesters", "Journalists and activists", "Election officials and offices", "Communities", "The public"] as const;
+export const EL_LEVELS = ["Critical", "High", "Elevated", "Moderate", "Low"] as const;
+export type ElLevel = (typeof EL_LEVELS)[number];
+
+export interface ElSource {
+  outlet: string;
+  url: string;
+  title: string;
+}
+export interface ElEvent {
+  id: string;
+  day: string;
+  category: ElCategory;
+  title: string;
+  summary: string;
+  countyCode: string | null;
+  county: string | null;
+  place: string;
+  lat: number | null;
+  lon: number | null;
+  /** True when the coordinates are the incident's own, false when it is placed only at its county. */
+  precise: boolean;
+  actor: string;
+  target: string;
+  deaths: number;
+  injured: number;
+  severity: 1 | 2 | 3;
+  sources: ElSource[];
+}
+export interface Figure {
+  kind: "bars" | "share" | "gap" | "stat";
+  title: string;
+  unit: string;
+  note?: string;
+  beforeLabel?: string;
+  afterLabel?: string;
+  items: { label: string; value: number; before?: number | null }[];
+}
+export interface ElArticle {
+  id: string;
+  kicker: string;
+  title: string;
+  paragraphs: string[];
+  reflections: string[];
+  figure?: Figure | null;
+}
+export interface WriteupArticle {
+  id: string;
+  title: string;
+  paragraphs: string[];
+  figures: Figure[];
+}
+export interface WriteupSection {
+  id: string;
+  heading: string;
+  intro: string[];
+  articles: WriteupArticle[];
+}
+export interface Milestone {
+  id: string;
+  /** Sortable date (the first day when only a month or season is known). */
+  date: string;
+  end?: string | null;
+  /** How the date is shown: "10 February 2027", "Early 2027", "16–23 March 2027". */
+  when: string;
+  label: string;
+  detail: string;
+  phase: "Preparation" | "Nominations" | "Campaign" | "Polling" | "Results and disputes";
+  source: string;
+  key?: boolean;
+}
+export interface ElStats {
+  events: number;
+  deaths: number;
+  injured: number;
+  counties: number;
+  violent: number;
+  incitement: number;
+  fatal: number;
+  byCategory: { code: ElCategory; n: number; deaths: number }[];
+  byCounty: { code: string; name: string; n: number; deaths: number; violent: number; incitement: number; top: ElCategory }[];
+  weekly: { labels: string[]; from: string[]; series: { code: ElCategory; counts: number[] }[] };
+  actors: { label: string; n: number }[];
+  targets: { label: string; n: number }[];
+  unplaced: number;
+}
+export interface Hotspot {
+  code: string;
+  county: string;
+  level: ElLevel;
+  headline: string;
+  note: string;
+}
+export interface ElectionContent {
+  version: 1;
+  country: string;
+  countryName: string;
+  electionDay: string;
+  electionName: string;
+  from: string;
+  to: string;
+  title: string;
+  generatedAt: string;
+  writtenBy: "model" | "figures";
+  executiveSummary: string[];
+  risk: ElLevel;
+  riskNote: string;
+  events: ElEvent[];
+  stats: ElStats;
+  violence: ElArticle[];
+  hotspots: Hotspot[];
+  developments: ElArticle[];
+  writeups: WriteupSection[];
+  timeline: Milestone[];
+  outlook: string;
+  indicators: string[];
+  collection: { watchReports: number; lensRecords: number; candidates: number; kept: number; merged: number; curated: boolean; topUp: string };
+  sectionOrder?: string[];
+  edited?: { by: string; at: string } | null;
+}
+
+// ── Kenya: counties and the 2027 calendar ───────────────────────────────
+
+type Ring = [number, number][];
+export const KE_COUNTIES: { code: string; name: string; rings: Ring[]; bbox: [number, number, number, number]; c: [number, number] }[] = (countiesJson as unknown as [string, string, Ring[]][]).map(([code, name, rings]) => {
+  let [a, b, cc, d] = [Infinity, Infinity, -Infinity, -Infinity];
+  // The centre: the area-weighted centroid of the largest ring.
+  let best = rings[0], bestA = 0;
+  for (const r of rings) {
+    let ar = 0;
+    for (let i = 0; i < r.length - 1; i++) ar += r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1];
+    if (Math.abs(ar) > bestA) [bestA, best] = [Math.abs(ar), r];
+    for (const [x, y] of r) [a, b, cc, d] = [Math.min(a, x), Math.min(b, y), Math.max(cc, x), Math.max(d, y)];
+  }
+  let cx = 0, cy = 0, A = 0;
+  for (let i = 0; i < best.length - 1; i++) {
+    const k = best[i][0] * best[i + 1][1] - best[i + 1][0] * best[i][1];
+    A += k;
+    cx += (best[i][0] + best[i + 1][0]) * k;
+    cy += (best[i][1] + best[i + 1][1]) * k;
+  }
+  const c: [number, number] = A ? [cx / (3 * A), cy / (3 * A)] : [(a + cc) / 2, (b + d) / 2];
+  return { code, name, rings, bbox: [a, b, cc, d], c };
+});
+const COUNTY_BY_NAME = new Map(COUNTY_LIST.map(([code, name]) => [name.toLowerCase().replace(/[^a-z]/g, ""), code]));
+export const countyCodeOf = (name: string | null | undefined): string | null => {
+  if (!name) return null;
+  const n = name.toLowerCase().replace(/\bcounty\b/g, "").replace(/[^a-z]/g, "");
+  return COUNTY_BY_NAME.get(n) ?? (n === "nairobicity" ? "047" : null);
+};
+const countyNameOf = (code: string | null) => (code ? COUNTY_LIST.find(([c]) => c === code)?.[1] ?? null : null);
+
+/** Point-in-county, for records with coordinates. */
+export function countyAt(lat: number, lon: number): string | null {
+  for (const c of KE_COUNTIES) {
+    if (lon < c.bbox[0] || lon > c.bbox[2] || lat < c.bbox[1] || lat > c.bbox[3]) continue;
+    let inside = false;
+    for (const r of c.rings)
+      for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+        const [xi, yi] = r[i], [xj, yj] = r[j];
+        if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+    if (inside) return c.code;
+  }
+  return null;
+}
+
+/**
+ * The 2027 calendar: the IEBC's Gazette notices and Election Operations Plan as reported, the institutions' own
+ * programmes, and the Constitution's deadlines after polling day. Dates the analyst gives in a write-up are the same.
+ */
+export const KE_2027_TIMELINE: Milestone[] = [
+  { id: "gazette", date: "2026-08-20", when: "20 August 2026", label: "IEBC gazettes the election calendar", detail: "Gazette notices set the binding deadlines for 2027, including the public-officer resignation cutoff of 10 February 2027.", phase: "Preparation", source: "IEBC Gazette notices" },
+  { id: "nps", date: "2026-09-01", end: "2027-12-31", when: "September 2026 – December 2027", label: "Police election security roadmap", detail: "A 16-month National Police Service roadmap: 28 activities in six phases, from hotspot mapping and intelligence-led policing to coordination with the IEBC.", phase: "Preparation", source: "NPS, presented to Parliament" },
+  { id: "edr", date: "2026-10-01", end: "2027-05-31", when: "October 2026 – May 2027", label: "Judiciary election-dispute training", detail: "An eight-month programme for more than 400 judges, magistrates and staff on nomination disputes, petitions and electronic evidence.", phase: "Preparation", source: "Kenya Judiciary Academy" },
+  { id: "rules", date: "2026-11-06", when: "6 November 2026", label: "Party nomination rules due", detail: "All 105 fully registered parties submitted certified nomination rules by the statutory deadline.", phase: "Preparation", source: "IEBC" },
+  { id: "review", date: "2026-11-20", when: "20 November 2026", label: "IEBC clears 11 parties, flags 94", detail: "The 14-day compliance review cleared 11 parties and ordered 94, including UDA, ODM, DCP, KANU and Azimio, to fix their rules.", phase: "Preparation", source: "IEBC", key: true },
+  { id: "monitors", date: "2027-01-04", when: "January 2027", label: "Party compliance monitors inducted", detail: "The Registrar of Political Parties inducts temporary compliance monitors ahead of the primaries.", phase: "Preparation", source: "ORPP" },
+  { id: "audit", date: "2027-01-15", when: "Early 2027", label: "Independent audit of the voter register", detail: "An independent audit of the register, after nearly three million new voters registered by August 2026.", phase: "Preparation", source: "IEBC" },
+  { id: "resign", date: "2027-02-10", when: "10 February 2027", label: "Public officers' resignation cutoff", detail: "Appointed officials and civil servants seeking elective office must resign; non-compliance means disqualification from the ballot.", phase: "Nominations", source: "IEBC Gazette notice", key: true },
+  { id: "lists", date: "2027-03-16", end: "2027-03-23", when: "16–23 March 2027", label: "Party membership lists submitted and certified", detail: "Parties submit membership lists and primary rosters; the Registrar certifies them.", phase: "Nominations", source: "IEBC / ORPP" },
+  { id: "nominate", date: "2027-05-08", when: "8 May 2027", label: "Nomination deadline; independents cleared", detail: "Parties' nomination deadline and clearance of independent candidates.", phase: "Nominations", source: "IEBC", key: true },
+  { id: "coalitions", date: "2027-05-09", when: "9 May 2027", label: "Pre-election coalition agreements due", detail: "The last day to deposit pre-election coalition agreements.", phase: "Nominations", source: "IEBC / ORPP" },
+  { id: "campaign", date: "2027-05-29", when: "29 May 2027", label: "Official campaign period opens", detail: "The formal start of campaigns.", phase: "Campaign", source: "IEBC", key: true },
+  { id: "close", date: "2027-08-08", when: "8 August 2027", label: "Campaigns close", detail: "Campaigning ends 48 hours before polling day.", phase: "Campaign", source: "Elections law" },
+  { id: "poll", date: "2027-08-10", when: "10 August 2027", label: "General Election", detail: "Kenyans vote for the President, governors, senators, MPs, women representatives and county assembly members.", phase: "Polling", source: "Constitution, Art. 101", key: true },
+  { id: "declare", date: "2027-08-17", when: "By 17 August 2027", label: "Presidential result declared", detail: "The IEBC must declare the presidential result within seven days of polling.", phase: "Results and disputes", source: "Constitution, Art. 138(10)" },
+  { id: "petition", date: "2027-08-24", when: "Within 7 days of the declaration", label: "Presidential petitions filed", detail: "A petition challenging the presidential election must be filed within seven days of the declaration.", phase: "Results and disputes", source: "Constitution, Art. 140(1)" },
+  { id: "court", date: "2027-09-07", when: "Within 14 days of filing", label: "Supreme Court rules", detail: "The Supreme Court must decide a presidential petition within fourteen days; if it annuls the election, a fresh one follows within sixty days.", phase: "Results and disputes", source: "Constitution, Art. 140(2)–(3)" },
+];
+
+// ── The analyst's write-ups: kept word for word ─────────────────────────
+
+const words = (t: string) => (t.match(/\S+/g) ?? []).length;
+/** A heading: a short line that does not end as a sentence does. */
+const isHeading = (line: string) => words(line) <= 22 && !/[.!?;,"”’)]$/.test(line.trim()) && !/^[-•*]/.test(line.trim());
+
+/**
+ * Splits the analyst's write-ups into sections and articles without changing a word: blocks are separated by blank
+ * lines; a block's first line is its section heading; a heading line inside a block starts an article; every other
+ * line is a paragraph of the article it follows (or the section's introduction).
+ */
+export function parseWriteups(raw: string): WriteupSection[] {
+  const blocks = raw.replace(/\r/g, "").split(/\n\s*\n/).map((b) => b.split("\n").map((l) => l.trim()).filter(Boolean)).filter((b) => b.length);
+  const out: WriteupSection[] = [];
+  for (const b of blocks) {
+    const [first, ...rest] = b;
+    let sec: WriteupSection;
+    if (isHeading(first)) {
+      sec = { id: `w${out.length + 1}`, heading: first, intro: [], articles: [] };
+      out.push(sec);
+    } else {
+      // A block without its own heading continues the section before it.
+      sec = out[out.length - 1] ?? (out.push({ id: "w1", heading: "Analysis", intro: [], articles: [] }), out[0]);
+      rest.unshift(first);
+    }
+    let art: WriteupArticle | null = null;
+    for (const line of rest) {
+      if (isHeading(line)) {
+        art = { id: `${sec.id}a${sec.articles.length + 1}`, title: line, paragraphs: [], figures: [] };
+        sec.articles.push(art);
+      } else if (art) art.paragraphs.push(line);
+      else sec.intro.push(line);
+    }
+  }
+  return out;
+}
+
+/** The numbers a text states, as plain numbers ("KES 20.35 billion" → 20.35; "31%" → 31; "60,000" → 60000). */
+export function numbersIn(text: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of text.matchAll(/(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)/g)) out.add(Number(m[1].replace(/,/g, "")));
+  return out;
+}
+/** A figure is kept only if every number it shows is stated in its own text. */
+export function figureGrounded(fig: Figure, text: string): boolean {
+  const nums = numbersIn(text);
+  const ok = (v: number | null | undefined) => v == null || nums.has(v) || nums.has(Math.round(v * 100) / 100);
+  return fig.items.length >= 2 || fig.kind === "stat" ? fig.items.length > 0 && fig.items.every((i) => Number.isFinite(i.value) && ok(i.value) && ok(i.before)) : false;
+}
+
+const FIGURE_SCHEMA = {
+  type: "object",
+  properties: {
+    kind: { type: "string", enum: ["bars", "share", "gap", "stat"], description: "bars: compare values (with 'before' for a change between two dates, e.g. June → November); share: parts of a whole (e.g. 11 cleared, 94 flagged of 105); gap: what is allocated against what is required (items: allocated, then required); stat: two to four headline numbers" },
+    title: { type: "string", description: "what it shows, at most 10 words" },
+    unit: { type: "string", description: "'%', 'KES bn', 'parties', 'kits'… or ''" },
+    note: { type: "string", description: "the source in a few words, e.g. 'TIFA Research, 12 November'" },
+    beforeLabel: { type: "string" },
+    afterLabel: { type: "string" },
+    items: { type: "array", items: { type: "object", properties: { label: { type: "string" }, value: { type: "number" }, before: { type: "number" } }, required: ["label", "value"] } },
+  },
+  required: ["kind", "title", "unit", "items"],
+};
+
+/** Infographics for the write-ups, from their own figures: at most one per article, only where the text has numbers worth drawing. */
+async function writeupFigures(env: Env, sections: WriteupSection[]): Promise<void> {
+  const arts = sections.flatMap((s) => s.articles).filter((a) => /\d/.test(a.paragraphs.join(" ")));
+  if (!arts.length) return;
+  const r = await callStructured<{ figures: (Figure & { article: number })[] }>(env, {
+    role: "analyst",
+    feature: "reports",
+    toolName: "draw_writeup_figures",
+    toolDescription: "Choose infographics for the write-ups from their own figures",
+    maxTokens: 4000,
+    schema: { type: "object", properties: { figures: { type: "array", items: { ...FIGURE_SCHEMA, properties: { article: { type: "integer", description: "the article's number" }, ...FIGURE_SCHEMA.properties }, required: ["article", ...FIGURE_SCHEMA.required] } } }, required: ["figures"] },
+    system:
+      "You are the information designer of an intelligence report. For each numbered article, decide whether its figures deserve an infographic (a poll, a budget gap, a compliance count, a change between two dates, a set of headline numbers) and, if so, specify one. Use ONLY numbers written in that article, exactly as written (a percentage as its number, KES billions as billions); never compute, round or add a number. Skip articles whose numbers would make a weak or misleading chart. Labels short (at most 4 words).",
+    user: arts.map((a, i) => `ARTICLE ${i + 1}: ${a.title}\n${a.paragraphs.join("\n")}`).join("\n\n"),
+  }).catch(() => null);
+  for (const fig of r?.data?.figures ?? []) {
+    const a = arts[fig.article - 1];
+    if (!a || a.figures.length) continue;
+    const clean: Figure = { kind: fig.kind, title: String(fig.title ?? "").slice(0, 90), unit: String(fig.unit ?? "").slice(0, 16), note: fig.note ? String(fig.note).slice(0, 120) : undefined, beforeLabel: fig.beforeLabel?.slice(0, 30), afterLabel: fig.afterLabel?.slice(0, 30), items: (fig.items ?? []).slice(0, 10).map((x) => ({ label: String(x.label).slice(0, 40), value: Number(x.value), before: x.before == null ? null : Number(x.before) })) };
+    if (figureGrounded(clean, `${a.title}\n${a.paragraphs.join("\n")}`)) a.figures.push(clean);
+  }
+}
+
+// ── Collection and curation ──────────────────────────────────────────────
+
+interface Candidate {
+  day: string;
+  category: ElCategory;
+  title: string;
+  text: string;
+  countyCode: string | null;
+  place: string;
+  lat: number | null;
+  lon: number | null;
+  deaths: number;
+  sources: ElSource[];
+  from: "watch" | "lens";
+}
+const outletOf = (url: string, domain?: string | null) => (domain || (() => { try { return new URL(url).hostname; } catch { return ""; } })()).replace(/^www\./, "");
+const dayDiff = (a: string, b: string) => Math.abs(Date.parse(`${a}T12:00:00Z`) - Date.parse(`${b}T12:00:00Z`)) / 86_400_000;
+
+/** Election Watch's reports in the period, one candidate per event (cluster). */
+async function watchCandidates(env: Env, from: string, to: string): Promise<{ list: Candidate[]; reports: number }> {
+  await ensureElectionWatchTables(env, KE_WATCH);
+  const rows =
+    (
+      await env.DB.prepare(`SELECT * FROM ${KE_WATCH.t.items} WHERE published_at >= ? AND published_at < ? AND status != 'rejected' AND category != 'coverage' ORDER BY published_at`)
+        .bind(`${from}T00:00:00Z`, `${shift(to, 1)}T00:00:00Z`)
+        .all<{ id: string; url: string; title: string; summary: string | null; domain: string | null; published_at: string; category: string; county_code: string | null; fatalities: number | null; cluster_id: string }>()
+    ).results ?? [];
+  const byCluster = new Map<string, typeof rows>();
+  for (const r of rows) byCluster.set(r.cluster_id, [...(byCluster.get(r.cluster_id) ?? []), r]);
+  const list: Candidate[] = [];
+  for (const g of byCluster.values()) {
+    const lead = [...g].sort((a, b) => (b.summary?.length ?? 0) - (a.summary?.length ?? 0))[0];
+    const cat = (EL_CATEGORIES as readonly string[]).includes(lead.category) ? (lead.category as ElCategory) : null;
+    if (!cat) continue;
+    const county = g.map((x) => x.county_code).find(Boolean) ?? null;
+    list.push({
+      day: g.map((x) => x.published_at.slice(0, 10)).sort()[0],
+      category: cat,
+      title: lead.title,
+      text: g.map((x) => `${x.title}. ${x.summary ?? ""}`).join(" | ").slice(0, 900),
+      countyCode: county,
+      place: countyNameOf(county) ?? "",
+      lat: null,
+      lon: null,
+      deaths: Math.max(0, ...g.map((x) => x.fatalities ?? 0)),
+      sources: g.slice(0, 6).map((x) => ({ outlet: outletOf(x.url, x.domain), url: x.url, title: x.title })),
+      from: "watch",
+    });
+  }
+  return { list, reports: rows.length };
+}
+
+/** The Lens's own incident records in Kenya that are political (coded by the election rules, or Political in the master taxonomy). */
+function lensCandidates(rows: Row[]): Candidate[] {
+  const out: Candidate[] = [];
+  for (const r of rows) {
+    const text = `${r.tactic ?? ""}. ${r.details ?? ""}`.trim();
+    const coded = codeReport(r.details ?? r.tactic ?? "", r.tactic ?? "", "");
+    let cat = coded && (EL_CATEGORIES as readonly string[]).includes(coded.category) ? (coded.category as ElCategory) : null;
+    if (!cat && r.category === "POL") cat = "political_violence";
+    if (!cat) continue;
+    const county = (r.latitude != null && r.longitude != null ? countyAt(r.latitude, r.longitude) : null) ?? countyCodeOf(r.county) ?? countyCodeOf(r.province) ?? findCounty(r.details ?? "", r.precise_location ?? r.city ?? "");
+    out.push({
+      day: r.d.slice(0, 10),
+      category: cat,
+      title: (r.tactic ?? "").slice(0, 120) || (r.details ?? "").slice(0, 120),
+      text: text.slice(0, 900),
+      countyCode: county,
+      place: (r.precise_location ?? r.city ?? r.county ?? "").trim(),
+      lat: r.latitude,
+      lon: r.longitude,
+      deaths: Math.max(0, Number(r.deaths) || 0),
+      sources: r.url ? [{ outlet: outletOf(r.url), url: r.url, title: (r.tactic ?? r.details ?? "").slice(0, 120) }] : [],
+      from: "lens",
+    });
+  }
+  return out;
+}
+
+/** Reports of the same incident, merged: same county (or unknown), within two days, mostly the same words. */
+export function mergeCandidates<T extends { day: string; countyCode: string | null; title: string; text: string; sources: ElSource[]; deaths: number; lat: number | null; lon: number | null; category: string }>(list: T[], threshold = 0.42): T[] {
+  const out: T[] = [];
+  const ws = new Map<T, Set<string>>();
+  const w = (x: T) => ws.get(x) ?? (ws.set(x, wordSet(`${x.title} ${x.text}`)), ws.get(x)!);
+  for (const c of [...list].sort((a, b) => a.day.localeCompare(b.day))) {
+    const same = out.find((o) => dayDiff(o.day, c.day) <= 2 && (o.countyCode === c.countyCode || !o.countyCode || !c.countyCode) && overlap(w(o), w(c)) >= (o.category === c.category ? threshold : threshold + 0.2));
+    if (!same) {
+      out.push({ ...c });
+      continue;
+    }
+    same.sources = [...same.sources, ...c.sources.filter((s) => !same.sources.some((x) => x.url === s.url))].slice(0, 8);
+    same.deaths = Math.max(same.deaths, c.deaths);
+    same.countyCode = same.countyCode ?? c.countyCode;
+    if (same.lat == null && c.lat != null) [same.lat, same.lon] = [c.lat, c.lon];
+    if (c.text.length > same.text.length) same.text = c.text;
+  }
+  return out;
+}
+
+const CURATE_SCHEMA = {
+  type: "object",
+  properties: {
+    incidents: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          n: { type: "integer", description: "the candidate's number" },
+          keep: { type: "boolean" },
+          duplicate_of: { type: "integer", description: "the number of an earlier candidate in this list describing the same incident, else 0" },
+          category: { type: "string", enum: [...EL_CATEGORIES] },
+          day: { type: "string", description: "YYYY-MM-DD the incident happened (the report's date when the text does not say)" },
+          county: { type: "string", description: "one of Kenya's 47 counties, exactly, or '' if not stated" },
+          place: { type: "string", description: "the town, estate, village or venue, or ''" },
+          actor: { type: "string", enum: [...ACTORS] },
+          target: { type: "string", enum: [...TARGETS] },
+          deaths: { type: "integer" },
+          injured: { type: "integer" },
+          severity: { type: "integer", description: "1 low (a threat, a slur, a scuffle), 2 serious (injuries, arson, an attacked rally, a crackdown), 3 grave (deaths, abductions, mass violence)" },
+          title: { type: "string", description: "a clear news title, at most 12 words, no colon-led label" },
+          summary: { type: "string", description: "what happened, to whom, by whom, where; at most 45 words; facts as reported, attributed where contested" },
+        },
+        required: ["n", "keep", "category", "day", "county", "actor", "target", "deaths", "injured", "severity", "title", "summary"],
+      },
+    },
+  },
+  required: ["incidents"],
+};
+
+/** The AI reads each candidate and keeps the real incidents, coded. Candidates it does not answer for are kept as the rules coded them. */
+async function curate(env: Env, cands: Candidate[], from: string, to: string): Promise<{ events: ElEvent[]; curated: boolean }> {
+  const events: ElEvent[] = [];
+  let curated = false;
+  const asFallback = (c: Candidate): ElEvent => ({
+    id: newId(),
+    day: c.day,
+    category: c.category,
+    title: c.title.slice(0, 140),
+    summary: c.text.replace(/\s+\|\s+/g, " ").slice(0, 300),
+    countyCode: c.countyCode,
+    county: countyNameOf(c.countyCode),
+    place: c.place || countyNameOf(c.countyCode) || "",
+    lat: c.lat,
+    lon: c.lon,
+    precise: c.lat != null,
+    actor: "Unknown assailants",
+    target: "The public",
+    deaths: c.deaths,
+    injured: 0,
+    severity: c.deaths > 0 ? 3 : EL_STYLE[c.category].group === "violence" ? 2 : 1,
+    sources: c.sources,
+  });
+  for (let i = 0; i < cands.length; i += 30) {
+    const batch = cands.slice(i, i + 30);
+    const r = await callStructured<{ incidents: { n: number; keep: boolean; duplicate_of?: number; category: string; day: string; county: string; place?: string; actor: string; target: string; deaths: number; injured: number; severity: number; title: string; summary: string }[] }>(env, {
+      role: "analyst",
+      feature: "reports",
+      toolName: "curate_election_incidents",
+      toolDescription: "Keep and code the incidents of political violence and incitement",
+      maxTokens: 9000,
+      schema: CURATE_SCHEMA,
+      system:
+        `You curate the incident dataset of an election-monitoring report on Kenya's 2027 General Election, for ${from} to ${to}. For each numbered candidate decide whether it is a real INCIDENT in Kenya in that period of one of: political violence (attacks on or by politicians, aspirants, supporters, rallies; clashes between rival supporters; politically linked killings, arson, goons), protest violence and policing (violence at political protests, police use of force against them), political abductions and disappearances, attacks on election administration (IEBC offices, staff, registration), threats and intimidation of political actors, voters, journalists or activists, hate speech and incitement (a specific inflammatory statement, an NCIC action, an arrest for incitement), election disinformation (a specific false claim or doctored content in circulation). ` +
+        `Reject: opinion and analysis pieces, general commentary, polls, policy debates, court rulings with no incident, events outside Kenya, ordinary crime without a political link, and duplicates (mark duplicate_of the earlier candidate). ` +
+        `Code what the report says; never invent a toll, a place or an actor; county must be one of Kenya's 47 counties or ''. Plain British English.`,
+      user: batch.map((c, k) => `#${k + 1} [${c.day}] (${EL_STYLE[c.category].label}; ${countyNameOf(c.countyCode) ?? "county not coded"}${c.place ? `; ${c.place}` : ""}${c.deaths ? `; ${c.deaths} dead` : ""}) ${c.title}\n   ${c.text.slice(0, 600)}`).join("\n"),
+    }).catch(() => null);
+    const got = r?.data?.incidents;
+    if (!got?.length) {
+      events.push(...batch.map(asFallback));
+      continue;
+    }
+    curated = true;
+    const seen = new Set<number>();
+    for (const x of got) {
+      const c = batch[x.n - 1];
+      if (!c || seen.has(x.n)) continue;
+      seen.add(x.n);
+      if (!x.keep || (x.duplicate_of && x.duplicate_of !== x.n && batch[x.duplicate_of - 1])) {
+        // A duplicate's sources join the incident it repeats.
+        const dup = x.duplicate_of ? batch[x.duplicate_of - 1] : null;
+        if (x.keep && dup) dup.sources.push(...c.sources.filter((s) => !dup.sources.some((d) => d.url === s.url)));
+        continue;
+      }
+      const code = countyCodeOf(x.county) ?? c.countyCode;
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(x.day) && x.day >= from && x.day <= to ? x.day : c.day;
+      events.push({
+        ...asFallback(c),
+        day,
+        category: (EL_CATEGORIES as readonly string[]).includes(x.category) ? (x.category as ElCategory) : c.category,
+        title: String(x.title || c.title).slice(0, 140),
+        summary: String(x.summary || c.text).slice(0, 400),
+        countyCode: code,
+        county: countyNameOf(code),
+        place: String(x.place || c.place || countyNameOf(code) || "").slice(0, 80),
+        actor: (ACTORS as readonly string[]).includes(x.actor) ? x.actor : "Unknown assailants",
+        target: (TARGETS as readonly string[]).includes(x.target) ? x.target : "The public",
+        deaths: Math.max(0, Math.min(500, Math.round(Number(x.deaths) || 0))),
+        injured: Math.max(0, Math.min(2000, Math.round(Number(x.injured) || 0))),
+        severity: ([1, 2, 3].includes(x.severity) ? x.severity : 2) as 1 | 2 | 3,
+      });
+    }
+    // Candidates the AI skipped stay out: it read them.
+  }
+  // Duplicates across batches.
+  const merged = mergeCandidates(events.map((e) => ({ ...e, text: e.summary })), 0.5).map(({ text: _t, ...e }) => e as ElEvent);
+  return { events: merged.filter((e) => e.day >= from && e.day <= to).sort((a, b) => a.day.localeCompare(b.day)), curated };
+}
+
+// ── Statistics ───────────────────────────────────────────────────────────
+
+const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+export function measure(events: ElEvent[], from: string, to: string): ElStats {
+  const byCat = EL_CATEGORIES.map((code) => ({ code, n: events.filter((e) => e.category === code).length, deaths: events.filter((e) => e.category === code).reduce((a, e) => a + e.deaths, 0) })).filter((x) => x.n);
+  const counties = new Map<string, ElEvent[]>();
+  for (const e of events) if (e.countyCode) counties.set(e.countyCode, [...(counties.get(e.countyCode) ?? []), e]);
+  const byCounty = [...counties.entries()]
+    .map(([code, es]) => {
+      const cats = EL_CATEGORIES.map((c) => ({ c, n: es.filter((e) => e.category === c).length })).sort((a, b) => b.n - a.n);
+      return { code, name: countyNameOf(code) ?? code, n: es.length, deaths: es.reduce((a, e) => a + e.deaths, 0), violent: es.filter((e) => EL_STYLE[e.category].group === "violence").length, incitement: es.filter((e) => EL_STYLE[e.category].group === "incitement").length, top: cats[0].c };
+    })
+    .sort((a, b) => b.n - a.n || b.deaths - a.deaths);
+  // Weeks (Monday to Sunday) from the period's first Monday.
+  const start = (() => {
+    const d = new Date(`${from}T12:00:00Z`);
+    return shift(from, -((d.getUTCDay() + 6) % 7));
+  })();
+  const wf: string[] = [];
+  for (let d = start; d <= to; d = shift(d, 7)) wf.push(d);
+  const labels = wf.map((d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }));
+  const series = EL_CATEGORIES.map((code) => ({ code, counts: wf.map((d) => events.filter((e) => e.category === code && e.day >= d && e.day < shift(d, 7)).length) })).filter((s) => s.counts.some(Boolean));
+  const tally = (key: (e: ElEvent) => string) => {
+    const m = new Map<string, number>();
+    for (const e of events) m.set(key(e), (m.get(key(e)) ?? 0) + 1);
+    return [...m.entries()].map(([label, n]) => ({ label, n })).sort((a, b) => b.n - a.n);
+  };
+  return {
+    events: events.length,
+    deaths: events.reduce((a, e) => a + e.deaths, 0),
+    injured: events.reduce((a, e) => a + e.injured, 0),
+    counties: counties.size,
+    violent: events.filter((e) => EL_STYLE[e.category].group === "violence").length,
+    incitement: events.filter((e) => EL_STYLE[e.category].group === "incitement").length,
+    fatal: events.filter((e) => e.deaths > 0).length,
+    byCategory: byCat,
+    byCounty,
+    weekly: { labels, from: wf, series },
+    actors: tally((e) => e.actor),
+    targets: tally((e) => e.target),
+    unplaced: events.filter((e) => !e.countyCode).length,
+  };
+}
+
+/** A county's level from its incidents in the period: weighted by kind, toll and severity, per month. */
+export function countyLevel(es: ElEvent[], days: number): ElLevel {
+  const score = es.reduce((a, e) => a + (EL_STYLE[e.category].group === "violence" ? 2 : 1) * e.severity + Math.min(e.deaths, 20) * 1.5 + Math.min(e.injured, 40) * 0.2, 0) * (30 / Math.max(1, days));
+  return score >= 40 ? "Critical" : score >= 20 ? "High" : score >= 9 ? "Elevated" : score >= 3 ? "Moderate" : "Low";
+}
+
+// ── Writing ──────────────────────────────────────────────────────────────
+
+const STYLE =
+  `Write as a senior political-risk and intelligence analyst on Kenya: bottom line up front; separate what happened (reporting) from what it means (assessment); estimative language (almost certainly, very likely, likely, roughly even chance, unlikely) where you judge; ` +
+  `deep local nuance (party and coalition dynamics, ethnic and regional blocs, county politics, policing culture, youth mobilisation, the Gen Z protest legacy, past election cycles, the 2007–08 and 2017 precedents where they genuinely illuminate) and sharp, economical British English. ` +
+  `Ground every fact in the material given: never invent an incident, a figure, a quote or a name; background knowledge may frame, never stand in for evidence.`;
+
+const ARTICLE = {
+  type: "object",
+  properties: {
+    kicker: { type: "string", description: "2 to 4 words" },
+    title: { type: "string", description: "at most 12 words" },
+    paragraphs: { type: "array", items: { type: "string" }, description: "3 paragraphs of 80 to 130 words: what happened and what it means" },
+    reflections: { type: "array", items: { type: "string" }, description: "3 analytical reflections that interpret and anticipate, one or two sentences each" },
+  },
+  required: ["kicker", "title", "paragraphs", "reflections"],
+};
+const WRITE_SCHEMA = {
+  type: "object",
+  properties: {
+    title: { type: "string", description: "the report's headline: the period's defining electoral dynamic, at most 14 words" },
+    executive_summary: { type: "array", items: { type: "string" }, description: "3 paragraphs of 110 to 170 words, prose, bottom line up front: the political violence and incitement picture (figures that matter), the electoral process and the political contest, and what lies ahead. No lists, no numbering, no confidence labels" },
+    risk: { type: "string", enum: [...EL_LEVELS], description: "the overall risk of election-related violence over the next three months" },
+    risk_note: { type: "string", description: "one sentence: why that level" },
+    violence: { type: "array", items: ARTICLE, description: "2 or 3 articles on the patterns of political violence and incitement in the period: who, where, how, why, and the trends (e.g. hired gangs and rallies; policing of protest; online incitement and its offline effects)" },
+    hotspots: { type: "array", items: { type: "object", properties: { county: { type: "string" }, headline: { type: "string", description: "at most 10 words" }, note: { type: "string", description: "60 to 110 words: what happened there, the local political drivers, what to expect" } }, required: ["county", "headline", "note"] }, description: "a note for each hotspot county given, exactly those names" },
+    developments: {
+      type: "array",
+      description: "2 to 4 analytical articles on the period's other key electoral developments in the KEY DEVELOPMENTS material (party realignments, coalition talks, candidacies, the IEBC and the courts, polls, legislation), not repeating the analyst's write-ups but building on them; each may carry one infographic of numbers stated in the material",
+      items: { ...ARTICLE, properties: { ...ARTICLE.properties, figure: FIGURE_SCHEMA } },
+    },
+    outlook: { type: "string", description: "the outlook for the next two to three months: 120 to 180 words" },
+    indicators: { type: "array", items: { type: "string" }, description: "5 to 7 indicators of escalation to watch, each one sentence" },
+  },
+  required: ["title", "executive_summary", "risk", "risk_note", "violence", "hotspots", "developments", "outlook", "indicators"],
+};
+
+interface Written {
+  title: string;
+  executive_summary: string[];
+  risk: string;
+  risk_note: string;
+  violence: { kicker: string; title: string; paragraphs: string[]; reflections: string[] }[];
+  hotspots: { county: string; headline: string; note: string }[];
+  developments: { kicker: string; title: string; paragraphs: string[]; reflections: string[]; figure?: Figure }[];
+  outlook: string;
+  indicators: string[];
+}
+
+/** Election Watch's coverage of the period (polls, declarations, the IEBC, the courts): the key developments to analyse. */
+async function developmentsMaterial(env: Env, from: string, to: string): Promise<string[]> {
+  const rows =
+    (
+      await env.DB.prepare(`SELECT title, summary, domain, published_at FROM ${KE_WATCH.t.items} WHERE category = 'coverage' AND status != 'rejected' AND published_at >= ? AND published_at < ? ORDER BY published_at DESC LIMIT 400`)
+        .bind(`${from}T00:00:00Z`, `${shift(to, 1)}T00:00:00Z`)
+        .all<{ title: string; summary: string | null; domain: string | null; published_at: string }>()
+        .catch(() => ({ results: [] }))
+    ).results ?? [];
+  const leads =
+    (
+      await env.DB.prepare(`SELECT kind, title, domain, published_at FROM ${KE_WATCH.t.leads} WHERE published_at >= ? AND published_at < ? ORDER BY published_at DESC LIMIT 120`)
+        .bind(`${from}T00:00:00Z`, `${shift(to, 1)}T00:00:00Z`)
+        .all<{ kind: string; title: string; domain: string | null; published_at: string }>()
+        .catch(() => ({ results: [] }))
+    ).results ?? [];
+  // One line per story; near-identical headlines once.
+  const seen: Set<string>[] = [];
+  const out: string[] = [];
+  for (const r of [...leads.map((l) => ({ title: `[${l.kind}] ${l.title}`, summary: "", domain: l.domain, published_at: l.published_at })), ...rows]) {
+    const w = wordSet(r.title);
+    if (seen.some((s) => overlap(s, w) > 0.6)) continue;
+    seen.push(w);
+    out.push(`${r.published_at.slice(0, 10)} ${r.title}${r.summary ? ` — ${r.summary.slice(0, 200)}` : ""}${r.domain ? ` (${r.domain})` : ""}`);
+    if (out.length >= 160) break;
+  }
+  return out;
+}
+
+export async function composeElection(env: Env, opts: { country?: string; from: string; to: string; writeups?: string; topUp?: boolean }): Promise<ElectionContent> {
+  const { from, to } = opts;
+  const days = dayDiff(from, to) + 1;
+  // 1. Top up the collection: the feeds now, GDELT's archive over the period (best effort, bounded in time).
+  let topUp = "not run";
+  if (opts.topUp !== false) {
+    const t0 = Date.now();
+    const bounded = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]);
+    const fresh = await bounded(collectElectionItems(env, 72).catch(() => null), 25_000);
+    const months = Math.max(1, Math.ceil(days / 30));
+    const arch = await bounded(runArchiveJob(env, KE_WATCH, { months, maxSlices: Math.ceil(days / 14) + 1, paceMs: 1500 }).catch(() => null), 45_000);
+    topUp = `feeds ${fresh ? `${fresh.inserted} new of ${fresh.scanned}` : "not reached"}; archive ${arch ? `${arch.status}, ${arch.inserted} new` : "not reached"} (${Math.round((Date.now() - t0) / 1000)} s)`;
+  }
+  // 2. Candidates from Election Watch and the Lens's own records; merged; curated.
+  const watch = await watchCandidates(env, from, to).catch(() => ({ list: [] as Candidate[], reports: 0 }));
+  const { rows } = await conflictRows(env, "KE", from, to, from).catch(() => ({ rows: [] as Row[] }));
+  const lens = lensCandidates(rows);
+  const cands = mergeCandidates([...lens, ...watch.list]);
+  const { events, curated } = await curate(env, cands.slice(0, 240), from, to);
+  const stats = measure(events, from, to);
+
+  // 3. The write-ups, word for word, with their infographics.
+  const writeups = parseWriteups(opts.writeups ?? "");
+  await writeupFigures(env, writeups).catch(() => undefined);
+
+  // 4. Hotspots: the counties with the most weight.
+  const hot = stats.byCounty
+    .map((c) => ({ ...c, level: countyLevel(events.filter((e) => e.countyCode === c.code), days) }))
+    .sort((a, b) => EL_LEVELS.indexOf(a.level) - EL_LEVELS.indexOf(b.level) || b.n - a.n)
+    .slice(0, 6);
+
+  // 5. The written analysis.
+  const material = await developmentsMaterial(env, from, to);
+  const timeline = KE_2027_TIMELINE.map((m) => ({ ...m }));
+  const today = new Date().toISOString().slice(0, 10);
+  const next = timeline.filter((m) => m.date >= today).slice(0, 5);
+  const wuText = writeups.map((s) => `== ${s.heading}\n${s.intro.join("\n")}\n${s.articles.map((a) => `-- ${a.title}\n${a.paragraphs.join("\n")}`).join("\n")}`).join("\n\n");
+  const figures =
+    `PERIOD ${from} to ${to} (${days} days); polling day 10 August 2027 (${Math.round(dayDiff(today, "2027-08-10"))} days away).\n` +
+    `INCIDENTS OF POLITICAL VIOLENCE AND INCITEMENT (curated): ${stats.events}; deaths ${stats.deaths}; injured ${stats.injured}; deadly incidents ${stats.fatal}; counties affected ${stats.counties}; violent ${stats.violent}; incitement, intimidation and disinformation ${stats.incitement}.\n` +
+    `BY KIND: ${stats.byCategory.map((x) => `${EL_STYLE[x.code].label} ${x.n}${x.deaths ? ` (${x.deaths} dead)` : ""}`).join("; ")}\n` +
+    `BY COUNTY: ${stats.byCounty.slice(0, 15).map((x) => `${x.name} ${x.n}${x.deaths ? ` (${x.deaths} dead)` : ""}`).join("; ")}\n` +
+    `BY WEEK (from ${stats.weekly.labels[0] ?? from}): ${stats.weekly.labels.map((l, i) => `${l}: ${stats.weekly.series.reduce((a, s) => a + s.counts[i], 0)}`).join(", ")}\n` +
+    `ACTORS: ${stats.actors.map((x) => `${x.label} ${x.n}`).join("; ")}\nTARGETS: ${stats.targets.map((x) => `${x.label} ${x.n}`).join("; ")}`;
+  const user =
+    `${figures}\n\nTHE INCIDENTS\n${events.map((e) => `${e.day} · ${e.county ?? "county not stated"}${e.place && e.place !== e.county ? `, ${e.place}` : ""} · ${EL_STYLE[e.category].label} · ${e.actor} → ${e.target}${e.deaths ? ` · ${e.deaths} dead` : ""}${e.injured ? ` · ${e.injured} injured` : ""} · ${e.title}: ${e.summary}`).join("\n") || "(none recorded)"}\n\n` +
+    `HOTSPOT COUNTIES (write a note for each, exactly these names): ${hot.map((h) => `${h.name} (${h.n} incidents, ${h.deaths} dead, level ${h.level})`).join("; ") || "(none)"}\n\n` +
+    `NEXT MILESTONES\n${next.map((m) => `${m.when}: ${m.label}`).join("\n")}\n\n` +
+    `KEY DEVELOPMENTS (the period's election coverage, newest first)\n${material.join("\n") || "(none collected)"}\n\n` +
+    `THE ANALYST'S OWN WRITE-UPS (published in the report as written; agree with them, build on them, do not repeat them)\n${wuText || "(none)"}`;
+  const [house, guide] = await Promise.all([houseStyle(env, "election"), getGuide(env).catch(() => null)]);
+  const w = (
+    await callStructured<Written>(env, {
+      role: "analyst",
+      feature: "reports",
+      toolName: "write_election_analysis",
+      toolDescription: "Write the election analysis",
+      maxTokens: 14000,
+      schema: WRITE_SCHEMA,
+      system: `You write Afrilens Consulting's Election Analysis on Kenya's 10 August 2027 General Election, for security managers, diplomats, investors and humanitarian leaders. ${STYLE}${house}`,
+      user,
+    }).catch(() => null)
+  )?.data;
+
+  const clean = (s: unknown) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim() : "");
+  const article = (a: { kicker: string; title: string; paragraphs: string[]; reflections: string[]; figure?: Figure }, i: number, pre: string, groundText: string): ElArticle => {
+    let figure: Figure | null = null;
+    if (a.figure?.items?.length) {
+      const fig: Figure = { kind: a.figure.kind, title: clean(a.figure.title).slice(0, 90), unit: clean(a.figure.unit).slice(0, 16), note: a.figure.note ? clean(a.figure.note).slice(0, 120) : undefined, beforeLabel: a.figure.beforeLabel, afterLabel: a.figure.afterLabel, items: a.figure.items.slice(0, 10).map((x) => ({ label: clean(x.label).slice(0, 40), value: Number(x.value), before: x.before == null ? null : Number(x.before) })) };
+      if (figureGrounded(fig, groundText)) figure = fig;
+    }
+    return { id: `${pre}${i + 1}`, kicker: clean(a.kicker).slice(0, 60), title: clean(a.title).slice(0, 200), paragraphs: (a.paragraphs ?? []).map(clean).filter(Boolean).slice(0, 5), reflections: (a.reflections ?? []).map(clean).filter(Boolean).slice(0, 5), figure };
+  };
+  const ground = `${material.join("\n")}\n${wuText}\n${figures}`;
+  const hotspots: Hotspot[] = hot.map((h) => {
+    const n = w?.hotspots?.find((x) => countyCodeOf(x.county) === h.code);
+    return { code: h.code, county: h.name, level: h.level, headline: clean(n?.headline).slice(0, 160), note: clean(n?.note) };
+  });
+  const level = (EL_LEVELS as readonly string[]).includes(w?.risk ?? "") ? (w!.risk as ElLevel) : stats.violent >= 25 || stats.deaths >= 10 ? "High" : stats.events ? "Elevated" : "Moderate";
+  return {
+    version: 1,
+    country: "KE",
+    countryName: "Kenya",
+    electionDay: "2027-08-10",
+    electionName: "2027 General Election",
+    from,
+    to,
+    title: clean(w?.title) || "Kenya's road to 2027: violence, incitement and the electoral calendar",
+    generatedAt: new Date().toISOString(),
+    writtenBy: w ? "model" : "figures",
+    executiveSummary: (w?.executive_summary ?? []).map(clean).filter(Boolean).slice(0, 4),
+    risk: level,
+    riskNote: clean(w?.risk_note),
+    events,
+    stats,
+    violence: (w?.violence ?? []).slice(0, 3).map((a, i) => article(a, i, "v", figures)),
+    hotspots,
+    developments: (w?.developments ?? []).slice(0, 4).map((a, i) => article(a, i, "d", ground)),
+    writeups,
+    timeline,
+    outlook: clean(w?.outlook),
+    indicators: (w?.indicators ?? []).map(clean).filter(Boolean).slice(0, 8),
+    collection: { watchReports: watch.reports, lensRecords: lens.length, candidates: cands.length, kept: events.length, merged: watch.list.length + lens.length - cands.length, curated, topUp },
+    sectionOrder: guide?.prefs.electionOrder,
+    edited: null,
+  };
+}
+
+// ── Storage ──────────────────────────────────────────────────────────────
+
+export interface ElectionRow {
+  id: string;
+  country_code: string;
+  period_from: string;
+  period_to: string;
+  status: "pending" | "ready" | "failed";
+  content: string | null;
+  writeups: string | null;
+  error: string | null;
+  created_by: string | null;
+  created_at: string;
+  written_at: string | null;
+  edited_at: string | null;
+}
+
+let ready = false;
+export async function ensureElectionReportTables(env: Env): Promise<void> {
+  if (ready) return;
+  await env.DB.batch([
+    env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS election_reports (id TEXT PRIMARY KEY, country_code TEXT NOT NULL, period_from TEXT NOT NULL, period_to TEXT NOT NULL, status TEXT NOT NULL, content TEXT, writeups TEXT, error TEXT, created_by TEXT, created_at TEXT NOT NULL, written_at TEXT, edited_at TEXT, edited_by TEXT)"
+    ),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS election_reports_country ON election_reports (country_code, created_at)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS election_report_shares (token TEXT PRIMARY KEY, report_id TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL, revoked_at TEXT)"),
+  ]);
+  ready = true;
+}
+
+export async function listElectionReports(env: Env) {
+  await ensureElectionReportTables(env);
+  return (await env.DB.prepare("SELECT id, country_code, period_from, period_to, status, error, created_at, written_at, edited_at FROM election_reports ORDER BY created_at DESC LIMIT 60").all()).results ?? [];
+}
+export async function getElectionReport(env: Env, id: string): Promise<ElectionRow | null> {
+  await ensureElectionReportTables(env);
+  return env.DB.prepare("SELECT * FROM election_reports WHERE id = ?").bind(id).first<ElectionRow>();
+}
+/** The write-ups the analyst gave last time, to start from. */
+export async function lastWriteups(env: Env, country = "KE"): Promise<string> {
+  await ensureElectionReportTables(env);
+  return (await env.DB.prepare("SELECT writeups FROM election_reports WHERE country_code = ? AND writeups IS NOT NULL AND writeups != '' ORDER BY created_at DESC LIMIT 1").bind(country).first<{ writeups: string }>())?.writeups ?? "";
+}
+
+export async function writeElectionReport(env: Env, opts: { days: number; writeups: string; by: string | null; topUp?: boolean }): Promise<ElectionRow> {
+  await ensureElectionReportTables(env);
+  const to = new Date().toISOString().slice(0, 10);
+  const from = shift(to, -(opts.days - 1));
+  const id = newId();
+  await env.DB.prepare("INSERT INTO election_reports (id, country_code, period_from, period_to, status, writeups, created_by, created_at) VALUES (?,?,?,?,'pending',?,?,?)").bind(id, "KE", from, to, opts.writeups, opts.by, new Date().toISOString()).run();
+  try {
+    const content = await composeElection(env, { from, to, writeups: opts.writeups, topUp: opts.topUp });
+    await env.DB.prepare("UPDATE election_reports SET status = 'ready', content = ?, written_at = ? WHERE id = ?").bind(JSON.stringify(content), new Date().toISOString(), id).run();
+  } catch (err) {
+    console.error("[election-report] failed", err);
+    await env.DB.prepare("UPDATE election_reports SET status = 'failed', error = ? WHERE id = ?").bind(err instanceof Error ? err.message : String(err), id).run();
+  }
+  return (await getElectionReport(env, id))!;
+}
+
+// ── Editing on the page ──────────────────────────────────────────────────
+
+export const EL_SECTIONS = ["timeline", "violence", "hotspots", "writeups", "developments", "outlook"];
+
+/**
+ * What the analyst typed, changed and moved on the page: a text at a path is set only where the content already
+ * holds a text (or a list of texts); emptied paragraphs and bullets go.
+ */
+export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<string, string>; cycles?: Record<string, string>; order?: { sec?: string[]; art?: string[] } }, by: string): ElectionContent {
+  const out = structuredClone(c) as ElectionContent;
+  const isText = new Set(["title", "executiveSummary", "riskNote", "outlook", "indicators", "violence", "developments", "hotspots", "writeups", "timeline"]);
+  for (const [path, raw] of Object.entries(e.paths ?? {})) {
+    const k = path.split(".");
+    if (!isText.has(k[0])) continue;
+    let node: unknown = out;
+    for (let i = 0; i < k.length - 1; i++) node = (node as Record<string, unknown> | undefined)?.[k[i]];
+    const last = k[k.length - 1];
+    if (!node || typeof node !== "object") continue;
+    const v = String(raw).replace(/ /g, " ").trim().slice(0, 8000);
+    if (Array.isArray(node)) {
+      const j = Number(last);
+      if (!Number.isInteger(j) || j < 0 || j > node.length) continue;
+      if (j < node.length && typeof node[j] !== "string") continue;
+      if (j === node.length && node.length && typeof node[0] !== "string") continue;
+      node[j] = v;
+    } else if (typeof (node as Record<string, unknown>)[last] === "string") (node as Record<string, unknown>)[last] = last === "title" && !v ? (node as Record<string, string>)[last] : v;
+  }
+  for (const [path, v] of Object.entries(e.cycles ?? {})) {
+    if (!(EL_LEVELS as readonly string[]).includes(v)) continue;
+    const k = path.split(".");
+    if (k[0] === "risk") out.risk = v as ElLevel;
+    else if (k[0] === "hotspots" && out.hotspots[Number(k[1])]) out.hotspots[Number(k[1])].level = v as ElLevel;
+  }
+  const keep = (a: string[]) => a.filter((x) => x.trim());
+  out.executiveSummary = keep(out.executiveSummary);
+  out.indicators = keep(out.indicators);
+  for (const a of [...out.violence, ...out.developments]) [a.paragraphs, a.reflections] = [keep(a.paragraphs), keep(a.reflections)];
+  for (const s of out.writeups) {
+    s.intro = keep(s.intro);
+    for (const a of s.articles) a.paragraphs = keep(a.paragraphs);
+  }
+  const o = e.order ?? {};
+  if (o.sec?.length) out.sectionOrder = o.sec.filter((k) => EL_SECTIONS.includes(k) || /^w\d+$/.test(k));
+  if (o.art?.length) {
+    const pos = new Map(o.art.map((id, i) => [id, i]));
+    const sort = <T extends { id: string }>(a: T[]) => [...a].sort((x, y) => (pos.get(x.id) ?? 999) - (pos.get(y.id) ?? 999));
+    out.violence = sort(out.violence);
+    out.developments = sort(out.developments);
+    for (const s of out.writeups) s.articles = sort(s.articles);
+  }
+  out.edited = { by, at: new Date().toISOString() };
+  return out;
+}
+
+/** The written parts by where they sit, for the house style to learn from. */
+export function electionTexts(c: ElectionContent): Record<string, string> {
+  const out: Record<string, string> = { title: c.title, outlook: c.outlook, "risk note": c.riskNote };
+  c.executiveSummary.forEach((p, i) => (out[`executive summary ${i + 1}`] = p));
+  for (const a of [...c.violence, ...c.developments]) {
+    out[`${a.id} title`] = a.title;
+    a.paragraphs.forEach((p, i) => (out[`${a.id} paragraph ${i + 1}`] = p));
+    a.reflections.forEach((p, i) => (out[`${a.id} reflection ${i + 1}`] = p));
+  }
+  c.hotspots.forEach((h) => (out[`hotspot ${h.county}`] = h.note));
+  c.indicators.forEach((x, i) => (out[`indicator ${i + 1}`] = x));
+  return out;
+}
