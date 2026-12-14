@@ -27,6 +27,17 @@ const INDICATOR_TACTIC: Record<string, string> = {
  * day in the data, not a quiet day on the ground: reporting may lag or be missing.
  */
 
+/** Text kept whole: never cut in the middle of a word or sentence. Over `max` characters, it ends at the last full
+ * sentence that fits (14 Dec 2026: summaries in the digest were cut off mid-word). */
+export function wholeSentences(text: string, max: number): string {
+  const t = text.trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+  if (end > max * 0.4) return cut.slice(0, end + 1);
+  return `${cut.slice(0, cut.lastIndexOf(" ")).replace(/[,;:]$/, "")}…`;
+}
+
 export type ActorGroup = "Non-State Armed Group (NSAG)" | "Security Forces" | "Criminal" | "Tribal" | "Militia" | "Other";
 export const ACTOR_COLOR: Record<ActorGroup, string> = {
   "Non-State Armed Group (NSAG)": "#dc2626",
@@ -366,7 +377,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
         ORDER BY CASE level WHEN 'critical' THEN 0 WHEN 'elevated' THEN 1 ELSE 2 END, last_event_date DESC LIMIT 40`
     ).bind(shift(day, -6), day, day, shift(day, -6), shift(day, -6), day).all<{ id: string; level: string; headline: string | null; summary: string | null; location_label: string | null; admin1: string | null; country_name: string; lat: number; lon: number }>();
     escalations = (r.results ?? []).map((e) => ({
-      id: e.id, level: e.level, headline: clean(e.headline) || "Escalation", summary: clean(e.summary).slice(0, 420),
+      id: e.id, level: e.level, headline: clean(e.headline) || "Escalation", summary: wholeSentences(clean(e.summary), 1400),
       place: [e.location_label, e.admin1].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "), country: e.country_name, lat: e.lat, lon: e.lon,
     }));
   } catch {
