@@ -34,7 +34,7 @@ async function livePage(env: Env, origin: string, days: number, editable: boolea
   await seedStoreFromReports(env).catch(() => 0);
   // Not brought up to date in the last hour (the schedule may not have reached it): do it now, in the background.
   const last = await lastRefresh(env).catch(() => null);
-  if (ctx && (!last || Date.now() - Date.parse(last) > 3_600_000)) ctx.waitUntil(refreshElectionIncidents(env, { from: dayShift(-89), to, max: 40 }).catch((e) => console.error("[election-incidents]", e)));
+  if (ctx && (!last || Date.now() - Date.parse(last) > 3_600_000)) ctx.waitUntil(refreshElectionIncidents(env, { from: dayShift(-89), to, max: 70 }).catch((e) => console.error("[election-incidents]", e)));
   const events = await storedIncidents(env, from, to);
   const updatedAt = (await env.DB.prepare("SELECT MAX(updated_at) AS t FROM election_incidents").first<{ t: string | null }>())?.t ?? null;
   const tileBase = (await maptilerKey(env).catch(() => null)) ? `${origin}/api/basemap/tile` : undefined;
