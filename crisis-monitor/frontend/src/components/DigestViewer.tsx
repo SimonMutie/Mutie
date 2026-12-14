@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, type DigestSummary } from "../api";
 import AssessmentViewer from "./AssessmentViewer";
+import ScenarioStudio from "./ScenarioStudio";
 
 /**
  * Daily country digests (backend lib/dailyDigest.ts): yesterday's major security, political and humanitarian
@@ -49,6 +50,12 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
   const frame = useRef<HTMLIFrameElement>(null);
   // The other product: the weekly or monthly analysis report (components/AssessmentViewer.tsx), opened on the kind chosen.
   const [assessments, setAssessments] = useState<null | "week" | "month">(null);
+  const [scenarios, setScenarios] = useState(false);
+  /** Moves between the three products: the digest (here), the analysis reports and the scenario studio. */
+  const switchTo = (k: "digest" | "week" | "month" | "scenarios") => {
+    setScenarios(k === "scenarios");
+    setAssessments(k === "week" || k === "month" ? k : null);
+  };
 
   const loadList = useCallback(async () => {
     const r = await api.digests();
@@ -177,7 +184,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(5,9,18,0.72)", zIndex: 3000, display: "flex", padding: 20 }}>
       <div onClick={(e) => e.stopPropagation()} style={{ flex: 1, display: "flex", flexDirection: "column", maxWidth: 1000, margin: "0 auto", background: "#141b2b", borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)", overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap", color: "#e6e9ef" }}>
-          <ProductSwitch current="digest" onPick={(k) => k !== "digest" && setAssessments(k)} />
+          <ProductSwitch current="digest" onPick={(k) => k !== "digest" && switchTo(k)} />
           <select
             value={id ?? ""}
             onChange={(e) => setId(e.target.value || null)}
@@ -241,7 +248,8 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
           {html && <iframe ref={frame} title={fileName} srcDoc={html} sandbox="allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox" style={{ width: "100%", height: "100%", border: 0 }} />}
         </div>
       </div>
-      {assessments && <AssessmentViewer isAdmin={isAdmin} initialKind={assessments} initialCountry={pick} onClose={() => setAssessments(null)} />}
+      {assessments && <AssessmentViewer isAdmin={isAdmin} initialKind={assessments} initialCountry={pick} onClose={() => setAssessments(null)} onSwitch={switchTo} />}
+      {scenarios && <ScenarioStudio isAdmin={isAdmin} initialCountry={pick} onClose={() => setScenarios(false)} onSwitch={switchTo} />}
     </div>,
     document.body
   );
@@ -251,15 +259,18 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
  * The two products, chosen at the top of both viewers: the daily digest (the day's developments, every morning) and
  * the weekly or monthly analysis report (key-incident map, statistics, strategic context, regions at a glance).
  */
-export function ProductSwitch({ current, onPick }: { current: "digest" | "analysis"; onPick: (k: "digest" | "week" | "month") => void }) {
+export function ProductSwitch({ current, onPick }: { current: "digest" | "analysis" | "scenarios"; onPick: (k: "digest" | "week" | "month" | "scenarios") => void }) {
   const tab = (on: boolean, first: boolean): React.CSSProperties => ({ ...btn(on), borderRadius: first ? "6px 0 0 6px" : "0 6px 6px 0", fontWeight: on ? 700 : 500, padding: "7px 14px" });
   return (
     <span style={{ display: "inline-flex", marginRight: 6 }} role="tablist" aria-label="Report type">
       <button role="tab" aria-selected={current === "digest"} style={tab(current === "digest", true)} onClick={() => onPick("digest")} title="The day's security, political and humanitarian developments, every morning at 06:00">
         📰 Daily digest
       </button>
-      <button role="tab" aria-selected={current === "analysis"} style={tab(current === "analysis", false)} onClick={() => onPick("week")} title="Weekly or monthly analysis: key-incident map, the period in statistics, strategic context, regions at a glance">
+      <button role="tab" aria-selected={current === "analysis"} style={{ ...tab(current === "analysis", false), borderRadius: 0 }} onClick={() => onPick("week")} title="Weekly or monthly analysis: key-incident map, the period in statistics, strategic context, regions at a glance">
         🛰 Weekly / monthly analysis
+      </button>
+      <button role="tab" aria-selected={current === "scenarios"} style={tab(current === "scenarios", false)} onClick={() => onPick("scenarios")} title="Scenario analysis: plausible futures, impacts, red-team validation, simulation, actions, an exercise pack and live signposts">
+        🧭 Scenario analysis
       </button>
     </span>
   );
