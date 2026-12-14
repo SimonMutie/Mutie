@@ -47,7 +47,8 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
-  const [assessments, setAssessments] = useState(false);
+  // The other product: the weekly or monthly analysis report (components/AssessmentViewer.tsx), opened on the kind chosen.
+  const [assessments, setAssessments] = useState<null | "week" | "month">(null);
 
   const loadList = useCallback(async () => {
     const r = await api.digests();
@@ -176,10 +177,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(5,9,18,0.72)", zIndex: 3000, display: "flex", padding: 20 }}>
       <div onClick={(e) => e.stopPropagation()} style={{ flex: 1, display: "flex", flexDirection: "column", maxWidth: 1000, margin: "0 auto", background: "#141b2b", borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)", overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap", color: "#e6e9ef" }}>
-          <b style={{ fontSize: 14, marginRight: 6 }}>📰 Daily Digests</b>
-          <button style={btn(true)} onClick={() => setAssessments(true)} title="Weekly and monthly security assessments: key-incident map, statistics, strategic context and regions at a glance">
-            Weekly &amp; monthly assessments
-          </button>
+          <ProductSwitch current="digest" onPick={(k) => k !== "digest" && setAssessments(k)} />
           <select
             value={id ?? ""}
             onChange={(e) => setId(e.target.value || null)}
@@ -213,7 +211,8 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
         </div>
         {isAdmin && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap", color: "#c9d1dd", fontSize: 12.5, background: "#111827" }}>
-            <span style={{ fontSize: 11, letterSpacing: "0.12em", fontWeight: 700, color: "#8b93a3" }}>WRITE A DIGEST NOW</span>
+            <span style={{ fontSize: 11, letterSpacing: "0.12em", fontWeight: 700, color: "#8b93a3" }}>WRITE NOW</span>
+            <TypePicker current="digest" onPick={(k) => k !== "digest" && setAssessments(k)} />
             <select value={pick} onChange={(e) => setPick(e.target.value)} style={{ ...btn(), padding: "6px 8px", background: "#1d2638" }} aria-label="Country">
               {(available.length ? available : [{ code: "SS", name: "South Sudan" }]).map((a) => (
                 <option key={a.code} value={a.code}>{a.name}</option>
@@ -227,7 +226,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
               ))}
             </span>
             <button style={{ ...btn(true), fontWeight: 700 }} disabled={!!busy} onClick={() => void writeNow()}>
-              {busy === "write" ? "Writing…" : "Write now"}
+              {busy === "write" ? "Writing…" : "Write the digest"}
             </button>
             <label style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 8, cursor: "pointer" }} title="Write this country's digest every morning and send it to its followers at 06:00">
               <input type="checkbox" checked={countries.includes(pick)} disabled={busy === "daily"} onChange={() => void toggleDaily()} />
@@ -242,8 +241,40 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
           {html && <iframe ref={frame} title={fileName} srcDoc={html} sandbox="allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox" style={{ width: "100%", height: "100%", border: 0 }} />}
         </div>
       </div>
-      {assessments && <AssessmentViewer isAdmin={isAdmin} onClose={() => setAssessments(false)} />}
+      {assessments && <AssessmentViewer isAdmin={isAdmin} initialKind={assessments} initialCountry={pick} onClose={() => setAssessments(null)} />}
     </div>,
     document.body
+  );
+}
+
+/**
+ * The two products, chosen at the top of both viewers: the daily digest (the day's developments, every morning) and
+ * the weekly or monthly analysis report (key-incident map, statistics, strategic context, regions at a glance).
+ */
+export function ProductSwitch({ current, onPick }: { current: "digest" | "analysis"; onPick: (k: "digest" | "week" | "month") => void }) {
+  const tab = (on: boolean, first: boolean): React.CSSProperties => ({ ...btn(on), borderRadius: first ? "6px 0 0 6px" : "0 6px 6px 0", fontWeight: on ? 700 : 500, padding: "7px 14px" });
+  return (
+    <span style={{ display: "inline-flex", marginRight: 6 }} role="tablist" aria-label="Report type">
+      <button role="tab" aria-selected={current === "digest"} style={tab(current === "digest", true)} onClick={() => onPick("digest")} title="The day's security, political and humanitarian developments, every morning at 06:00">
+        📰 Daily digest
+      </button>
+      <button role="tab" aria-selected={current === "analysis"} style={tab(current === "analysis", false)} onClick={() => onPick("week")} title="Weekly or monthly analysis: key-incident map, the period in statistics, strategic context, regions at a glance">
+        🛰 Weekly / monthly analysis
+      </button>
+    </span>
+  );
+}
+
+/** What to write: a daily digest, a weekly analysis report or a monthly one. */
+export function TypePicker({ current, onPick }: { current: "digest" | "week" | "month"; onPick: (k: "digest" | "week" | "month") => void }) {
+  const opts = [["digest", "Daily digest"], ["week", "Weekly analysis"], ["month", "Monthly analysis"]] as const;
+  return (
+    <span style={{ display: "inline-flex" }} aria-label="What to write">
+      {opts.map(([k, label], i) => (
+        <button key={k} style={{ ...btn(current === k), borderRadius: i === 0 ? "6px 0 0 6px" : i === opts.length - 1 ? "0 6px 6px 0" : 0, fontWeight: current === k ? 700 : 500 }} onClick={() => onPick(k)}>
+          {label}
+        </button>
+      ))}
+    </span>
   );
 }
