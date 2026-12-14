@@ -8,6 +8,30 @@ import {
 } from "../lib/dailyDigest";
 import { isReviewCountry } from "../lib/reviewCollector";
 import { AFRICA_GEO_COUNTRIES } from "../lib/africaGeo";
+import { BASEMAP_STYLE, maptilerKey, servable, tileBytes } from "../lib/basemap";
+
+/** Base-map tiles for the digest maps, for anyone (shared digests too): only the Lens's own style and region. */
+export const basemapRouter = new Hono<{ Bindings: Env }>();
+basemapRouter.get("/tile/:style/:z/:x/:yjpg", async (c) => {
+  const [style, z, x] = [c.req.param("style"), Number(c.req.param("z")), Number(c.req.param("x"))];
+  const y = Number(c.req.param("yjpg").replace(/\.jpg$/, ""));
+  if (style !== BASEMAP_STYLE || !servable(style, z, x, y)) return c.text("Not found", 404);
+  const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+  const hit = await cache?.match(c.req.raw).catch(() => undefined);
+  if (hit) return hit;
+  const referer = c.req.header("Referer");
+  let origin: string | null = c.req.header("Origin") ?? null;
+  try {
+    origin ??= referer ? new URL(referer).origin : null;
+  } catch {
+    /* no origin */
+  }
+  const bytes = await tileBytes(c.env, style, z, x, y, origin);
+  if (!bytes) return c.text("Tile unavailable", 502);
+  const res = new Response(bytes, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=2592000, immutable", "Access-Control-Allow-Origin": "*" } });
+  await cache?.put(c.req.raw, res.clone()).catch(() => undefined);
+  return res;
+});
 
 /** Daily country digests: read, follow, and (admins) choose the countries and write one now. */
 export const digestsRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }>();
@@ -23,12 +47,16 @@ digestsRouter.get("/", async (c) => {
   return c.json({ digests, countries, following, available });
 });
 
-/** The digest's page and the data its interactive PDF is built from. */
-function digestPayload(content: DigestContent | null) {
+/**
+ * The digest's page and the data its interactive PDF is built from. Its maps sit on MapTiler base maps when the
+ * platform has a MapTiler key: the tiles come from this Worker (/api/basemap/tile, lib/basemap.ts).
+ */
+async function digestPayload(env: Env, content: DigestContent | null, apiOrigin: string) {
   if (!content) return { html: null, pdf: null };
-  const l = digestLayout(content);
+  const tileBase = (await maptilerKey(env).catch(() => null)) ? `${apiOrigin}/api/basemap/tile` : undefined;
+  const l = digestLayout(content, tileBase);
   return {
-    html: digestHtml(content),
+    html: digestHtml(content, tileBase),
     pdf: { content: { ...content, entries: l.ordered }, map: l.map, dashboard: l.dashboard, roads: l.roads, threat: l.threat, regional: l.regional, warnings: l.warnings },
   };
 }
@@ -43,7 +71,7 @@ digestsRouter.get("/:id", async (c) => {
   return c.json({
     share: share ? `/shared-digest/${share.token}` : null,
     digest: { id: row.id, country_code: row.country_code, day: row.day, status: row.status, error: row.error, written_at: row.written_at },
-    ...digestPayload(content),
+    ...(await digestPayload(c.env, content, new URL(c.req.url).origin)),
     following: await isFollowing(c.env, c.get("userId"), row.country_code),
   });
 });
@@ -72,7 +100,7 @@ publicDigestsRouter.get("/:token", async (c) => {
   const row = share ? await getDigest(c.env, share.digest_id) : null;
   if (!row?.content) return c.json({ error: "This link is not active." }, 404);
   const content = JSON.parse(row.content) as DigestContent;
-  return c.json({ title: `${content.country === CONTINENT ? "Africa" : content.countryName} Daily Intelligence Brief`, day: row.day, ...digestPayload(content) });
+  return c.json({ title: `${content.country === CONTINENT ? "Africa" : content.countryName} Daily Intelligence Brief`, day: row.day, ...(await digestPayload(c.env, content, new URL(c.req.url).origin)) });
 });
 
 const followSchema = z.object({ country: z.string().min(2).max(3), following: z.boolean() });
