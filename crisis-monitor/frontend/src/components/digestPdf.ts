@@ -47,7 +47,7 @@ export interface DigestPdfData {
       overall: string;
       basis: string;
       corridors: { name: string; level: string; trend: string; week: number; lastWeek: number; lengthKm: number; approximate: boolean; advice: string }[];
-      areas: { place: string; country: string; level: string; week: number; lastWeek: number; threat: string }[];
+      areas: { place: string; country: string; level: string; week: number; lastWeek: number; threat: string; threats?: string[]; advice?: string }[];
     };
   };
   roads?: string | null;
@@ -104,7 +104,40 @@ const regionName = (() => {
 })();
 const countryName = (c: string | null) => (c === "AFR" ? "Africa" : regionName(c));
 
-async function svgToPng(svg: string, w: number, h: number, scale = 2.2): Promise<Uint8Array> {
+/**
+ * The map's MapTiler base-map tiles put into the SVG itself: an SVG drawn as an image loads nothing from the web, so
+ * each tile is fetched and written in as data. A tile that fails leaves that square of the map plain.
+ */
+async function inlineTiles(svg: string): Promise<string> {
+  const urls = [...new Set([...svg.matchAll(/<image class="mtile"[^>]*? href="([^"]+)"/g)].map((m) => m[1]))];
+  if (!urls.length) return svg;
+  const data = new Map<string, string>();
+  await Promise.all(
+    urls.map(async (u) => {
+      try {
+        const r = await fetch(u);
+        if (!r.ok) return;
+        const b = await r.blob();
+        data.set(u, await new Promise<string>((ok, fail) => {
+          const fr = new FileReader();
+          fr.onload = () => ok(String(fr.result));
+          fr.onerror = () => fail(fr.error);
+          fr.readAsDataURL(b);
+        }));
+      } catch {
+        /* that tile stays out */
+      }
+    })
+  );
+  return svg.replace(/<image class="mtile"[^>]*?\/>/g, (tag) => {
+    const u = /href="([^"]+)"/.exec(tag)?.[1];
+    const d = u ? data.get(u) : undefined;
+    return d ? tag.split(u!).join(d) : "";
+  });
+}
+
+async function svgToPng(svg0: string, w: number, h: number, scale = 2.2): Promise<Uint8Array> {
+  const svg = await inlineTiles(svg0);
   // The finished state of every chart and map: animations off (a PDF cannot play them; the online version does).
   const sized = svg
     .replace(/<svg ([^>]*)>/, `<svg width="${Math.round(w * scale)}" height="${Math.round(h * scale)}" $1><style>*{animation:none!important;transition:none!important}</style>`);
@@ -285,7 +318,7 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     });
     if (c.travel) {
       w.page.drawText("TRAVEL RISK", { x: gx, y: w.H - 84, size: 7, font: bold, color: GOLD });
-      w.page.drawText(c.travel.overall.toUpperCase(), { x: gx + 60, y: w.H - 84, size: 7.5, font: bold, color: hex(LEVEL_COLOR[c.travel.overall] ?? "#ffffff") });
+      w.page.drawText((TRAVEL_LABEL[c.travel.overall] ?? c.travel.overall).toUpperCase(), { x: gx + 60, y: w.H - 84, size: 7.5, font: bold, color: hex(LEVEL_COLOR[c.travel.overall] ?? "#ffffff") });
     }
   }
   if (data.shareUrl) {
@@ -507,7 +540,7 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
   // Travel risk.
   if (c.travel) {
     const t = c.travel;
-    w.heading("•", `Travel risk - ${t.overall}`, "#7a3b0c");
+    w.heading("•", `Travel risk - ${TRAVEL_LABEL[t.overall] ?? t.overall}`, "#7a3b0c");
     w.text(t.basis, { size: 8.5, color: MUTE, gap: 8 });
     if (data.roads) {
       const [rw, rh] = svgSize(data.roads);
@@ -520,16 +553,19 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     for (const r of t.corridors.filter((x) => x.level !== "Low")) {
       w.ensure(46);
       const top = w.y;
-      w.text(`${r.name}  -  ${r.level.toUpperCase()}  (${r.trend === "up" ? "rising" : r.trend === "down" ? "easing" : "steady"}; ${r.week} incidents this week, ${r.lastWeek} the week before)`, { x: w.M + 10, font: bold, size: 9.5, gap: 1 });
+      w.text(`${r.name}  -  ${(TRAVEL_LABEL[r.level] ?? r.level).toUpperCase()}  (${r.trend === "up" ? "rising" : r.trend === "down" ? "easing" : "steady"}; ${r.week} incidents this week, ${r.lastWeek} the week before)`, { x: w.M + 10, font: bold, size: 9.5, gap: 1 });
       w.text(r.advice, { x: w.M + 10, size: 9, color: hex("#26313d"), gap: 4 });
       w.page.drawRectangle({ x: w.M, y: w.y + 2, width: 3, height: top - w.y - 2, color: hex(LEVEL_COLOR[r.level]) });
       w.y -= 4;
     }
     const quiet = t.corridors.filter((x) => x.level === "Low");
-    if (quiet.length) w.text(`No incident recorded near these roads in the past two weeks: ${quiet.map((q) => q.name).join(", ")}. Normal precautions; avoid night travel.`, { size: 9, gap: 8 });
+    if (quiet.length) w.text(`No incident recorded near these roads in the past two weeks: ${quiet.map((q) => q.name).join(", ")}. Normal precautions: keep windows up and doors locked, avoid travel after dark and keep to the main roads.`, { size: 9, gap: 8 });
     if (t.areas.length) {
       w.sub("Areas, past 7 days");
-      for (const a of t.areas) w.text(`${a.level.toUpperCase()}  ${a.place}, ${a.country}: ${a.week} incidents (${a.lastWeek} the week before)${a.threat ? `, mainly ${a.threat.toLowerCase()}` : ""}`, { size: 9, gap: 2, color: hex(a.level === "Low" ? "#26313d" : LEVEL_COLOR[a.level]) });
+      for (const a of t.areas) {
+        w.text(`${(TRAVEL_LABEL[a.level] ?? a.level).toUpperCase()}  ${a.place}, ${a.country}: ${a.week} incidents (${a.lastWeek} the week before)${a.threats?.length ? `; ${a.threats.slice(0, 3).join(", ")}` : a.threat ? `, mainly ${a.threat.toLowerCase()}` : ""}`, { size: 9, gap: 1, color: hex(a.level === "Low" ? "#26313d" : LEVEL_COLOR[a.level]), font: bold });
+        if (a.advice) w.text(a.advice, { size: 8.6, gap: 5, color: hex("#334155") });
+      }
     }
   }
 
@@ -599,22 +635,8 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
     w.heading(String(++no), "Developments to Watch (next 24-72 hours)", "#334155");
     for (const x of c.watch) w.text(`•  ${x}`, { size: 9.5, gap: 3 });
   }
-  if (c.coverage) {
-    const cv = c.coverage;
-    w.heading(String(++no), "Collection & Coverage Gaps", "#475569");
-    const items = [
-      `${cv.itemsScanned} reports of the day read from ${cv.outlets} outlets, through the platform's feeds${cv.feeds ? "" : " (unavailable today)"} and ${cv.searches} news searches${cv.searchesFailed ? `, of which ${cv.searchesFailed} returned nothing` : ""}.`,
-      `Languages found in the day's reports: ${cv.languages.join(", ")}.`,
-      ...(cv.thinSections.length ? [`Thin coverage: ${cv.thinSections.join(", ")}.`] : []),
-      ...(cv.unlocated ? [`${cv.unlocated} security developments could not be placed precisely on the map.`] : []),
-      ...(cv.conflicting ? [`${cv.conflicting} developments have conflicting accounts, marked in the text.`] : []),
-      ...cv.notes,
-      "A lack of reporting is never confirmation that nothing happened.",
-    ];
-    for (const x of items) w.text(`•  ${x}`, { size: 9.2, gap: 3 });
-  }
   w.y -= 8;
-  w.text("Summaries and assessments are machine-written from the reports listed and the Lens's own conflict monitoring; check the sources before acting on them. Confidence ratings describe the claims, not the outlets.", { size: 7.8, color: MUTE });
+  w.text("This report is machine researched and analyst curated to ensure accuracy and alignment with reality.", { size: 9.5, color: MUTE, gap: 4 });
 
   writeMapDetails();
 
@@ -639,6 +661,8 @@ export async function buildDigestPdf(data: DigestPdfData): Promise<Uint8Array> {
 }
 
 interface Spot { id: string; kind: string; rect: [number, number, number, number]; title: string; kicker: string; lines: string[]; meta: string[]; full: string; url: string | null; color: string }
+/** What the travel levels are called in the digest (lib/travelRisk.ts TRAVEL_LABEL). */
+const TRAVEL_LABEL: Record<string, string> = { Extreme: "Critical", High: "Elevated", Moderate: "Medium", Low: "Low" };
 const KICKER: Record<string, string> = { development: "Development", incident: "Incident", escalation: "Escalation / warning", road: "Road - travel risk" };
 
 /** The map's markers in page coordinates (incidents capped, so the page stays light). */
