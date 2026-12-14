@@ -532,20 +532,22 @@ const ELCSS = `
  * The live section of the Kenya Election spotlight: every kept incident of the period from the store, on the county
  * map with the statistics and the latest incidents. Admins can remove an incident here as in the report.
  */
-export function liveViolenceHtml(events: ElEvent[], from: string, to: string, opts: { tileBase?: string; editable?: boolean; updatedAt?: string | null } = {}): string {
+export function liveViolenceHtml(events: ElEvent[], from: string, to: string, opts: { tileBase?: string; editable?: boolean; updatedAt?: string | null; notes?: Record<string, string> } = {}): string {
   const E = !!opts.editable;
+  const A = attr(E);
+  const notes = opts.notes ?? {};
   const c = { events, stats: measure(events, from, to) };
   const s = c.stats;
   const latest = [...events].sort((a, b) => b.day.localeCompare(a.day));
   const days = Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000) + 1;
   // No hotspot county cards on the spotlight (14 Dec 2026): the map's hotspot layer shows the levels.
-  const kpis: [string, number][] = [["Incidents", s.events], ["Deaths", s.deaths], ["Injured", s.injured], ["Counties affected", s.counties], ["Incitement & arrests", s.incitement]];
+  const kpis: [string, number, string][] = [["Incidents", s.events, "incidents"], ["Deaths", s.deaths, "deaths"], ["Injured", s.injured, "injured"], ["Counties affected", s.counties, "counties"], ["Incitement & arrests", s.incitement, "incitement"]];
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Political violence and incitement — Kenya</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,700&display=swap" rel="stylesheet">
 <style>${CSS}${CSS2}${ELCSS}${LIVECSS}</style></head><body class="live"><main>
 <section class="sec">
 <div class="lvtop"><div class="lvhd"><span class="lvdot"></span><b>Live</b><span>${esc(span(from, to))} · politically motivated incidents only, each read and coded, each counted once${opts.updatedAt ? ` · updated ${esc(new Date(opts.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Nairobi" }))} EAT` : ""}</span></div>
-<div class="kpis">${kpis.map(([l, v], i) => `<div class="kpi rv" style="--i:${i};--c:${KPI_TONE[i]}"><span class="kl">${esc(l)}</span><b>${n0(v)}</b></div>`).join("")}</div></div>
+<div class="kpis" style="grid-template-columns:${kpis.map(([, , k]) => (notes[k] ? "2.1fr" : "1fr")).join(" ")}">${kpis.map(([l, v, k], i) => `<div class="kpi rv" style="--i:${i};--c:${KPI_TONE[i]}"><span class="kl">${esc(l)}</span><div class="kv"><b>${n0(v)}</b>${notes[k] || E ? `<span class="kn"${A.edit(`notes.${k}`)}>${esc(notes[k] ?? "")}</span>` : ""}</div></div>`).join("")}</div></div>
 ${s.events ? violencePanels(c, opts.tileBase, E, true, days) : `<p class="none">No incident has been recorded in the period yet.</p>`}
 ${latest.length ? `<h4 class="sub" id="chronology">INCIDENT CHRONOLOGY · newest first${E ? " · click any part of an incident to correct it (date as YYYY-MM-DD, county by name; click the kind, who or whom to change them); ✕ removes it" : ""}</h4><table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>Who → whom</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${latest
     .map((e) => incidentRow(e, E, true))
@@ -566,7 +568,11 @@ body.live{background:transparent}.live main{max-width:none;box-shadow:none;backg
 .lvtop .kpis{margin:0;gap:12px}.lvtop .kpi{position:relative;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-top:0;border-radius:8px;padding:14px 16px 12px;overflow:hidden}
 .lvtop .kpi::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--c)}
 .lvtop .kl{color:#b9c6d8;font-size:10px;line-height:1.35}.lvtop .kpi b{color:#fff;font-size:38px}.lvtop .kpi:first-child b{color:var(--c)}
-.lvtop .kpi:nth-child(2) b{color:#ff8a80}.lvfoot{font-size:11.5px;color:var(--mute);margin:14px 0 0}
+.lvtop .kpi:nth-child(2) b{color:#ff8a80}
+.lvtop .kv{display:flex;align-items:center;gap:12px}.lvtop .kv b{flex:none}.lvtop .kn{font-size:11.5px;line-height:1.4;max-width:30ch;color:#d6deea;font-style:italic}
+.editing .lvtop .kn{min-width:6em}
+.lvtop .kpi{display:flex;flex-direction:column;justify-content:space-between;gap:6px}
+@media (max-width:700px){.lvtop .kpis{grid-template-columns:1fr 1fr!important}}.lvfoot{font-size:11.5px;color:var(--mute);margin:14px 0 0}
 .live .rv{animation:none}
 .lyrs{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:8px 12px;background:#fff;border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink2)}.lyrs span{font-size:10px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}.lyrs label{display:inline-flex;gap:5px;align-items:center;cursor:pointer}
 body:has(#ly-dots:not(:checked)) .lyr-dots,body:has(#ly-shade:not(:checked)) .lyr-shade,body:has(#ly-risk:not(:checked)) .lyr-risk,body:has(#ly-risk:not(:checked)) .lyr-riskkey{display:none}
