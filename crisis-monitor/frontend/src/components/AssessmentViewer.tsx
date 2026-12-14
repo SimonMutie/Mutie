@@ -222,6 +222,10 @@ function Editor({ content, busy, onSave, onCancel }: { content: AssessmentConten
     outlook: content.outlook,
     indicators: [...content.indicators],
     summary: (content.summary ?? []).map((x) => ({ ...x })),
+    // The second page's prose; an older report starts from its bottom line, judgements and summary points.
+    executiveSummary: content.executiveSummary?.length
+      ? [...content.executiveSummary]
+      : [content.bluf, content.keyJudgements.map((k) => k.text).join(" "), (content.summary ?? []).map((x) => x.text).join(" ")].filter((x) => x && x.trim()),
     overview: [...(content.overview ?? [])],
     neighbours: content.neighbours ? { title: content.neighbours.title, paragraphs: [...content.neighbours.paragraphs], reflections: [...content.neighbours.reflections] } : null,
     domains: (content.domains ?? []).map((x) => ({ ...x })),
@@ -246,29 +250,15 @@ function Editor({ content, busy, onSave, onCancel }: { content: AssessmentConten
       <select value={d.overall} onChange={(e) => set({ overall: e.target.value as AssessmentLevel })} style={field}>
         {LEVELS.map((l) => <option key={l}>{l}</option>)}
       </select>
-      <H>BOTTOM LINE UP FRONT</H>
-      {area(d.bluf ?? "", (v) => set({ bluf: v }), 4)}
-      <H>KEY JUDGEMENTS</H>
-      {kjs.map((k, i) => (
-        <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 110px 28px", gap: 6, marginBottom: 6 }}>
-          {area(k.text, (v) => set({ keyJudgements: kjs.map((x, j) => (j === i ? { ...x, text: v } : x)) }), 2)}
-          <select value={k.confidence} onChange={(e) => set({ keyJudgements: kjs.map((x, j) => (j === i ? { ...x, confidence: e.target.value as AssessmentConfidence } : x)) })} style={field}>
-            {CONFS.map((c) => <option key={c}>{c}</option>)}
-          </select>
-          <button style={btn()} title="Remove" onClick={() => set({ keyJudgements: kjs.filter((_, j) => j !== i) })}>✕</button>
+      <H>EXECUTIVE SUMMARY (THE SECOND PAGE)</H>
+      {small("2 or 3 paragraphs of prose: key developments, patterns and trends, judgements in estimative language (likely, very likely…); no numbering or confidence labels")}
+      {(d.executiveSummary ?? []).map((p, i) => (
+        <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 28px", gap: 6, marginBottom: 6 }}>
+          {area(p, (v) => set({ executiveSummary: (d.executiveSummary ?? []).map((y, j) => (j === i ? v : y)) }), 7)}
+          <button style={btn()} title="Remove paragraph" onClick={() => set({ executiveSummary: (d.executiveSummary ?? []).filter((_, j) => j !== i) })}>✕</button>
         </div>
       ))}
-      <button style={btn()} onClick={() => set({ keyJudgements: [...kjs, { text: "", confidence: "Moderate" }] })}>+ Judgement</button>
-      <H>EXECUTIVE SUMMARY</H>
-      {small("Each point links to its section: overview, stats, article:1, region:<name>, neighbours, outlook")}
-      {(d.summary ?? []).map((x, i) => (
-        <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 130px 28px", gap: 6, marginBottom: 6 }}>
-          {area(x.text, (v) => set({ summary: (d.summary ?? []).map((y, j) => (j === i ? { ...y, text: v } : y)) }), 2)}
-          <input value={x.target} onChange={(e) => set({ summary: (d.summary ?? []).map((y, j) => (j === i ? { ...y, target: e.target.value } : y)) })} style={field} />
-          <button style={btn()} onClick={() => set({ summary: (d.summary ?? []).filter((_, j) => j !== i) })}>✕</button>
-        </div>
-      ))}
-      <button style={btn()} onClick={() => set({ summary: [...(d.summary ?? []), { text: "", target: "overview" }] })}>+ Summary point</button>
+      <button style={btn()} onClick={() => set({ executiveSummary: [...(d.executiveSummary ?? []), ""] })}>+ Paragraph</button>
       <H>THE PERIOD IN BRIEF</H>
       {(d.overview ?? []).map((p, i) => (
         <div key={i} style={{ marginBottom: 6 }}>{area(p, (v) => set({ overview: (d.overview ?? []).map((y, j) => (j === i ? v : y)) }), 4)}</div>
