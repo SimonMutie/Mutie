@@ -2304,6 +2304,9 @@ async function send(path: string, init: RequestInit | undefined, headers: Record
   const method = (init?.method ?? "GET").toUpperCase();
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(`${API_URL}${path}`, { headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) }, ...init });
+    // A session in use comes back renewed (backend middleware.ts): keep the fresh token.
+    const fresh = res.headers.get("X-Lens-Token");
+    if (fresh && authToken && fresh !== authToken && !shareViewToken) setToken(fresh);
     if (res.status !== 503 || !RETRYABLE.has(method) || attempt >= BUSY_RETRIES) return res;
     const after = Number(res.headers.get("Retry-After"));
     const wait = (Number.isFinite(after) && after > 0 ? after * 1000 : 1500) * 2 ** attempt + Math.random() * 400;
@@ -2324,7 +2327,16 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   if (shareViewToken) headers["X-Lens-Share"] = shareViewToken;
   else if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
-  const res = await (HEAVY_PATH.test(path) && (init?.method ?? "GET").toUpperCase() === "GET" ? heavySlot(() => send(path, init, headers)) : send(path, init, headers));
+  let res = await (HEAVY_PATH.test(path) && (init?.method ?? "GET").toUpperCase() === "GET" ? heavySlot(() => send(path, init, headers)) : send(path, init, headers));
+  // Signed in again in another tab while this one held an expired session: use the new sign-in and try once more,
+  // so work in progress (an edit being saved) is not lost.
+  if (res.status === 401 && !shareViewToken) {
+    const stored = localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (stored && stored !== authToken) {
+      authToken = stored;
+      res = await send(path, init, { ...headers, Authorization: `Bearer ${stored}` });
+    }
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     // Routes that wrap upstream calls (liveLayers.ts, socialListening.ts,
@@ -3077,7 +3089,8 @@ export const api = {
   houseStyleLearn: () => req<{ guide: HouseStyleGuide }>("/api/house-style/learn", { method: "POST" }),
   // Election analysis (backend routes/electionReports.ts).
   electionLive: (days: number, edit = false) => req<{ from: string; to: string; updatedAt: string | null; incidents: number; html: string }>(`/api/election-reports/live?days=${days}${edit ? "&edit=1" : ""}`),
-  electionLiveRemove: (removed: string[]) => req<{ ok: boolean; removed: number }>("/api/election-reports/live/remove", { method: "POST", body: JSON.stringify({ removed }) }),
+  electionLiveEdit: (changes: { removed?: string[]; paths?: Record<string, string>; cycles?: Record<string, string> }) => req<{ ok: boolean; removed: number; edited: number }>("/api/election-reports/live/edit", { method: "POST", body: JSON.stringify(changes) }),
+  electionAddIncident: (x: { reportId?: string; day: string; category: string; county: string; place?: string; title: string; summary: string; deaths?: number; injured?: number; sourceUrl?: string }) => req<{ ok: boolean; inReport?: boolean; html?: string }>("/api/election-reports/incidents", { method: "POST", body: JSON.stringify(x) }),
   electionReports: () => req<{ reports: ElectionReportSummary[]; writeups: string }>("/api/election-reports"),
   electionReport: (id: string) => req<{ report: ElectionReportSummary; title: string | null; html: string | null; share: string | null }>(`/api/election-reports/${id}`),
   electionForEditing: (id: string) => req<{ editHtml: string | null }>(`/api/election-reports/${id}?edit=1`),
