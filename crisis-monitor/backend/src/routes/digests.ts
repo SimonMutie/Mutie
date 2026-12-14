@@ -131,5 +131,7 @@ digestsRouter.post("/run", requireAdmin, async (c) => {
   const day = p.data.day === "today" ? eatDay(Date.now()) : p.data.day && p.data.day !== "yesterday" ? p.data.day : digestDayFor(Date.now());
   const row = await writeDigest(c.env, code, day);
   if (row.content) await deliverDigest(c.env, row, c.get("userId"));
-  return c.json({ digest: { id: row.id, status: row.status, error: row.error } }, row.content ? 200 : 502);
+  // A failure says why, so the page can show it (14 Dec 2026: it showed only "Request failed: 502").
+  if (!row.content) return c.json({ error: `The ${code === CONTINENT ? "Africa" : AFRICA_GEO_COUNTRIES[code]?.name ?? code} digest could not be written: ${row.error ?? "no reason was recorded"}. Try again in a few minutes.`, digest: { id: row.id, status: row.status, error: row.error } }, 502);
+  return c.json({ digest: { id: row.id, status: row.status, error: row.error } }, 200);
 });
