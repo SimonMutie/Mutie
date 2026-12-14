@@ -3056,6 +3056,14 @@ export const api = {
   shareDigest: (id: string) => req<{ path: string }>(`/api/digests/${id}/share`, { method: "POST" }),
   unshareDigest: (id: string) => req<{ ok: boolean }>(`/api/digests/${id}/share`, { method: "DELETE" }),
   digestFollow: (country: string, following: boolean) => req<{ ok: boolean }>("/api/digests/follow", { method: "POST", body: JSON.stringify({ country, following }) }),
+  // Scenario analysis studio (backend routes/scenarioStudio.ts).
+  scenarioStudies: () => req<{ studies: ScenarioStudySummary[]; available: { code: string; name: string }[] }>("/api/scenario-studies"),
+  scenarioStudy: (id: string) => req<{ study: ScenarioStudySummary; spec: ScenarioSpec; content: ScenarioContent | null; html: string | null; share: string | null }>(`/api/scenario-studies/${id}`),
+  scenarioRun: (spec: ScenarioSpec) => req<{ study: { id: string; status: string } }>("/api/scenario-studies/run", { method: "POST", body: JSON.stringify(spec) }),
+  scenarioRewrite: (id: string, spec: ScenarioSpec) => req<{ study: { id: string; status: string; error: string | null } }>(`/api/scenario-studies/${id}/rewrite`, { method: "POST", body: JSON.stringify(spec) }),
+  scenarioEdit: (id: string, edits: ScenarioEdits) => req<{ ok: boolean; content: ScenarioContent; html: string }>(`/api/scenario-studies/${id}`, { method: "PUT", body: JSON.stringify(edits) }),
+  shareScenario: (id: string) => req<{ path: string }>(`/api/scenario-studies/${id}/share`, { method: "POST" }),
+  unshareScenario: (id: string) => req<{ ok: boolean }>(`/api/scenario-studies/${id}/share`, { method: "DELETE" }),
   // Weekly and monthly security assessments (backend routes/periodicReports.ts).
   assessments: () => req<{ reports: AssessmentSummary[]; available: { code: string; name: string }[] }>("/api/periodic-reports"),
   assessment: (id: string) => req<{ report: AssessmentSummary; title: string | null; html: string | null; content: AssessmentContent | null; share: string | null }>(`/api/periodic-reports/${id}`),
@@ -3367,6 +3375,61 @@ export interface AssessmentContent extends Required<Omit<AssessmentEdits, "regio
   writtenBy: "model" | "figures";
   edited?: { by: string; at: string } | null;
 }
+export interface ScenarioStudySummary {
+  id: string;
+  country_code: string;
+  title: string | null;
+  status: string;
+  error: string | null;
+  created_at: string;
+  written_at: string | null;
+  edited_at: string | null;
+}
+export type ScenarioType = "event" | "operational" | "behavioural" | "stress" | "backcasting";
+export type ScenarioViewpoint = "trajectory" | "cyclic" | "step-change" | "shift";
+export interface ScenarioSpec {
+  country: string;
+  question: string;
+  scope?: string;
+  horizonMonths: number;
+  type: ScenarioType;
+  viewpoint: ScenarioViewpoint;
+  purposes: string[];
+  audience?: string;
+  organisation?: string;
+  notes?: string;
+}
+type Tri = { min: number; likely: number; max: number };
+export interface ScenarioStoryline {
+  id: string;
+  name: string;
+  kind: string;
+  plausibility: "High" | "Moderate" | "Low";
+  likelihood: number;
+  narrative: string;
+  assumptions: string[];
+  model: { eventsPerMonth: Tri; disruptionDaysPerEvent: Tri; deathsPerEvent: Tri };
+}
+export interface ScenarioContent {
+  title: string;
+  bottomLine: string;
+  countryName: string;
+  storylines: ScenarioStoryline[];
+  actions: { action: string; owner: string; priority: "Immediate" | "Short term" | "Medium term"; trigger: string }[];
+  review: { next: string; triggers: string[]; additionalScenarios: string[] };
+}
+export interface ScenarioEdits {
+  title?: string;
+  bottomLine?: string;
+  storylines?: { id: string; name: string; narrative: string; plausibility: "High" | "Moderate" | "Low"; likelihood: number; assumptions: string[]; model?: ScenarioStoryline["model"] }[];
+  actions?: ScenarioContent["actions"];
+  review?: ScenarioContent["review"];
+}
+/** A scenario study opened from its published link (/shared-scenarios/<token>). */
+export const publicScenarioApi = {
+  get: (token: string) => req<{ title: string; html: string | null }>(`/api/public/scenario-studies/${token}`),
+};
+
 /** A weekly or monthly assessment opened from its published link (/shared-assessment/<token>). */
 export const publicAssessmentApi = {
   get: (token: string) => req<{ title: string; from: string; to: string; html: string | null }>(`/api/public/periodic-reports/${token}`),
