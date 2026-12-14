@@ -36,6 +36,13 @@ async function livePage(env: Env, origin: string, days: number, editable: boolea
   // Not brought up to date in the last hour (the schedule may not have reached it): do it now, in the background.
   const last = await lastRefresh(env).catch(() => null);
   if (ctx && (!last || Date.now() - Date.parse(last) > 3_600_000)) ctx.waitUntil(refreshElectionIncidents(env, { from: dayShift(-89), to, max: 70 }).catch((e) => console.error("[election-incidents]", e)));
+  // Once (14 Dec 2026): the corrections and removals made on the spotlight before reports followed them, carried in.
+  if (!(await env.DB.prepare("SELECT value FROM election_store_state WHERE key = 'reports-synced-1'").first())) {
+    await env.DB.prepare("INSERT OR REPLACE INTO election_store_state (key, value) VALUES ('reports-synced-1', ?)").bind(new Date().toISOString()).run();
+    const kept = (await env.DB.prepare("SELECT data FROM election_incidents WHERE status = 'kept'").all<{ data: string }>()).results ?? [];
+    const gone = (await env.DB.prepare("SELECT id FROM election_incidents WHERE status = 'removed'").all<{ id: string }>()).results ?? [];
+    await syncReports(env, { edited: kept.map((r) => JSON.parse(r.data) as ElEvent), removed: gone.map((r) => r.id) }).catch((e) => console.error("[election-sync]", e));
+  }
   const events = await storedIncidents(env, from, to);
   const updatedAt = (await env.DB.prepare("SELECT MAX(updated_at) AS t FROM election_incidents").first<{ t: string | null }>())?.t ?? null;
   const tileBase = (await maptilerKey(env).catch(() => null)) ? `${origin}/api/basemap/tile` : undefined;
