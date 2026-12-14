@@ -213,7 +213,7 @@ function countyMapSvg(c: Pick<ElectionContent, "events" | "stats">, tileBase?: s
   // Legend.
   const cats = c.stats.byCategory;
   const lh = 30 + cats.length * 17 + 46 + (layers ? 48 : 0);
-  o.push(`<g transform="translate(${W - 238},14)"><rect width="224" height="${lh}" rx="6" fill="#fff" fill-opacity=".94" stroke="#d9dee5"/><text x="12" y="20" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">INCIDENTS BY KIND</text>${cats.map((x, k) => `<circle cx="18" cy="${36 + k * 17}" r="5" fill="${EL_STYLE[x.code].color}"/><text x="30" y="${40 + k * 17}" font-size="10.5" fill="#3a4655">${esc(EL_STYLE[x.code].label)} · ${x.n}</text>`).join("")}<text x="12" y="${44 + cats.length * 17}" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">COUNTY SHADE: INCIDENTS</text>${[0, 0.25, 0.5, 0.75, 1].map((k, j) => `<rect x="${12 + j * 40}" y="${52 + cats.length * 17}" width="40" height="9" fill="${ramp(k * max, max)}"/>`).join("")}<text x="12" y="${73 + cats.length * 17}" font-size="9" fill="#6b7684">0</text><text x="212" y="${73 + cats.length * 17}" text-anchor="end" font-size="9" fill="#6b7684">${max}</text>${layers ? `<g class="lyr-riskkey"><text x="12" y="${92 + cats.length * 17}" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">HOTSPOT LEVEL</text>${EL_LEVELS.map((l, j) => `<rect x="${12 + j * 42}" y="${99 + cats.length * 17}" width="40" height="9" fill="${LV[l]}"/><text x="${12 + j * 42}" y="${119 + cats.length * 17}" font-size="8" fill="#6b7684">${l}</text>`).join("")}</g>` : ""}</g>`);
+  o.push(`<g transform="translate(14,${H - lh - 14})"><rect width="224" height="${lh}" rx="6" fill="#fff" fill-opacity=".94" stroke="#d9dee5"/><text x="12" y="20" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">INCIDENTS BY KIND</text>${cats.map((x, k) => `<circle cx="18" cy="${36 + k * 17}" r="5" fill="${EL_STYLE[x.code].color}"/><text x="30" y="${40 + k * 17}" font-size="10.5" fill="#3a4655">${esc(EL_STYLE[x.code].label)} · ${x.n}</text>`).join("")}<text x="12" y="${44 + cats.length * 17}" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">COUNTY SHADE: INCIDENTS</text>${[0, 0.25, 0.5, 0.75, 1].map((k, j) => `<rect x="${12 + j * 40}" y="${52 + cats.length * 17}" width="40" height="9" fill="${ramp(k * max, max)}"/>`).join("")}<text x="12" y="${73 + cats.length * 17}" font-size="9" fill="#6b7684">0</text><text x="212" y="${73 + cats.length * 17}" text-anchor="end" font-size="9" fill="#6b7684">${max}</text>${layers ? `<g class="lyr-riskkey"><text x="12" y="${92 + cats.length * 17}" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">HOTSPOT LEVEL</text>${EL_LEVELS.map((l, j) => `<rect x="${12 + j * 42}" y="${99 + cats.length * 17}" width="40" height="9" fill="${LV[l]}"/><text x="${12 + j * 42}" y="${119 + cats.length * 17}" font-size="8" fill="#6b7684">${l}</text>`).join("")}</g>` : ""}</g>`);
   o.push(cards.join(""), hoverStyle(css), `</svg>`);
   return o.join("");
 }
@@ -336,7 +336,7 @@ function violencePanels(c: Pick<ElectionContent, "events" | "stats">, tileBase: 
   return `<div class="elgrid">
 <div class="elmapw rv">${layers ? `<div class="lyrs"><span>Layers</span><label><input type="checkbox" id="ly-dots" checked> Incidents</label><label><input type="checkbox" id="ly-shade" checked> Incidents by county</label><label><input type="checkbox" id="ly-risk"> Hotspot levels</label></div>` : ""}${countyMapSvg(c, tileBase, E, layers, days)}${s.unplaced ? `<p class="elnote">${s.unplaced} incident${s.unplaced === 1 ? "" : "s"} without a stated county ${s.unplaced === 1 ? "is" : "are"} counted but not mapped.</p>` : ""}</div>
 <div class="elside">
-<div class="panel rv"><h4>VIOLENCE AND INCITEMENT</h4><div class="elvd">${donut([{ label: "Violence", n: group("violence"), color: "#b42318" }, { label: "Calls for violence and incitement arrests", n: group("incitement"), color: "#6d28d9" }], n0(s.events), "incidents")}<ul><li><i style="background:#b42318"></i><b>${group("violence")}</b> violent incidents${s.fatal ? `, ${s.fatal} deadly` : ""}</li><li><i style="background:#6d28d9"></i><b>${group("incitement")}</b> calls for violence and incitement arrests</li></ul></div></div>
+<div class="panel rv"><h4>VIOLENCE AND INCITEMENT</h4><div class="elvd">${donut([{ label: "Violence", n: group("violence"), color: "#b42318" }, { label: "Incitement & arrests", n: group("incitement"), color: "#6d28d9" }], n0(s.events), "incidents")}<ul><li><i style="background:#b42318"></i><b>${group("violence")}</b> violent incidents${s.fatal ? `, ${s.fatal} deadly` : ""}</li><li><i style="background:#6d28d9"></i><b>${group("incitement")}</b> incitement &amp; arrests</li></ul></div></div>
 <div class="panel rv"><h4>BY KIND</h4>${barsHtml(s.byCategory.map((x) => ({ label: EL_STYLE[x.code].label, n: x.n, color: EL_STYLE[x.code].color, sub: x.deaths ? `${x.deaths} dead` : "" })))}</div>
 <div class="panel rv"><h4>THE MOST AFFECTED COUNTIES</h4>${barsHtml(s.byCounty.slice(0, 8).map((x) => ({ label: x.name, n: x.n, color: EL_STYLE[x.top].color, sub: x.deaths ? `${x.deaths} dead` : "" })))}</div>
 </div></div>
@@ -409,7 +409,7 @@ export function electionHtml(content: ElectionContent, opts: { tileBase?: string
     ["Deaths", s.deaths],
     ["Injured", s.injured],
     ["Counties affected", s.counties],
-    ["Calls for violence and incitement arrests", s.incitement],
+    ["Incitement & arrests", s.incitement],
   ] as const;
   const exec = `<section class="sec exec" id="summary">
 <div class="exhd"><span>${afrilensMark(20)} AFRILENS · ELECTION ANALYSIS · ${esc(c.countryName.toUpperCase())} ${esc(c.electionDay.slice(0, 4))}</span><span>${esc(span(c.from, c.to).toUpperCase())}</span></div>
@@ -539,13 +539,13 @@ export function liveViolenceHtml(events: ElEvent[], from: string, to: string, op
   const latest = [...events].sort((a, b) => b.day.localeCompare(a.day));
   const days = Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000) + 1;
   // No hotspot county cards on the spotlight (14 Dec 2026): the map's hotspot layer shows the levels.
-  const kpis: [string, number][] = [["Incidents", s.events], ["Deaths", s.deaths], ["Injured", s.injured], ["Counties affected", s.counties], ["Calls for violence and incitement arrests", s.incitement]];
+  const kpis: [string, number][] = [["Incidents", s.events], ["Deaths", s.deaths], ["Injured", s.injured], ["Counties affected", s.counties], ["Incitement & arrests", s.incitement]];
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Political violence and incitement — Kenya</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,700&display=swap" rel="stylesheet">
 <style>${CSS}${CSS2}${ELCSS}${LIVECSS}</style></head><body class="live"><main>
 <section class="sec">
-<div class="lvhd"><span class="lvdot"></span><b>Live</b><span>${esc(span(from, to))} · politically motivated incidents only, each read and coded, each counted once${opts.updatedAt ? ` · updated ${esc(new Date(opts.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Nairobi" }))} EAT` : ""}</span></div>
-<div class="kpis">${kpis.map(([l, v], i) => `<div class="kpi rv" style="--i:${i}"><span class="kl">${esc(l)}</span><b>${n0(v)}</b></div>`).join("")}</div>
+<div class="lvtop"><div class="lvhd"><span class="lvdot"></span><b>Live</b><span>${esc(span(from, to))} · politically motivated incidents only, each read and coded, each counted once${opts.updatedAt ? ` · updated ${esc(new Date(opts.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Nairobi" }))} EAT` : ""}</span></div>
+<div class="kpis">${kpis.map(([l, v], i) => `<div class="kpi rv" style="--i:${i};--c:${KPI_TONE[i]}"><span class="kl">${esc(l)}</span><b>${n0(v)}</b></div>`).join("")}</div></div>
 ${s.events ? violencePanels(c, opts.tileBase, E, true, days) : `<p class="none">No incident has been recorded in the period yet.</p>`}
 ${latest.length ? `<h4 class="sub" id="chronology">INCIDENT CHRONOLOGY · newest first${E ? " · click any part of an incident to correct it (date as YYYY-MM-DD, county by name; click the kind, who or whom to change them); ✕ removes it" : ""}</h4><table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>Who → whom</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${latest
     .map((e) => incidentRow(e, E, true))
@@ -555,10 +555,18 @@ ${latest.length ? `<h4 class="sub" id="chronology">INCIDENT CHRONOLOGY · newest
   return E ? withEditing(page) : page;
 }
 
+/** One accent per headline figure on the live dashboard: incidents, deaths, injured, counties, incitement & arrests. */
+const KPI_TONE = ["#d4a537", "#e5484d", "#f08c3a", "#3fb68b", "#7c8cff"];
+
 const LIVECSS = `
 body.live{background:transparent}.live main{max-width:none;box-shadow:none;background:var(--paper)}.live .sec{padding:22px 24px 18px;border:0}
 .lvhd{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:12.5px;color:var(--mute)}.lvhd b{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#b42318}.lvdot{width:9px;height:9px;border-radius:50%;background:#b42318;box-shadow:0 0 0 0 rgba(180,35,24,.6);animation:lvp 1.8s infinite}@keyframes lvp{70%{box-shadow:0 0 0 9px rgba(180,35,24,0)}100%{box-shadow:0 0 0 0 rgba(180,35,24,0)}}
-.live .kpis{margin-bottom:18px}.lvfoot{font-size:11.5px;color:var(--mute);margin:14px 0 0}
+.lvtop{margin:-22px -24px 20px;padding:18px 24px 22px;background:linear-gradient(135deg,#0f2342 0%,#17345c 60%,#1d3f6b 100%);color:#fff;border-bottom:3px solid var(--gold)}
+.lvtop .lvhd{color:#b9c6d8;margin-bottom:16px}.lvtop .lvhd b{color:#ff8a80}.lvtop .lvdot{background:#ff5a4e}
+.lvtop .kpis{margin:0;gap:12px}.lvtop .kpi{position:relative;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-top:0;border-radius:8px;padding:14px 16px 12px;overflow:hidden}
+.lvtop .kpi::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--c)}
+.lvtop .kl{color:#b9c6d8;font-size:10px;line-height:1.35}.lvtop .kpi b{color:#fff;font-size:38px}.lvtop .kpi:first-child b{color:var(--c)}
+.lvtop .kpi:nth-child(2) b{color:#ff8a80}.lvfoot{font-size:11.5px;color:var(--mute);margin:14px 0 0}
 .live .rv{animation:none}
 .lyrs{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:8px 12px;background:#fff;border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink2)}.lyrs span{font-size:10px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}.lyrs label{display:inline-flex;gap:5px;align-items:center;cursor:pointer}
 body:has(#ly-dots:not(:checked)) .lyr-dots,body:has(#ly-shade:not(:checked)) .lyr-shade,body:has(#ly-risk:not(:checked)) .lyr-risk,body:has(#ly-risk:not(:checked)) .lyr-riskkey{display:none}
