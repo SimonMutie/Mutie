@@ -196,8 +196,17 @@ describe("election analysis", () => {
     expect((await R.storedIncidents(env, "2026-10-16", "2026-12-14")).some((e) => e.county === "Kakamega")).toBe(false);
     expect((await R.refreshElectionIncidents(env, { from: "2026-10-16", to: "2026-12-14" })).read).toBe(0);
     const lv = liveViolenceHtml(live, "2026-10-16", "2026-12-14", { updatedAt: "2026-12-14T10:00:00Z" });
-    for (const t of ["Live", "elmap", "THE LATEST INCIDENTS", "Kakamega"]) expect(lv).toContain(t);
+    for (const t of ["Live", "elmap", "INCIDENT CHRONOLOGY", "Kakamega"]) expect(lv).toContain(t);
     writeFileSync("/tmp/rep/live.html", lv);
+    for (const t of ['id="ly-risk"', "lyr-risk", "lyr-dots", "HOTSPOT COUNTIES", "INCIDENT CHRONOLOGY"]) expect(lv).toContain(t);
+    // A fresh store starts from the reports already written.
+    const d2 = fakeD1();
+    const env2 = { DB: d2.DB } as unknown as Env;
+    await R.ensureElectionReportTables(env2);
+    await d2.DB.prepare("INSERT INTO election_reports (id, country_code, period_from, period_to, status, content, created_at) VALUES ('r1','KE','2026-10-16','2026-12-14','ready',?, '2026-12-14')").bind(JSON.stringify(c)).run();
+    expect(await R.seedStoreFromReports(env2)).toBe(c.events.length);
+    expect((await R.storedIncidents(env2, "2026-10-16", "2026-12-14")).length).toBe(c.events.length);
+    expect(await R.seedStoreFromReports(env2)).toBe(0);
     expect(liveViolenceHtml(live, "2026-10-16", "2026-12-14", { editable: true })).toContain(`data-remove="${live[0].id}"`);
     // The timeline follows the spotlight's phases.
     expect(c.timeline.find((m) => m.id === "lists")!.phase).toBe("Primaries");
