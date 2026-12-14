@@ -22,6 +22,7 @@ body.editing{padding-top:58px}
 .editing [data-edit]:hover{outline-color:#1d4ed8;background:rgba(29,78,216,.04)}
 .editing [data-edit]:focus{outline:2px solid #c9a227;background:#fffdf3;color:#17202b}
 .editing [data-edit]:empty:before{content:"Type here…";color:#9aa4b1;font-style:italic}
+.editing [data-edit]:empty{display:inline-block;min-width:14em}
 .editing [data-cycle]{cursor:pointer;outline:1px dashed rgba(201,162,39,.8);outline-offset:3px}.editing [data-cycle]:hover{outline-style:solid}
 .editing [data-move]{position:relative;outline:1px dashed transparent;transition:outline-color .15s}.editing [data-move]:hover{outline-color:rgba(201,162,39,.6)}
 .edmv{position:absolute;top:8px;right:8px;z-index:20;display:flex;gap:4px}.edmv button{width:30px;height:28px;border-radius:6px;border:1px solid #c9a227;background:#0d1b2a;color:#f3d77a;font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)}.edmv button:hover{background:#c9a227;color:#0d1b2a}
