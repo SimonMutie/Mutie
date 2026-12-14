@@ -1,4 +1,6 @@
 import { Hono, type Context } from "hono";
+import { clearProfile, getStoredProfile, saveProfile } from "../lib/clientEscalation";
+import { DEFAULT_PROFILE, MASTER_CODES, SOUNDS, profileSchema } from "../lib/escalationProfile";
 import { z } from "zod";
 import { all, first, run, nowIso } from "../db";
 import { newId } from "../ids";
@@ -342,6 +344,36 @@ clientsRouter.put("/:id/quotas", async (c) => {
  *  reasoning used throughout this app's other ownership checks: a client
  *  shouldn't be able to distinguish "exists but isn't yours" from "doesn't
  *  exist" by probing arbitrary ids. */
+/* ── The client's own escalation profile (lib/escalationProfile.ts, lib/clientEscalation.ts), 14 Dec 2026 ── */
+
+/** Admin, or that client's own client-admin: the profile in force (its own, or the platform's rules if none). */
+clientsRouter.get("/:id/escalation-profile", async (c) => {
+  const clientId = c.req.param("id");
+  if (!(await canManageClient(c, clientId))) return c.json({ error: "Not found" }, 404);
+  const stored = await getStoredProfile(c.env, clientId);
+  return c.json({ profile: stored ?? DEFAULT_PROFILE, custom: !!stored, defaults: DEFAULT_PROFILE, sounds: SOUNDS, categories: MASTER_CODES });
+});
+
+/** Admin, or that client's own client-admin: set the profile. Anything left out takes the platform's value. */
+clientsRouter.put("/:id/escalation-profile", async (c) => {
+  const clientId = c.req.param("id");
+  if (!(await canManageClient(c, clientId))) return c.json({ error: "Not found" }, 404);
+  if (c.get("readOnly")) return c.json({ error: "This login is read-only." }, 403);
+  const parsed = profileSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") }, 400);
+  await saveProfile(c.env, clientId, parsed.data, c.get("userId"));
+  return c.json({ profile: parsed.data, custom: true });
+});
+
+/** Admin, or that client's own client-admin: back to the platform's rules. */
+clientsRouter.delete("/:id/escalation-profile", async (c) => {
+  const clientId = c.req.param("id");
+  if (!(await canManageClient(c, clientId))) return c.json({ error: "Not found" }, 404);
+  if (c.get("readOnly")) return c.json({ error: "This login is read-only." }, 403);
+  await clearProfile(c.env, clientId);
+  return c.json({ profile: DEFAULT_PROFILE, custom: false });
+});
+
 clientsRouter.get("/:id/accounts", async (c) => {
   const clientId = c.req.param("id");
   if (!(await canManageClient(c, clientId))) return c.json({ error: "Not found" }, 404);
