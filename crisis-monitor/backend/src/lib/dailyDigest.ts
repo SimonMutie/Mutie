@@ -4,6 +4,7 @@ import { newId } from "../ids";
 import { parseBooleanQuery } from "../booleanQuery";
 import { SOURCE_NAMES } from "../data/sourceNames";
 import { callStructured } from "./llm";
+import { houseStyle } from "./houseStyle";
 import { notify } from "./notifications";
 import { readArticle } from "./articleReader";
 import { searchFeeds } from "./feedSearch";
@@ -670,7 +671,8 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
           `Note where sources disagree in "conflicting". Mark is_update when it develops an event reported before the day. ` +
           `Use only the material given; never add facts, dates or numbers that are not in it; say "reportedly" where sources are unconfirmed; keep allegations attributed. Plain, neutral British English. ` +
           `Then a two- or three-sentence overview of the day's most important developments` +
-          (continent ? "." : ` in ${name} itself; never lead with or summarise the neighbours' developments, which have their own section.`),
+          (continent ? "." : ` in ${name} itself; never lead with or summarise the neighbours' developments, which have their own section.`) +
+          (await houseStyle(env, "digest")),
         user: blocks.join("\n\n"),
         schema: WRITE_SCHEMA,
       })
@@ -776,7 +778,8 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
         `and 3 to 6 developments to watch over the next 24 to 72 hours. ` +
         `Never present a forecast or possibility as an established fact; use "could", "may", "risks". Do not invent events, figures or sources. If the evidence for a warning is thin, give it Low confidence or leave it out. ` +
         `A lack of reporting is not evidence that nothing happened. Plain, neutral British English.` +
-        (continent ? "" : ` Everything you write is about ${name} only: no development, warning or watch item about another country's own affairs.`),
+        (continent ? "" : ` Everything you write is about ${name} only: no development, warning or watch item about another country's own affairs.`) +
+        (await houseStyle(env, "digest")),
       user: numbered + measured + roadsNote,
       schema: ASSESS_SCHEMA,
     }).catch((err) => {
