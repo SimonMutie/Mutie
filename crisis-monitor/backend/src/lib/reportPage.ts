@@ -723,7 +723,7 @@ ${calendar}
 <style>${CSS}${CSS2}</style></head><body><main>${cover}${bluf}${mapSec}${overviewSec}${statsSec}${contextSec}${regionsSec}${neighboursSec}${outlookSec}${log}${defs}${closing}</main></body></html>`;
 }
 
-const CSS2 = `
+export const CSS2 = `
 .exs{margin-top:22px}.exs h3{font-family:var(--serif);font-size:22px;margin:0 0 10px}.exg{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .exi{display:block;text-decoration:none;color:var(--ink);background:var(--paper);border:1px solid var(--rule);border-left:4px solid var(--navy);padding:12px 16px;transition:.15s}.exi:hover{border-left-color:var(--gold);background:#fff;box-shadow:0 6px 18px rgba(13,27,42,.08)}
 .ext{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;font-weight:800;color:#b42318}.exi p{margin:6px 0 0;font-size:14px;line-height:1.55}
@@ -750,7 +750,7 @@ const CSS2 = `
 @media print{.exg{grid-template-columns:1fr 1fr}.callouts{grid-template-columns:repeat(4,1fr)}.rgtop{grid-template-columns:1.15fr 1fr}.doms{grid-template-columns:repeat(5,1fr)}.ovcols{columns:2}.log th{position:static}.log tr,.exi,.co,.dom{break-inside:avoid}.annex{break-before:page}}
 `;
 
-const CSS = `
+export const CSS = `
 :root{--navy:${NAVY};--gold:${GOLD};--ink:${INK};--ink2:${INK2};--mute:${MUTE};--rule:${RULE};--paper:${PAPER};--sans:${SANS};--serif:${SERIF}}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#e9ebef;color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
 main{max-width:1180px;margin:0 auto;background:var(--paper);box-shadow:0 10px 50px rgba(13,27,42,.12)}
