@@ -1,7 +1,7 @@
 import type { Context, Next } from "hono";
 import type { Env } from "./bindings";
 import type { UserRole } from "./types";
-import { verifySessionToken } from "./auth";
+import { createSessionToken, verifySessionToken } from "./auth";
 import { rateLimited } from "./lib/quota";
 import { resolveShareViewer, shareMayRead } from "./lib/shareViewer";
 
@@ -158,6 +158,13 @@ export async function requireAuth(c: AuthedContext, next: Next) {
 
   c.set("userId", payload.userId);
   c.set("role", payload.role);
+  // A session in use is renewed (14 Dec 2026): once its token is a day old, a fresh one rides back on the answer and
+  // the page keeps it, so a reader who works every day is never cut off mid-task (a save, an edit) by the 7-day limit.
+  // Sessions ended on purpose (sign out everywhere, a disabled account) are refused above, before any renewal.
+  if ((payload.iat ?? 0) < Math.floor(Date.now() / 1000) - 86_400) {
+    const fresh = await createSessionToken(payload.userId, payload.role as "admin" | "client", c.env.SESSION_SECRET).catch(() => null);
+    if (fresh) c.header("X-Lens-Token", fresh);
+  }
   await next();
 }
 
