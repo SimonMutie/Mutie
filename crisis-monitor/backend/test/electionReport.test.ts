@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { Env } from "../src/bindings";
 import { fakeD1 } from "./fakeD1";
 
-const llm = vi.hoisted(() => ({ calls: [] as { toolName: string; user: string; system: string }[] }));
+const llm = vi.hoisted(() => ({ calls: [] as { toolName: string; user: string; system: string }[], odd: false }));
 vi.mock("../src/lib/llm", () => ({
   callStructured: vi.fn(async (_env: unknown, call: { toolName: string; user: string; system: string }) => {
     llm.calls.push(call);
@@ -34,6 +34,13 @@ vi.mock("../src/lib/llm", () => ({
       ] } };
     }
     const art = (k: string, t: string) => ({ kicker: k, title: t, paragraphs: ["Clashes between rival supporters at rallies in Nairobi and Kisumu set the period's pattern: hired youths disrupted gatherings and police answered with teargas.", "Incitement moved online first and offline after.", "The pattern mirrors 2017."], reflections: ["Violence is likely to rise as primaries near.", "Policing will shape escalation.", "Online incitement is a leading indicator."] });
+    if (llm.odd)
+      return { provider: "t", model: "t", data: {
+        title: "Odd shapes", executive_summary: JSON.stringify(["One.", "Two."]), risk: "High", risk_note: "x",
+        violence: { first: art("Rallies", "Goons and teargas") },
+        hotspots: { Nairobi: { headline: "The capital", note: "Nairobi note." }, Kisumu: { headline: "Kisumu", note: "Kisumu note." } },
+        developments: "none this period", outlook: "Rising.", indicators: "Attacks on party offices.",
+      } };
     return { provider: "t", model: "t", data: {
       title: "Rally violence and a fractured opposition set the tone for 2027",
       executive_summary: ["Political violence clustered around rallies in Nairobi and Kisumu.", "The IEBC advanced its calendar while parties stumbled.", "Risks will rise with the primaries."],
@@ -77,6 +84,15 @@ describe("election analysis", () => {
     expect(w[1].articles.map((a) => a.title)).toEqual(["IEBC: Budget Deficits Threaten Readiness", "Judiciary: KES 20.35 Billion Budget Shortfall"]);
     const all = w.flatMap((s) => [s.heading, ...s.intro, ...s.articles.flatMap((a) => [a.title, ...a.paragraphs])]).join("\n");
     for (const line of SAMPLE.split("\n").filter(Boolean)) expect(all).toContain(line);
+  });
+
+  it("takes the AI's lists in whatever shape they come", () => {
+    expect(R.asList([1, 2])).toEqual([1, 2]);
+    expect(R.asList('["a","b"]')).toEqual(["a", "b"]);
+    expect(R.asList({ Nairobi: { note: "n" } })).toEqual([{ county: "Nairobi", note: "n" }]);
+    expect(R.asList({ county: "Nairobi", note: "n" })).toEqual([{ county: "Nairobi", note: "n" }]);
+    expect(R.asList("one line")).toEqual(["one line"]);
+    expect(R.asList(null)).toEqual([]);
   });
 
   it("draws only figures the text states", () => {
@@ -152,6 +168,17 @@ describe("election analysis", () => {
     for (const t of ['data-edit="executiveSummary.0"', 'data-edit="writeups.0.articles.0.paragraphs.0"', 'data-cycle="risk"', 'data-move="sec:timeline"', 'data-move="art:v1"']) expect(ed).toContain(t);
     writeFileSync("/tmp/rep/election.html", html);
     writeFileSync("/tmp/rep/election-edit.html", ed);
+
+    // The writer answering in odd shapes still makes a report.
+    llm.odd = true;
+    const odd = await R.composeElection(env, { from: "2026-10-16", to: "2026-12-14", writeups: SAMPLE, topUp: false });
+    llm.odd = false;
+    expect(odd.executiveSummary).toEqual(["One.", "Two."]);
+    expect(odd.hotspots.find((h) => h.county === "Nairobi")!.note).toBe("Nairobi note.");
+    expect(odd.violence).toHaveLength(1);
+    expect(odd.developments).toEqual([]);
+    expect(odd.indicators).toEqual(["Attacks on party offices."]);
+    expect(electionHtml(odd)).toContain("Nairobi note.");
 
     // Editing on the page.
     const e2 = R.applyElectionEdits(c, { paths: { "executiveSummary.0": "Edited.", "writeups.0.articles.0.paragraphs.1": "", "violence.0.title": "New title", "events.0.title": "hack" }, cycles: { risk: "High" }, order: { sec: ["violence", "timeline"], art: ["v2", "v1"] } }, "u");
