@@ -109,7 +109,7 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
       const r = await api.electionEdit(id, edits);
       setHtml(r.html);
       setEditHtml(null);
-      setMsg("Saved and republished");
+      setMsg(edits.removed?.length ? `Saved: ${edits.removed.length} incident${edits.removed.length === 1 ? "" : "s"} removed, map and figures recounted` : "Saved and republished");
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       setMsg(why);
@@ -121,9 +121,9 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
     if (!editing) return;
     const on = (e: MessageEvent) => {
       if (e.source !== editFrame.current?.contentWindow) return;
-      const m = e.data as { type?: string; edits?: Record<string, string> } & Partial<AssessmentPageEdits>;
+      const m = e.data as { type?: string; edits?: Record<string, string>; removed?: string[] } & Partial<AssessmentPageEdits>;
       if (m?.type === "lens-edit-cancel") setEditHtml(null);
-      else if (m?.type === "lens-edit-save") void save({ paths: m.edits ?? m.paths ?? {}, cycles: m.cycles ?? {}, order: m.order ?? {} });
+      else if (m?.type === "lens-edit-save") void save({ paths: m.edits ?? m.paths ?? {}, cycles: m.cycles ?? {}, order: m.order ?? {}, removed: m.removed ?? [] });
     };
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
