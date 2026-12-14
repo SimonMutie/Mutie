@@ -645,6 +645,23 @@ async function markRefreshed(env: Env) {
   await env.DB.prepare("INSERT OR REPLACE INTO election_store_state (key, value) VALUES ('refreshed', ?)").bind(new Date().toISOString()).run();
 }
 
+/** Notes written beside the headline figures of the live dashboard, by figure ("deaths"). */
+export const KPI_NOTE_KEYS = ["incidents", "deaths", "injured", "counties", "incitement"] as const;
+const KPI_NOTE_DEFAULTS: Record<string, string> = { deaths: "…from ethnically motivated violence with alleged political connotations in Isiolo" };
+export async function kpiNotes(env: Env): Promise<Record<string, string>> {
+  await ensureIncidentStore(env);
+  const rows = (await env.DB.prepare("SELECT key, value FROM election_store_state WHERE key LIKE 'note.%'").all<{ key: string; value: string }>()).results ?? [];
+  const out: Record<string, string> = { ...KPI_NOTE_DEFAULTS };
+  for (const r of rows) out[r.key.slice(5)] = r.value;
+  return out;
+}
+export async function setKpiNote(env: Env, key: string, value: string): Promise<boolean> {
+  if (!(KPI_NOTE_KEYS as readonly string[]).includes(key)) return false;
+  await ensureIncidentStore(env);
+  await env.DB.prepare("INSERT OR REPLACE INTO election_store_state (key, value) VALUES (?, ?)").bind(`note.${key}`, value.replace(/\s+/g, " ").trim().slice(0, 300)).run();
+  return true;
+}
+
 /** The kept incidents in a period, oldest first. */
 export async function storedIncidents(env: Env, from: string, to: string): Promise<ElEvent[]> {
   await ensureIncidentStore(env);
