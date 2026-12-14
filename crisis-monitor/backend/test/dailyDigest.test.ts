@@ -127,7 +127,7 @@ describe("writing and delivering the South Sudan digest", () => {
     for (const t of ["South Sudan<em>Daily Intelligence Brief", "Saturday, 5 December 2026", "Key judgements", "Threat outlook", "Assessment · outlook", "Security &amp; Conflict",
       "Politics, Governance &amp; Diplomacy", "Humanitarian", "Regional &amp; Neighbouring Countries", ">Sudan</h4>", "https://radiotamazuj.org/a",
       "CONFLICT &amp; SECURITY · PAST 7 DAYS", "Hover any marker", "Why it matters", "Conflicting accounts", "Early warning &amp; emerging risks", "Assessment, not confirmed events",
-      "Developments to watch", "What we saw, and what we could not", "never confirmation that nothing happened", "High risk", "Medium</b> confidence",
+      "Developments to watch", "machine researched and analyst curated to ensure accuracy and alignment with reality", "High risk", "Medium</b> confidence",
       "REGIONAL &amp; NEIGHBOURING COUNTRIES", "EARLY WARNING &amp; EMERGING RISKS", 'id="rgp', 'id="ewz1"'])
       expect(html).toContain(t);
     expect(html).not.toMatch(/class="tiles?"/);
