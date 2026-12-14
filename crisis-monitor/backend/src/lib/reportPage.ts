@@ -515,6 +515,133 @@ function cite(text: string, list: NonNullable<ReportContent["sourceList"]>, used
   });
 }
 
+// ── The cover plate ─────────────────────────────────────────────────────
+
+/**
+ * The Afrilens mark: a lens aperture of six gold blades around a bright focal point, ringed like a sight; with the
+ * wordmark. Drawn here (no file to load), so it is sharp on screen, in print and in the PDF.
+ */
+export function afrilensMark(size = 64, gold = GOLD): string {
+  const blades = Array.from({ length: 6 }, (_, i) => {
+    const a = (i * Math.PI) / 3;
+    const p = (r: number, da: number) => `${f(32 + r * Math.cos(a + da))},${f(32 + r * Math.sin(a + da))}`;
+    return `<path d="M${p(9, 0)} L${p(23, 0.32)} A23 23 0 0 1 ${p(23, 1.05)} Z" fill="${gold}" fill-opacity="${i % 2 ? 0.78 : 1}"/>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="none" stroke="${gold}" stroke-width="1.6"/><circle cx="32" cy="32" r="26.5" fill="none" stroke="${gold}" stroke-width="0.6" stroke-opacity=".6"/>${[0, 90, 180, 270].map((d) => `<line x1="32" y1="0.5" x2="32" y2="5" stroke="${gold}" stroke-width="1.6" transform="rotate(${d} 32 32)"/>`).join("")}${blades}<circle cx="32" cy="32" r="5.2" fill="#fff"/><circle cx="32" cy="32" r="2.2" fill="${gold}"/></svg>`;
+}
+
+/** ISO week number, for the edition. */
+function isoWeek(day: string) {
+  const d = new Date(`${day}T12:00:00Z`);
+  const dow = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - dow + 3);
+  const firstThu = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+  return { week: 1 + Math.round((d.getTime() - firstThu.getTime()) / 604_800_000), year: d.getUTCFullYear() };
+}
+const dms = (v: number, pos: string, neg: string) => {
+  const a = Math.abs(v), deg = Math.floor(a), min = Math.round((a - deg) * 60);
+  return `${deg}°${String(min).padStart(2, "0")}′${v >= 0 ? pos : neg}`;
+};
+
+/**
+ * The full first page: the country in gold light on a night cartographic field (graticule, the neighbours in shadow,
+ * the period's incidents glowing where they happened, the key ones pulsing), the Afrilens mark, the title, the
+ * period and the date of publication. Nothing else.
+ */
+function coverPlate(c: ReportContent): string {
+  const Kind = c.kind === "week" ? "Weekly" : "Monthly";
+  const own = PROVINCES.filter((p) => p.country === c.country);
+  let coord = "";
+  let bb: [number, number, number, number] | null = null;
+  if (own.length) {
+    let [a, b, cc, d] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of own) [a, b, cc, d] = [Math.min(a, p.bbox[0]), Math.min(b, p.bbox[1]), Math.max(cc, p.bbox[2]), Math.max(d, p.bbox[3])];
+    coord = `${dms((b + d) / 2, "N", "S")}  ${dms((a + cc) / 2, "E", "W")}`;
+    bb = [a, b, cc, d];
+  }
+  // Two compositions of the same plate: landscape for the screen, A4 portrait for print. In both the country sits
+  // to the right, the title on the left.
+  const field = (W: number, H: number, box: { x: number; y: number; w: number; h: number }, id: string) => {
+    let svgMap = "";
+    if (bb) {
+    const [a, b, cc, d] = bb;
+    const fr = mercatorFrame(a, b, cc, d, box);
+    const v = fr.view;
+    const o: string[] = [];
+    // Graticule every 2°, with degree marks at the edge.
+    const step = Math.max(1, Math.round(Math.max(v.e - v.w, v.n - v.s) / 6));
+    const gx: string[] = [], gl: string[] = [];
+    for (let lon = Math.ceil((v.w - 40) / step) * step; lon <= v.e + 40; lon += step) {
+      const [x] = fr.px(lon, 0);
+      if (x < -50 || x > W + 50) continue;
+      gx.push(`M${f(x)},0V${H}`);
+      if (x > 40 && x < W - 40) gl.push(`<text x="${f(x + 4)}" y="${H - 18}" class="pgl">${Math.abs(lon)}°${lon >= 0 ? "E" : "W"}</text>`);
+    }
+    for (let lat = Math.ceil((v.s - 40) / step) * step; lat <= v.n + 40; lat += step) {
+      const [, y] = fr.px(0, lat);
+      if (y < -50 || y > H + 50) continue;
+      gx.push(`M0,${f(y)}H${W}`);
+      if (y > 40 && y < H - 40) gl.push(`<text x="${W - 14}" y="${f(y - 4)}" text-anchor="end" class="pgl">${Math.abs(lat)}°${lat >= 0 ? "N" : "S"}</text>`);
+    }
+    o.push(`<path d="${gx.join("")}" stroke="${GOLD}" stroke-opacity=".09" stroke-width="1"/>`, gl.join(""));
+    // The neighbours, in shadow.
+    const sx = (fr.view.e - fr.view.w) * 0.9;
+    const near = PROVINCES.filter((p) => p.country !== c.country && !(p.bbox[2] < v.w - sx || p.bbox[0] > v.e + sx || p.bbox[3] < v.s - sx || p.bbox[1] > v.n + sx));
+    o.push(`<g fill="#16263b" fill-opacity=".85" stroke="#2a4262" stroke-width=".7">${near.map((p) => `<path d="${ringPath(fr, p.rings)}" fill-rule="evenodd"/>`).join("")}</g>`);
+    // The country: a halo, a gold-lit body, its states in fine lines.
+    const body = own.map((p) => ringPath(fr, p.rings)).join("");
+    o.push(`<path d="${body}" fill="none" stroke="${GOLD}" stroke-width="26" stroke-opacity=".10" filter="url(#pblur${id})"/>`);
+    o.push(`<path d="${body}" fill="url(#pland${id})" fill-rule="evenodd" class="pland"/>`);
+    o.push(`<g fill="none" stroke="${GOLD}" stroke-opacity=".28" stroke-width=".8">${own.map((p) => `<path d="${ringPath(fr, p.rings)}"/>`).join("")}</g>`);
+    o.push(`<path d="${body}" fill="none" stroke="${GOLD}" stroke-width="2.4" stroke-linejoin="round" pathLength="1" class="pedge"/>`);
+    // The period's incidents: light where they happened; the key ones pulse.
+    const glow = c.points.map((pt) => {
+      const [x, y] = fr.px(pt.lon, pt.lat);
+      return `<circle cx="${f(x)}" cy="${f(y)}" r="${f(3 + Math.min(6, pt.deaths))}" fill="${CATEGORY_STYLE[pt.category]?.color ?? GOLD}"/>`;
+    });
+    o.push(`<g filter="url(#pglow${id})" opacity=".9">${glow.join("")}</g>`);
+    o.push(
+      c.incidents
+        .slice()
+        .sort((x, y) => y.deaths - x.deaths)
+        .slice(0, 10)
+        .map((i, k) => {
+          const [x, y] = fr.px(i.lon, i.lat);
+          return `<g><circle cx="${f(x)}" cy="${f(y)}" r="5" fill="#fff"/><circle cx="${f(x)}" cy="${f(y)}" r="5" fill="none" stroke="#fff" stroke-width="1.5" class="ppulse" style="animation-delay:${k * 0.45}s"/></g>`;
+        })
+        .join("")
+    );
+    svgMap = o.join("");
+    }
+    return `<svg class="pbg ${id}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="${id === "land" ? "xMaxYMid" : "xMidYMid"} slice" aria-hidden="true">
+<defs>
+<radialGradient id="psky${id}" cx="72%" cy="58%" r="75%"><stop offset="0" stop-color="#173355"/><stop offset=".55" stop-color="#0c1a2c"/><stop offset="1" stop-color="#060d17"/></radialGradient>
+<linearGradient id="pland${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a3f5c"/><stop offset=".6" stop-color="#1d3150"/><stop offset="1" stop-color="#14243b"/></linearGradient>
+<filter id="pglow${id}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="pblur${id}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="14"/></filter>
+<linearGradient id="pfade${id}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#060d17" stop-opacity=".92"/><stop offset="${id === "land" ? ".3" : ".45"}" stop-color="#060d17" stop-opacity=".35"/><stop offset="${id === "land" ? ".52" : ".7"}" stop-color="#060d17" stop-opacity="0"/></linearGradient>
+</defs>
+<rect width="${W}" height="${H}" fill="url(#psky${id})"/>
+${svgMap}
+<rect width="${W}" height="${H}" fill="url(#pfade${id})"/>
+<g fill="none" stroke="${GOLD}" stroke-opacity=".55" stroke-width="1.2"><path d="M40,40h60M40,40v60M${W - 40},40h-60M${W - 40},40v60M40,${H - 40}h60M40,${H - 40}v-60M${W - 40},${H - 40}h-60M${W - 40},${H - 40}v-60"/></g>
+</svg>`;
+  };
+  const pub = c.generatedAt.slice(0, 10);
+  const wk = isoWeek(c.to);
+  const edition = c.kind === "week" ? `Week ${wk.week} · ${wk.year}` : new Date(`${c.from}T12:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  const ref = `AFL-${c.country}-${c.kind === "week" ? `W${String(wk.week).padStart(2, "0")}` : `M${c.from.slice(5, 7)}`}-${c.to.slice(0, 4)}`;
+  return `<section class="plate" aria-label="Cover">
+${field(1600, 900, { x: 900, y: 90, w: 620, h: 720 }, "land")}${field(1180, 1669, { x: 380, y: 520, w: 820, h: 1000 }, "port")}
+<div class="pin">
+<header class="pbrand">${afrilensMark(66)}<div><b>AFRILENS</b><span>CONSULTING</span></div></header>
+<div class="ptitle"><span class="pkick">The Lens · Strategic Intelligence</span><h1>Strategic ${Kind}<br>Analysis</h1><div class="pcountry">${esc(c.countryName)}</div><i class="prule"></i></div>
+<dl class="pmeta"><div><dt>Period covered</dt><dd>${esc(span(c.from, c.to))}</dd></div><div><dt>Published</dt><dd>${esc(longDay(pub))}</dd></div><div><dt>Edition</dt><dd>${esc(edition)}</dd></div></dl>
+<footer class="pfoot"><span>${esc(ref)}</span><span>${esc(coord)}</span><span>For client use</span><span>afrilensconsulting.com · Nairobi</span></footer>
+</div>
+</section>`;
+}
+
 // ── The page ────────────────────────────────────────────────────────────
 
 const DOMAIN_COLOR: Record<string, string> = { Severe: "#b42318", Significant: "#e2611b", Moderate: "#e0b100", Negligible: "#3f8f5f" };
@@ -549,9 +676,10 @@ export function reportHtml(c: ReportContent, opts: { tileBase?: string } = {}): 
   };
 
   // Cover.
-  const cover = `<section class="cover">
-<div class="cvtop"><span>AFRILENS CONSULTING · THE LENS</span><span>FOR CLIENT USE · ${esc(Kind.toUpperCase())} SECURITY ASSESSMENT</span></div>
-<div class="cvmain"><div class="cvl"><span class="cvk">${esc(c.countryName)} · ${esc(Kind)} Security Assessment</span><h1>${esc(c.title)}</h1><p class="cvd">${esc(span(c.from, c.to))} · compared with ${esc(span(c.prevFrom, c.prevTo))}</p></div>
+  // The first page is the plate alone; the headline, the risk and the contents open the second.
+  const cover = `${coverPlate(c)}<section class="cover">
+<div class="cvtop"><span class="cvbrand">${afrilensMark(22)} AFRILENS CONSULTING · THE LENS</span><span>FOR CLIENT USE · STRATEGIC ${esc(Kind.toUpperCase())} ANALYSIS</span></div>
+<div class="cvmain"><div class="cvl"><span class="cvk">${esc(c.countryName)} · Strategic ${esc(Kind)} Analysis · the ${c.kind === "week" ? "week" : "month"}'s defining development</span><h1>${esc(c.title)}</h1><p class="cvd">${esc(span(c.from, c.to))} · compared with ${esc(span(c.prevFrom, c.prevTo))}</p></div>
 <div class="cvr"><span class="cvlab">Overall risk</span>${levelChip(c.overall, true)}${move(c.overall, c.prevOverall)}<span class="cvnote">The level of the most dangerous region; definitions in Annex B.</span></div></div>
 <nav class="toc"><a href="#summary">Summary</a><a href="#map">Highlights</a>${c.overview?.length ? `<a href="#overview">In brief</a>` : ""}<a href="#stats">Statistics</a><a href="#context">Strategic analysis</a><a href="#regions">Regions</a>${c.neighbours ? `<a href="#neighbours">Neighbourhood</a>` : ""}<a href="#outlook">Outlook</a><a href="#log">Incident log</a></nav>
 </section>`;
@@ -718,12 +846,30 @@ ${calendar}
 <p class="meth">${c.edited ? `Edited by the analyst on ${esc(longDay(c.edited.at.slice(0, 10)))}. ` : ""}Issued ${esc(longDay(c.generatedAt.slice(0, 10)))}.</p>
 <p class="brand">Afrilens Consulting · Nairobi · afrilensconsulting.com</p></section>`;
 
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(c.countryName)} ${Kind} Security Assessment — ${esc(span(c.from, c.to))}</title>
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Strategic ${Kind} Analysis — ${esc(c.countryName)} — ${esc(span(c.from, c.to))}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
 <style>${CSS}${CSS2}</style></head><body><main>${cover}${bluf}${mapSec}${overviewSec}${statsSec}${contextSec}${regionsSec}${neighboursSec}${outlookSec}${log}${defs}${closing}</main></body></html>`;
 }
 
 export const CSS2 = `
+.plate{position:relative;height:100vh;min-height:780px;max-height:1500px;overflow:hidden;background:#060d17;color:#fff}
+.pbg{position:absolute;inset:0;width:100%;height:100%}.pbg.port{display:none}.pgl{font-size:11px;fill:${GOLD};fill-opacity:.45;font-family:var(--sans);letter-spacing:.08em}
+.pland{animation:fade 2.2s ease-out both}.pedge{stroke-dasharray:1;animation:drawl 3.2s cubic-bezier(.4,0,.2,1) both}
+.ppulse{transform-box:fill-box;transform-origin:center;animation:ppulse 2.8s ease-out infinite}@keyframes ppulse{0%{transform:scale(1);opacity:.9}100%{transform:scale(5.5);opacity:0}}
+.pin{position:relative;height:100%;display:flex;flex-direction:column;padding:64px 76px 46px}
+.pbrand{display:flex;align-items:center;gap:16px;animation:fade 1.4s both}.pbrand b{display:block;font-family:var(--serif);font-size:30px;letter-spacing:.34em;font-weight:700;color:#fff;line-height:1}.pbrand span{display:block;font-size:11.5px;letter-spacing:.62em;color:${GOLD};font-weight:700;margin-top:7px}
+.ptitle{margin-top:auto;margin-bottom:auto;max-width:640px;animation:rise 1.4s .3s cubic-bezier(.2,.8,.2,1) both}
+.pkick{font-size:12.5px;letter-spacing:.34em;text-transform:uppercase;color:#9fb2c8;font-weight:700}
+.ptitle h1{font-family:var(--serif);font-weight:600;font-size:clamp(44px,6.4vw,82px);line-height:1.02;margin:18px 0 10px;letter-spacing:-.015em;color:#fff;animation:none}
+.pcountry{font-family:var(--serif);font-weight:700;font-style:italic;font-size:clamp(64px,10vw,138px);line-height:1;background:linear-gradient(100deg,#f7e3a1 0%,${GOLD} 45%,#a8841a 100%);-webkit-background-clip:text;background-clip:text;color:transparent;letter-spacing:-.02em;padding-bottom:.08em}
+.prule{display:block;width:120px;height:3px;background:${GOLD};margin-top:28px;animation:barw 1.6s .8s both}
+.pmeta{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:0 54px;margin:0 0 30px;animation:fade 1.6s .9s both}.pmeta dt{font-size:10.5px;letter-spacing:.26em;text-transform:uppercase;color:${GOLD};font-weight:800;margin-bottom:8px}.pmeta dd{margin:0;font-family:var(--serif);font-size:21px;color:#fff}
+.pfoot{display:flex;justify-content:space-between;border-top:1px solid rgba(201,162,39,.35);padding-top:14px;font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:#8fa6c4;font-weight:600}
+.cvbrand{display:inline-flex;align-items:center;gap:8px}
+@media (max-width:900px){.pin{padding:36px 26px 24px}.pmeta{grid-template-columns:1fr;gap:14px}.pfoot{flex-wrap:wrap;gap:6px}}
+@media print{.plate{height:calc(277mm / .82);min-height:0;max-height:none;break-after:page}.ppulse{display:none}.pbg.land{display:none}.pbg.port{display:block}}
+@media (max-aspect-ratio:1/1){.pbg.land{display:none}.pbg.port{display:block}}
+
 .exs{margin-top:22px}.exs h3{font-family:var(--serif);font-size:22px;margin:0 0 10px}.exg{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .exi{display:block;text-decoration:none;color:var(--ink);background:var(--paper);border:1px solid var(--rule);border-left:4px solid var(--navy);padding:12px 16px;transition:.15s}.exi:hover{border-left-color:var(--gold);background:#fff;box-shadow:0 6px 18px rgba(13,27,42,.08)}
 .ext{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;font-weight:800;color:#b42318}.exi p{margin:6px 0 0;font-size:14px;line-height:1.55}
