@@ -1,0 +1,110 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
+import type { Env } from "../bindings";
+import { applyEdits, ensureReportTables, getReport, listReports, writeReport, type ReportContent, type ReportEdits } from "../lib/periodicReport";
+import { reportHtml } from "../lib/reportPage";
+import { maptilerKey } from "../lib/basemap";
+import { AFRICA_GEO_COUNTRIES } from "../lib/africaGeo";
+
+/**
+ * Weekly and monthly security reports (lib/periodicReport.ts, lib/reportPage.ts): read, write (admins), edit the
+ * written parts (admins: the analyst's curation), and publish a link anyone can open.
+ */
+export const periodicReportsRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }>();
+periodicReportsRouter.use("*", requireAuth);
+
+const titleOf = (c: ReportContent) => `${c.countryName} ${c.kind === "week" ? "Weekly" : "Monthly"} Security Assessment`;
+async function page(env: Env, content: ReportContent, apiOrigin: string) {
+  const tileBase = (await maptilerKey(env).catch(() => null)) ? `${apiOrigin}/api/basemap/tile` : undefined;
+  return reportHtml(content, { tileBase });
+}
+const activeShare = (env: Env, id: string) =>
+  env.DB.prepare("SELECT token FROM periodic_report_shares WHERE report_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1").bind(id).first<{ token: string }>();
+
+periodicReportsRouter.get("/", async (c) => {
+  const available = Object.entries(AFRICA_GEO_COUNTRIES).map(([code, i]) => ({ code, name: i.name })).sort((a, b) => a.name.localeCompare(b.name));
+  return c.json({ reports: await listReports(c.env), available });
+});
+
+periodicReportsRouter.get("/:id", async (c) => {
+  const row = await getReport(c.env, c.req.param("id") ?? "");
+  if (!row) return c.json({ error: "Report not found" }, 404);
+  const content = row.content ? (JSON.parse(row.content) as ReportContent) : null;
+  const share = await activeShare(c.env, row.id);
+  const { content: _omit, ...meta } = row;
+  return c.json({
+    report: meta,
+    title: content ? titleOf(content) : null,
+    html: content ? await page(c.env, content, new URL(c.req.url).origin) : null,
+    content,
+    share: share ? `/shared-assessment/${share.token}` : null,
+  });
+});
+
+const runSchema = z.object({
+  country: z.string().min(2).max(3),
+  kind: z.enum(["week", "month"]),
+  period: z.union([z.literal("last"), z.literal("current"), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional(),
+});
+/** Writes the report now: the last full week or month by default, or the current one so far. */
+periodicReportsRouter.post("/run", requireAdmin, async (c) => {
+  const p = runSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return c.json({ error: "country and kind (week or month) are required; period as last, current or YYYY-MM-DD" }, 400);
+  const code = p.data.country.toUpperCase();
+  if (!AFRICA_GEO_COUNTRIES[code]) return c.json({ error: "Unknown country" }, 400);
+  const row = await writeReport(c.env, code, p.data.kind, p.data.period ?? "last", c.get("userId"));
+  if (!row.content) return c.json({ error: `The ${AFRICA_GEO_COUNTRIES[code].name} ${p.data.kind === "week" ? "weekly" : "monthly"} report could not be written: ${row.error ?? "no reason was recorded"}.`, report: { id: row.id, status: row.status, error: row.error } }, 502);
+  return c.json({ report: { id: row.id, status: row.status, error: row.error } });
+});
+
+const conf = z.enum(["High", "Moderate", "Low"]);
+const level = z.enum(["Critical", "High", "Elevated", "Moderate", "Low"]);
+const editSchema = z.object({
+  title: z.string().max(300).optional(),
+  bluf: z.string().max(8000).optional(),
+  keyJudgements: z.array(z.object({ text: z.string().max(2000), confidence: conf })).max(10).optional(),
+  articles: z.array(z.object({ id: z.string().max(20), kicker: z.string().max(80), title: z.string().max(300), paragraphs: z.array(z.string().max(8000)).max(8), reflections: z.array(z.string().max(2000)).max(8), confidence: conf })).max(6).optional(),
+  regions: z.array(z.object({ name: z.string().max(120), headline: z.string().max(300), note: z.string().max(8000), outlook: z.string().max(2000), level: level.optional() })).max(30).optional(),
+  outlook: z.string().max(8000).optional(),
+  indicators: z.array(z.string().max(800)).max(12).optional(),
+  overall: level.optional(),
+});
+/** The analyst's edits to the written parts; the figures, maps and incidents stay as measured. */
+periodicReportsRouter.put("/:id", requireAdmin, async (c) => {
+  const row = await getReport(c.env, c.req.param("id") ?? "");
+  if (!row?.content) return c.json({ error: "Report not found" }, 404);
+  const p = editSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? "Invalid edits" }, 400);
+  const next = applyEdits(JSON.parse(row.content) as ReportContent, p.data as ReportEdits, c.get("userId"));
+  const now = new Date().toISOString();
+  await c.env.DB.prepare("UPDATE periodic_reports SET content = ?, edited_at = ?, edited_by = ? WHERE id = ?").bind(JSON.stringify(next), now, c.get("userId"), row.id).run();
+  return c.json({ ok: true, content: next, html: await page(c.env, next, new URL(c.req.url).origin) });
+});
+
+periodicReportsRouter.post("/:id/share", requireAdmin, async (c) => {
+  const row = await getReport(c.env, c.req.param("id") ?? "");
+  if (!row?.content) return c.json({ error: "This report is not ready to share" }, 400);
+  const existing = await activeShare(c.env, row.id);
+  if (existing) return c.json({ path: `/shared-assessment/${existing.token}` });
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  await c.env.DB.prepare("INSERT INTO periodic_report_shares (token, report_id, created_by, created_at) VALUES (?,?,?,?)").bind(token, row.id, c.get("userId"), new Date().toISOString()).run();
+  return c.json({ path: `/shared-assessment/${token}` });
+});
+periodicReportsRouter.delete("/:id/share", requireAdmin, async (c) => {
+  await ensureReportTables(c.env);
+  await c.env.DB.prepare("UPDATE periodic_report_shares SET revoked_at = ? WHERE report_id = ? AND revoked_at IS NULL").bind(new Date().toISOString(), c.req.param("id") ?? "").run();
+  return c.json({ ok: true });
+});
+
+/** A published report, for anyone with its link: the page only. */
+export const publicPeriodicReportsRouter = new Hono<{ Bindings: Env }>();
+publicPeriodicReportsRouter.get("/:token", async (c) => {
+  await ensureReportTables(c.env);
+  const share = await c.env.DB.prepare("SELECT report_id FROM periodic_report_shares WHERE token = ? AND revoked_at IS NULL").bind(c.req.param("token")).first<{ report_id: string }>();
+  const row = share ? await getReport(c.env, share.report_id) : null;
+  if (!row?.content) return c.json({ error: "This link is not active." }, 404);
+  const content = JSON.parse(row.content) as ReportContent;
+  return c.json({ title: titleOf(content), from: content.from, to: content.to, html: await page(c.env, content, new URL(c.req.url).origin) });
+});
