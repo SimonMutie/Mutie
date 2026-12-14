@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { api, type DigestSummary } from "../api";
 import AssessmentViewer from "./AssessmentViewer";
 import ScenarioStudio from "./ScenarioStudio";
+import ElectionAnalysis from "./ElectionAnalysis";
 import StyleLibrary from "./StyleLibrary";
 
 /**
@@ -54,7 +55,9 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
   const [scenarios, setScenarios] = useState(false);
   const [styleOpen, setStyleOpen] = useState(false);
   /** Moves between the three products: the digest (here), the analysis reports and the scenario studio. */
-  const switchTo = (k: "digest" | "week" | "month" | "scenarios") => {
+  const [election, setElection] = useState(false);
+  const switchTo = (k: "digest" | "week" | "month" | "scenarios" | "election") => {
+    setElection(k === "election");
     setScenarios(k === "scenarios");
     setAssessments(k === "week" || k === "month" ? k : null);
   };
@@ -254,6 +257,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
       {assessments && <AssessmentViewer isAdmin={isAdmin} initialKind={assessments} initialCountry={pick} onClose={() => setAssessments(null)} onSwitch={switchTo} />}
       {styleOpen && <StyleLibrary onClose={() => setStyleOpen(false)} />}
       {scenarios && <ScenarioStudio isAdmin={isAdmin} initialCountry={pick} onClose={() => setScenarios(false)} onSwitch={switchTo} />}
+      {election && <ElectionAnalysis isAdmin={isAdmin} onClose={() => setElection(false)} onSwitch={switchTo} />}
     </div>,
     document.body
   );
@@ -263,7 +267,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
  * The two products, chosen at the top of both viewers: the daily digest (the day's developments, every morning) and
  * the weekly or monthly analysis report (key-incident map, statistics, strategic context, regions at a glance).
  */
-export function ProductSwitch({ current, onPick }: { current: "digest" | "analysis" | "scenarios"; onPick: (k: "digest" | "week" | "month" | "scenarios") => void }) {
+export function ProductSwitch({ current, onPick }: { current: "digest" | "analysis" | "scenarios" | "election"; onPick: (k: "digest" | "week" | "month" | "scenarios" | "election") => void }) {
   const tab = (on: boolean, first: boolean): React.CSSProperties => ({ ...btn(on), borderRadius: first ? "6px 0 0 6px" : "0 6px 6px 0", fontWeight: on ? 700 : 500, padding: "7px 14px" });
   return (
     <span style={{ display: "inline-flex", marginRight: 6 }} role="tablist" aria-label="Report type">
@@ -273,8 +277,11 @@ export function ProductSwitch({ current, onPick }: { current: "digest" | "analys
       <button role="tab" aria-selected={current === "analysis"} style={{ ...tab(current === "analysis", false), borderRadius: 0 }} onClick={() => onPick("week")} title="Weekly or monthly analysis: key-incident map, the period in statistics, strategic context, regions at a glance">
         🛰 Weekly / monthly analysis
       </button>
-      <button role="tab" aria-selected={current === "scenarios"} style={tab(current === "scenarios", false)} onClick={() => onPick("scenarios")} title="Scenario analysis: plausible futures, impacts, red-team validation, simulation, actions, an exercise pack and live signposts">
+      <button role="tab" aria-selected={current === "scenarios"} style={{ ...tab(current === "scenarios", false), borderRadius: 0 }} onClick={() => onPick("scenarios")} title="Scenario analysis: plausible futures, impacts, red-team validation, simulation, actions, an exercise pack and live signposts">
         🧭 Scenario analysis
+      </button>
+      <button role="tab" aria-selected={current === "election"} style={tab(current === "election", false)} onClick={() => onPick("election")} title="Election analysis: political violence and incitement (collected, curated, mapped), the electoral timeline, your own assessments and the key developments">
+        🗳 Election analysis
       </button>
     </span>
   );
