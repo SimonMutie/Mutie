@@ -3360,12 +3360,13 @@ export interface AssessmentEdits {
   indicators?: string[];
   overall?: AssessmentLevel;
   summary?: { text: string; target: string }[];
+  executiveSummary?: string[];
   overview?: string[];
   neighbours?: { title: string; paragraphs: string[]; reflections: string[] } | null;
   domains?: { domain: string; level: "Severe" | "Significant" | "Moderate" | "Negligible"; trend: "up" | "steady" | "down"; note: string }[];
   calendar?: { date: string; event: string; note: string; alert: "Low" | "Moderate" | "High" | "Extreme" }[];
 }
-export interface AssessmentContent extends Required<Omit<AssessmentEdits, "regions" | "summary" | "overview" | "neighbours" | "domains" | "calendar">>, Pick<AssessmentEdits, "summary" | "overview" | "neighbours" | "domains" | "calendar"> {
+export interface AssessmentContent extends Required<Omit<AssessmentEdits, "regions" | "summary" | "executiveSummary" | "overview" | "neighbours" | "domains" | "calendar">>, Pick<AssessmentEdits, "summary" | "executiveSummary" | "overview" | "neighbours" | "domains" | "calendar"> {
   kind: "week" | "month";
   country: string;
   countryName: string;
