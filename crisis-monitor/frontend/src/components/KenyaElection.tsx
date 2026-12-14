@@ -331,7 +331,7 @@ function ViolenceLive({ isAdmin }: { isAdmin: boolean }) {
   return (
     <Section id="violence" kicker="" title="Political violence, incitement, arrests and an emerging pattern of abductions" intro={<p>Politically motivated incidents only: fighting between political groups, political protests, political abductions, open calls for violence against groups or communities, and arrests for incitement. Collected every fifteen minutes from the news and the Lens’s monitoring, read and coded by the AI analyst every hour, each counted once. Hover a dot for the incident; click it for the source.</p>}>
       <div className="el-vlive">
-        <div className="el-vlive__bar">
+        <div className="el-vlive__bar" data-publish-skip>
           <div className="rm-tabs" role="tablist" aria-label="Period">
             {[30, 60, 90].map((d) => (
               <button key={d} type="button" role="tab" aria-selected={days === d} onClick={() => setDays(d)}>
