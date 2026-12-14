@@ -2,10 +2,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
-import { applyElectionEdits, electionTexts, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
+import { applyElectionEdits, electionTexts, normaliseElection, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
 import { electionHtml } from "../lib/electionPage";
 import { maptilerKey } from "../lib/basemap";
-import { learn, recordRewrites, rewritesOf, setPrefs } from "../lib/houseStyle";
+import { getGuide, learn, recordRewrites, rewritesOf, setPrefs } from "../lib/houseStyle";
 
 /**
  * Election analysis (lib/electionReport.ts): read, write (admins: the period and the analyst's write-ups), edit on
@@ -26,7 +26,7 @@ electionReportsRouter.get("/", async (c) => c.json({ reports: await listElection
 electionReportsRouter.get("/:id", async (c) => {
   const row = await getElectionReport(c.env, c.req.param("id") ?? "");
   if (!row) return c.json({ error: "Report not found" }, 404);
-  const content = row.content ? (JSON.parse(row.content) as ElectionContent) : null;
+  const content = row.content ? normaliseElection(JSON.parse(row.content) as ElectionContent) : null;
   const share = await activeShare(c.env, row.id);
   const origin = new URL(c.req.url).origin;
   const { content: _c, writeups: _w, ...meta } = row;
@@ -54,6 +54,7 @@ const editSchema = z.object({
   paths: z.record(z.string().max(80), z.string().max(8000)).optional(),
   cycles: z.record(z.string().max(60), z.string().max(20)).optional(),
   order: z.object({ sec: z.array(z.string().max(20)).max(30).optional(), art: z.array(z.string().max(40)).max(80).optional() }).optional(),
+  removed: z.array(z.string().max(40)).max(500).optional(),
 });
 electionReportsRouter.put("/:id", requireAdmin, async (c) => {
   const row = await getElectionReport(c.env, c.req.param("id") ?? "");
@@ -67,6 +68,12 @@ electionReportsRouter.put("/:id", requireAdmin, async (c) => {
   const teach = async () => {
     const n = await recordRewrites(c.env, "election", `Election analysis ${next.to}`, rewritesOf(electionTexts(before), electionTexts(next)), c.get("userId"));
     if (next.sectionOrder?.length && JSON.stringify(next.sectionOrder) !== JSON.stringify(before.sectionOrder)) await setPrefs(c.env, { electionOrder: next.sectionOrder.filter((k) => !/^w\d+$/.test(k)) });
+    // The incidents removed teach the curation what to leave out next time (the latest 60).
+    const gone = before.events.filter((e) => p.data.removed?.includes(e.id)).map((e) => `${e.title} — ${e.summary}`.slice(0, 220));
+    if (gone.length) {
+      const g = await getGuide(c.env);
+      await setPrefs(c.env, { electionRejected: [...gone, ...(g.prefs.electionRejected ?? [])].slice(0, 60) });
+    }
     if (n) await learn(c.env);
   };
   try {
