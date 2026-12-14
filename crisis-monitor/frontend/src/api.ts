@@ -3069,7 +3069,9 @@ export const api = {
   assessment: (id: string) => req<{ report: AssessmentSummary; title: string | null; html: string | null; content: AssessmentContent | null; share: string | null }>(`/api/periodic-reports/${id}`),
   assessmentRun: (country: string, kind: "week" | "month", period: "last" | "current" | string = "last") =>
     req<{ report: { id: string; status: string; error: string | null } }>("/api/periodic-reports/run", { method: "POST", body: JSON.stringify({ country, kind, period }) }),
-  assessmentEdit: (id: string, edits: AssessmentEdits) => req<{ ok: boolean; content: AssessmentContent; html: string }>(`/api/periodic-reports/${id}`, { method: "PUT", body: JSON.stringify(edits) }),
+  /** The copy of the report drawn for editing on the page itself (admins). */
+  assessmentForEditing: (id: string) => req<{ editHtml: string | null }>(`/api/periodic-reports/${id}?edit=1`),
+  assessmentEdit: (id: string, edits: AssessmentEdits | AssessmentPageEdits) => req<{ ok: boolean; content: AssessmentContent; html: string }>(`/api/periodic-reports/${id}`, { method: "PUT", body: JSON.stringify(edits) }),
   shareAssessment: (id: string) => req<{ path: string }>(`/api/periodic-reports/${id}/share`, { method: "POST" }),
   unshareAssessment: (id: string) => req<{ ok: boolean }>(`/api/periodic-reports/${id}/share`, { method: "DELETE" }),
   digestRun: (country: string, day?: "today" | "yesterday" | string) => req<{ digest: { id: string; status: string; error: string | null } }>("/api/digests/run", { method: "POST", body: JSON.stringify({ country, day }) }),
@@ -3350,6 +3352,12 @@ export interface AssessmentSummary {
 export type AssessmentConfidence = "High" | "Moderate" | "Low";
 export type AssessmentLevel = "Critical" | "High" | "Elevated" | "Moderate" | "Low";
 /** The written parts of an assessment (the figures, maps and incidents are not edited). */
+/** What the analyst typed, changed and moved on the report page itself. */
+export interface AssessmentPageEdits {
+  paths: Record<string, string>;
+  cycles: Record<string, string>;
+  order: { sec?: string[]; art?: string[]; reg?: string[] };
+}
 export interface AssessmentEdits {
   title?: string;
   bluf?: string;
