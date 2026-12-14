@@ -60,6 +60,7 @@ import { basemapRouter, digestsRouter, publicDigestsRouter } from "./routes/dige
 import { periodicReportsRouter, publicPeriodicReportsRouter } from "./routes/periodicReports";
 import { houseStyleRouter } from "./routes/houseStyle";
 import { electionReportsRouter, publicElectionReportsRouter } from "./routes/electionReports";
+import { refreshElectionIncidents } from "./lib/electionReport";
 import { publicScenarioStudioRouter, scenarioStudioRouter } from "./routes/scenarioStudio";
 import { runDigestsIfDue } from "./lib/dailyDigest";
 import { runWaitingTasks } from "./lib/afrIntelTasks";
@@ -434,6 +435,13 @@ export default {
             // A period read that was rate-limited or is still going moves forward a little each tick, without a click.
             .then(() => archiveJob(env, W).then((j) => (j && j.status !== "done" ? runArchiveJob(env, W, { maxSlices: 2 }) : null)))
             .then((j) => j && console.log(`[election-watch:${W.key}] archive read ${j.slicesDone}/${j.slicesTotal} slices (${j.status})`))
+            // Once an hour, Kenya: the AI reads the new reports into the curated incident store behind the election
+            // analysis and the spotlight's live map (lib/electionReport.ts), so both stay current on their own.
+            .then(() =>
+              W === KE_WATCH && new Date(controller.scheduledTime).getUTCMinutes() < 15
+                ? refreshElectionIncidents(env, { from: new Date(Date.now() - 89 * 86_400_000).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10), max: 60 }).then((r) => console.log(`[election-incidents] read ${r.read}, added ${r.added}, joined ${r.joined} of ${r.candidates} candidates`))
+                : null
+            )
             .catch((err) => console.error(`[election-watch:${W.key}] collection failed`, err))
         );
       }
