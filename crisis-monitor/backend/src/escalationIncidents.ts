@@ -2266,6 +2266,8 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     await correctStoredCountries(env).catch((err) => console.error("[escalation] country correction failed", err));
     await assignNewReports(env);
     const incidents = await refreshIncidents(env);
+    // Each client's own escalation, by its profile (lib/clientEscalation.ts).
+    await import("./lib/clientEscalation").then((m) => m.runClientAlerts(env)).catch((err) => console.error("[escalation] client alerts failed", err));
     if (new Date().getUTCMinutes() < 5) await pruneOldRows(env);
 
     await setState(env, "last_run", JSON.stringify({ at: nowIso(), ...stats, incidents, ...describeProvider(env), aiBudgetReached, lastModelError: stats.modelFailures > 0 ? getLastModelError() : null }));
@@ -2501,6 +2503,23 @@ export async function triangleIncidents(env: Env, now = Date.now()): Promise<{ i
         AND EXISTS (SELECT 1 FROM escalation_reports r JOIN escalation_articles a ON a.id = r.article_id WHERE r.incident_id = i.id AND COALESCE(a.text_basis, '') != 'headline')`,
     [new Date(now).toISOString(), since]
   );
+}
+
+/** The live reports of each incident (for a client's own escalation profile, lib/clientEscalation.ts). */
+export async function liveReportsByIncident(env: Env, ids: string[], now = Date.now()): Promise<Map<string, StoredReport[]>> {
+  await ensureTables(env);
+  const out = new Map<string, StoredReport[]>();
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const rows = (await all<ReportDbRow>(env.DB, `${REPORT_SELECT} WHERE r.incident_id IN (${chunk.map(() => "?").join(",")})`, chunk)).map(toStoredReport);
+    for (const r of rows) {
+      if (!r.incidentId || !isLive(r, new Date(now))) continue;
+      const list = out.get(r.incidentId) ?? [];
+      list.push(r);
+      out.set(r.incidentId, list);
+    }
+  }
+  return out;
 }
 
 /** The escalations shown as triangles on the map now (see triangleIncidentIds). */
