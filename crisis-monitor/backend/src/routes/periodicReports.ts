@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
-import { applyEdits, ensureReportTables, getReport, listReports, writeReport, type ReportContent, type ReportEdits } from "../lib/periodicReport";
+import { applyEdits, ensureReportTables, getReport, listReports, textsOf, writeReport, type ReportContent, type ReportEdits } from "../lib/periodicReport";
+import { learn, recordRewrites, rewritesOf, setPrefs } from "../lib/houseStyle";
 import { reportHtml } from "../lib/reportPage";
 import { maptilerKey } from "../lib/basemap";
 import { AFRICA_GEO_COUNTRIES } from "../lib/africaGeo";
@@ -89,9 +90,21 @@ periodicReportsRouter.put("/:id", requireAdmin, async (c) => {
   if (!row?.content) return c.json({ error: "Report not found" }, 404);
   const p = editSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? "Invalid edits" }, 400);
-  const next = applyEdits(JSON.parse(row.content) as ReportContent, p.data as ReportEdits, c.get("userId"));
+  const before = JSON.parse(row.content) as ReportContent;
+  const next = applyEdits(before, p.data as ReportEdits, c.get("userId"));
   const now = new Date().toISOString();
   await c.env.DB.prepare("UPDATE periodic_reports SET content = ?, edited_at = ?, edited_by = ? WHERE id = ?").bind(JSON.stringify(next), now, c.get("userId"), row.id).run();
+  // The platform learns from the analyst's rewrites, and keeps the section order they chose for the next reports.
+  const teach = async () => {
+    const n = await recordRewrites(c.env, "analysis", `${next.countryName} ${next.kind === "week" ? "weekly" : "monthly"} ${next.from}`, rewritesOf(textsOf(before), textsOf(next)), c.get("userId"));
+    if (next.sectionOrder?.length && JSON.stringify(next.sectionOrder) !== JSON.stringify(before.sectionOrder)) await setPrefs(c.env, { sectionOrder: next.sectionOrder });
+    if (n) await learn(c.env);
+  };
+  try {
+    c.executionCtx.waitUntil(teach().catch((e) => console.error("[house-style]", e)));
+  } catch {
+    await teach().catch(() => undefined);
+  }
   return c.json({ ok: true, content: next, html: await page(c.env, next, new URL(c.req.url).origin) });
 });
 
