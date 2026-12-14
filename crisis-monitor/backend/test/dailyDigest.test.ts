@@ -237,3 +237,19 @@ describe("writing and delivering the South Sudan digest", () => {
     expect(((await env.DB.prepare("SELECT status FROM daily_digests").first()) as { status: string }).status).toBe("delivered");
   });
 });
+
+import { placeDevelopment } from "../src/lib/dailyDigest";
+describe("a country digest keeps to its country (strict)", () => {
+  const d = (section: "security" | "politics" | "humanitarian" | "neighbours", country: string | null) => ({ section, country });
+  it("moves a neighbour's own affairs to the neighbours' section, whatever section they were filed in", () => {
+    expect(placeDevelopment(d("politics", "SO"), "KE")).toEqual([{ section: "neighbours", country: "SO" }]);
+    expect(placeDevelopment(d("security", "et"), "KE")).toEqual([{ section: "neighbours", country: "ET" }]);
+  });
+  it("keeps the country's own developments in their section, and leaves out anywhere else", () => {
+    expect(placeDevelopment(d("security", "KE"), "KE")).toEqual([{ section: "security", country: "KE" }]);
+    expect(placeDevelopment(d("security", null), "KE")).toEqual([{ section: "security", country: "KE" }]);
+    expect(placeDevelopment(d("politics", "NG"), "KE")).toEqual([]);
+    expect(placeDevelopment(d("neighbours", "NG"), "KE")).toEqual([]);
+    expect(placeDevelopment(d("neighbours", "KE"), "KE")).toEqual([]);
+  });
+});
