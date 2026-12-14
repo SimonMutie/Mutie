@@ -12,7 +12,7 @@ import { resolvePlace, type GeocodeBudget } from "./geocoder";
 import { digestMap, RISK_FILL, type MapRisk } from "./digestMap";
 import { conflictPicture, ACTOR_COLOR, type ConflictPicture } from "./conflictPicture";
 import { dashboardSvg, travelSvg } from "./digestDashboard";
-import { travelRisk, type TravelRisk } from "./travelRisk";
+import { travelRisk, TRAVEL_LABEL, type TravelRisk } from "./travelRisk";
 import { regionalMap, warningMap } from "./briefMaps";
 
 /**
@@ -991,7 +991,7 @@ export function threatLevel(c: DigestContent): (typeof LEVELS)[number] {
 }
 
 /** Everything the page and the interactive PDF draw: the order, the numbers, the map, the dashboard and the roads. */
-export function digestLayout(c: DigestContent) {
+export function digestLayout(c: DigestContent, basemap?: string) {
   const ordered = c.version ? c.entries : displayOrder(c.entries, c.country);
   const numOf = new Map(ordered.map((e, i) => [e, i + 1]));
   // The country's own security developments only: the neighbours' are on the regional map (14 Dec 2026).
@@ -1008,6 +1008,7 @@ export function digestLayout(c: DigestContent) {
     incidents: (c.picture?.incidents ?? []).map((i) => ({ ...i, color: ACTOR_COLOR[i.actor] })),
     escalations: c.picture?.escalations ?? [],
     roads: (c.travel?.corridors ?? []).map((r) => ({ name: r.name, level: r.level, line: r.line, approximate: r.approximate, trend: r.trend, week: r.week, advice: r.advice, threats: r.threats })),
+    basemap,
   });
   const dashboard = c.picture ? dashboardSvg(c.picture) : null;
   const roads = c.travel ? travelSvg(c.travel) : null;
@@ -1016,6 +1017,7 @@ export function digestLayout(c: DigestContent) {
     scopeName: c.countryName,
     dayLabel,
     neighbours: NEIGHBOURS[c.country] ?? [],
+    basemap,
     pins: ordered
       .filter((e) => e.section === "neighbours" && e.country)
       .map((e) => ({
@@ -1029,6 +1031,7 @@ export function digestLayout(c: DigestContent) {
     dayLabel,
     zones: (c.earlyWarnings ?? []).map((w, i) => ({ ...w, n: i + 1, scale: w.scale ?? "subnational", country: w.country ?? null, lat: w.lat ?? null, lon: w.lon ?? null })),
     context: (c.picture?.incidents ?? []).map((i) => ({ lat: i.lat, lon: i.lon })),
+    basemap,
   });
   return { ordered, numOf, map, dashboard, roads, regional, warnings, threat: threatLevel(c) };
 }
@@ -1038,8 +1041,8 @@ const CONTOURS = `url("data:image/svg+xml,${encodeURIComponent(
 )}")`;
 
 /** The digest as one self-contained page: read in the app, printed or saved. */
-export function digestHtml(c: DigestContent): string {
-  const { ordered, numOf, map, dashboard, roads, regional, warnings, threat } = digestLayout(c);
+export function digestHtml(c: DigestContent, basemap?: string): string {
+  const { ordered, numOf, map, dashboard, roads, regional, warnings, threat } = digestLayout(c, basemap);
   const continent = c.country === CONTINENT;
   const where = (e: DigestEntry) => [e.place, e.country ? nameOfCountry(e.country) : null].filter((x, i, a) => x && a.indexOf(x) === i).join(", ");
   const dayShort = longDay(c.day).replace(/^\w+, /, "");
@@ -1151,13 +1154,13 @@ export function digestHtml(c: DigestContent): string {
   // 03 Travel risk.
   const tr = c.travel;
   const travel = tr
-    ? `<section class="sec" style="--c:#7a3b0c">${opener("Movement and road security", `Travel risk <span class="lvlbig" style="--l:${LEVEL_COLOR[tr.overall]}">${esc(tr.overall)}</span>`, "#7a3b0c", esc(tr.basis))}${roads ? `<div class="roads">${roads}</div>` : ""}${
+    ? `<section class="sec" style="--c:#7a3b0c">${opener("Movement and road security", `Travel risk <span class="lvlbig" style="--l:${LEVEL_COLOR[tr.overall]}">${esc(TRAVEL_LABEL[tr.overall])}</span>`, "#7a3b0c", esc(tr.basis))}${roads ? `<div class="roads">${roads}</div>` : ""}${
         tr.corridors.some((r) => r.level !== "Low")
           ? `<table class="tt"><thead><tr><th style="width:24%">Road</th><th style="width:14%">Risk</th><th style="width:12%">This week</th><th>Advice</th></tr></thead><tbody>${tr.corridors
               .filter((r) => r.level !== "Low")
               .map(
                 (r) =>
-                  `<tr><td><b>${esc(r.name)}</b><small>${r.lengthKm} km${r.approximate ? " · approximate line" : ""}</small></td><td><span class="chip" style="--l:${LEVEL_COLOR[r.level]}">${esc(r.level)}</span><small class="t${r.trend}">${r.trend === "up" ? "▲ rising" : r.trend === "down" ? "▼ easing" : "■ steady"}</small></td><td class="n">${r.week}<small>${r.lastWeek} the week before</small></td><td>${esc(r.advice)}${
+                  `<tr><td><b>${esc(r.name)}</b><small>${r.lengthKm} km${r.approximate ? " · approximate line" : ""}</small></td><td><span class="chip" style="--l:${LEVEL_COLOR[r.level]}">${esc(TRAVEL_LABEL[r.level])}</span><small class="t${r.trend}">${r.trend === "up" ? "▲ rising" : r.trend === "down" ? "▼ easing" : "■ steady"}</small></td><td class="n">${r.week}<small>${r.lastWeek} the week before</small></td><td>${esc(r.advice)}${
                     r.escalations.length ? `<small>Nearby: ${esc(r.escalations.slice(0, 2).join("; "))}</small>` : ""
                   }</td></tr>`
               )
@@ -1165,11 +1168,11 @@ export function digestHtml(c: DigestContent): string {
           : ""
       }${(() => {
         const quiet = tr.corridors.filter((r) => r.level === "Low");
-        return quiet.length ? `<p class="quiet"><b>No incident recorded near these roads in the past two weeks:</b> ${quiet.map((r) => esc(r.name)).join(" · ")}. Normal precautions; avoid night travel.</p>` : "";
+        return quiet.length ? `<p class="quiet"><b>No incident recorded near these roads in the past two weeks:</b> ${quiet.map((r) => esc(r.name)).join(" · ")}. Normal precautions: keep windows up and doors locked, avoid travel after dark and keep to the main roads.</p>` : "";
       })()}${
         tr.areas.length
           ? `<h4 class="grp">Areas, past 7 days</h4><div class="areas">${tr.areas
-              .map((a) => `<div class="area" style="--l:${LEVEL_COLOR[a.level]}"><span class="chip" style="--l:${LEVEL_COLOR[a.level]}">${esc(a.level)}</span><b>${esc(a.place)}</b><small>${esc(a.country)} · ${a.week} incident${a.week === 1 ? "" : "s"} (${a.lastWeek} the week before)${a.threat ? ` · mainly ${esc(a.threat.toLowerCase())}` : ""}</small></div>`)
+              .map((a) => `<div class="area" style="--l:${LEVEL_COLOR[a.level]}"><span class="chip" style="--l:${LEVEL_COLOR[a.level]}">${esc(TRAVEL_LABEL[a.level])}</span><b>${esc(a.place)}</b><small>${esc(a.country)} · ${a.week} incident${a.week === 1 ? "" : "s"} (${a.lastWeek} the week before)${a.threats?.length ? ` · ${esc(a.threats.slice(0, 3).join(", "))}` : a.threat ? ` · mainly ${esc(a.threat.toLowerCase())}` : ""}</small>${a.advice ? `<p class="adv">${esc(a.advice)}</p>` : ""}</div>`)
               .join("")}</div>`
           : ""
       }</section>`
@@ -1186,15 +1189,9 @@ export function digestHtml(c: DigestContent): string {
   const watch = c.watch?.length
     ? `<section class="sec" style="--c:#334155">${opener("Next 24 to 72 hours", "Developments to watch", "#334155")}<ol class="watch">${c.watch.map((w) => `<li>${esc(w)}</li>`).join("")}</ol></section>`
     : "";
-  const cv = c.coverage;
-  const coverage = cv
-    ? `<section class="sec" style="--c:#55606d">${opener("Collection and coverage gaps", "What we saw, and what we could not", "#55606d")}<div class="cov">
-<div><span>Reports read</span><b>${cv.itemsScanned} reports, ${cv.outlets} outlets</b></div>
-<div><span>Searches</span><b>${cv.searchesFailed ? `${cv.searchesFailed} of ${cv.searches} empty` : `All ${cv.searches} answered`}</b><small>${cv.feeds ? "Platform feeds read" : "Platform feeds unavailable"}</small></div>
-<div><span>Languages found</span><b>${esc(cv.languages.join(", "))}</b></div>
-<div><span>Conflicting accounts</span><b>${cv.conflicting ? `${cv.conflicting}, marked in the text` : "None found"}</b></div></div>
-<ul class="covl">${cv.thinSections.length ? `<li>Thin coverage: ${esc(cv.thinSections.join(", "))}.</li>` : ""}${cv.unlocated ? `<li>${cv.unlocated} security development${cv.unlocated === 1 ? "" : "s"} could not be placed precisely on the map.</li>` : ""}${cv.notes.map((n) => `<li>${esc(n)}</li>`).join("")}<li><b>A lack of reporting is never confirmation that nothing happened.</b></li></ul></section>`
-    : "";
+  // The coverage section ("What we saw, and what we could not") is left out of the page (14 Dec 2026); the figures are
+  // still kept with the digest. The brief closes on how it was made instead.
+  const coverage = `<section class="sec closing" style="--c:#55606d"><p class="made">This report is machine researched and analyst curated to ensure accuracy and alignment with reality.</p></section>`;
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${continent ? "Africa" : esc(c.countryName)} Daily Intelligence Brief — ${esc(longDay(c.day))}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
@@ -1256,7 +1253,7 @@ a{color:inherit}
 .tt td.n{font-family:var(--serif);font-size:22px;font-weight:600}.tt td.n small{font-family:var(--sans);font-weight:400}.quiet{font-size:13.5px;color:var(--ink2);background:#eef3ee;border-left:3px solid #3f8f5f;padding:10px 14px;margin:6px 0 18px}.tup{color:#b42318!important;font-weight:700}.tdown{color:#2e7d4f!important;font-weight:700}
 .chip{display:inline-block;background:var(--l);color:#fff;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;padding:4px 10px;border-radius:30px}
 .areas{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:24px}.area{background:#fff;border:1px solid var(--rule);border-left:4px solid var(--l);padding:12px 14px;border-radius:2px}
-.area b{font-family:var(--serif);font-size:16px;margin-left:8px}.area small{display:block;color:var(--mute);font-size:12px;margin-top:5px}
+.area b{font-family:var(--serif);font-size:16px;margin-left:8px}.area small{display:block;color:var(--mute);font-size:12px;margin-top:5px}.area .adv{font-size:13px;line-height:1.5;color:var(--ink2);margin:8px 0 0}.closing{padding-top:8px;padding-bottom:40px}.made{font-family:var(--serif);font-style:italic;font-size:15px;color:var(--ink2);border-top:1px solid var(--rule);padding-top:16px;margin:0}
 .ent{display:grid;grid-template-columns:96px 1fr;gap:26px;padding:24px 0;border-top:1px solid var(--rule);page-break-inside:avoid;scroll-margin-top:16px}
 .ent:first-of-type{border-top:0}
 .rail .no{font-family:var(--serif);font-size:40px;line-height:1;color:var(--c);font-weight:400;margin-bottom:10px}
