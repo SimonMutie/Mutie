@@ -305,13 +305,40 @@ async function writeupFigures(env: Env, sections: WriteupSection[]): Promise<voi
       "You are the information designer of an intelligence report. For each numbered article, decide whether its figures deserve an infographic (a poll, a budget gap, a compliance count, a change between two dates, a set of headline numbers) and, if so, specify one. Use ONLY numbers written in that article, exactly as written (a percentage as its number, KES billions as billions); never compute, round or add a number. Skip articles whose numbers would make a weak or misleading chart. Labels short (at most 4 words).",
     user: arts.map((a, i) => `ARTICLE ${i + 1}: ${a.title}\n${a.paragraphs.join("\n")}`).join("\n\n"),
   }).catch(() => null);
-  for (const fig of r?.data?.figures ?? []) {
+  for (const fig of asList<Figure & { article: number }>(r?.data?.figures)) {
     const a = arts[fig.article - 1];
     if (!a || a.figures.length) continue;
-    const clean: Figure = { kind: fig.kind, title: String(fig.title ?? "").slice(0, 90), unit: String(fig.unit ?? "").slice(0, 16), note: fig.note ? String(fig.note).slice(0, 120) : undefined, beforeLabel: fig.beforeLabel?.slice(0, 30), afterLabel: fig.afterLabel?.slice(0, 30), items: (fig.items ?? []).slice(0, 10).map((x) => ({ label: String(x.label).slice(0, 40), value: Number(x.value), before: x.before == null ? null : Number(x.before) })) };
+    const clean: Figure = { kind: fig.kind, title: String(fig.title ?? "").slice(0, 90), unit: String(fig.unit ?? "").slice(0, 16), note: fig.note ? String(fig.note).slice(0, 120) : undefined, beforeLabel: fig.beforeLabel?.slice(0, 30), afterLabel: fig.afterLabel?.slice(0, 30), items: asList<Figure["items"][number]>(fig.items).slice(0, 10).map((x) => ({ label: String(x.label).slice(0, 40), value: Number(x.value), before: x.before == null ? null : Number(x.before) })) };
     if (figureGrounded(clean, `${a.title}\n${a.paragraphs.join("\n")}`)) a.figures.push(clean);
   }
 }
+
+/**
+ * A list from the AI, whatever shape it came in: a list; a list sent as text (JSON); an object keyed by name or
+ * number (its values); one item on its own. Anything else is no list.
+ */
+export function asList<T = unknown>(x: unknown): T[] {
+  if (Array.isArray(x)) return x as T[];
+  if (typeof x === "string") {
+    const t = x.trim();
+    if (/^[[{]/.test(t)) {
+      try {
+        return asList<T>(JSON.parse(t));
+      } catch {
+        /* not JSON */
+      }
+    }
+    return t ? ([t] as unknown as T[]) : [];
+  }
+  if (x && typeof x === "object") {
+    const vals = Object.values(x as Record<string, unknown>);
+    // One item given as an object ({county, note}) rather than a keyed set of items.
+    if (vals.length && vals.every((v) => typeof v !== "object" || v === null)) return [x as T];
+    return vals.flatMap((v, i) => (v && typeof v === "object" && !Array.isArray(v) ? [{ county: Object.keys(x as object)[i], ...(v as object) } as T] : asList<T>(v)));
+  }
+  return [];
+}
+const texts = (x: unknown) => asList(x).filter((v): v is string => typeof v === "string");
 
 // ── Collection and curation ──────────────────────────────────────────────
 
@@ -480,7 +507,7 @@ async function curate(env: Env, cands: Candidate[], from: string, to: string): P
         `Code what the report says; never invent a toll, a place or an actor; county must be one of Kenya's 47 counties or ''. Plain British English.`,
       user: batch.map((c, k) => `#${k + 1} [${c.day}] (${EL_STYLE[c.category].label}; ${countyNameOf(c.countyCode) ?? "county not coded"}${c.place ? `; ${c.place}` : ""}${c.deaths ? `; ${c.deaths} dead` : ""}) ${c.title}\n   ${c.text.slice(0, 600)}`).join("\n"),
     }).catch(() => null);
-    const got = r?.data?.incidents;
+    const got = asList<NonNullable<NonNullable<typeof r>["data"]>["incidents"][number]>(r?.data?.incidents);
     if (!got?.length) {
       events.push(...batch.map(asFallback));
       continue;
@@ -718,15 +745,16 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
   const clean = (s: unknown) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim() : "");
   const article = (a: { kicker: string; title: string; paragraphs: string[]; reflections: string[]; figure?: Figure }, i: number, pre: string, groundText: string): ElArticle => {
     let figure: Figure | null = null;
-    if (a.figure?.items?.length) {
-      const fig: Figure = { kind: a.figure.kind, title: clean(a.figure.title).slice(0, 90), unit: clean(a.figure.unit).slice(0, 16), note: a.figure.note ? clean(a.figure.note).slice(0, 120) : undefined, beforeLabel: a.figure.beforeLabel, afterLabel: a.figure.afterLabel, items: a.figure.items.slice(0, 10).map((x) => ({ label: clean(x.label).slice(0, 40), value: Number(x.value), before: x.before == null ? null : Number(x.before) })) };
+    const items = asList<Figure["items"][number]>(a.figure?.items);
+    if (a.figure && items.length) {
+      const fig: Figure = { kind: a.figure.kind, title: clean(a.figure.title).slice(0, 90), unit: clean(a.figure.unit).slice(0, 16), note: a.figure.note ? clean(a.figure.note).slice(0, 120) : undefined, beforeLabel: a.figure.beforeLabel, afterLabel: a.figure.afterLabel, items: items.slice(0, 10).map((x) => ({ label: clean(x.label).slice(0, 40), value: Number(x.value), before: x.before == null ? null : Number(x.before) })) };
       if (figureGrounded(fig, groundText)) figure = fig;
     }
-    return { id: `${pre}${i + 1}`, kicker: clean(a.kicker).slice(0, 60), title: clean(a.title).slice(0, 200), paragraphs: (a.paragraphs ?? []).map(clean).filter(Boolean).slice(0, 5), reflections: (a.reflections ?? []).map(clean).filter(Boolean).slice(0, 5), figure };
+    return { id: `${pre}${i + 1}`, kicker: clean(a.kicker).slice(0, 60), title: clean(a.title).slice(0, 200), paragraphs: texts(a.paragraphs).map(clean).filter(Boolean).slice(0, 5), reflections: texts(a.reflections).map(clean).filter(Boolean).slice(0, 5), figure };
   };
   const ground = `${material.join("\n")}\n${wuText}\n${figures}`;
   const hotspots: Hotspot[] = hot.map((h) => {
-    const n = w?.hotspots?.find((x) => countyCodeOf(x.county) === h.code);
+    const n = asList<Written["hotspots"][number]>(w?.hotspots).find((x) => x && countyCodeOf(String(x.county ?? "")) === h.code);
     return { code: h.code, county: h.name, level: h.level, headline: clean(n?.headline).slice(0, 160), note: clean(n?.note) };
   });
   const level = (EL_LEVELS as readonly string[]).includes(w?.risk ?? "") ? (w!.risk as ElLevel) : stats.violent >= 25 || stats.deaths >= 10 ? "High" : stats.events ? "Elevated" : "Moderate";
@@ -741,18 +769,18 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
     title: clean(w?.title) || "Kenya's road to 2027: violence, incitement and the electoral calendar",
     generatedAt: new Date().toISOString(),
     writtenBy: w ? "model" : "figures",
-    executiveSummary: (w?.executive_summary ?? []).map(clean).filter(Boolean).slice(0, 4),
+    executiveSummary: texts(w?.executive_summary).map(clean).filter(Boolean).slice(0, 4),
     risk: level,
     riskNote: clean(w?.risk_note),
     events,
     stats,
-    violence: (w?.violence ?? []).slice(0, 3).map((a, i) => article(a, i, "v", figures)),
+    violence: asList<Written["violence"][number]>(w?.violence).filter((a) => a && typeof a === "object").slice(0, 3).map((a, i) => article(a, i, "v", figures)),
     hotspots,
-    developments: (w?.developments ?? []).slice(0, 4).map((a, i) => article(a, i, "d", ground)),
+    developments: asList<Written["developments"][number]>(w?.developments).filter((a) => a && typeof a === "object").slice(0, 4).map((a, i) => article(a, i, "d", ground)),
     writeups,
     timeline,
     outlook: clean(w?.outlook),
-    indicators: (w?.indicators ?? []).map(clean).filter(Boolean).slice(0, 8),
+    indicators: texts(w?.indicators).map(clean).filter(Boolean).slice(0, 8),
     collection: { watchReports: watch.reports, lensRecords: lens.length, candidates: cands.length, kept: events.length, merged: watch.list.length + lens.length - cands.length, curated, topUp },
     sectionOrder: guide?.prefs.electionOrder,
     edited: null,
