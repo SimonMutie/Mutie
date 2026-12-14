@@ -9,7 +9,7 @@ vi.mock("../src/lib/llm", () => ({
     llm.calls.push(call);
     if (call.toolName === "curate_election_incidents") {
       const lines = [...call.user.matchAll(/^#(\d+) \[(\d{4}-\d{2}-\d{2})\] \(([^;)]+)(?:; ([^;)]+))?/gm)];
-      const cat: Record<string, string> = { "Political violence": "political_violence", "Protest violence and policing": "protest_policing", "Hate speech and incitement": "hate_speech", "Threats and intimidation": "intimidation", "Abductions and disappearances": "abduction", "Election disinformation": "disinformation", "Attacks on election administration": "election_admin" };
+      const cat: Record<string, string> = { "Fighting between political groups": "political_violence", "Political protests": "protest_policing", "Open calls for violence": "hate_speech", "Arrests for incitement": "incitement_arrest", "Political abductions": "abduction" };
       return {
         provider: "t", model: "t",
         data: {
@@ -57,6 +57,7 @@ vi.mock("../src/lib/llm", () => ({
 import * as R from "../src/lib/electionReport";
 import { electionHtml } from "../src/lib/electionPage";
 import { ensureElectionWatchTables, KE_WATCH } from "../src/lib/electionWatch";
+import { EDIT_SCRIPT } from "../src/lib/editMode";
 
 const SAMPLE = `Electoral Calendar Progress
 IEBC Advances 2027 Election Calendar as 94 of 105 Parties Fail Initial Nomination Rules Review
@@ -95,6 +96,10 @@ describe("election analysis", () => {
     expect(R.asList(null)).toEqual([]);
   });
 
+  it("ships an editing script that parses", () => {
+    expect(() => new Function(EDIT_SCRIPT)).not.toThrow();
+  });
+
   it("draws only figures the text states", () => {
     expect(R.figureGrounded({ kind: "bars", title: "", unit: "%", items: [{ label: "Ruto", value: 31, before: 24 }, { label: "Sifuna", value: 31, before: 15 }] }, "Ruto and Sifuna tied at 31%, up from 24% and 15%")).toBe(true);
     expect(R.figureGrounded({ kind: "bars", title: "", unit: "%", items: [{ label: "Ruto", value: 32 }, { label: "Sifuna", value: 31 }] }, "tied at 31%")).toBe(false);
@@ -124,7 +129,7 @@ describe("election analysis", () => {
       ["2026-10-21", "political_violence", "Rally in Kibra disrupted by goons", "047", null],
       ["2026-10-28", "protest_policing", "Police teargas Linda Mwananchi protesters in Kisumu", "042", null],
       ["2026-11-04", "political_violence", "Two killed as rival supporters clash in Eldoret", "027", 2],
-      ["2026-11-09", "hate_speech", "NCIC summons MP over ethnic remarks at Nakuru rally", "032", null],
+      ["2026-11-09", "hate_speech", "Police arrest MP over ethnic remarks at Nakuru rally", "032", null],
       ["2026-11-12", "intimidation", "Aspirant receives death threats in Mombasa", "001", null],
       ["2026-11-19", "disinformation", "Doctored video of IEBC chair circulates online", null, null],
       ["2026-11-22", "abduction", "Youth activist abducted in Nairobi after protest", "047", null],
@@ -140,9 +145,14 @@ describe("election analysis", () => {
 
     const real = process.env.WRITEUPS_FILE && existsSync(process.env.WRITEUPS_FILE) ? readFileSync(process.env.WRITEUPS_FILE, "utf8") : SAMPLE;
     const c = await R.composeElection(env, { from: "2026-10-16", to: "2026-12-14", writeups: real, topUp: false });
-    // Reports of the same rally are one incident; the opinion piece is not an incident.
+    // Reports of the same rally are one incident; the opinion piece is not an incident; disinformation and an attack
+    // on a registration centre are not among the five kinds.
     expect(c.collection.watchReports).toBe(12);
-    expect(c.events.length).toBe(10);
+    expect(c.events.length).toBe(8);
+    expect(new Set(c.events.map((e) => e.category))).toEqual(new Set(["political_violence", "protest_policing", "hate_speech", "incitement_arrest", "abduction"]));
+    const cur = llm.calls.find((x) => x.toolName === "curate_election_incidents")!;
+    expect(cur.system).toContain("nothing more");
+    expect(cur.system).toContain("Arrests for incitement");
     expect(c.stats.deaths).toBe(c.events.reduce((a, e) => a + e.deaths, 0));
     expect(c.stats.byCounty.slice(0, 2).map((x) => x.name).sort()).toEqual(["Kisumu", "Nairobi"]);
     expect(c.hotspots.map((h) => h.county)).toContain("Nairobi");
@@ -179,6 +189,23 @@ describe("election analysis", () => {
     expect(odd.developments).toEqual([]);
     expect(odd.indicators).toEqual(["Attacks on party offices."]);
     expect(electionHtml(odd)).toContain("Nairobi note.");
+
+    // Removing incidents on the page: gone from the map, the figures and the log; counted again.
+    const kisumu = c.events.filter((e) => e.county === "Kisumu");
+    const r = R.applyElectionEdits(c, { removed: kisumu.map((e) => e.id) }, "u");
+    expect(r.events).toHaveLength(c.events.length - kisumu.length);
+    expect(r.stats.events).toBe(r.events.length);
+    expect(r.stats.byCounty.some((x) => x.name === "Kisumu")).toBe(false);
+    expect(r.hotspots.some((h) => h.county === "Kisumu")).toBe(false);
+    expect(electionHtml(r)).not.toContain(kisumu[0].title);
+    expect(ed).toContain(`data-remove="${c.events[0].id}"`);
+    expect(ed).toContain(`data-ev="${c.events[0].id}"`);
+
+    // A report written before the five kinds: what is out of scope is dropped and the figures counted again.
+    const old = { ...c, events: [...c.events, { ...c.events[0], id: "old1", category: "disinformation" as never }] };
+    old.stats = { ...old.stats, byCategory: [...old.stats.byCategory, { code: "disinformation" as never, n: 1, deaths: 0 }] };
+    expect(R.normaliseElection(old).events).toHaveLength(c.events.length);
+    expect(electionHtml(old)).toContain("Political violence and incitement");
 
     // Editing on the page.
     const e2 = R.applyElectionEdits(c, { paths: { "executiveSummary.0": "Edited.", "writeups.0.articles.0.paragraphs.1": "", "violence.0.title": "New title", "events.0.title": "hack" }, cycles: { risk: "High" }, order: { sec: ["violence", "timeline"], art: ["v2", "v1"] } }, "u");
