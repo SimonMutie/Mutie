@@ -195,7 +195,14 @@ describe("election analysis", () => {
     await R.removeIncidents(env, [live.find((e) => e.county === "Kakamega")!.id]);
     expect((await R.storedIncidents(env, "2026-10-16", "2026-12-14")).some((e) => e.county === "Kakamega")).toBe(false);
     expect((await R.refreshElectionIncidents(env, { from: "2026-10-16", to: "2026-12-14" })).read).toBe(0);
-    const lv = liveViolenceHtml(live, "2026-10-16", "2026-12-14", { updatedAt: "2026-12-14T10:00:00Z" });
+    const notes = await R.kpiNotes(env);
+    expect(notes.deaths).toContain("ethnically motivated violence");
+    expect(await R.setKpiNote(env, "injured", "  mostly  teargas ")).toBe(true);
+    expect(await R.setKpiNote(env, "nope", "x")).toBe(false);
+    expect((await R.kpiNotes(env)).injured).toBe("mostly teargas");
+    expect(liveViolenceHtml(live, "2026-10-16", "2026-12-14", { editable: true, notes })).toContain('data-edit="notes.deaths"');
+    const lv = liveViolenceHtml(live, "2026-10-16", "2026-12-14", { updatedAt: "2026-12-14T10:00:00Z", notes });
+    expect(lv).toContain("in Isiolo");
     for (const t of ["Live", "elmap", "INCIDENT CHRONOLOGY", "Kakamega"]) expect(lv).toContain(t);
     writeFileSync("/tmp/rep/live.html", lv);
     for (const t of ['id="ly-risk"', "lyr-risk", "lyr-dots", "INCIDENT CHRONOLOGY"]) expect(lv).toContain(t);
