@@ -676,13 +676,8 @@ export function reportHtml(c: ReportContent, opts: { tileBase?: string } = {}): 
   };
 
   // Cover.
-  // The first page is the plate alone; the headline, the risk and the contents open the second.
-  const cover = `${coverPlate(c)}<section class="cover">
-<div class="cvtop"><span class="cvbrand">${afrilensMark(22)} AFRILENS CONSULTING · THE LENS</span><span>FOR CLIENT USE · STRATEGIC ${esc(Kind.toUpperCase())} ANALYSIS</span></div>
-<div class="cvmain"><div class="cvl"><span class="cvk">${esc(c.countryName)} · Strategic ${esc(Kind)} Analysis · the ${c.kind === "week" ? "week" : "month"}'s defining development</span><h1>${esc(c.title)}</h1><p class="cvd">${esc(span(c.from, c.to))} · compared with ${esc(span(c.prevFrom, c.prevTo))}</p></div>
-<div class="cvr"><span class="cvlab">Overall risk</span>${levelChip(c.overall, true)}${move(c.overall, c.prevOverall)}<span class="cvnote">The level of the most dangerous region; definitions in Annex B.</span></div></div>
-<nav class="toc"><a href="#summary">Summary</a><a href="#map">Highlights</a>${c.overview?.length ? `<a href="#overview">In brief</a>` : ""}<a href="#stats">Statistics</a><a href="#context">Strategic analysis</a><a href="#regions">Regions</a>${c.neighbours ? `<a href="#neighbours">Neighbourhood</a>` : ""}<a href="#outlook">Outlook</a><a href="#log">Incident log</a></nav>
-</section>`;
+  // The first page is the plate alone; the executive summary is the second.
+  const cover = coverPlate(c);
 
   // Bottom line, figures, judgements, executive summary.
   const kpis = [
@@ -698,17 +693,26 @@ export function reportHtml(c: ReportContent, opts: { tileBase?: string } = {}): 
       return `<div class="kpi rv" style="--i:${i}"><span class="kl">${esc(k.label)}</span><b>${k.cur}</b><div class="kd">${delta(k.cur, k.prev)}</div><div class="kb"><i style="--w:${f((k.cur / m) * 100)}%"></i><s style="--w:${f((k.prev / m) * 100)}%"></s></div></div>`;
     })
     .join("")}</div>`;
-  const summary = c.summary?.length
-    ? `<div class="exs rv" id="summary"><h3>Executive summary</h3><div class="exg">${c.summary
-        .map((x, i) => `<a class="exi" href="${targetOf(x.target)}" style="--i:${i}"><span class="ext">${esc(targetLabel(x.target))} →</span><p>${esc(x.text)}</p></a>`)
-        .join("")}</div></div>`
-    : `<div id="summary"></div>`;
-  const bluf = `<section class="sec bl">
-<div class="bluf rv"><span class="tag">BOTTOM LINE UP FRONT</span><p>${esc(c.bluf)}</p></div>
-${kpiHtml}
-${c.keyJudgements.length ? `<div class="kj rv"><h3>Key judgements</h3><ol>${c.keyJudgements.map((k) => `<li><p>${esc(k.text)}</p><span class="cf" style="--c:${CONF_COLOR[k.confidence]}">${esc(k.confidence)} confidence</span></li>`).join("")}</ol>
-<div class="est"><span>Estimative language</span><div class="scale"><i>Almost no chance</i><i>Very unlikely</i><i>Unlikely</i><i>Roughly even chance</i><i>Likely</i><i>Very likely</i><i>Almost certain</i></div></div></div>` : ""}
-${summary}
+  // The second page: the executive summary as prose (the judgements folded in, in estimative language, without
+  // numbers or confidence labels), then the key statistics and the overall risk, so the page is complete on its own.
+  const prose = c.executiveSummary?.length
+    ? c.executiveSummary
+    : [c.bluf, c.keyJudgements.map((k) => k.text).join(" "), (c.summary ?? []).map((x) => x.text).join(" ")].filter((x) => x && x.trim());
+  const levelsAll = [...c.regions.map((r) => r.level), ...c.otherRegions.map((r) => r.level)];
+  const dist = RISK_LEVELS.map((l) => ({ l, n: levelsAll.filter((x) => x === l).length })).filter((x) => x.n);
+  const totalR = Math.max(1, levelsAll.length);
+  const bluf = `<section class="sec exec" id="summary">
+<div class="exhd"><span>${afrilensMark(20)} AFRILENS · STRATEGIC ${esc(Kind.toUpperCase())} ANALYSIS · ${esc(c.countryName.toUpperCase())}</span><span>${esc(span(c.from, c.to).toUpperCase())}</span></div>
+<span class="kick">Executive summary</span>
+<h2 class="extitle">${esc(c.title)}</h2>
+<div class="exprose">${prose.map((p, k) => `<p${k === 0 ? ' class="dc"' : ""}>${esc(p)}</p>`).join("")}</div>
+<div class="exfoot">
+<div class="exstats"><h4>KEY STATISTICS · THIS ${periodWord.toUpperCase()} AGAINST THE ${periodWord.toUpperCase()} BEFORE</h4>${kpiHtml}</div>
+<div class="exrisk"><h4>OVERALL RISK RATING</h4><div class="exlv">${levelChip(c.overall, true)}${move(c.overall, c.prevOverall)}</div>
+${dist.length ? `<div class="exdist">${dist.map((x) => `<i style="--l:${LEVEL_COLOR[x.l]};--w:${f((x.n / totalR) * 100)}%" title="${esc(`${x.n} region${x.n === 1 ? "" : "s"} ${x.l}`)}"></i>`).join("")}</div><div class="exdk">${dist.map((x) => `<span><b style="color:${LEVEL_COLOR[x.l]}">■</b> ${x.n} ${esc(x.l)}</span>`).join("")}</div>` : ""}
+<p>The country is rated at the level of its most dangerous region; the regions above are rated on the same scale (Annex B).</p></div>
+</div>
+<nav class="toc2"><span>In this report</span><a href="#map">Highlights</a>${c.overview?.length ? `<a href="#overview">In brief</a>` : ""}<a href="#stats">Statistics</a><a href="#context">Strategic analysis</a><a href="#regions">Regions</a>${c.neighbours ? `<a href="#neighbours">Neighbourhood</a>` : ""}<a href="#outlook">Outlook</a><a href="#log">Incident log</a></nav>
 </section>`;
 
   // Highlights and key incidents.
@@ -837,7 +841,21 @@ ${calendar}
         .map((x) => `<tr><td>${esc(shortDay(x.day))}</td><td>${esc(x.region ?? "—")}</td><td>${esc(x.place)}</td><td><span class="lt" style="--c:${CATEGORY_STYLE[x.category]?.color ?? "#9ca3af"}">${esc(x.tactic)}</span></td><td>${esc(x.details)}${x.deaths ? ` <b class="k">${x.deaths} killed.</b>` : ""}${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">Source ↗</a>` : ""}</td></tr>`)
         .join("")}</tbody></table></section>`
     : "";
-  const defs = `<section class="sec annex"><header class="ax-h"><span>ANNEX B</span><h2>Levels, language and method</h2></header>
+  const YARD: [string, string, string][] = [
+    ["Almost no chance", "1–5%", "So unlikely that only an extraordinary turn would bring it about."],
+    ["Very unlikely", "5–20%", "Could happen, but the evidence weighs heavily against it."],
+    ["Unlikely", "20–45%", "Less likely than not; a real possibility to plan for where the impact is high."],
+    ["Roughly even chance", "45–55%", "As likely as not; the evidence points both ways."],
+    ["Likely", "55–80%", "More likely than not; the expected course, with real room for another."],
+    ["Very likely", "80–95%", "Strongly expected; a different outcome would be a surprise."],
+    ["Almost certain", "95–99%", "Expected to happen barring an extraordinary turn."],
+  ];
+  const judgement = `<div class="panel rv wide"><h4>LEVELS OF JUDGEMENT · HOW TO READ THE ESTIMATIVE LANGUAGE</h4>
+<p class="meth2">Assessments in this report use a fixed set of terms, so that "likely" means the same thing in every sentence and every edition. Each term expresses the probability the analysts attach to a development; it is a judgement on the evidence, not a statement of fact. Where a sentence says "we assess", it is giving such a judgement; where it does not, it is reporting.</p>
+<div class="yard">${YARD.map(([t, p], i) => `<div style="--i:${i}"><b>${esc(p)}</b><span>${esc(t)}</span></div>`).join("")}</div>
+<table class="defs yardt">${YARD.map(([t, p, m]) => `<tr><td><b>${esc(t)}</b></td><td class="yp">${esc(p)}</td><td>${esc(m)}</td></tr>`).join("")}</table>
+<p class="meth2" style="margin-top:12px">Likelihood and confidence are different things: likelihood is how probable a development is; confidence (in the strategic analysis) is how good the evidence behind the judgement is. A development can be "likely" on thin evidence (low confidence) or "unlikely" on strong evidence (high confidence).</p></div>`;
+  const defs = `<section class="sec annex"><header class="ax-h"><span>ANNEX B</span><h2>Levels of judgement, risk and method</h2></header>${judgement}
 <div class="grid2"><div class="panel"><h4>RISK LEVELS</h4><table class="defs">${RISK_LEVELS.map((l) => `<tr><td>${levelChip(l)}</td><td>${esc(LEVEL_DEFINITIONS[l])}</td></tr>`).join("")}</table></div>
 <div class="panel"><h4>CONFIDENCE</h4><table class="defs"><tr><td><span class="cf" style="--c:${CONF_COLOR.High}">High</span></td><td>Several independent, reliable sources agree; the judgement could still be wrong.</td></tr><tr><td><span class="cf" style="--c:${CONF_COLOR.Moderate}">Moderate</span></td><td>Credible reporting with gaps or a single strong source; plausible alternatives remain.</td></tr><tr><td><span class="cf" style="--c:${CONF_COLOR.Low}">Low</span></td><td>Thin, fragmentary or unverified reporting; the judgement is a best estimate.</td></tr></table>
 <h4 style="margin-top:16px">METHOD</h4><p class="meth2">Incidents are drawn from the Lens incident database (${c.sources.database} records), rows awaiting review (${c.sources.awaitingReview}) and the Lens conflict monitor (${c.sources.monitor}), each counted once and placed on the map; ${c.sources.digests} daily digests were read for context. Region levels are measured, per week, from incidents weighted by type, deaths, abductions and attacks on aid workers. A lack of reporting is not evidence that nothing happened.</p></div></div></section>`;
@@ -852,6 +870,16 @@ ${calendar}
 }
 
 export const CSS2 = `
+.exec{background:#fff;padding-top:34px}.exhd{display:flex;justify-content:space-between;align-items:center;font-size:10.5px;letter-spacing:.2em;font-weight:800;color:var(--mute);border-bottom:1px solid var(--rule);padding-bottom:12px;margin-bottom:26px}.exhd span:first-child{display:inline-flex;align-items:center;gap:8px;color:var(--navy)}
+.extitle{font-family:var(--serif);font-size:38px;line-height:1.12;margin:8px 0 22px;max-width:980px}
+.exprose p{font-family:var(--serif);font-size:18px;line-height:1.72;margin:0 0 16px;color:#1d2733;max-width:980px}.exprose p.dc:first-letter{float:left;font-size:66px;line-height:.82;padding:8px 12px 0 0;color:var(--navy);font-weight:700}.exprose p:first-child{font-size:19.5px}
+.exfoot{display:grid;grid-template-columns:1fr 300px;gap:18px;margin-top:26px;padding-top:20px;border-top:2px solid var(--ink)}.exstats .kpis{grid-template-columns:repeat(5,1fr);margin:0}
+.exrisk{background:var(--navy);color:#e6edf6;padding:16px 18px}.exrisk h4{color:var(--gold)}.exlv{display:flex;flex-direction:column;align-items:flex-start;gap:8px}.exrisk p{font-size:11.5px;line-height:1.5;color:#9fb2c8;margin:10px 0 0}.exrisk .mv.up{color:#ff8a80}.exrisk .mv.down{color:#7bd389}
+.exdist{display:flex;height:10px;border-radius:5px;overflow:hidden;margin-top:14px}.exdist i{width:var(--w);background:var(--l);animation:barw 1.2s both}.exdk{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;margin-top:6px}
+.toc2{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:20px}.toc2 span{font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;font-weight:800;color:var(--mute);margin-right:6px}.toc2 a{font-size:12px;font-weight:600;color:var(--navy);text-decoration:none;border:1px solid var(--rule);border-radius:999px;padding:5px 11px}.toc2 a:hover{border-color:var(--gold)}
+.yard{display:grid;grid-template-columns:repeat(7,1fr);margin:14px 0;border-radius:4px;overflow:hidden}.yard div{padding:10px 8px;text-align:center;background:linear-gradient(180deg,rgba(255,255,255,.0),rgba(255,255,255,.0)),hsl(calc(140 - var(--i) * 22) 55% calc(88% - var(--i) * 2%));animation:pop .5s both;animation-delay:calc(var(--i)*60ms)}.yard b{display:block;font-family:var(--serif);font-size:17px}.yard span{font-size:11px;font-weight:700;color:var(--ink2)}.yardt td:first-child{width:170px}.yp{width:90px;white-space:nowrap;font-weight:800;color:var(--navy)}
+@media (max-width:900px){.exfoot{grid-template-columns:1fr}.exstats .kpis{grid-template-columns:repeat(2,1fr)}.yard{grid-template-columns:repeat(4,1fr)}}
+@media print{.exec{break-after:page;min-height:calc(277mm / .82);display:flex;flex-direction:column}.exec .exfoot{margin-top:auto}.exec .exprose p{font-size:16.5px}.exfoot{grid-template-columns:1fr 260px}.exstats .kpis{grid-template-columns:repeat(5,1fr)}.yard{grid-template-columns:repeat(7,1fr)}}
 .plate{position:relative;height:100vh;min-height:780px;max-height:1500px;overflow:hidden;background:#060d17;color:#fff}
 .pbg{position:absolute;inset:0;width:100%;height:100%}.pbg.port{display:none}.pgl{font-size:11px;fill:${GOLD};fill-opacity:.45;font-family:var(--sans);letter-spacing:.08em}
 .pland{animation:fade 2.2s ease-out both}.pedge{stroke-dasharray:1;animation:drawl 3.2s cubic-bezier(.4,0,.2,1) both}
