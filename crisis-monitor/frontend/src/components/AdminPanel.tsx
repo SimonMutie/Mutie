@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import EscalationProfileEditor from "./EscalationProfileEditor";
 import { api, type AccessRequest, type ClientOrg, type ClientSharedItem, type AuthUser, type IncidentCodingStatus } from "../api";
 
 interface Props {
@@ -575,12 +576,14 @@ function ClientDetail({
         { key: "details", label: "Details" },
         { key: "access", label: client.paused ? "Access (paused)" : "Access" },
         { key: "countries", label: "Countries" },
+        { key: "escalation", label: "Escalation" },
         { key: "resources", label: "Resources" },
         { key: "team", label: "Team" },
         { key: "delete", label: "Delete" },
       ]
     : [
         { key: "team", label: "Team" },
+        { key: "escalation", label: "Escalation" },
         { key: "details", label: "Logo" },
       ];
   const current = tabs.some((t) => t.key === tab) ? tab : tabs[0].key;
@@ -642,6 +645,8 @@ function ClientDetail({
       {current === "access" && isPlatformAdmin && <PauseSection client={client} onChanged={async () => (await load(), onClientChanged())} />}
 
       {current === "countries" && isPlatformAdmin && <CountryAccessSection clientId={clientId} />}
+
+      {current === "escalation" && <EscalationProfileEditor clientId={clientId} clientName={client.name} />}
 
       {current === "resources" && isPlatformAdmin && (
         <>
@@ -746,7 +751,7 @@ function ClientDetail({
   );
 }
 
-type ClientTab = "details" | "access" | "countries" | "resources" | "team" | "delete";
+type ClientTab = "details" | "access" | "countries" | "escalation" | "resources" | "team" | "delete";
 
 const tabStyle = (on: boolean, danger = false): React.CSSProperties => ({
   padding: "8px 14px",
