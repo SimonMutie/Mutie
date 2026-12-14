@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
+import { learn, recordRewrites, rewritesOf } from "../lib/houseStyle";
+import { studyTexts } from "../lib/scenarioStudio";
 import { applyStudyEdits, ensureStudyTables, getStudy, listStudies, SCENARIO_TYPES, trackStudy, VIEWPOINTS, writeStudy, type StudyContent, type StudyEdits, type StudySpec } from "../lib/scenarioStudio";
 import { studyHtml } from "../lib/scenarioPage";
 import { AFRICA_GEO_COUNTRIES } from "../lib/africaGeo";
@@ -80,8 +82,18 @@ scenarioStudioRouter.put("/:id", requireAdmin, async (c) => {
   if (!row?.content) return c.json({ error: "Study not found" }, 404);
   const p = editSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? "Invalid edits" }, 400);
-  const next = applyStudyEdits(JSON.parse(row.content) as StudyContent, p.data as StudyEdits, c.get("userId"));
+  const before = JSON.parse(row.content) as StudyContent;
+  const next = applyStudyEdits(before, p.data as StudyEdits, c.get("userId"));
   await c.env.DB.prepare("UPDATE scenario_studies SET content = ?, title = ?, edited_at = ? WHERE id = ?").bind(JSON.stringify(next), next.title, new Date().toISOString(), row.id).run();
+  // The platform learns from the analyst's rewrites (lib/houseStyle.ts).
+  const teach = async () => {
+    if (await recordRewrites(c.env, "scenario", `Scenario study: ${next.title}`, rewritesOf(studyTexts(before), studyTexts(next)), c.get("userId"))) await learn(c.env);
+  };
+  try {
+    c.executionCtx.waitUntil(teach().catch((e) => console.error("[house-style]", e)));
+  } catch {
+    await teach().catch(() => undefined);
+  }
   return c.json({ ok: true, content: next, html: studyHtml(next) });
 });
 
