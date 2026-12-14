@@ -27,7 +27,7 @@ export interface StyleExample {
 }
 export interface StyleGuide {
   guide: string;
-  prefs: { sectionOrder?: string[] };
+  prefs: { sectionOrder?: string[]; electionOrder?: string[] };
   updated_at: string | null;
   learned_from: { edits: number; articles: number };
 }
