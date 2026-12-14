@@ -379,7 +379,7 @@ export function electionHtml(content: ElectionContent, opts: { tileBase?: string
   const toPoll = daysBetween(today, c.electionDay);
   let sec = 0;
   const opener = (id: string, kicker: string, title: string, lead = "") =>
-    `<header class="op" id="${id}"><span class="no">§§${(sec++, "")}</span><div><span class="kick">${esc(kicker)}</span><h2>${title}</h2>${lead ? `<p class="lead">${lead}</p>` : ""}</div></header>`;
+    `<header class="op" id="${id}"><span class="no">§§${(sec++, "")}</span><div>${kicker ? `<span class="kick">${esc(kicker)}</span>` : ""}<h2>${title}</h2>${lead ? `<p class="lead">${lead}</p>` : ""}</div></header>`;
   const lvChip = (l: ElLevel, path: string | null, big = false) => `<span class="lvl${big ? " big" : ""}" style="--l:${LV[l]}"${path ? A.cycle(path, l, [...EL_LEVELS], undefined, EL_LEVELS.map((x) => LV[x])) : ""}>${esc(l)}</span>`;
   const paras = (list: string[], path: string, dc = true) => (E && !list.length ? [""] : list).map((p, k) => `<p${dc && k === 0 ? ' class="dc"' : ""}${A.edit(`${path}.${k}`)}>${esc(p)}</p>`).join("");
 
@@ -437,7 +437,7 @@ export function electionHtml(content: ElectionContent, opts: { tileBase?: string
 <div class="abody">${paras(a.paragraphs, `${base}.${i}.paragraphs`)}</div>
 ${a.reflections.length || E ? `<aside class="refl"><span class="tag">ANALYTIC REFLECTIONS</span><ul>${(E && !a.reflections.length ? [""] : a.reflections).map((r, k) => `<li${A.edit(`${base}.${i}.reflections.${k}`)}>${esc(r)}</li>`).join("")}</ul></aside>` : ""}
 ${a.figure ? `<div class="artfig">${figureHtml(a.figure)}</div>` : ""}</article>`;
-  const violenceSec = `<section class="sec">${opener("violence", `Collected and curated · ${span(c.from, c.to)}`, "Political violence and incitement", `Politically motivated incidents only, of five kinds: ${EL_CATEGORIES.map((k) => EL_STYLE[k].label.toLowerCase()).join(", ").replace(/, ([^,]*)$/, " and $1")}. Collected from the news and the Lens's own monitoring, each read and coded, each counted once. Hover any dot for the incident; click it for the source.${E ? " <b>Editing: click a dot (or ✕ in the incident log) to remove an incident that does not belong; the map and every figure are counted again when you save.</b>" : ""}`)}
+  const violenceSec = `<section class="sec">${opener("violence", "", "Political violence, incitement, arrests and an emerging pattern of abductions")}
 ${violencePanels(c, opts.tileBase, E)}
 ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p class="none">The analysis of the period's violence is to be written by the analyst.</p>`)}
 </section>`;
