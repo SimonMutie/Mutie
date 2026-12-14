@@ -214,75 +214,127 @@ function tacticsHtml(s: ReportStats): string {
 
 /** A region's own map: the region lit, its neighbours dim, each incident a dot with a hover card of its whole text. */
 function regionMapSvg(r: RegionBrief, code: string, idx: number, tileBase?: string): string {
+  // A wide cartographic plate: the region lit in its level's colour, the rest of the country pale, the neighbours
+  // muted; incidents as dots by category, sized by deaths, never on top of one another; the most active places
+  // labelled; a locator inset, a legend and a scale bar. Hover any dot for its full details.
   const prov = PROVINCES.find((p) => p.country === code && p.name === r.name);
   const pts = r.incidents;
   let [minLon, minLat, maxLon, maxLat] = prov ? prov.bbox : [Infinity, Infinity, -Infinity, -Infinity];
   for (const p of pts) [minLon, minLat, maxLon, maxLat] = [Math.min(minLon, p.lon), Math.min(minLat, p.lat), Math.max(maxLon, p.lon), Math.max(maxLat, p.lat)];
   if (!Number.isFinite(minLon)) return "";
-  const pad = Math.max(0.15, Math.max(maxLon - minLon, maxLat - minLat) * 0.14);
-  const W = 560, H = 400;
+  const pad = Math.max(0.08, Math.max(maxLon - minLon, maxLat - minLat) * 0.1);
+  const W = 1100, H = 440;
   const box = { x: 0, y: 0, w: W, h: H };
   const fr = mercatorFrame(minLon - pad, minLat - pad, maxLon + pad, maxLat + pad, box);
   const id = `rm${idx}`;
-  const path = (rings: [number, number][][]) =>
-    rings.map((ring) => ring.map(([lon, lat], i) => `${i ? "L" : "M"}${f(fr.px(lon, lat)[0])},${f(fr.px(lon, lat)[1])}`).join("") + "Z").join("");
+  const lvl = LEVEL_COLOR[r.level];
   const o: string[] = [`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${W} ${H}" class="rmap ${id}" role="img" aria-label="${esc(r.name)} map">`];
-  o.push(`<defs><clipPath id="${id}c"><rect width="${W}" height="${H}" rx="6"/></clipPath><filter id="${id}s"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity=".5"/></filter></defs><g clip-path="url(#${id}c)"><rect width="${W}" height="${H}" fill="#0b1626"/>`);
-  const base = basemapSvg(fr, tileBase);
+  o.push(`<defs><clipPath id="${id}c"><rect width="${W}" height="${H}" rx="4"/></clipPath><filter id="${id}s" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.6" flood-color="#0d1b2a" flood-opacity=".45"/></filter><filter id="${id}g" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7"/></filter></defs>`);
+  o.push(`<g clip-path="url(#${id}c)"><rect width="${W}" height="${H}" fill="#e8edf2"/>`);
+  const base = basemapSvg(fr, tileBase, "dataviz");
   o.push(base);
   const v = fr.view;
-  const near = PROVINCES.filter((p) => !(p.bbox[2] < v.w || p.bbox[0] > v.e || p.bbox[3] < v.s || p.bbox[1] > v.n));
-  o.push(`<g opacity="${base ? 0.55 : 1}">`);
-  for (const p of near) if (p !== prov) o.push(`<path d="${path(p.rings)}" fill="#0b1626" fill-opacity="${base ? 0.55 : 1}" stroke="#2f4d72" stroke-width="0.8" fill-rule="evenodd"/>`);
-  if (prov) o.push(`<path d="${path(prov.rings)}" fill="${LEVEL_COLOR[r.level]}" fill-opacity="${base ? 0.12 : 0.18}" fill-rule="evenodd"/>`);
-  o.push(`</g>`);
-  if (prov) o.push(`<path d="${path(prov.rings)}" fill="none" stroke="${GOLD}" stroke-width="2.5" stroke-linejoin="round"/>`);
-  const cards: string[] = [], css: string[] = [];
-  const wrapT = (t: string, n: number) => {
-    const out: string[] = [];
-    let line = "";
-    for (const w of t.split(/\s+/)) {
-      if ((line + " " + w).trim().length > n && line) {
-        out.push(line);
-        line = w;
-      } else line = (line + " " + w).trim();
-    }
-    if (line) out.push(line);
-    return out;
-  };
-  // No dot on top of another (13 Dec 2026 rule): a dot that would cover one already drawn moves out on a spiral.
+  const near = PROVINCES.filter((p) => p !== prov && !(p.bbox[2] < v.w || p.bbox[0] > v.e || p.bbox[3] < v.s || p.bbox[1] > v.n));
+  // Neighbours outside the country muted; the country's other regions pale.
+  for (const p of near.filter((p) => p.country !== code)) o.push(`<path d="${ringPath(fr, p.rings)}" fill="#c3ccd6" fill-opacity="${base ? 0.6 : 1}" stroke="#a9b5c2" stroke-width=".6" fill-rule="evenodd"/>`);
+  for (const p of near.filter((p) => p.country === code)) o.push(`<path d="${ringPath(fr, p.rings)}" fill="#f7f9fb" fill-opacity="${base ? 0.55 : 1}" stroke="#9aa8b8" stroke-width=".8" fill-rule="evenodd"/>`);
+  if (prov) {
+    const d = ringPath(fr, prov.rings);
+    o.push(`<path d="${d}" fill="none" stroke="${lvl}" stroke-width="16" stroke-opacity=".22" filter="url(#${id}g)"/>`);
+    o.push(`<path d="${d}" fill="${lvl}" fill-opacity="${base ? 0.1 : 0.14}" fill-rule="evenodd"/>`);
+    o.push(`<path d="${d}" fill="none" stroke="${NAVY}" stroke-width="2.2" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="${GOLD}" stroke-width="1" stroke-linejoin="round" stroke-dasharray="6 4"/>`);
+  }
+  // Labels for the neighbouring regions, small, where there is room.
+  const taken: [number, number, number, number][] = [];
+  for (const p of near) {
+    // Only where the label fits whole inside the map and clear of the others (and of the inset).
+    const [x1, y1] = fr.px(Math.max(p.bbox[0], v.w), Math.min(p.bbox[3], v.n)), [x2, y2] = fr.px(Math.min(p.bbox[2], v.e), Math.max(p.bbox[1], v.s));
+    const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, tw = p.name.length * 7.4 + 8;
+    const bx: [number, number, number, number] = [cx - tw / 2, cy - 10, cx + tw / 2, cy + 4];
+    if (x2 - x1 < tw || y2 - y1 < 30 || bx[0] < 12 || bx[2] > W - 190 || bx[1] < 12 || bx[3] > H - 44) continue;
+    if (taken.some((t) => !(bx[2] < t[0] || bx[0] > t[2] || bx[3] < t[1] || bx[1] > t[3]))) continue;
+    taken.push(bx);
+    o.push(`<text x="${f(cx)}" y="${f(cy)}" text-anchor="middle" font-size="10" letter-spacing="1.5" font-weight="700" fill="#7d8b9b" style="text-transform:uppercase;paint-order:stroke;stroke:#eef2f6;stroke-width:3px">${esc(p.name.toUpperCase())}</text>`);
+  }
+  // Incidents: no dot on top of another (13 Dec 2026 rule).
   const placed: [number, number][] = [];
+  const cards: string[] = [], css: string[] = [];
   pts.forEach((p, i) => {
     let [x, y] = fr.px(p.lon, p.lat);
-    for (let k = 1; k < 40 && placed.some(([a, b]) => Math.hypot(a - x, b - y) < 11); k++) {
-      const [x0, y0] = fr.px(p.lon, p.lat);
-      [x, y] = [x0 + 6 * Math.sqrt(k) * Math.cos(k * 2.4), y0 + 6 * Math.sqrt(k) * Math.sin(k * 2.4)];
-    }
+    const [x0, y0] = [x, y];
+    for (let k = 1; k < 40 && placed.some(([a, b]) => Math.hypot(a - x, b - y) < 13); k++) [x, y] = [x0 + 7 * Math.sqrt(k) * Math.cos(k * 2.4), y0 + 7 * Math.sqrt(k) * Math.sin(k * 2.4)];
     placed.push([x, y]);
     const col = CATEGORY_STYLE[p.category]?.color ?? "#9ca3af";
-    const rad = 5 + Math.min(9, p.deaths);
+    const rad = 6 + Math.min(9, p.deaths * 1.4);
     const pid = `${id}p${i}`;
-    o.push(`<g id="${pid}" class="rmhv pop" style="--i:${i}" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="${f(rad + 6)}" fill="transparent"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(rad)}" fill="${col}" fill-opacity=".9" stroke="#fff" stroke-width="1.6" filter="url(#${id}s)"/></g>`);
-    const lines = wrapT(p.details, 54);
-    const titleLines = wrapT(p.title, 44);
-    const cw = 340, ch = 44 + titleLines.length * 16 + lines.length * 14 + (p.url ? 18 : 0);
-    const bx = x + 14 + cw > W ? x - 14 - cw : x + 14;
+    let dot = `<g id="${pid}" class="rmhv pop" style="--i:${i}" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="${f(rad + 7)}" fill="transparent"/>${p.deaths ? `<circle cx="${f(x)}" cy="${f(y)}" r="${f(rad + 4)}" fill="${col}" fill-opacity=".22"/>` : ""}<circle cx="${f(x)}" cy="${f(y)}" r="${f(rad)}" fill="${col}" stroke="#fff" stroke-width="2" filter="url(#${id}s)"/>${p.deaths ? `<text x="${f(x)}" y="${f(y + 3.8)}" text-anchor="middle" font-size="10" font-weight="800" fill="#fff">${p.deaths}</text>` : ""}</g>`;
+    if (p.url) dot = `<a href="${esc(p.url)}" target="_blank" rel="noopener">${dot}</a>`;
+    o.push(dot);
+    const lines = wrapWords(p.details, 58);
+    const titleLines = wrapWords(`${p.title} — ${p.place}`, 48);
+    const cw = 370, ch = 44 + titleLines.length * 16 + lines.length * 14 + (p.url ? 18 : 0);
+    const bx = x + 16 + cw > W ? x - 16 - cw : x + 16;
     const by = Math.max(4, Math.min(H - ch - 4, y - ch / 2));
     cards.push(
       `<g class="rmcard" id="${pid}c"><rect x="${f(bx)}" y="${f(by)}" width="${cw}" height="${f(ch)}" rx="8" fill="#0a1424" fill-opacity=".97" stroke="${col}"/><rect x="${f(bx)}" y="${f(by)}" width="5" height="${f(ch)}" rx="2" fill="${col}"/>` +
         `<text x="${f(bx + 14)}" y="${f(by + 17)}" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${col}">${esc(`${shortDay(p.day).toUpperCase()} · ${(CATEGORY_STYLE[p.category]?.label ?? "").toUpperCase()}`)}</text>` +
         titleLines.map((l, k) => `<text x="${f(bx + 14)}" y="${f(by + 35 + k * 16)}" font-size="12.5" font-weight="700" fill="#fff">${esc(l)}</text>`).join("") +
         lines.map((l, k) => `<text x="${f(bx + 14)}" y="${f(by + 38 + titleLines.length * 16 + k * 14)}" font-size="10.8" fill="#c9d6e8">${esc(l)}</text>`).join("") +
-        (p.url ? `<text x="${f(bx + 14)}" y="${f(by + ch - 9)}" font-size="10" font-weight="700" fill="#f3d77a">Click for the source ↗</text>` : "") +
+        (p.url ? `<text x="${f(bx + 14)}" y="${f(by + ch - 9)}" font-size="10" font-weight="700" fill="#f3d77a">Click the dot for the source ↗</text>` : "") +
         `</g>`
     );
     css.push(`.${id}:has(#${pid}:hover) #${pid}c,.${id}:has(#${pid}:focus) #${pid}c`);
-    if (p.url) o[o.length - 1] = `<a href="${esc(p.url)}" target="_blank" rel="noopener">${o[o.length - 1]}</a>`;
   });
-  o.push(`<text x="14" y="26" font-size="17" font-weight="700" fill="#fff" font-family="${esc(SERIF)}">${esc(r.name)}</text><text x="14" y="44" font-size="10.5" fill="#c9d6e8">${pts.length} located incident${pts.length === 1 ? "" : "s"} · hover a dot for its details</text>`);
-  if (base) o.push(attributionSvg(box));
+  // The most active places, labelled at their first incident.
+  for (const name of r.places.slice(0, 4)) {
+    const k = pts.findIndex((p) => p.place === name);
+    if (k < 0 || !placed[k]) continue;
+    const [x, y] = placed[k];
+    const n = pts.filter((p) => p.place === name).length;
+    const left = x > W - 200;
+    o.push(`<g style="pointer-events:none"><line x1="${f(x)}" y1="${f(y)}" x2="${f(x + (left ? -26 : 26))}" y2="${f(y - 22)}" stroke="${NAVY}" stroke-width="1"/><text x="${f(x + (left ? -30 : 30))}" y="${f(y - 24)}" text-anchor="${left ? "end" : "start"}" font-size="12" font-weight="800" fill="${NAVY}" style="paint-order:stroke;stroke:#fff;stroke-width:4px">${esc(name.length > 34 ? name.slice(0, 33) + "…" : name)}${n > 1 ? ` · ${n}` : ""}</text></g>`);
+  }
+  // Locator inset: the country, this region lit.
+  const own = PROVINCES.filter((p) => p.country === code);
+  if (own.length > 1 && prov) {
+    let [a, b, cc, dd] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of own) [a, b, cc, dd] = [Math.min(a, p.bbox[0]), Math.min(b, p.bbox[1]), Math.max(cc, p.bbox[2]), Math.max(dd, p.bbox[3])];
+    const ib = { x: W - 168, y: 14, w: 150, h: 150 };
+    const ifr = mercatorFrame(a, b, cc, dd, ib);
+    o.push(`<rect x="${ib.x - 8}" y="${ib.y - 8}" width="${ib.w + 16}" height="${ib.h + 16}" rx="6" fill="#fff" fill-opacity=".94" stroke="#cfd7e0"/>`);
+    for (const p of own) o.push(`<path d="${ringPath(ifr, p.rings)}" fill="${p === prov ? lvl : "#dde3ea"}" stroke="#fff" stroke-width=".6" fill-rule="evenodd"/>`);
+  }
+  // Legend and scale.
+  const cats = [...new Set(pts.map((p) => p.category))];
+  let lx = 14;
+  const ly = H - 16;
+  o.push(`<rect x="8" y="${H - 34}" width="${Math.min(W - 250, 30 + cats.reduce((s, k) => s + (CATEGORY_STYLE[k]?.label.length ?? 6) * 6.4 + 30, 0) + 120)}" height="26" rx="5" fill="#fff" fill-opacity=".92"/>`);
+  for (const k of cats) {
+    const lab = CATEGORY_STYLE[k]?.label ?? k;
+    o.push(`<circle cx="${lx + 8}" cy="${ly - 5}" r="5" fill="${CATEGORY_STYLE[k]?.color ?? "#9ca3af"}" stroke="#fff" stroke-width="1.5"/><text x="${lx + 17}" y="${ly - 1}" font-size="10.5" fill="${INK2}" font-weight="600">${esc(lab)}</text>`);
+    lx += lab.length * 6.4 + 30;
+  }
+  o.push(`<text x="${lx + 4}" y="${ly - 1}" font-size="10.5" fill="${MUTE}">number = killed</text>`);
+  const km = [5, 10, 20, 25, 50, 100, 200].find((k) => k / fr.kmPx > 70) ?? 200;
+  const sw = km / fr.kmPx;
+  o.push(`<g transform="translate(${W - 24 - sw},${H - 22})"><rect x="-8" y="-14" width="${f(sw + 16)}" height="26" rx="5" fill="#fff" fill-opacity=".92"/><rect width="${f(sw / 2)}" height="4" fill="${NAVY}"/><rect x="${f(sw / 2)}" width="${f(sw / 2)}" height="4" fill="#fff" stroke="${NAVY}" stroke-width=".8"/><text x="${f(sw / 2)}" y="-4" text-anchor="middle" font-size="9.5" font-weight="700" fill="${INK2}">${km} km</text></g>`);
+  if (base) o.push(attributionSvg({ x: 0, y: 0, w: W - 180, h: H }));
   o.push(cards.join(""), `</g><style>.rmcard{opacity:0;pointer-events:none;transition:opacity .12s}.rmhv{cursor:pointer;outline:none}${css.length ? `${css.join(",")}{opacity:1}` : ""}@media print{.rmcard{display:none}}</style></svg>`);
   return o.join("");
+}
+
+/** A long note in paragraphs of two or three sentences, for reading. */
+function splitParas(text: string): string[] {
+  const t = (text ?? "").trim();
+  if (!t) return [];
+  const blocks = t.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+  if (blocks.length > 1) return blocks;
+  const sentences = t.match(/[^.!?]+[.!?]+(?:["')\]]+)?(\s+|$)|[^.!?]+$/g)?.map((x) => x.trim()).filter(Boolean) ?? [t];
+  if (sentences.length <= 3) return [t];
+  const out: string[] = [];
+  for (let k = 0; k < sentences.length; k += 3) out.push(sentences.slice(k, k + 3).join(" "));
+  if (out.length > 1 && out[out.length - 1].split(/\s+/).length < 18) out.splice(-2, 2, `${out[out.length - 2]} ${out[out.length - 1]}`);
+  return out;
 }
 
 function sparkSvg(series: number[], color: string): string {
@@ -785,23 +837,16 @@ ${notes.length ? `<ol class="fns">${notes.map((x) => `<li id="src-${x.n}" value=
         .join("")}</tbody></table></div>`
     : "";
   const rmap = riskMapSvg(c, opts.tileBase);
-  const incLine = (x: RegionBrief["incidents"][number]) =>
-    `<p><b>${esc(shortDay(x.day))} · ${esc(x.place)}</b>${x.deaths ? ` · ${x.deaths} killed` : ""} — ${esc(x.details)}${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">Source ↗</a>` : ""}</p>`;
   const regionCards = c.regions
     .map((r, i) => {
       const total = Math.max(1, r.categories.reduce((x, k) => x + k.n, 0));
-      return `<article class="reg rv" id="reg-${slug(r.name)}"><div class="rmw">${regionMapSvg(r, c.country, i, opts.tileBase)}</div><div class="rtx">
-<div class="rhd"><h3>${esc(r.name)}</h3>${levelChip(r.level)}${move(r.level, r.prevLevel)}</div>
-${r.headline ? `<p class="rhl">${esc(r.headline)}</p>` : ""}
-<div class="rnum"><div><b>${r.cur}</b><span>incidents</span>${delta(r.cur, r.prev)}</div><div><b>${r.deaths}</b><span>killed</span>${delta(r.deaths, r.prevDeaths)}</div><div>${sparkSvg(r.series, LEVEL_COLOR[r.level])}<span>${c.kind === "week" ? "day by day" : "week by week"}</span></div></div>
-<div class="rcat">${r.categories.map((k) => `<i style="--w:${f((k.n / total) * 100)}%;--c:${CATEGORY_STYLE[k.code]?.color ?? "#9ca3af"}" title="${esc(`${CATEGORY_STYLE[k.code]?.label}: ${k.n}`)}"></i>`).join("")}</div>
-<div class="rcl">${r.categories.slice(0, 4).map((k) => `<span><i style="--c:${CATEGORY_STYLE[k.code]?.color}"></i>${esc(CATEGORY_STYLE[k.code]?.label)} ${k.n}</span>`).join("")}</div>
-${r.stat ? `<p class="rst"><b>Statistics.</b> ${esc(r.stat)}</p>` : ""}
-${r.note ? `<p>${esc(r.note)}</p>` : `<p class="none">Note to be written by the analyst.</p>`}
-${r.outlook ? `<p class="rol"><b>Outlook.</b> ${esc(r.outlook)}</p>` : ""}
-${r.places.length ? `<p class="rpl">Most active: ${esc(r.places.join(" · "))}</p>` : ""}
-</div>
-<div class="rinc"><h4>MAIN INCIDENTS</h4>${r.incidents.slice(0, 5).map(incLine).join("")}${r.incidents.length > 5 ? `<details><summary>${r.incidents.length - 5} more located incidents in ${esc(r.name)}</summary>${r.incidents.slice(5).map(incLine).join("")}</details>` : ""}</div></article>`;
+      // Banner map, then a strip of figures, then the prose in justified columns: no blank space anywhere.
+      const paras = splitParas(r.note);
+      return `<article class="reg rv" id="reg-${slug(r.name)}">
+<div class="rhd"><h3>${esc(r.name)}</h3>${levelChip(r.level)}${move(r.level, r.prevLevel)}${r.headline ? `<span class="rhl">${esc(r.headline)}</span>` : ""}</div>
+<div class="rmw">${regionMapSvg(r, c.country, i, opts.tileBase)}</div>
+<div class="rstrip"><div><b>${r.cur}</b><span>incidents</span>${delta(r.cur, r.prev)}</div><div><b>${r.deaths}</b><span>killed</span>${delta(r.deaths, r.prevDeaths)}</div><div class="rsp">${sparkSvg(r.series, LEVEL_COLOR[r.level])}<span>${c.kind === "week" ? "incidents day by day" : "incidents week by week"}</span></div><div class="rmix"><div class="rcat">${r.categories.map((k) => `<i style="--w:${f((k.n / total) * 100)}%;--c:${CATEGORY_STYLE[k.code]?.color ?? "#9ca3af"}" title="${esc(`${CATEGORY_STYLE[k.code]?.label}: ${k.n}`)}"></i>`).join("")}</div><div class="rcl">${r.categories.slice(0, 4).map((k) => `<span><i style="--c:${CATEGORY_STYLE[k.code]?.color}"></i>${esc(CATEGORY_STYLE[k.code]?.label)} ${k.n}</span>`).join("")}</div></div></div>
+<div class="rprose">${r.stat ? `<p class="rst"><b>Statistics.</b> ${esc(r.stat)}</p>` : ""}${paras.length ? paras.map((p) => `<p>${esc(p)}</p>`).join("") : `<p class="none">Note to be written by the analyst.</p>`}${r.outlook ? `<p class="rol"><b>Outlook.</b> ${esc(r.outlook)}</p>` : ""}${r.places.length ? `<p class="rpl"><b>Most active:</b> ${esc(r.places.join(" · "))}</p>` : ""}</div></article>`;
     })
     .join("");
   const others = c.otherRegions.length
@@ -868,6 +913,13 @@ ${calendar}
 }
 
 export const CSS2 = `
+.reg{display:block!important;padding:20px 22px 22px}.reg .rhd{margin-bottom:12px}.reg .rhl{flex-basis:100%;font-family:var(--serif);font-size:17px;font-style:italic;color:var(--ink2);margin-top:2px}
+.reg .rmw{margin:0 -22px}.reg .rmap{border-radius:0}
+.rstrip{display:grid;grid-template-columns:150px 150px 220px 1fr;gap:0;border:1px solid var(--rule);border-top:0;margin:0 -22px 16px;background:var(--paper)}.rstrip>div{padding:12px 16px;border-right:1px solid var(--rule)}.rstrip>div:last-child{border-right:0}.rstrip b{font-family:var(--serif);font-size:30px;line-height:1;display:block}.rstrip span{font-size:11px;color:var(--mute);display:block;margin:2px 0 4px}.rstrip .rsp .spark{height:34px}.rmix{display:flex;flex-direction:column;justify-content:center}.rmix .rcat{margin:0 0 8px}.rmix .rcl{margin:0}
+.rprose{columns:2;column-gap:34px;column-rule:1px solid var(--rule)}.rprose p{margin:0 0 12px;break-inside:avoid-column}.rprose .rst,.rprose .rol{margin-bottom:12px}
+.rprose p,.abody p,.exprose p,.ovcols p,.narr,.refl li,.outl p,.ahl li,.bluf p,.chal,.meth2,.inc p{text-align:justify;text-justify:inter-word;hyphens:auto;-webkit-hyphens:auto}
+@media (max-width:900px){.rstrip{grid-template-columns:1fr 1fr}.rprose{columns:1}}
+@media print{.reg{break-inside:auto}.reg .rmw,.rstrip{break-inside:avoid}.rstrip{grid-template-columns:120px 120px 180px 1fr}.rprose{columns:2}}
 .exec{background:#fff;padding-top:34px}.exhd{display:flex;justify-content:space-between;align-items:center;font-size:10.5px;letter-spacing:.2em;font-weight:800;color:var(--mute);border-bottom:1px solid var(--rule);padding-bottom:12px;margin-bottom:26px}.exhd span:first-child{display:inline-flex;align-items:center;gap:8px;color:var(--navy)}
 .extitle{font-family:var(--serif);font-size:38px;line-height:1.12;margin:8px 0 22px;max-width:980px}
 .exprose p{font-family:var(--serif);font-size:18px;line-height:1.72;margin:0 0 16px;color:#1d2733;max-width:980px}.exprose p.dc:first-letter{float:left;font-size:66px;line-height:.82;padding:8px 12px 0 0;color:var(--navy);font-weight:700}.exprose p:first-child{font-size:19.5px}
