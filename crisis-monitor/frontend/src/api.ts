@@ -3088,7 +3088,9 @@ export const api = {
   houseStyleSetGuide: (guide: string) => req<{ guide: HouseStyleGuide }>("/api/house-style/guide", { method: "PUT", body: JSON.stringify({ guide }) }),
   houseStyleLearn: () => req<{ guide: HouseStyleGuide }>("/api/house-style/learn", { method: "POST" }),
   // Election analysis (backend routes/electionReports.ts).
-  electionLive: (days: number, edit = false) => req<{ from: string; to: string; updatedAt: string | null; incidents: number; html: string }>(`/api/election-reports/live?days=${days}${edit ? "&edit=1" : ""}`),
+  electionLive: (days: number, edit = false) => req<{ from: string; to: string; updatedAt: string | null; incidents: number; html: string; share: string | null }>(`/api/election-reports/live?days=${days}${edit ? "&edit=1" : ""}`),
+  electionLiveShare: (days: number) => req<{ path: string }>("/api/election-reports/live/share", { method: "POST", body: JSON.stringify({ days }) }),
+  electionLiveUnshare: () => req<{ ok: boolean }>("/api/election-reports/live/share", { method: "DELETE" }),
   electionLiveEdit: (changes: { removed?: string[]; paths?: Record<string, string>; cycles?: Record<string, string> }) => req<{ ok: boolean; removed: number; edited: number }>("/api/election-reports/live/edit", { method: "POST", body: JSON.stringify(changes) }),
   electionAddIncident: (x: { reportId?: string; day: string; category: string; county: string; place?: string; title: string; summary: string; deaths?: number; injured?: number; sourceUrl?: string }) => req<{ ok: boolean; inReport?: boolean; html?: string }>("/api/election-reports/incidents", { method: "POST", body: JSON.stringify(x) }),
   electionReports: () => req<{ reports: ElectionReportSummary[]; writeups: string }>("/api/election-reports"),
@@ -3471,6 +3473,10 @@ export const publicScenarioApi = {
 };
 
 /** A weekly or monthly assessment opened from its published link (/shared-assessment/<token>). */
+/** The live election-violence dashboard opened from its published link (/shared-election-live/<token>). */
+export const publicElectionLiveApi = {
+  get: (token: string) => req<{ title: string; from: string; to: string; html: string | null }>(`/api/public/election-reports/live/${token}`),
+};
 /** An election analysis opened from its published link (/shared-election/<token>). */
 export const publicElectionApi = {
   get: (token: string) => req<{ title: string; from: string; to: string; html: string | null }>(`/api/public/election-reports/${token}`),
