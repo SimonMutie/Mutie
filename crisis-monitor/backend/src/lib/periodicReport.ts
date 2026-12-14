@@ -175,6 +175,8 @@ export interface ReportContent {
   threatMatrix?: { types: string[]; rows: { region: string; cells: { level: RiskLevel; trend: Trend; n: number }[] }[] };
   /** Every security incident of the period, in date order. */
   log?: { day: string; region: string | null; place: string; category: string; tactic: string; deaths: number; details: string; url: string | null }[];
+  /** Written: the executive summary, 2 or 3 paragraphs of prose (the second page). */
+  executiveSummary?: string[];
   /** Written: the summary's points, each pointing to its section ("overview", "stats", "article:a1", "region:<name>", "neighbours", "outlook"). */
   summary?: { text: string; target: string }[];
   /** Written: the period in brief (politics, governance, economy, humanitarian, international). */
@@ -441,6 +443,12 @@ const ASSESS_SCHEMA = {
   properties: {
     title: { type: "string", description: "the report's headline: the period's defining development or dynamic, at most 14 words, no colon-led label" },
     bluf: { type: "string", description: "bottom line up front: 3 or 4 sentences, the most important assessment first" },
+    executive_summary: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "the executive summary: 2 or 3 paragraphs of 110 to 170 words, flowing prose, bottom line up front: the period's key developments, the patterns and trends behind them and what they mean. It folds in the key judgements in estimative language (almost certainly, very likely, likely, roughly even chance, unlikely) WITHOUT numbering, bullet points or confidence labels ('high confidence' etc.); quote the figures that matter",
+    },
     key_judgements: {
       type: "array",
       items: { type: "object", properties: { text: { type: "string", description: "one or two sentences in estimative language" }, confidence: { type: "string", enum: ["High", "Moderate", "Low"] } }, required: ["text", "confidence"] },
@@ -513,10 +521,11 @@ const ASSESS_SCHEMA = {
     outlook: { type: "string", description: "outlook for the next week (weekly) or month (monthly): 4 to 6 sentences, estimative, with the most likely course and the main alternative" },
     indicators: { type: "array", items: { type: "string" }, description: "4 to 6 indicators and warnings to watch, each specific and observable" },
   },
-  required: ["title", "bluf", "key_judgements", "summary", "overview", "articles", "domains", "outlook", "indicators"],
+  required: ["title", "executive_summary", "bluf", "key_judgements", "overview", "articles", "domains", "outlook", "indicators"],
 };
 interface Assessed {
   title: string;
+  executive_summary?: string[];
   bluf: string;
   key_judgements: { text: string; confidence: Confidence }[];
   summary?: { text: string; target: string }[];
@@ -819,7 +828,7 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
       schema: ASSESS_SCHEMA,
       system:
         `You write the ${countryName} ${kind === "week" ? "Weekly" : "Monthly"} Security Assessment for Afrilens Consulting, read by security managers, humanitarian leaders, diplomats and investors. ${STYLE} ` +
-        `The executive summary indexes the whole report: one point each for the period in brief, the statistics, each article, the regions that matter most, the neighbourhood and the outlook. ` +
+        `The executive summary is the report's second page and what leaders read if they read nothing else: prose, bottom line up front, on the patterns, trends and key developments; no lists, no numbering, no confidence labels. ` +
         `The strategic context articles must each take a major theme of the ${periodLabel} (a conflict dynamic, an actor's shift, a region, a political process, a cross-border effect), not repeat the incident list: three paragraphs of descriptive analysis (what happened and what it means, the patterns, trends and nuances), then three analytical reflections that interpret and anticipate. ` +
         `Cover only ${countryName}; a neighbour matters only through its effect on ${countryName}.`,
       user,
@@ -872,6 +881,7 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
     title: clean(a?.title) || `${countryName}: the ${periodLabel} in security`,
     bluf: clean(a?.bluf) || stats.changes.slice(0, 3).join(" "),
     keyJudgements: (a?.key_judgements ?? []).map((k) => ({ text: clean(k.text), confidence: conf(k.confidence) })).filter((k) => k.text).slice(0, 5),
+    executiveSummary: (a?.executive_summary ?? []).map(clean).filter(Boolean).slice(0, 4),
     overall,
     prevOverall,
     stats,
@@ -927,6 +937,7 @@ export interface ReportEdits {
   indicators?: string[];
   overall?: RiskLevel;
   summary?: { text: string; target: string }[];
+  executiveSummary?: string[];
   overview?: string[];
   neighbours?: { title: string; paragraphs: string[]; reflections: string[] } | null;
   domains?: { domain: string; level: DomainLevel; trend: Trend; note: string }[];
@@ -962,6 +973,7 @@ export function applyEdits(c: ReportContent, e: ReportEdits, by: string): Report
     });
   if (e.summary) out.summary = e.summary.map((x) => ({ text: t(x.text, 1200), target: t(x.target, 120) })).filter((x) => x.text).slice(0, 12);
   if (e.overview) out.overview = e.overview.map((x) => t(x)).filter(Boolean).slice(0, 8);
+  if (e.executiveSummary) out.executiveSummary = e.executiveSummary.map((x) => t(x)).filter(Boolean).slice(0, 5);
   if (e.neighbours !== undefined) out.neighbours = e.neighbours && e.neighbours.title ? { title: t(e.neighbours.title, 200), paragraphs: e.neighbours.paragraphs.map((x) => t(x)).filter(Boolean), reflections: e.neighbours.reflections.map((x) => t(x, 1200)).filter(Boolean), countries: c.neighbours?.countries ?? [] } : null;
   if (e.domains) out.domains = e.domains.map((d) => ({ domain: t(d.domain, 40), level: (["Severe", "Significant", "Moderate", "Negligible"].includes(d.level) ? d.level : "Moderate") as DomainLevel, trend: (["up", "steady", "down"].includes(d.trend) ? d.trend : "steady") as Trend, note: t(d.note, 800) }));
   if (e.calendar) out.calendar = e.calendar.map((x) => ({ date: t(x.date, 60), event: t(x.event, 200), note: t(x.note, 600), alert: (["Low", "Moderate", "High", "Extreme"].includes(x.alert) ? x.alert : "Moderate") as "Low" | "Moderate" | "High" | "Extreme" })).filter((x) => x.event).slice(0, 12);
