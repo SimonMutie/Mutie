@@ -785,7 +785,7 @@
 /* Today: a dotted line rises from the axis, with TODAY beside it and the countdown on top. */
 .vzt__today { position: absolute; width: 2px; height: 56px; transform: translateX(-1px); z-index: 2; pointer-events: none; background: repeating-linear-gradient(to bottom, var(--critical) 0 3px, transparent 3px 6px); }
 .vzt__today span { position: absolute; left: 8px; white-space: nowrap; font-size: 11px; line-height: 14px; color: var(--critical); }
-.vzt__today .vzt__now { top: 34px; padding: 0 4px; border-radius: 3px; background: var(--panel); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.vzt__today .vzt__now { top: 34px; white-space: nowrap; padding: 0 4px; border-radius: 3px; background: var(--panel); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .vzt__today .vzt__days { top: 0; font-weight: 700; }
 .vzt__today::before { content: ""; position: absolute; top: 51px; left: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--critical); animation: vzt-pulse 2.2s ease-out infinite; }
 @keyframes vzt-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--critical) 55%, transparent); } 100% { box-shadow: 0 0 0 12px transparent; } }
