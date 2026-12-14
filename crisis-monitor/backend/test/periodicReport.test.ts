@@ -73,6 +73,28 @@ describe("weekly and monthly reports", () => {
     }
   });
 
+  it("counts each incident once: reports of the same incident are merged before anything is counted or written", () => {
+    const ev = (o: Partial<{ day: string; place: string; deaths: number; details: string; incidentId: string; category: string; lat: number; lon: number }>) => {
+      const day = o.day ?? "2026-12-02";
+      return {
+        row: { d: day, details: o.details ?? "Militants ambushed a police convoy on the Mandera–Elwak road with an IED", tactic: "IED", incidentId: o.incidentId ?? null, ref: null, latitude: o.lat ?? null, longitude: o.lon ?? null, reviewed: 0 } as never,
+        day, category: o.category ?? "NSAG", place: o.place ?? "Mandera", region: "North-Eastern", deaths: o.deaths ?? 0, abduction: false, aid: false,
+      };
+    };
+    const merged = P.mergeDuplicates([
+      ev({ deaths: 3 }),
+      ev({ day: "2026-12-03", deaths: 4, details: "An IED hit a police convoy on the Mandera–Elwak road, militants then ambushed the survivors" }),
+      ev({ place: "Wajir", details: "Herders clashed over water at a borehole", category: "ICV" }),
+      ev({ day: "2026-12-06", deaths: 3 }), // the same kind of attack four days later: a new incident
+      ev({ incidentId: "esc1", place: "Elwak", details: "Attack on a camp" }),
+      ev({ incidentId: "esc1", place: "Elwak town", details: "Gunmen stormed the police camp", day: "2026-12-03" }),
+    ]);
+    expect(merged).toHaveLength(4);
+    const convoy = merged.find((e) => e.place === "Mandera" && e.day === "2026-12-02")!;
+    expect(convoy.deaths).toBe(4);
+    expect(convoy.row.details).toContain("survivors");
+  });
+
   it("works out the periods", () => {
     const now = Date.parse("2026-12-10T08:00:00Z");
     expect(P.reportPeriod("week", "last", now)).toMatchObject({ from: "2026-11-30", to: "2026-12-06", prevFrom: "2026-11-23", prevTo: "2026-11-29" });
@@ -91,7 +113,9 @@ describe("weekly and monthly reports", () => {
     expect(c.articles).toHaveLength(2);
     expect(c.writtenBy).toBe("model");
     // The analyst model is told to cover the country only, and gets the figures and incidents.
-    expect(llm.calls[0].user).toContain("KEY INCIDENTS");
+    expect(llm.calls.find((x) => x.toolName === "write_assessment")!.user).toContain("KEY INCIDENTS");
+    // Borderline pairs went to the duplicate check before anything was written.
+    expect(llm.calls.findIndex((x) => x.toolName === "same_incidents")).toBeLessThan(llm.calls.findIndex((x) => x.toolName === "write_assessment"));
     const html = reportHtml(c, { tileBase: "https://api.example/api/basemap/tile" });
     expect(c.callouts!.length).toBeGreaterThan(1);
     expect(c.trend!.labels).toHaveLength(12);
