@@ -1,0 +1,483 @@
+import { digestMap } from "./digestMap";
+import { ACTOR_COLOR } from "./conflictPicture";
+import { PROVINCES } from "./conflictZones";
+import { attributionSvg, basemapSvg, mercatorFrame } from "./basemap";
+import { CATEGORY_STYLE, RISK_LEVELS, type ReportContent, type RiskLevel, type RegionBrief, type ReportStats } from "./periodicReport";
+
+/**
+ * The weekly and monthly report as one self-contained page (lib/periodicReport.ts has the content): an editorial
+ * intelligence product in the Afrilens house style. Every chart and map is SVG drawn here; everything animates as
+ * it scrolls into view (CSS only, so it also plays in a sandboxed frame), every marker has a hover card with its whole
+ * text, and the page prints to an A4 PDF in the same design (Print → Save as PDF), with the hover details written
+ * out under each map.
+ */
+
+const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const f = (n: number) => (Math.round(n * 10) / 10).toString();
+const LEVEL_COLOR: Record<RiskLevel, string> = { Critical: "#b42318", High: "#e2611b", Elevated: "#d99a0b", Moderate: "#6b9e3c", Low: "#3f8f5f" };
+const CONF_COLOR = { High: "#0f5132", Moderate: "#8a5a00", Low: "#7a271a" } as const;
+const NAVY = "#0d1b2a", GOLD = "#c9a227", INK = "#17202b", INK2 = "#3a4655", MUTE = "#6b7684", RULE = "#d9dee5", PAPER = "#f6f4ef";
+const SANS = "Inter,'Segoe UI',system-ui,-apple-system,Arial,sans-serif";
+const SERIF = "'Source Serif 4',Georgia,'Times New Roman',serif";
+
+const longDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const span = (a: string, b: string) => {
+  const A = new Date(`${a}T12:00:00Z`), B = new Date(`${b}T12:00:00Z`);
+  const sameMonth = A.getUTCMonth() === B.getUTCMonth() && A.getUTCFullYear() === B.getUTCFullYear();
+  return sameMonth ? `${A.getUTCDate()}–${longDay(b)}` : `${longDay(a)} – ${longDay(b)}`;
+};
+const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 100) : a ? 100 : 0);
+const levelIdx = (l: RiskLevel) => RISK_LEVELS.indexOf(l);
+
+/** A change against the period before, as a chip: up is red for harms, down is green. */
+function delta(cur: number, prev: number, harm = true, unit = "") {
+  if (!cur && !prev) return `<span class="dl dz">no change</span>`;
+  const d = pct(cur, prev);
+  const up = cur > prev;
+  const cls = cur === prev ? "dz" : up === harm ? "dbad" : "dgood";
+  return `<span class="dl ${cls}">${cur === prev ? "■ unchanged" : `${up ? "▲" : "▼"} ${prev === 0 ? "new" : `${Math.abs(d)}%`}`}</span><span class="dv">${prev}${unit} before</span>`;
+}
+
+// ── Infographics ────────────────────────────────────────────────────────
+
+/** Daily tempo: incidents as an area over the period before (dashed); deaths as red bars in their own band below. */
+function tempoSvg(s: ReportStats, kind: "week" | "month"): string {
+  const W = 1080, H = 384, L = 52, R = 30, T = 34;
+  const n = s.series.length;
+  if (!n) return "";
+  // Two bands on one time axis: incidents above, deaths below, each on its own scale.
+  const top = { y0: T, y1: 210 }, low = { y0: 250, y1: 318 };
+  const maxN = Math.max(3, ...s.series.map((d) => d.n), ...s.prevSeries.map((d) => d.n));
+  const maxD = Math.max(2, ...s.series.map((d) => d.deaths));
+  const step = (W - L - R) / n;
+  const xc = (i: number) => L + step * (i + 0.5);
+  const ys = (v: number) => top.y1 - (top.y1 - top.y0) * (v / maxN);
+  const yd = (v: number) => low.y0 + (low.y1 - low.y0) * (v / maxD);
+  const area = `M${f(xc(0))},${f(ys(0))} ` + s.series.map((d, i) => `L${f(xc(i))},${f(ys(d.n))}`).join(" ") + ` L${f(xc(n - 1))},${f(ys(0))} Z`;
+  const line = s.series.map((d, i) => `${i ? "L" : "M"}${f(xc(i))},${f(ys(d.n))}`).join(" ");
+  const prev = s.prevSeries.slice(-n);
+  const off = n - prev.length;
+  const prevLine = prev.length > 1 ? prev.map((d, i) => `${i ? "L" : "M"}${f(xc(i + off))},${f(ys(d.n))}`).join(" ") : "";
+  const o: string[] = [`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Daily incidents and deaths">`];
+  o.push(`<defs><linearGradient id="tmpA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${NAVY}" stop-opacity=".5"/><stop offset="1" stop-color="${NAVY}" stop-opacity=".03"/></linearGradient></defs>`);
+  for (let k = 0; k <= 3; k++) {
+    const v = Math.round((maxN * k) / 3);
+    o.push(`<line x1="${L}" x2="${W - R}" y1="${f(ys(v))}" y2="${f(ys(v))}" stroke="${RULE}" stroke-dasharray="${k ? "3 4" : ""}"/><text x="${L - 8}" y="${f(ys(v) + 4)}" text-anchor="end" class="ax">${v}</text>`);
+  }
+  o.push(`<text x="${L}" y="18" class="axh">INCIDENTS A DAY</text><text x="${L}" y="${low.y0 - 10}" class="axh" fill="#b42318">REPORTED DEATHS A DAY</text><line x1="${L}" x2="${W - R}" y1="${low.y0}" y2="${low.y0}" stroke="#e8c4bf"/>`);
+  o.push(`<path d="${area}" fill="url(#tmpA)" class="fadein"/>`);
+  if (prevLine) o.push(`<path d="${prevLine}" fill="none" stroke="${MUTE}" stroke-width="2" stroke-dasharray="6 5" class="fadein"/>`);
+  o.push(`<path d="${line}" fill="none" stroke="${NAVY}" stroke-width="3" stroke-linejoin="round" pathLength="1" class="draw"/>`);
+  const bw = Math.max(3, Math.min(34, step * 0.62));
+  s.series.forEach((d, i) => {
+    const isPeak = !!s.peak && d.day === s.peak.day;
+    if (d.deaths) o.push(`<g class="grow" style="--i:${i}"><rect x="${f(xc(i) - bw / 2)}" y="${low.y0}" width="${f(bw)}" height="${f(yd(d.deaths) - low.y0)}" rx="2" fill="#b42318" opacity=".82"/><text x="${f(xc(i))}" y="${f(yd(d.deaths) + 12)}" text-anchor="middle" class="ax" fill="#b42318">${d.deaths}</text></g>`);
+    o.push(`<circle cx="${f(xc(i))}" cy="${f(ys(d.n))}" r="${isPeak ? 6.5 : 3.5}" fill="${isPeak ? GOLD : NAVY}" stroke="#fff" stroke-width="1.5" class="pop" style="--i:${i}"><title>${esc(shortDay(d.day))}: ${d.n} incidents, ${d.deaths} deaths</title></circle>`);
+    const show = kind === "week" || i % Math.ceil(n / 10) === 0 || i === n - 1;
+    if (show) o.push(`<text x="${f(xc(i))}" y="${H - 10}" text-anchor="middle" class="ax">${esc(kind === "week" ? shortDay(d.day) : new Date(`${d.day}T12:00:00Z`).getUTCDate())}</text>`);
+  });
+  if (s.peak) {
+    const pi = s.series.findIndex((d) => d.day === s.peak!.day);
+    o.push(`<text x="${f(Math.min(W - R - 150, Math.max(L, xc(pi) - 20)))}" y="${f(ys(s.peak.n) - 12)}" class="ann fadein">Peak · ${esc(shortDay(s.peak.day))} · ${s.peak.n}</text>`);
+  }
+  o.push(`<g transform="translate(${W - R - 330},18)" class="ax"><rect width="18" height="4" y="-4" fill="${NAVY}"/><text x="24">this ${kind}</text><line x1="100" x2="118" y1="-2" y2="-2" stroke="${MUTE}" stroke-width="2" stroke-dasharray="5 4"/><text x="124">the ${kind} before, day for day</text></g>`);
+  o.push(`</svg>`);
+  return o.join("");
+}
+
+/** Categories: this period's bars, the period before as a tick, the change. */
+function categorySvg(s: ReportStats): string {
+  const rows = s.categories;
+  if (!rows.length) return "";
+  const W = 520, rowH = 38, H = 30 + rows.length * rowH;
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.cur, r.prev)));
+  const X = 176, BW = W - X - 92;
+  const o: string[] = [`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Incidents by category">`, `<text x="0" y="14" class="axh">BY CATEGORY · BAR THIS PERIOD · TICK THE PERIOD BEFORE</text>`];
+  rows.forEach((r, i) => {
+    const y = 30 + i * rowH;
+    const w = (r.cur / max) * BW, pw = (r.prev / max) * BW;
+    const d = pct(r.cur, r.prev);
+    o.push(`<text x="0" y="${y + 17}" class="lbl">${esc(r.label)}</text>`);
+    o.push(`<rect x="${X}" y="${y + 4}" width="${BW}" height="18" rx="3" fill="#eef1f5"/>`);
+    o.push(`<rect x="${X}" y="${y + 4}" width="${f(Math.max(w, r.cur ? 3 : 0))}" height="18" rx="3" fill="${r.color}" class="barx" style="--i:${i}"/>`);
+    o.push(`<line x1="${f(X + pw)}" x2="${f(X + pw)}" y1="${y}" y2="${y + 26}" stroke="${INK}" stroke-width="2.5"/>`);
+    o.push(`<text x="${X + BW + 8}" y="${y + 18}" class="val">${r.cur}</text><text x="${W}" y="${y + 18}" text-anchor="end" class="ax" fill="${r.cur > r.prev ? "#b42318" : r.cur < r.prev ? "#2e7d4f" : MUTE}">${r.cur === r.prev ? "=" : `${r.cur > r.prev ? "▲" : "▼"}${r.prev ? Math.abs(d) + "%" : "new"}`}</text>`);
+    if (r.deaths) o.push(`<text x="${X + 6}" y="${y + 36}" class="ax" fill="#b42318">${r.deaths} killed</text>`);
+  });
+  o.push(`</svg>`);
+  return o.join("");
+}
+
+/** Who: the share of each actor, the period before above this one, so the shift shows. */
+function actorSvg(s: ReportStats): string {
+  const acts = s.actors.filter((a) => a.cur || a.prev);
+  if (!acts.length) return "";
+  const W = 520, H = 196;
+  const tc = acts.reduce((x, a) => x + a.cur, 0) || 1, tp = acts.reduce((x, a) => x + a.prev, 0) || 1;
+  const o: string[] = [`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Who: share of incidents by actor">`, `<text x="0" y="14" class="axh">WHO · SHARE OF INCIDENTS BY ACTOR</text>`];
+  const bar = (y: number, label: string, key: "cur" | "prev", total: number) => {
+    o.push(`<text x="0" y="${y + 17}" class="lbl">${label}</text>`);
+    let x = 110;
+    acts.forEach((a, i) => {
+      const w = ((a[key] as number) / total) * (W - 110);
+      if (w <= 0) return;
+      o.push(`<rect x="${f(x)}" y="${y}" width="${f(w)}" height="26" fill="${a.color}" class="barx" style="--i:${i}"><title>${esc(a.name)}: ${a[key]} (${Math.round(((a[key] as number) / total) * 100)}%)</title></rect>`);
+      if (w > 34) o.push(`<text x="${f(x + w / 2)}" y="${y + 17}" text-anchor="middle" class="inbar">${Math.round(((a[key] as number) / total) * 100)}%</text>`);
+      x += w;
+    });
+  };
+  bar(30, "Before", "prev", tp);
+  bar(68, "This period", "cur", tc);
+  let lx = 0, ly = 124;
+  for (const a of acts) {
+    const label = `${a.name.replace(" (NSAG)", "")} ${a.cur}`;
+    const w = label.length * 6.6 + 26;
+    if (lx + w > W) [lx, ly] = [0, ly + 22];
+    o.push(`<rect x="${lx}" y="${ly - 10}" width="12" height="12" rx="2" fill="${a.color}"/><text x="${lx + 17}" y="${ly}" class="ax">${esc(label)}</text>`);
+    lx += w;
+  }
+  o.push(`</svg>`);
+  return o.join("");
+}
+
+/** Lethality and harm: rings that fill as they appear. */
+function ringsSvg(s: ReportStats): string {
+  const c = s.cur, p = s.prev;
+  const items = [
+    { v: c.incidents ? c.fatal / c.incidents : 0, big: `${c.incidents ? Math.round((c.fatal / c.incidents) * 100) : 0}%`, lab: "of incidents deadly", sub: `${p.incidents ? Math.round((p.fatal / p.incidents) * 100) : 0}% before`, col: "#b42318" },
+    { v: Math.min(1, (c.incidents ? c.deaths / c.incidents : 0) / 3), big: (c.incidents ? c.deaths / c.incidents : 0).toFixed(2), lab: "deaths per incident", sub: `${(p.incidents ? p.deaths / p.incidents : 0).toFixed(2)} before`, col: "#7a271a" },
+    { v: c.incidents ? c.conflict / c.incidents : 0, big: `${c.incidents ? Math.round((c.conflict / c.incidents) * 100) : 0}%`, lab: "conflict violence", sub: `${p.incidents ? Math.round((p.conflict / p.incidents) * 100) : 0}% before`, col: NAVY },
+    { v: Math.min(1, c.abductions / Math.max(4, c.abductions, p.abductions)), big: `${c.abductions}`, lab: "abductions", sub: `${p.abductions} before${c.aidWorkers ? ` · ${c.aidWorkers} aid-worker` : ""}`, col: "#7c3aed" },
+  ];
+  const W = 520, H = 170, r = 44, C = 2 * Math.PI * r;
+  const o: string[] = [`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Lethality and harm">`];
+  items.forEach((it, i) => {
+    const cx = 65 + i * 130, cy = 62;
+    o.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#eef1f5" stroke-width="10"/>`);
+    o.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${it.col}" stroke-width="10" stroke-linecap="round" transform="rotate(-90 ${cx} ${cy})" stroke-dasharray="${f(C * Math.max(0.001, it.v))} ${f(C)}" class="ring" style="--c:${f(C)};--i:${i}"/>`);
+    o.push(`<text x="${cx}" y="${cy + 7}" text-anchor="middle" class="ringv">${esc(it.big)}</text><text x="${cx}" y="${cy + 70}" text-anchor="middle" class="lbl">${esc(it.lab)}</text><text x="${cx}" y="${cy + 86}" text-anchor="middle" class="ax">${esc(it.sub)}</text>`);
+  });
+  o.push(`</svg>`);
+  return o.join("");
+}
+
+/** Where: the busiest regions, from the period before (hollow) to this one (solid). */
+function dumbbellSvg(s: ReportStats): string {
+  const rows = s.regions.filter((r) => r.cur || r.prev).slice(0, 10);
+  if (!rows.length) return "";
+  const W = 520, rowH = 30, H = 34 + rows.length * rowH;
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.cur, r.prev)));
+  const X = 150, BW = W - X - 40;
+  const o: string[] = [`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Incidents by region">`, `<text x="0" y="14" class="axh">WHERE · REGIONS, BEFORE ○ → THIS PERIOD ●</text>`];
+  rows.forEach((r, i) => {
+    const y = 34 + i * rowH + 10;
+    const a = X + (r.prev / max) * BW, b = X + (r.cur / max) * BW;
+    const col = r.cur > r.prev ? "#b42318" : r.cur < r.prev ? "#2e7d4f" : MUTE;
+    o.push(`<text x="0" y="${y + 4}" class="lbl">${esc(r.name.length > 20 ? r.name.slice(0, 19) + "…" : r.name)}</text><line x1="${X}" x2="${X + BW}" y1="${y}" y2="${y}" stroke="#eef1f5" stroke-width="8" stroke-linecap="round"/>`);
+    o.push(`<line x1="${f(a)}" x2="${f(b)}" y1="${y}" y2="${y}" stroke="${col}" stroke-width="3" class="fadein"/><circle cx="${f(a)}" cy="${y}" r="5.5" fill="#fff" stroke="${col}" stroke-width="2"/><circle cx="${f(b)}" cy="${y}" r="7" fill="${col}" class="pop" style="--i:${i}"><title>${esc(r.name)}: ${r.cur} (${r.prev} before), ${r.deaths} killed</title></circle><text x="${W}" y="${y + 4}" text-anchor="end" class="val">${r.cur}</text>`);
+  });
+  o.push(`</svg>`);
+  return o.join("");
+}
+
+/** The period's days as tiles, darker for more incidents, a red dot for deaths. */
+function calendarSvg(s: ReportStats, kind: "week" | "month"): string {
+  const n = s.series.length;
+  if (!n) return "";
+  const cols = 7, size = kind === "week" ? 66 : 50, gap = 6;
+  const firstDow = (new Date(`${s.series[0].day}T12:00:00Z`).getUTCDay() + 6) % 7;
+  const rowsN = Math.ceil((firstDow + n) / cols);
+  const W = cols * (size + gap), H = 22 + rowsN * (size + gap);
+  const max = Math.max(1, ...s.series.map((d) => d.n));
+  const o: string[] = [`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Calendar of incidents">`];
+  ["M", "T", "W", "T", "F", "S", "S"].forEach((d, i) => o.push(`<text x="${i * (size + gap) + size / 2}" y="12" text-anchor="middle" class="ax">${d}</text>`));
+  s.series.forEach((d, i) => {
+    const k = firstDow + i;
+    const x = (k % cols) * (size + gap), y = 22 + Math.floor(k / cols) * (size + gap);
+    const a = d.n / max;
+    o.push(`<g class="pop" style="--i:${i}"><rect x="${x}" y="${y}" width="${size}" height="${size}" rx="6" fill="${NAVY}" fill-opacity="${f(0.06 + 0.86 * a)}"><title>${esc(shortDay(d.day))}: ${d.n} incidents, ${d.deaths} deaths</title></rect><text x="${x + 7}" y="${y + 15}" class="ax" fill="${a > 0.5 ? "#fff" : INK2}">${new Date(`${d.day}T12:00:00Z`).getUTCDate()}</text><text x="${x + size / 2}" y="${y + size / 2 + 9}" text-anchor="middle" class="calv" fill="${a > 0.5 ? "#fff" : INK}">${d.n}</text>${d.deaths ? `<circle cx="${x + size - 10}" cy="${y + 10}" r="${Math.min(7, 3 + d.deaths / 3)}" fill="#e11d48"/>` : ""}</g>`);
+  });
+  o.push(`</svg>`);
+  return o.join("");
+}
+
+function tacticsHtml(s: ReportStats): string {
+  if (!s.tactics.length) return "";
+  const max = Math.max(1, ...s.tactics.map((t) => t.cur));
+  return `<div class="tactics"><h4>HOW · MAIN METHODS</h4>${s.tactics
+    .map((t, i) => `<div class="tac"><span>${esc(t.name)}</span><i style="--w:${f((t.cur / max) * 100)}%;--i:${i}"></i><b>${t.cur}</b><em>${t.prev} before</em></div>`)
+    .join("")}</div>`;
+}
+
+// ── Region maps ─────────────────────────────────────────────────────────
+
+/** A region's own map: the region lit, its neighbours dim, each incident a dot with a hover card of its whole text. */
+function regionMapSvg(r: RegionBrief, code: string, idx: number, tileBase?: string): string {
+  const prov = PROVINCES.find((p) => p.country === code && p.name === r.name);
+  const pts = r.incidents;
+  let [minLon, minLat, maxLon, maxLat] = prov ? prov.bbox : [Infinity, Infinity, -Infinity, -Infinity];
+  for (const p of pts) [minLon, minLat, maxLon, maxLat] = [Math.min(minLon, p.lon), Math.min(minLat, p.lat), Math.max(maxLon, p.lon), Math.max(maxLat, p.lat)];
+  if (!Number.isFinite(minLon)) return "";
+  const pad = Math.max(0.15, Math.max(maxLon - minLon, maxLat - minLat) * 0.14);
+  const W = 560, H = 400;
+  const box = { x: 0, y: 0, w: W, h: H };
+  const fr = mercatorFrame(minLon - pad, minLat - pad, maxLon + pad, maxLat + pad, box);
+  const id = `rm${idx}`;
+  const path = (rings: [number, number][][]) =>
+    rings.map((ring) => ring.map(([lon, lat], i) => `${i ? "L" : "M"}${f(fr.px(lon, lat)[0])},${f(fr.px(lon, lat)[1])}`).join("") + "Z").join("");
+  const o: string[] = [`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${W} ${H}" class="rmap ${id}" role="img" aria-label="${esc(r.name)} map">`];
+  o.push(`<defs><clipPath id="${id}c"><rect width="${W}" height="${H}" rx="6"/></clipPath><filter id="${id}s"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity=".5"/></filter></defs><g clip-path="url(#${id}c)"><rect width="${W}" height="${H}" fill="#0b1626"/>`);
+  const base = basemapSvg(fr, tileBase);
+  o.push(base);
+  const v = fr.view;
+  const near = PROVINCES.filter((p) => !(p.bbox[2] < v.w || p.bbox[0] > v.e || p.bbox[3] < v.s || p.bbox[1] > v.n));
+  o.push(`<g opacity="${base ? 0.55 : 1}">`);
+  for (const p of near) if (p !== prov) o.push(`<path d="${path(p.rings)}" fill="#0b1626" fill-opacity="${base ? 0.55 : 1}" stroke="#2f4d72" stroke-width="0.8" fill-rule="evenodd"/>`);
+  if (prov) o.push(`<path d="${path(prov.rings)}" fill="${LEVEL_COLOR[r.level]}" fill-opacity="${base ? 0.12 : 0.18}" fill-rule="evenodd"/>`);
+  o.push(`</g>`);
+  if (prov) o.push(`<path d="${path(prov.rings)}" fill="none" stroke="${GOLD}" stroke-width="2.5" stroke-linejoin="round"/>`);
+  const cards: string[] = [], css: string[] = [];
+  const wrapT = (t: string, n: number) => {
+    const out: string[] = [];
+    let line = "";
+    for (const w of t.split(/\s+/)) {
+      if ((line + " " + w).trim().length > n && line) {
+        out.push(line);
+        line = w;
+      } else line = (line + " " + w).trim();
+    }
+    if (line) out.push(line);
+    return out;
+  };
+  // No dot on top of another (13 Dec 2026 rule): a dot that would cover one already drawn moves out on a spiral.
+  const placed: [number, number][] = [];
+  pts.forEach((p, i) => {
+    let [x, y] = fr.px(p.lon, p.lat);
+    for (let k = 1; k < 40 && placed.some(([a, b]) => Math.hypot(a - x, b - y) < 11); k++) {
+      const [x0, y0] = fr.px(p.lon, p.lat);
+      [x, y] = [x0 + 6 * Math.sqrt(k) * Math.cos(k * 2.4), y0 + 6 * Math.sqrt(k) * Math.sin(k * 2.4)];
+    }
+    placed.push([x, y]);
+    const col = CATEGORY_STYLE[p.category]?.color ?? "#9ca3af";
+    const rad = 5 + Math.min(9, p.deaths);
+    const pid = `${id}p${i}`;
+    o.push(`<g id="${pid}" class="rmhv pop" style="--i:${i}" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="${f(rad + 6)}" fill="transparent"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(rad)}" fill="${col}" fill-opacity=".9" stroke="#fff" stroke-width="1.6" filter="url(#${id}s)"/></g>`);
+    const lines = wrapT(p.details, 54);
+    const titleLines = wrapT(p.title, 44);
+    const cw = 340, ch = 44 + titleLines.length * 16 + lines.length * 14 + (p.url ? 18 : 0);
+    const bx = x + 14 + cw > W ? x - 14 - cw : x + 14;
+    const by = Math.max(4, Math.min(H - ch - 4, y - ch / 2));
+    cards.push(
+      `<g class="rmcard" id="${pid}c"><rect x="${f(bx)}" y="${f(by)}" width="${cw}" height="${f(ch)}" rx="8" fill="#0a1424" fill-opacity=".97" stroke="${col}"/><rect x="${f(bx)}" y="${f(by)}" width="5" height="${f(ch)}" rx="2" fill="${col}"/>` +
+        `<text x="${f(bx + 14)}" y="${f(by + 17)}" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${col}">${esc(`${shortDay(p.day).toUpperCase()} · ${(CATEGORY_STYLE[p.category]?.label ?? "").toUpperCase()}`)}</text>` +
+        titleLines.map((l, k) => `<text x="${f(bx + 14)}" y="${f(by + 35 + k * 16)}" font-size="12.5" font-weight="700" fill="#fff">${esc(l)}</text>`).join("") +
+        lines.map((l, k) => `<text x="${f(bx + 14)}" y="${f(by + 38 + titleLines.length * 16 + k * 14)}" font-size="10.8" fill="#c9d6e8">${esc(l)}</text>`).join("") +
+        (p.url ? `<text x="${f(bx + 14)}" y="${f(by + ch - 9)}" font-size="10" font-weight="700" fill="#f3d77a">Click for the source ↗</text>` : "") +
+        `</g>`
+    );
+    css.push(`.${id}:has(#${pid}:hover) #${pid}c,.${id}:has(#${pid}:focus) #${pid}c`);
+    if (p.url) o[o.length - 1] = `<a href="${esc(p.url)}" target="_blank" rel="noopener">${o[o.length - 1]}</a>`;
+  });
+  o.push(`<text x="14" y="26" font-size="17" font-weight="700" fill="#fff" font-family="${esc(SERIF)}">${esc(r.name)}</text><text x="14" y="44" font-size="10.5" fill="#c9d6e8">${pts.length} located incident${pts.length === 1 ? "" : "s"} · hover a dot for its details</text>`);
+  if (base) o.push(attributionSvg(box));
+  o.push(cards.join(""), `</g><style>.rmcard{opacity:0;pointer-events:none;transition:opacity .12s}.rmhv{cursor:pointer;outline:none}${css.length ? `${css.join(",")}{opacity:1}` : ""}@media print{.rmcard{display:none}}</style></svg>`);
+  return o.join("");
+}
+
+function sparkSvg(series: number[], color: string): string {
+  if (series.length < 2) return "";
+  const W = 150, H = 38, max = Math.max(1, ...series);
+  const pts = series.map((v, i) => `${f((i * W) / (series.length - 1))},${f(H - 4 - (v / max) * (H - 8))}`);
+  return `<svg viewBox="0 0 ${W} ${H}" class="spark"><polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" pathLength="1" class="draw"/><circle cx="${pts[pts.length - 1].split(",")[0]}" cy="${pts[pts.length - 1].split(",")[1]}" r="3.5" fill="${color}"/></svg>`;
+}
+
+// ── The page ────────────────────────────────────────────────────────────
+
+export function reportHtml(c: ReportContent, opts: { tileBase?: string } = {}): string {
+  const s = c.stats;
+  const periodWord = c.kind === "week" ? "week" : "month";
+  const Kind = c.kind === "week" ? "Weekly" : "Monthly";
+  const levelChip = (l: RiskLevel, big = false) => `<span class="lvl${big ? " big" : ""}" style="--l:${LEVEL_COLOR[l]}">${esc(l)}</span>`;
+  const move = (now: RiskLevel, before: RiskLevel) =>
+    levelIdx(now) < levelIdx(before) ? `<span class="mv up">▲ from ${esc(before)}</span>` : levelIdx(now) > levelIdx(before) ? `<span class="mv down">▼ from ${esc(before)}</span>` : `<span class="mv eq">■ unchanged</span>`;
+  let sec = 0;
+  const opener = (id: string, kicker: string, title: string, lead = "") =>
+    `<header class="op" id="${id}"><span class="no">${String(++sec).padStart(2, "0")}</span><div><span class="kick">${esc(kicker)}</span><h2>${title}</h2>${lead ? `<p class="lead">${lead}</p>` : ""}</div></header>`;
+
+  // Cover and bottom line.
+  const kpis = [
+    { label: "Security incidents", cur: s.cur.incidents, prev: s.prev.incidents },
+    { label: "Reported deaths", cur: s.cur.deaths, prev: s.prev.deaths },
+    { label: "Deadly incidents", cur: s.cur.fatal, prev: s.prev.fatal },
+    { label: "Abductions", cur: s.cur.abductions, prev: s.prev.abductions },
+    { label: "Regions affected", cur: s.cur.regions, prev: s.prev.regions },
+  ];
+  const kpiHtml = `<div class="kpis">${kpis
+    .map((k, i) => {
+      const m = Math.max(1, k.cur, k.prev);
+      return `<div class="kpi rv" style="--i:${i}"><span class="kl">${esc(k.label)}</span><b>${k.cur}</b><div class="kd">${delta(k.cur, k.prev)}</div><div class="kb"><i style="--w:${f((k.cur / m) * 100)}%"></i><s style="--w:${f((k.prev / m) * 100)}%"></s></div></div>`;
+    })
+    .join("")}</div>`;
+
+  const cover = `<section class="cover">
+<div class="cvtop"><span>AFRILENS CONSULTING · THE LENS</span><span>FOR CLIENT USE · ${esc(Kind.toUpperCase())} SECURITY ASSESSMENT</span></div>
+<div class="cvmain"><div class="cvl"><span class="cvk">${esc(c.countryName)} · ${esc(Kind)} Security Assessment</span><h1>${esc(c.title)}</h1><p class="cvd">${esc(span(c.from, c.to))} · compared with ${esc(span(c.prevFrom, c.prevTo))}</p></div>
+<div class="cvr"><span class="cvlab">Overall risk</span>${levelChip(c.overall, true)}${move(c.overall, c.prevOverall)}<span class="cvnote">The level of the most dangerous region; see the matrix in section 04.</span></div></div>
+<nav class="toc"><a href="#map">01 Key incidents</a><a href="#stats">02 The ${periodWord} in statistics</a><a href="#context">03 Strategic context</a><a href="#regions">04 Regions at a glance</a><a href="#outlook">05 Outlook</a></nav>
+</section>`;
+
+  const bluf = `<section class="sec bl">
+<div class="bluf rv"><span class="tag">BOTTOM LINE UP FRONT</span><p>${esc(c.bluf)}</p></div>
+${kpiHtml}
+${c.keyJudgements.length ? `<div class="kj rv"><h3>Key judgements</h3><ol>${c.keyJudgements.map((k) => `<li><p>${esc(k.text)}</p><span class="cf" style="--c:${CONF_COLOR[k.confidence]}">${esc(k.confidence)} confidence</span></li>`).join("")}</ol>
+<div class="est"><span>Estimative language</span><div class="scale"><i>Almost no chance</i><i>Very unlikely</i><i>Unlikely</i><i>Roughly even chance</i><i>Likely</i><i>Very likely</i><i>Almost certain</i></div></div></div>` : ""}
+</section>`;
+
+  // 01 Map.
+  const map = digestMap({
+    scope: c.country,
+    scopeName: c.countryName,
+    dayLabel: span(c.from, c.to),
+    pins: c.incidents.map((i) => ({ n: i.n, title: i.title, place: i.place, lat: i.lat, lon: i.lon, risk: i.risk, summary: `${shortDay(i.day)} · ${CATEGORY_STYLE[i.category]?.label ?? ""}${i.deaths ? ` · ${i.deaths} killed` : ""}${i.abduction ? " · abduction" : ""}${i.aidWorkers ? " · aid workers" : ""}. ${i.details}`, url: i.url, countryName: c.countryName })),
+    incidents: c.points.map((p) => ({ lat: p.lat, lon: p.lon, place: p.place, actor: p.actor, color: ACTOR_COLOR[p.actor as keyof typeof ACTOR_COLOR] ?? "#9ca3af", tactic: CATEGORY_STYLE[p.category]?.label ?? "", details: p.details, deaths: p.deaths, reviewed: true })),
+    escalations: c.escalations,
+    basemap: opts.tileBase,
+    fullCards: true,
+    spanLabel: `the ${periodWord}`,
+  });
+  const mapSec = `<section class="sec">${opener("map", `Map · ${span(c.from, c.to)}`, `Key incidents of the ${periodWord}`, `The ${c.incidents.length} most significant of ${s.cur.incidents} security incidents, numbered by date; small dots are the rest, diamonds the Lens's escalation alerts. Hover any marker for its full details; click a numbered pin for its source.`)}
+<div class="mapframe rv">${map?.svg ?? `<p class="none">No located incident.</p>`}</div>
+<div class="inclist">${c.incidents
+    .map((i) => `<article class="inc" style="--c:${CATEGORY_STYLE[i.category]?.color ?? "#9ca3af"}"><span class="n">${i.n}</span><div><span class="im">${esc(shortDay(i.day))} · ${esc(i.place)} · ${esc(CATEGORY_STYLE[i.category]?.label ?? "")}${i.deaths ? ` · <b>${i.deaths} killed</b>` : ""}${i.abduction ? ` · <b class="ab">abduction</b>` : ""}${i.aidWorkers ? ` · <b class="aid">aid workers</b>` : ""}</span><p>${esc(i.details)}</p>${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener">Source ↗</a>` : ""}</div></article>`)
+    .join("")}</div></section>`;
+
+  // 02 Statistics.
+  const statsSec = `<section class="sec">${opener("stats", "Measured, not estimated", `The ${periodWord} in statistics`, `Every figure is counted from the Lens incident database and conflict monitor, each incident once, against the ${periodWord} before. Accidents, natural hazards and outbreaks (${s.cur.other} this ${periodWord}) are counted apart and do not enter the risk.`)}
+<div class="panel rv wide"><h4>TEMPO · DAILY INCIDENTS AND DEATHS</h4>${tempoSvg(s, c.kind)}</div>
+<div class="changes rv"><h4>WHAT CHANGED</h4><ul>${s.changes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
+<div class="grid2"><div class="panel rv">${categorySvg(s)}</div><div class="panel rv">${actorSvg(s)}</div><div class="panel rv"><h4>LETHALITY AND HARM</h4>${ringsSvg(s)}</div><div class="panel rv">${dumbbellSvg(s)}</div><div class="panel rv"><h4>THE ${periodWord.toUpperCase()} DAY BY DAY · SHADE = INCIDENTS · RED DOT = DEATHS</h4>${calendarSvg(s, c.kind)}</div><div class="panel rv">${tacticsHtml(s)}</div></div>
+</section>`;
+
+  // 03 Strategic context.
+  const articles = c.articles
+    .map(
+      (a, i) => `<article class="art rv" id="${esc(a.id)}"><div class="ahd"><span class="akick">${esc(a.kicker)}</span><span class="cf" style="--c:${CONF_COLOR[a.confidence]}">${esc(a.confidence)} confidence</span></div><h3>${esc(a.title)}</h3>
+<div class="abody">${a.paragraphs.filter(Boolean).map((p, k) => `<p${k === 0 && i >= 0 ? ' class="dc"' : ""}>${esc(p)}</p>`).join("") || `<p class="none">To be written by the analyst.</p>`}</div>
+${a.reflections.some(Boolean) ? `<aside class="refl"><span class="tag">ANALYTIC REFLECTIONS</span><ul>${a.reflections.filter(Boolean).map((r) => `<li>${esc(r)}</li>`).join("")}</ul></aside>` : ""}</article>`
+    )
+    .join("");
+  const contextSec = `<section class="sec ctx">${opener("context", "Assessment", "Strategic context", `What the ${periodWord}'s events mean: the dynamics behind them, the patterns they form and where they are heading.`)}${articles}</section>`;
+
+  // 04 Regions.
+  const matrix = c.matrix.rows.length
+    ? `<div class="panel rv wide"><h4>RISK MATRIX · REGIONS OVER THE PAST ${c.matrix.periods.length} ${c.kind === "week" ? "WEEKS" : "MONTHS"} · NUMBER = INCIDENTS</h4><table class="mx"><thead><tr><th>Region</th>${c.matrix.periods.map((p, i) => `<th${i === c.matrix.periods.length - 1 ? ' class="now"' : ""}>${esc(p)}</th>`).join("")}<th>Trend</th></tr></thead><tbody>${c.matrix.rows
+        .map((r, ri) => {
+          const last = r.levels[r.levels.length - 1], before = r.levels[r.levels.length - 2] ?? last;
+          const tr = levelIdx(last) < levelIdx(before) ? `<b class="tup">▲ worse</b>` : levelIdx(last) > levelIdx(before) ? `<b class="tdn">▼ better</b>` : `<b class="teq">■ steady</b>`;
+          return `<tr><td>${esc(r.region)}</td>${r.levels.map((l, i) => `<td><span class="cell" style="--l:${LEVEL_COLOR[l]};--i:${ri * 0.5 + i}" title="${esc(`${r.region}, ${c.matrix.periods[i]}: ${l}, ${r.counts[i]} incidents`)}">${esc(l[0])}<small>${r.counts[i]}</small></span></td>`).join("")}<td>${tr}</td></tr>`;
+        })
+        .join("")}</tbody></table><div class="mxk">${RISK_LEVELS.map((l) => `<span><i style="--l:${LEVEL_COLOR[l]}"></i>${l}</span>`).join("")}</div></div>`
+    : "";
+  const incLine = (x: RegionBrief["incidents"][number]) =>
+    `<p><b>${esc(shortDay(x.day))} · ${esc(x.place)}</b>${x.deaths ? ` · ${x.deaths} killed` : ""} — ${esc(x.details)}${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">Source ↗</a>` : ""}</p>`;
+  const regionCards = c.regions
+    .map((r, i) => {
+      const total = Math.max(1, r.categories.reduce((x, k) => x + k.n, 0));
+      return `<article class="reg rv"><div class="rmw">${regionMapSvg(r, c.country, i, opts.tileBase)}</div><div class="rtx">
+<div class="rhd"><h3>${esc(r.name)}</h3>${levelChip(r.level)}${move(r.level, r.prevLevel)}</div>
+${r.headline ? `<p class="rhl">${esc(r.headline)}</p>` : ""}
+<div class="rnum"><div><b>${r.cur}</b><span>incidents</span>${delta(r.cur, r.prev)}</div><div><b>${r.deaths}</b><span>killed</span>${delta(r.deaths, r.prevDeaths)}</div><div>${sparkSvg(r.series, LEVEL_COLOR[r.level])}<span>${c.kind === "week" ? "day by day" : "week by week"}</span></div></div>
+<div class="rcat">${r.categories.map((k) => `<i style="--w:${f((k.n / total) * 100)}%;--c:${CATEGORY_STYLE[k.code]?.color ?? "#9ca3af"}" title="${esc(`${CATEGORY_STYLE[k.code]?.label}: ${k.n}`)}"></i>`).join("")}</div>
+<div class="rcl">${r.categories.slice(0, 4).map((k) => `<span><i style="--c:${CATEGORY_STYLE[k.code]?.color}"></i>${esc(CATEGORY_STYLE[k.code]?.label)} ${k.n}</span>`).join("")}</div>
+${r.note ? `<p>${esc(r.note)}</p>` : `<p class="none">Note to be written by the analyst.</p>`}
+${r.outlook ? `<p class="rol"><b>Outlook.</b> ${esc(r.outlook)}</p>` : ""}
+${r.places.length ? `<p class="rpl">Most active: ${esc(r.places.join(" · "))}</p>` : ""}
+</div>
+<div class="rinc"><h4>MAIN INCIDENTS</h4>${r.incidents.slice(0, 5).map(incLine).join("")}${r.incidents.length > 5 ? `<details><summary>${r.incidents.length - 5} more located incidents in ${esc(r.name)}</summary>${r.incidents.slice(5).map(incLine).join("")}</details>` : ""}</div></article>`;
+    })
+    .join("");
+  const others = c.otherRegions.length
+    ? `<div class="panel rv wide"><h4>THE OTHER REGIONS</h4><table class="oth"><thead><tr><th>Region</th><th>Level</th><th>Incidents</th><th>Before</th><th>Killed</th></tr></thead><tbody>${c.otherRegions.map((r) => `<tr><td>${esc(r.name)}</td><td>${levelChip(r.level)}</td><td>${r.cur}</td><td>${r.prev}</td><td>${r.deaths}</td></tr>`).join("")}</tbody></table></div>`
+    : "";
+  const regionsSec = `<section class="sec">${opener("regions", "Regions, patterns and risks", "Regions at a glance", `Each region's level is measured from its incidents, their lethality, abductions and attacks on aid workers, per week; the arrow shows its change from the ${periodWord} before.`)}${matrix}${regionCards}${others}</section>`;
+
+  // 05 Outlook.
+  const outlookSec = `<section class="sec">${opener("outlook", `Next ${periodWord}`, "Outlook and indicators")}
+${c.outlook ? `<div class="outl rv"><p>${esc(c.outlook)}</p></div>` : ""}
+${c.indicators.length ? `<div class="ind rv"><h4>INDICATORS AND WARNINGS TO WATCH</h4><ul>${c.indicators.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+</section>`;
+
+  const closing = `<section class="sec closing"><p class="made">This report is machine researched and analyst curated to ensure accuracy and alignment with reality.</p>
+<p class="meth">Figures: Lens incident database (${c.sources.database} records), rows awaiting review (${c.sources.awaitingReview}), Lens conflict monitor (${c.sources.monitor}), each incident counted once; ${c.sources.digests} daily digests read for context. A lack of reporting is not evidence that nothing happened.${c.edited ? ` Edited by the analyst on ${esc(longDay(c.edited.at.slice(0, 10)))}.` : ""}</p>
+<p class="brand">Afrilens Consulting · Nairobi · afrilensconsulting.com</p></section>`;
+
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(c.countryName)} ${Kind} Security Assessment — ${esc(span(c.from, c.to))}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
+<style>${CSS}</style></head><body><main>${cover}${bluf}${mapSec}${statsSec}${contextSec}${regionsSec}${outlookSec}${closing}</main></body></html>`;
+}
+
+const CSS = `
+:root{--navy:${NAVY};--gold:${GOLD};--ink:${INK};--ink2:${INK2};--mute:${MUTE};--rule:${RULE};--paper:${PAPER};--sans:${SANS};--serif:${SERIF}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#e9ebef;color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+main{max-width:1180px;margin:0 auto;background:var(--paper);box-shadow:0 10px 50px rgba(13,27,42,.12)}
+.cover{background:radial-gradient(1200px 500px at 85% -10%,#1d3557 0%,transparent 60%),linear-gradient(160deg,#0b1726,#0d1b2a 55%,#13263c);color:#fff;padding:26px 56px 0;position:relative;overflow:hidden}
+.cover:after{content:"";position:absolute;inset:auto 0 0 0;height:3px;background:linear-gradient(90deg,var(--gold),#f3d77a,var(--gold))}
+.cvtop{display:flex;justify-content:space-between;font-size:10.5px;letter-spacing:.22em;font-weight:700;color:#c9a227;border-bottom:1px solid rgba(201,162,39,.35);padding-bottom:12px}
+.cvmain{display:grid;grid-template-columns:1fr 260px;gap:40px;padding:44px 0 34px;align-items:end}
+.cvk{font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:#9fb2c8;font-weight:700}
+h1{font-family:var(--serif);font-weight:700;font-size:46px;line-height:1.08;margin:14px 0 14px;letter-spacing:-.01em;animation:rise 1s cubic-bezier(.2,.8,.2,1) both}
+.cvd{color:#c9d6e8;font-size:14px;margin:0}
+.cvr{border-left:1px solid rgba(255,255,255,.15);padding-left:26px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.cvlab{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:#9fb2c8;font-weight:700}.cvnote{font-size:11.5px;color:#8fa6c4;line-height:1.45}
+.toc{display:flex;gap:4px;flex-wrap:wrap;padding:0 0 18px}.toc a{color:#dfe7f1;text-decoration:none;font-size:12px;font-weight:600;padding:7px 12px;border:1px solid rgba(255,255,255,.14);border-radius:999px;transition:.15s}.toc a:hover{background:rgba(201,162,39,.18);border-color:var(--gold)}
+.lvl{display:inline-block;background:var(--l);color:#fff;font-weight:800;font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:4px 10px;border-radius:3px}.lvl.big{font-size:22px;padding:8px 18px;letter-spacing:.06em;box-shadow:0 0 0 4px color-mix(in srgb,var(--l) 30%,transparent);animation:pulse 2.6s ease-in-out infinite}
+.mv{font-size:12px;font-weight:700}.mv.up{color:#ff8a80}.mv.down{color:#7bd389}.mv.eq{color:#9fb2c8}.reg .mv.up{color:#b42318}.reg .mv.down{color:#2e7d4f}.reg .mv.eq{color:var(--mute)}
+.sec{padding:44px 56px 30px;border-bottom:1px solid var(--rule)}
+.op{display:flex;gap:22px;align-items:flex-start;margin-bottom:26px}.op .no{font-family:var(--serif);font-size:58px;line-height:.9;color:var(--gold);font-weight:400}
+.kick{font-size:11px;letter-spacing:.2em;text-transform:uppercase;font-weight:800;color:var(--mute)}h2{font-family:var(--serif);font-size:34px;margin:6px 0 8px;line-height:1.1}.lead{color:var(--ink2);max-width:820px;margin:0;font-size:15px;line-height:1.6}
+.bl{background:#fff}.bluf{border-left:5px solid var(--navy);background:linear-gradient(90deg,#f1f4f8,#fff);padding:18px 24px;margin-bottom:26px}.bluf p{font-family:var(--serif);font-size:20px;line-height:1.55;margin:8px 0 0}
+.tag{font-size:10.5px;letter-spacing:.22em;font-weight:800;color:var(--navy)}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:28px}.kpi{background:var(--paper);border:1px solid var(--rule);border-top:3px solid var(--navy);padding:14px 16px}
+.kl{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);font-weight:700}.kpi b{display:block;font-family:var(--serif);font-size:40px;line-height:1.1;margin:6px 0 2px}
+.kd{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.dl{font-size:11.5px;font-weight:800;padding:2px 7px;border-radius:3px}.dbad{background:#fde8e6;color:#b42318}.dgood{background:#e5f3ea;color:#2e7d4f}.dz{background:#eef1f5;color:var(--mute)}.dv{font-size:11px;color:var(--mute)}
+.kb{position:relative;height:6px;background:#e6e9ee;border-radius:3px;margin-top:10px;overflow:hidden}.kb i,.kb s{position:absolute;left:0;top:0;height:100%;border-radius:3px}.kb i{width:var(--w);background:var(--navy);animation:barw 1.2s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*90ms)}.kb s{width:var(--w);border-right:2px solid var(--gold);background:none}
+.kj{border:1px solid var(--rule);background:#fff;padding:20px 26px}.kj h3{font-family:var(--serif);font-size:22px;margin:0 0 6px}.kj ol{margin:0;padding:0;list-style:none;counter-reset:k}.kj li{counter-increment:k;display:grid;grid-template-columns:40px 1fr auto;gap:14px;align-items:start;padding:14px 0;border-top:1px solid var(--rule)}.kj li:before{content:counter(k);font-family:var(--serif);font-size:28px;color:var(--gold);line-height:1}
+.kj li p{margin:0;font-size:15.5px;line-height:1.6}.cf{font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--c);border:1.5px solid var(--c);padding:3px 8px;border-radius:999px;white-space:nowrap}
+.est{display:flex;gap:14px;align-items:center;margin-top:12px;font-size:10.5px;color:var(--mute);letter-spacing:.08em;text-transform:uppercase;font-weight:700}.scale{flex:1;display:grid;grid-template-columns:repeat(7,1fr);background:linear-gradient(90deg,#e5f3ea,#fff6dc,#fde8e6);border-radius:3px}.scale i{font-style:normal;text-align:center;padding:5px 2px;font-size:9.5px;text-transform:none;letter-spacing:0;color:var(--ink2)}
+.mapframe{border-radius:4px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.35);margin-bottom:22px}
+.inclist{columns:2;column-gap:26px}.inc{break-inside:avoid;display:grid;grid-template-columns:30px 1fr;gap:10px;padding:10px 0;border-top:1px solid var(--rule)}.inc .n{width:26px;height:26px;border-radius:50%;background:var(--navy);color:#fff;font-weight:800;font-size:12px;display:grid;place-items:center;box-shadow:inset 0 0 0 2px var(--c)}
+.im{font-size:11.5px;color:var(--mute);font-weight:600}.im b{color:#b42318}.im .ab{color:#7c3aed}.im .aid{color:#009edb}.inc p{margin:4px 0;font-size:13.5px;line-height:1.55}.inc a,.rinc a{font-size:11.5px;color:#1d4ed8;font-weight:700;text-decoration:none}
+.panel{background:#fff;border:1px solid var(--rule);padding:18px 20px;margin-bottom:16px}.panel.wide{margin-bottom:18px}h4{font-size:10.5px;letter-spacing:.18em;color:var(--mute);margin:0 0 10px;font-weight:800}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}.grid2 .panel{margin:0}
+.chart{width:100%;height:auto;display:block;font-family:var(--sans)}.ax{font-size:11px;fill:var(--mute)}.axh{font-size:10px;letter-spacing:.14em;font-weight:800;fill:var(--mute)}.lbl{font-size:12.5px;fill:var(--ink);font-weight:600}.val{font-size:13px;font-weight:800;fill:var(--ink)}.inbar{font-size:11px;font-weight:800;fill:#fff}.ann{font-size:12px;font-weight:800;fill:#8a6d00}.ringv{font-family:var(--serif);font-size:22px;font-weight:700;fill:var(--ink)}.calv{font-family:var(--serif);font-size:18px;font-weight:700}
+.changes{background:var(--navy);color:#e6edf6;padding:18px 24px;margin-bottom:16px}.changes h4{color:var(--gold)}.changes ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:8px 28px}.changes li{font-size:13.5px;line-height:1.5;padding-left:18px;position:relative}.changes li:before{content:"◆";position:absolute;left:0;color:var(--gold);font-size:10px;top:3px}
+.tactics .tac{display:grid;grid-template-columns:150px 1fr 34px 70px;gap:10px;align-items:center;padding:5px 0;font-size:12.5px}.tac span{font-weight:600}.tac i{height:10px;border-radius:5px;background:linear-gradient(90deg,var(--navy),#3b5b82);width:var(--w);animation:barw 1s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i)*80ms)}.tac b{text-align:right}.tac em{font-style:normal;color:var(--mute);font-size:11px}
+.ctx{background:#fff}.art{display:grid;grid-template-columns:1fr 300px;gap:0 36px;padding:26px 0 30px;border-top:2px solid var(--ink)}.art:first-of-type{border-top:0}
+.ahd{grid-column:1/-1;display:flex;gap:12px;align-items:center}.akick{font-size:11px;letter-spacing:.2em;text-transform:uppercase;font-weight:800;color:#b42318}
+.art h3{grid-column:1/-1;font-family:var(--serif);font-size:30px;line-height:1.15;margin:8px 0 16px;max-width:900px}
+.abody p{font-family:var(--serif);font-size:17px;line-height:1.7;margin:0 0 14px;color:#1d2733}.abody p.dc:first-letter{float:left;font-size:58px;line-height:.85;padding:6px 10px 0 0;color:var(--navy);font-weight:700}
+.refl{background:var(--navy);color:#e6edf6;padding:20px 22px;align-self:start;position:sticky;top:12px;border-top:4px solid var(--gold)}.refl .tag{color:var(--gold)}.refl ul{margin:12px 0 0;padding:0;list-style:none}.refl li{font-size:14px;line-height:1.55;padding:10px 0 10px 22px;border-top:1px solid rgba(255,255,255,.12);position:relative}.refl li:before{content:"▸";position:absolute;left:0;color:var(--gold)}
+table{border-collapse:collapse;width:100%}.mx th{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);font-weight:800;padding:8px 6px;text-align:center}.mx th:first-child{text-align:left}.mx th.now{color:var(--navy);border-bottom:2px solid var(--gold)}
+.mx td{padding:4px 6px;text-align:center;border-top:1px solid #eef1f5}.mx td:first-child{text-align:left;font-weight:700;font-size:13px}.cell{display:inline-flex;align-items:center;gap:5px;justify-content:center;min-width:64px;padding:6px 8px;border-radius:4px;background:var(--l);color:#fff;font-weight:800;font-size:12px;animation:pop .5s cubic-bezier(.2,.9,.3,1.3) both;animation-delay:calc(var(--i)*40ms)}.cell small{font-weight:600;opacity:.85}
+.tup{color:#b42318;font-size:12px}.tdn{color:#2e7d4f;font-size:12px}.teq{color:var(--mute);font-size:12px}.mxk{display:flex;gap:16px;margin-top:12px;font-size:11.5px;color:var(--mute)}.mxk i{display:inline-block;width:12px;height:12px;border-radius:2px;background:var(--l);margin-right:6px;vertical-align:-2px}
+.reg{display:grid;grid-template-columns:520px 1fr;gap:0 28px;background:#fff;border:1px solid var(--rule);margin-bottom:18px;padding:18px}.rmw{align-self:start}.rmap{width:100%;height:auto;display:block;border-radius:6px;font-family:var(--sans)}
+.rhd{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rhd h3{font-family:var(--serif);font-size:26px;margin:0 6px 0 0}.rhl{font-family:var(--serif);font-size:17px;font-style:italic;color:var(--ink2);margin:8px 0 12px}
+.rnum{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:10px;margin:8px 0 12px}.rnum>div{background:var(--paper);padding:10px 12px;border:1px solid var(--rule)}.rnum b{font-family:var(--serif);font-size:28px;display:block;line-height:1.1}.rnum span{font-size:11px;color:var(--mute);display:block}.spark{width:100%;height:38px}
+.rcat{display:flex;height:9px;border-radius:5px;overflow:hidden;margin:4px 0 6px}.rcat i{width:var(--w);background:var(--c);animation:barw 1s both}.rcl{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--ink2);margin-bottom:8px}.rcl i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--c);margin-right:5px}
+.rtx p{font-size:14.5px;line-height:1.62;margin:6px 0}.rol{background:#fff8e6;border-left:3px solid var(--gold);padding:8px 12px}.rpl{font-size:12px!important;color:var(--mute)}
+.rinc{grid-column:1/-1;margin-top:12px;border-top:1px solid var(--rule);padding-top:8px}.rinc summary{cursor:pointer;font-size:12.5px;font-weight:700;color:var(--navy)}.rinc p{font-size:13px;line-height:1.55;margin:6px 0}
+.oth td,.oth th{padding:7px 8px;border-top:1px solid #eef1f5;font-size:13px;text-align:left}.oth th{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.outl{background:#fff;border:1px solid var(--rule);border-left:5px solid var(--gold);padding:18px 24px;margin-bottom:16px}.outl p{font-family:var(--serif);font-size:18px;line-height:1.65;margin:0}
+.ind ul{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:10px}.ind li{background:#fff;border:1px solid var(--rule);padding:12px 14px 12px 40px;position:relative;font-size:14px;line-height:1.5}.ind li:before{content:"";position:absolute;left:14px;top:15px;width:13px;height:13px;border:2px solid var(--navy);border-radius:2px}
+.closing{background:var(--navy);color:#c9d6e8;border:0}.made{font-family:var(--serif);font-style:italic;font-size:18px;color:#fff;margin:0 0 10px}.meth{font-size:12.5px;line-height:1.6;margin:0 0 8px}.brand{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);margin:0;font-weight:700}
+.none{color:var(--mute);font-style:italic}
+@keyframes rise{from{transform:translateY(18px);opacity:0}}@keyframes barw{from{width:0}}@keyframes pop{from{transform:scale(.6);opacity:0}}@keyframes fade{from{opacity:0}}@keyframes drawl{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}@keyframes ringf{from{stroke-dasharray:0 var(--c)}}@keyframes growy{from{transform:scaleY(0)}}@keyframes pulse{50%{box-shadow:0 0 0 9px color-mix(in srgb,var(--l) 12%,transparent)}}
+.rv{animation:rise .8s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*80ms)}.draw{stroke-dasharray:1;animation:drawl 1.8s ease-out both}.fadein{animation:fade 1.4s ease-out both}.pop{transform-box:fill-box;transform-origin:center;animation:pop .55s cubic-bezier(.2,.9,.3,1.3) both;animation-delay:calc(var(--i,0)*35ms + .3s)}
+.barx{transform-box:fill-box;transform-origin:left;animation:pop .9s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*90ms)}.ring{animation:ringf 1.6s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*150ms)}.grow{transform-box:fill-box;transform-origin:bottom;animation:growy .8s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*40ms + .4s)}
+@supports (animation-timeline: view()){.rv,.pop,.barx,.ring,.grow,.draw,.fadein,.cell,.kb i,.tac i{animation-timeline:view();animation-range:entry 0% cover 30%;animation-delay:0s}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+@media (max-width:900px){.cvmain,.art,.reg,.grid2{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}.inclist{columns:1}.changes ul,.ind ul{grid-template-columns:1fr}.sec,.cover{padding-left:20px;padding-right:20px}h1{font-size:32px}.refl{position:static;margin-top:12px}}
+@page{size:A4;margin:10mm}
+@media print{body{background:#fff}main{box-shadow:none;max-width:none}*{animation:none!important;transition:none!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toc{display:none}.sec{padding:22px 8px;break-inside:auto}.op,.panel,.reg,.art,.kj,.bluf,.inc,.ind li,.mapframe{break-inside:avoid}.rinc details{display:none}.refl{position:static}.cover{break-after:avoid}.reg{grid-template-columns:300px 1fr}h1{font-size:34px}.art{grid-template-columns:1fr 240px}html{zoom:.82}.kpis{grid-template-columns:repeat(5,1fr)}.grid2{grid-template-columns:1fr 1fr}.inclist{columns:2}.changes ul,.ind ul{grid-template-columns:1fr 1fr}.cvmain{grid-template-columns:1fr 220px}.op,h3,h4{break-after:avoid}.sec,.cover{padding-left:14px;padding-right:14px}}
+`;
