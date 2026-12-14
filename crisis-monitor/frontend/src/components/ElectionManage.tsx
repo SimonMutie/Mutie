@@ -323,7 +323,7 @@ function MilestoneForm({ initial, onClose, run }: { initial: Partial<Milestone> 
         <label>Date<input required type="date" value={f.date} onChange={set("date")} /></label>
         <label>Ends (optional)<input type="date" value={f.until} onChange={set("until")} /></label>
         <label>Phase<select value={f.phase} onChange={set("phase")}>{PHASES.map((p) => <option key={p}>{p}</option>)}</select></label>
-        <label>Basis<select value={f.basis} onChange={set("basis")}><option value="gazetted">IEBC gazette</option><option value="constitution">Constitution</option><option value="event">Event</option></select></label>
+        <label>Basis<select value={f.basis} onChange={set("basis")}><option value="gazetted">IEBC gazette</option><option value="constitution">Constitution</option><option value="event">Event</option><option value="planned">Programme</option></select></label>
       </div>
       <label>Title<input required value={f.title} onChange={set("title")} /></label>
       <label>Detail<textarea rows={3} value={f.detail} onChange={set("detail")} /></label>
