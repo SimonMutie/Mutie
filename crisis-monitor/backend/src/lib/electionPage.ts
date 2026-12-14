@@ -538,15 +538,7 @@ export function liveViolenceHtml(events: ElEvent[], from: string, to: string, op
   const s = c.stats;
   const latest = [...events].sort((a, b) => b.day.localeCompare(a.day));
   const days = Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000) + 1;
-  const hot = s.byCounty
-    .map((x) => ({ ...x, level: countyLevel(events.filter((e) => e.countyCode === x.code), days) }))
-    .sort((a, b) => EL_LEVELS.indexOf(a.level) - EL_LEVELS.indexOf(b.level) || b.n - a.n)
-    .slice(0, 6);
-  const hotHtml = hot.length
-    ? `<h4 class="sub">HOTSPOT COUNTIES</h4><div class="elhot">${hot
-        .map((h, i) => `<article class="hot"><div class="hmap">${miniCounty(h.code, events.filter((e) => e.countyCode === h.code), h.level, i, E)}</div><div class="htx"><div class="hhd"><h3>${esc(h.name)}</h3><span class="lvl" style="--l:${LV[h.level]}">${esc(h.level)}</span></div><span class="hst">${h.n} incident${h.n === 1 ? "" : "s"}${h.deaths ? ` · ${h.deaths} dead` : ""} · mostly ${esc(EL_STYLE[h.top].short.toLowerCase())}</span><p>${events.filter((e) => e.countyCode === h.code).sort((a, b) => b.day.localeCompare(a.day)).slice(0, 3).map((e) => `<b>${esc(shortDay(e.day))}</b> ${esc(e.title)}`).join("<br>")}</p></div></article>`)
-        .join("")}</div>`
-    : "";
+  // No hotspot county cards on the spotlight (14 Dec 2026): the map's hotspot layer shows the levels.
   const kpis: [string, number][] = [["Incidents", s.events], ["Deaths", s.deaths], ["Injured", s.injured], ["Counties affected", s.counties], ["Calls for violence and incitement arrests", s.incitement]];
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Political violence and incitement — Kenya</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,700&display=swap" rel="stylesheet">
@@ -555,7 +547,6 @@ export function liveViolenceHtml(events: ElEvent[], from: string, to: string, op
 <div class="lvhd"><span class="lvdot"></span><b>Live</b><span>${esc(span(from, to))} · politically motivated incidents only, each read and coded, each counted once${opts.updatedAt ? ` · updated ${esc(new Date(opts.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Nairobi" }))} EAT` : ""}</span></div>
 <div class="kpis">${kpis.map(([l, v], i) => `<div class="kpi rv" style="--i:${i}"><span class="kl">${esc(l)}</span><b>${n0(v)}</b></div>`).join("")}</div>
 ${s.events ? violencePanels(c, opts.tileBase, E, true, days) : `<p class="none">No incident has been recorded in the period yet.</p>`}
-${hotHtml}
 ${latest.length ? `<h4 class="sub" id="chronology">INCIDENT CHRONOLOGY · newest first${E ? " · click any part of an incident to correct it (date as YYYY-MM-DD, county by name; click the kind, who or whom to change them); ✕ removes it" : ""}</h4><table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>Who → whom</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${latest
     .map((e) => incidentRow(e, E, true))
     .join("")}</tbody></table>` : ""}
