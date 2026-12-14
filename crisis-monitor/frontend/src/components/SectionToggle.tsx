@@ -59,7 +59,7 @@ export function SectionFrame({
 
   return (
     <section className={`el-section${open ? "" : " is-collapsed"}`} id={`${prefix}-${id}`}>
-      <p className="el-kicker">{kicker}</p>
+      {kicker && <p className="el-kicker">{kicker}</p>}
       <h2>{title}</h2>
       <div className="el-sec-tools">
         <button
