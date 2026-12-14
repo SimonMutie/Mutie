@@ -13,6 +13,8 @@ import type { Env } from "../bindings";
  */
 
 export const BASEMAP_STYLE = "streets-v2-dark";
+/** The styles the Lens serves: dark streets for the operational maps, the light data style for the report's plates. */
+export const BASEMAP_STYLES = [BASEMAP_STYLE, "dataviz"];
 export const BASEMAP_ATTRIBUTION = "© MapTiler © OpenStreetMap contributors";
 
 const clampLat = (lat: number) => Math.max(-85, Math.min(85, lat));
@@ -133,7 +135,7 @@ function toBase64(buf: ArrayBuffer): string {
 
 /** Tiles the Lens will serve: its own style, its own zooms, Africa and the Middle East only (not an open proxy). */
 export function servable(style: string, z: number, x: number, y: number): boolean {
-  if (style !== BASEMAP_STYLE || !Number.isInteger(z) || z < 0 || z > 12) return false;
+  if (!BASEMAP_STYLES.includes(style) || !Number.isInteger(z) || z < 0 || z > 12) return false;
   const n = 2 ** z;
   if (!(x >= 0 && x < n && y >= 0 && y < n)) return false;
   const w = (x / n) * 360 - 180, e = ((x + 1) / n) * 360 - 180;
