@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
-import { syncReports } from "../lib/electionReport";
+import { kpiNotes, setKpiNote, syncReports } from "../lib/electionReport";
 import { addIncident, editIncidentField, EL_CATEGORIES, ensureIncidentStore, lastRefresh, refreshElectionIncidents, removeIncidents, seedStoreFromReports, storedIncidents, updateStoredIncidents, withIncident, type ElEvent } from "../lib/electionReport";
 import { applyElectionEdits, electionTexts, normaliseElection, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
 import { electionHtml, liveViolenceHtml } from "../lib/electionPage";
@@ -46,7 +46,7 @@ async function livePage(env: Env, origin: string, days: number, editable: boolea
   const events = await storedIncidents(env, from, to);
   const updatedAt = (await env.DB.prepare("SELECT MAX(updated_at) AS t FROM election_incidents").first<{ t: string | null }>())?.t ?? null;
   const tileBase = (await maptilerKey(env).catch(() => null)) ? `${origin}/api/basemap/tile` : undefined;
-  return { from, to, updatedAt, incidents: events.length, html: liveViolenceHtml(events, from, to, { tileBase, editable, updatedAt }) };
+  return { from, to, updatedAt, incidents: events.length, html: liveViolenceHtml(events, from, to, { tileBase, editable, updatedAt, notes: await kpiNotes(env) }) };
 }
 const execCtx = (c: { executionCtx: Later }): Later | undefined => {
   try {
@@ -104,6 +104,8 @@ electionReportsRouter.post("/live/edit", requireAdmin, async (c) => {
     }
     await updateStoredIncidents(c.env, edited);
   }
+  // Notes beside the headline figures.
+  for (const [k, v] of Object.entries(p.data.paths ?? {})) if (k.startsWith("notes.")) await setKpiNote(c.env, k.slice(6), v);
   const removedIds = p.data.removed ?? [];
   // The written election reports follow the same changes.
   await syncReports(c.env, { edited, removed: removedIds });
