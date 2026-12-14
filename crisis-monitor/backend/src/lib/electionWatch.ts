@@ -154,9 +154,26 @@ export function deathsStated(text: string): number | null {
   return /\b(shot dead|killed|murdered|lynched|stabbed to death|died)\b/i.test(text) ? 1 : null;
 }
 
+/**
+ * Abductions of activists, critics and dissidents (14 Dec 2026). These stories rarely name a party or the election
+ * ("Mathe wa Ngara abducted by masked men", "Missing activist Patrick Osoi"), so they are recognised on their own:
+ * an abduction or disappearance of an activist, critic, blogger or influencer, or one by masked, armed or plain-clothes
+ * men or police. Kidnappings for ransom and of children are crime, not this.
+ */
+const ABDUCT_ANY = /\b(abduct\w*|kidnap\w*|forcibly disappeared|enforced disappearance\w*|seized by (?:armed|masked|unknown|plain)|whisked away|picked up by (?:armed|masked|unknown|plain|police|officers))\b/i;
+const MISSING_ACTIVIST = /\b(missing|whereabouts unknown|disappear\w*)\b[^.]{0,60}\b(activist|critic|blogger|influencer|human rights defender|whistle-?blower|journalist|youth leader)\b|\b(activist|critic|blogger|influencer|human rights defender|whistle-?blower|journalist|youth leader)\b[^.]{0,60}\b(missing|whereabouts|disappear\w*)\b/i;
+const ABDUCT_POLITICAL = /\b(activists?|critics?|government critic|blogger|influencer|human rights defenders?|whistle-?blower|journalists?|youth leader|dissidents?|gen ?z|protesters?|masked (?:men|gunmen|officers)|armed men|plain-?clothes|police officers|(?:suspected|believed to be) (?:police|officers|state agents)|state agents|unmarked (?:car|vehicle)|enforced disappearance\w*|forcibly disappeared)\b/i;
+const ABDUCT_CRIME = /\b(ransom|child|children|boy|girl|pupil|schoolgirl|schoolboy|toddler|baby|infant|minor|defil\w*|cattle|livestock)\b/i;
+export function isPoliticalAbduction(text: string): boolean {
+  return (MISSING_ACTIVIST.test(text) || (ABDUCT_ANY.test(text) && ABDUCT_POLITICAL.test(text))) && !ABDUCT_CRIME.test(text);
+}
+
 export function codeReport(title: string, summary: string, domain: string): Coding | null {
   const text = `${title}. ${summary}`.replace(/\s+/g, " ");
   const kenyan = /\b(kenya|kenyan|kenyans)\b/i.test(text) || /\.ke$/.test(domain) || findCounty(title, summary) !== null || /\b(iebc|ncic|ruto|gachagua|kalonzo|sifuna|raila|azimio|kenya kwanza)\b/i.test(text);
+  if (kenyan && !NOT_POLITICS.test(title) && !EXPLAINER.test(title.trim()) && isPoliticalAbduction(text)) {
+    return { category: "abduction", severity: 2, fatalities: deathsStated(text), countyCode: findCounty(title, summary) };
+  }
   if (!kenyan || !POLITICAL.test(text) || NOT_POLITICS.test(title)) return null;
   const countyCode = findCounty(title, summary);
   const explainer = EXPLAINER.test(title.trim());
@@ -355,6 +372,20 @@ export async function collectElectionItems(env: Env, maxAgeHours = 30, W: Watch 
   await run(env.DB, `INSERT INTO ${W.t.state} (key, value) VALUES ('last_collect', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [now]);
   await run(env.DB, `INSERT INTO ${W.t.state} (key, value) VALUES ('last_scanned', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [String(hits.length)]);
   return { scanned: hits.length, inserted, leads };
+}
+
+/**
+ * Reads the feeds again over a longer span, once per change of the coding rules (`key`), so stories the earlier
+ * rules dropped are coded and stored (14 Dec 2026: political abductions), and starts a fresh read of the archive.
+ */
+export async function recollectOnce(env: Env, W: Watch, key: string, hours: number, months: number): Promise<CollectResult | null> {
+  await ensureElectionWatchTables(env, W);
+  const done = await first<{ value: string }>(env.DB, `SELECT value FROM ${W.t.state} WHERE key = ?`, [key]);
+  if (done) return null;
+  await run(env.DB, `INSERT INTO ${W.t.state} (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [key, nowIso()]);
+  const r = await collectElectionItems(env, hours, W);
+  await runArchiveJob(env, W, { months, maxSlices: 3 }).catch(() => null);
+  return r;
 }
 
 export interface BackfillResult {
