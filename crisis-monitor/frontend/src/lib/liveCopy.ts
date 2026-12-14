@@ -98,6 +98,22 @@ export async function buildLiveCopy(el: HTMLElement, paper: string): Promise<Liv
 
   origs.forEach((orig, i) => {
     const copy = copies[i];
+    // A dashboard drawn in its own frame (the Kenya Election violence map) goes along as a static frame of the
+    // same page: no scripts, links open in a new tab. Other frames are dropped below.
+    if (orig.tagName === "IFRAME") {
+      const doc = orig.getAttribute("srcdoc");
+      if (doc) {
+        const f = document.createElement("iframe");
+        f.setAttribute("srcdoc", doc);
+        f.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
+        f.setAttribute("title", orig.getAttribute("title") ?? "");
+        f.setAttribute("data-keep-frame", "");
+        f.setAttribute("style", `display:block;width:100%;height:${orig.clientHeight}px;border:0`);
+        copy.replaceWith(f);
+        copies[i] = f;
+      }
+      return;
+    }
     if (orig.tagName === "CANVAS") {
       try {
         const img = document.createElement("img");
@@ -144,7 +160,7 @@ export async function buildLiveCopy(el: HTMLElement, paper: string): Promise<Liv
 
   // Drop anything that cannot run or does not belong in a standalone page.
   clone.querySelectorAll("*").forEach((n) => {
-    if (DROP.has(n.tagName)) n.remove();
+    if (n.hasAttribute("data-publish-skip") || (DROP.has(n.tagName) && !n.hasAttribute("data-keep-frame"))) n.remove();
   });
 
   const html = `<!doctype html>
