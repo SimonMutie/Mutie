@@ -5,6 +5,7 @@ import { conflictRows, type Row } from "./conflictPicture";
 import { codeReport, collectElectionItems, COUNTY_LIST, ensureElectionWatchTables, findCounty, KE_WATCH, runArchiveJob } from "./electionWatch";
 import { wordSet, overlap } from "./duplicateCheck";
 import { houseStyle, getGuide } from "./houseStyle";
+import { publishedEntries } from "./electionTimeline";
 import countiesJson from "../data/kenyaCounties.json";
 
 /**
@@ -110,7 +111,7 @@ export interface Milestone {
   when: string;
   label: string;
   detail: string;
-  phase: "Preparation" | "Nominations" | "Campaign" | "Polling" | "Results and disputes";
+  phase: "Preparation" | "Primaries" | "Nominations" | "Campaign" | "Polling" | "Results and disputes";
   source: string;
   key?: boolean;
 }
@@ -215,24 +216,32 @@ export function countyAt(lat: number, lon: number): string | null {
  * programmes, and the Constitution's deadlines after polling day. Dates the analyst gives in a write-up are the same.
  */
 export const KE_2027_TIMELINE: Milestone[] = [
-  { id: "gazette", date: "2026-08-20", when: "20 August 2026", label: "IEBC gazettes the election calendar", detail: "Gazette notices set the binding deadlines for 2027, including the public-officer resignation cutoff of 10 February 2027.", phase: "Preparation", source: "IEBC Gazette notices" },
+  { id: "gazette", date: "2026-08-20", when: "20 August 2026", label: "Election period gazetted", detail: "IEBC publishes the 2027 election period (Gazette Notice 13497): the full timetable for parties, aspirants and campaigns.", phase: "Preparation", source: "IEBC Gazette Notice 13497" },
   { id: "nps", date: "2026-09-01", end: "2027-12-31", when: "September 2026 – December 2027", label: "Police election security roadmap", detail: "A 16-month National Police Service roadmap: 28 activities in six phases, from hotspot mapping and intelligence-led policing to coordination with the IEBC.", phase: "Preparation", source: "NPS, presented to Parliament" },
   { id: "edr", date: "2026-10-01", end: "2027-05-31", when: "October 2026 – May 2027", label: "Judiciary election-dispute training", detail: "An eight-month programme for more than 400 judges, magistrates and staff on nomination disputes, petitions and electronic evidence.", phase: "Preparation", source: "Kenya Judiciary Academy" },
-  { id: "rules", date: "2026-11-06", when: "6 November 2026", label: "Party nomination rules due", detail: "All 105 fully registered parties submitted certified nomination rules by the statutory deadline.", phase: "Preparation", source: "IEBC" },
+  { id: "signatories", date: "2026-10-15", when: "15 October 2026", label: "Parties name their signatories", detail: "Parties tell IEBC who may sign nomination documents on their behalf.", phase: "Preparation", source: "IEBC gazette" },
+  { id: "rules", date: "2026-11-06", when: "6 November 2026", label: "Nomination rules lodged with IEBC", detail: "All 105 fully registered parties lodged certified nomination rules by the statutory deadline.", phase: "Preparation", source: "IEBC gazette" },
   { id: "review", date: "2026-11-20", when: "20 November 2026", label: "IEBC clears 11 parties, flags 94", detail: "The 14-day compliance review cleared 11 parties and ordered 94, including UDA, ODM, DCP, KANU and Azimio, to fix their rules.", phase: "Preparation", source: "IEBC", key: true },
   { id: "monitors", date: "2027-01-04", when: "January 2027", label: "Party compliance monitors inducted", detail: "The Registrar of Political Parties inducts temporary compliance monitors ahead of the primaries.", phase: "Preparation", source: "ORPP" },
   { id: "audit", date: "2027-01-15", when: "Early 2027", label: "Independent audit of the voter register", detail: "An independent audit of the register, after nearly three million new voters registered by August 2026.", phase: "Preparation", source: "IEBC" },
-  { id: "resign", date: "2027-02-10", when: "10 February 2027", label: "Public officers' resignation cutoff", detail: "Appointed officials and civil servants seeking elective office must resign; non-compliance means disqualification from the ballot.", phase: "Nominations", source: "IEBC Gazette notice", key: true },
-  { id: "lists", date: "2027-03-16", end: "2027-03-23", when: "16–23 March 2027", label: "Party membership lists submitted and certified", detail: "Parties submit membership lists and primary rosters; the Registrar certifies them.", phase: "Nominations", source: "IEBC / ORPP" },
-  { id: "nominate", date: "2027-05-08", when: "8 May 2027", label: "Nomination deadline; independents cleared", detail: "Parties' nomination deadline and clearance of independent candidates.", phase: "Nominations", source: "IEBC", key: true },
-  { id: "coalitions", date: "2027-05-09", when: "9 May 2027", label: "Pre-election coalition agreements due", detail: "The last day to deposit pre-election coalition agreements.", phase: "Nominations", source: "IEBC / ORPP" },
-  { id: "campaign", date: "2027-05-29", when: "29 May 2027", label: "Official campaign period opens", detail: "The formal start of campaigns.", phase: "Campaign", source: "IEBC", key: true },
-  { id: "close", date: "2027-08-08", when: "8 August 2027", label: "Campaigns close", detail: "Campaigning ends 48 hours before polling day.", phase: "Campaign", source: "Elections law" },
-  { id: "poll", date: "2027-08-10", when: "10 August 2027", label: "General Election", detail: "Kenyans vote for the President, governors, senators, MPs, women representatives and county assembly members.", phase: "Polling", source: "Constitution, Art. 101", key: true },
+  { id: "resign", date: "2027-02-10", when: "10 February 2027", label: "Public officers' resignation cutoff", detail: "Appointed officials and civil servants seeking elective office must resign; non-compliance means disqualification from the ballot.", phase: "Preparation", source: "IEBC gazette notices", key: true },
+  { id: "lists", date: "2027-03-16", end: "2027-03-23", when: "16–23 March 2027", label: "Party membership lists submitted and certified", detail: "Parties submit membership lists and the names, dates and venues of their primaries; the Registrar certifies the lists.", phase: "Primaries", source: "IEBC gazette / ORPP" },
+  { id: "primaries", date: "2027-05-09", when: "9 May 2027", label: "Party primaries end; coalitions settled", detail: "Primaries and intra-party disputes concluded (8 May in one gazette summary); independents submit names and symbols; pre-election coalition agreements deposited.", phase: "Primaries", source: "IEBC gazette", key: true },
+  { id: "supporters", date: "2027-05-24", when: "24 May 2027", label: "Presidential supporter lists due", detail: "At least 2,000 registered voters in each of a majority of counties (24 or more).", phase: "Nominations", source: "IEBC gazette" },
+  { id: "nominations", date: "2027-05-29", end: "2027-06-11", when: "29 May – 11 June 2027", label: "Candidates filed with IEBC", detail: "Nominated candidates are filed with IEBC, from 29 May; campaigning may start once a candidate is registered.", phase: "Nominations", source: "IEBC gazette", key: true },
+  { id: "disputes", date: "2027-06-12", when: "12 June 2027", label: "Last day for nomination disputes", detail: "Disputes must be resolved by 23 June.", phase: "Campaign", source: "IEBC gazette" },
+  { id: "close", date: "2027-08-07", when: "7 August 2027", label: "Campaigns close", detail: "Campaigning ends 48 hours before polling opens.", phase: "Campaign", source: "IEBC gazette" },
+  { id: "poll", date: "2027-08-10", when: "10 August 2027", label: "General Election", detail: "President, governors, senators, MPs, woman representatives and county assembly members, all on one day.", phase: "Polling", source: "Constitution, Art. 101", key: true },
   { id: "declare", date: "2027-08-17", when: "By 17 August 2027", label: "Presidential result declared", detail: "The IEBC must declare the presidential result within seven days of polling.", phase: "Results and disputes", source: "Constitution, Art. 138(10)" },
   { id: "petition", date: "2027-08-24", when: "Within 7 days of the declaration", label: "Presidential petitions filed", detail: "A petition challenging the presidential election must be filed within seven days of the declaration.", phase: "Results and disputes", source: "Constitution, Art. 140(1)" },
-  { id: "court", date: "2027-09-07", when: "Within 14 days of filing", label: "Supreme Court rules", detail: "The Supreme Court must decide a presidential petition within fourteen days; if it annuls the election, a fresh one follows within sixty days.", phase: "Results and disputes", source: "Constitution, Art. 140(2)–(3)" },
+  { id: "court", date: "2027-09-07", when: "Within 14 days of filing", label: "Supreme Court rules", detail: "The Supreme Court must decide within fourteen days; if it annuls the election, a fresh one follows within sixty days.", phase: "Results and disputes", source: "Constitution, Art. 140(2)–(3)" },
+  { id: "runoff", date: "2027-09-09", when: "By 9 September 2027 (latest)", label: "Run-off, if needed", detail: "Without more than half the votes and a quarter in 24 counties, the top two meet again within 30 days.", phase: "Results and disputes", source: "Constitution, Art. 138(5)" },
 ];
+
+/** The phase a date falls in (the spotlight's phases). */
+export function phaseOf(day: string): Milestone["phase"] {
+  return day < "2027-03-16" ? "Preparation" : day < "2027-05-09" ? "Primaries" : day < "2027-06-11" ? "Nominations" : day < "2027-08-10" ? "Campaign" : day === "2027-08-10" ? "Polling" : "Results and disputes";
+}
 
 // ── The analyst's write-ups: kept word for word ─────────────────────────
 
@@ -362,6 +371,8 @@ interface Candidate {
   deaths: number;
   sources: ElSource[];
   from: "watch" | "lens";
+  /** What identifies the reports behind it (Election Watch clusters, Lens records), so each is decided once. */
+  keys: string[];
 }
 const outletOf = (url: string, domain?: string | null) => (domain || (() => { try { return new URL(url).hostname; } catch { return ""; } })()).replace(/^www\./, "");
 const dayDiff = (a: string, b: string) => Math.abs(Date.parse(`${a}T12:00:00Z`) - Date.parse(`${b}T12:00:00Z`)) / 86_400_000;
@@ -395,6 +406,7 @@ async function watchCandidates(env: Env, from: string, to: string): Promise<{ li
       deaths: Math.max(0, ...g.map((x) => x.fatalities ?? 0)),
       sources: g.slice(0, 6).map((x) => ({ outlet: outletOf(x.url, x.domain), url: x.url, title: x.title })),
       from: "watch",
+      keys: [`w:${lead.cluster_id}`],
     });
   }
   return { list, reports: rows.length };
@@ -422,13 +434,14 @@ function lensCandidates(rows: Row[]): Candidate[] {
       deaths: Math.max(0, Number(r.deaths) || 0),
       sources: r.url ? [{ outlet: outletOf(r.url), url: r.url, title: (r.tactic ?? r.details ?? "").slice(0, 120) }] : [],
       from: "lens",
+      keys: [`l:${r.ref ?? r.url ?? `${r.d.slice(0, 10)}:${(r.details ?? r.tactic ?? "").slice(0, 80)}`}`],
     });
   }
   return out;
 }
 
 /** Reports of the same incident, merged: same county (or unknown), within two days, mostly the same words. */
-export function mergeCandidates<T extends { day: string; countyCode: string | null; title: string; text: string; sources: ElSource[]; deaths: number; lat: number | null; lon: number | null; category: string }>(list: T[], threshold = 0.42): T[] {
+export function mergeCandidates<T extends { day: string; countyCode: string | null; title: string; text: string; sources: ElSource[]; deaths: number; lat: number | null; lon: number | null; category: string; keys?: string[] }>(list: T[], threshold = 0.42): T[] {
   const out: T[] = [];
   const ws = new Map<T, Set<string>>();
   const w = (x: T) => ws.get(x) ?? (ws.set(x, wordSet(`${x.title} ${x.text}`)), ws.get(x)!);
@@ -440,6 +453,7 @@ export function mergeCandidates<T extends { day: string; countyCode: string | nu
     }
     same.sources = [...same.sources, ...c.sources.filter((s) => !same.sources.some((x) => x.url === s.url))].slice(0, 8);
     same.deaths = Math.max(same.deaths, c.deaths);
+    if (same.keys || c.keys) same.keys = [...new Set([...(same.keys ?? []), ...(c.keys ?? [])])];
     same.countyCode = same.countyCode ?? c.countyCode;
     if (same.lat == null && c.lat != null) [same.lat, same.lon] = [c.lat, c.lon];
     if (c.text.length > same.text.length) same.text = c.text;
@@ -478,10 +492,8 @@ const CURATE_SCHEMA = {
 };
 
 /** The AI reads each candidate and keeps the real incidents, coded. Candidates it does not answer for are kept as the rules coded them. */
-async function curate(env: Env, cands: Candidate[], from: string, to: string, opts: { rejected?: string[] } = {}): Promise<{ events: ElEvent[]; curated: boolean }> {
-  const events: ElEvent[] = [];
-  let curated = false;
-  const asFallback = (c: Candidate): ElEvent => ({
+/** A candidate as the rules coded it: shown only when the AI could not read it. */
+const asFallback = (c: Candidate): ElEvent => ({
     id: newId(),
     day: c.day,
     category: c.category,
@@ -500,6 +512,14 @@ async function curate(env: Env, cands: Candidate[], from: string, to: string, op
     severity: c.deaths > 0 ? 3 : EL_STYLE[c.category].group === "violence" ? 2 : 1,
     sources: c.sources,
   });
+
+/**
+ * The AI's decision on each candidate: an incident (coded) or none (out of scope, or a duplicate, whose reports then
+ * join the incident it repeats). Candidates in a batch the AI did not answer are left undecided, to be read again.
+ */
+async function curate(env: Env, cands: Candidate[], from: string, to: string, opts: { rejected?: string[] } = {}): Promise<{ decided: { cand: Candidate; event: ElEvent | null }[]; undecided: Candidate[] }> {
+  const decided: { cand: Candidate; event: ElEvent | null }[] = [];
+  const undecided: Candidate[] = [];
   for (let i = 0; i < cands.length; i += 30) {
     const batch = cands.slice(i, i + 30);
     const r = await callStructured<{ incidents: { n: number; keep: boolean; duplicate_of?: number; category: string; day: string; county: string; place?: string; actor: string; target: string; deaths: number; injured: number; severity: number; title: string; summary: string }[] }>(env, {
@@ -519,24 +539,26 @@ async function curate(env: Env, cands: Candidate[], from: string, to: string, op
     }).catch(() => null);
     const got = asList<NonNullable<NonNullable<typeof r>["data"]>["incidents"][number]>(r?.data?.incidents);
     if (!got?.length) {
-      events.push(...batch.map(asFallback));
+      undecided.push(...batch);
       continue;
     }
-    curated = true;
     const seen = new Set<number>();
     for (const x of got) {
       const c = batch[x.n - 1];
       if (!c || seen.has(x.n)) continue;
       seen.add(x.n);
       if (!x.keep || (x.duplicate_of && x.duplicate_of !== x.n && batch[x.duplicate_of - 1])) {
-        // A duplicate's sources join the incident it repeats.
-        const dup = x.duplicate_of ? batch[x.duplicate_of - 1] : null;
-        if (x.keep && dup) dup.sources.push(...c.sources.filter((s) => !dup.sources.some((d) => d.url === s.url)));
+        // A duplicate's sources and reports join the incident it repeats.
+        const dup = x.duplicate_of && x.duplicate_of !== x.n ? batch[x.duplicate_of - 1] : null;
+        if (x.keep && dup) {
+          dup.sources.push(...c.sources.filter((s) => !dup.sources.some((d) => d.url === s.url)));
+          dup.keys.push(...c.keys);
+        } else decided.push({ cand: c, event: null });
         continue;
       }
       const code = countyCodeOf(x.county) ?? c.countyCode;
       const day = /^\d{4}-\d{2}-\d{2}$/.test(x.day) && x.day >= from && x.day <= to ? x.day : c.day;
-      events.push({
+      decided.push({ cand: c, event: {
         ...asFallback(c),
         day,
         category: isCategory(x.category) ? x.category : c.category,
@@ -550,13 +572,109 @@ async function curate(env: Env, cands: Candidate[], from: string, to: string, op
         deaths: Math.max(0, Math.min(500, Math.round(Number(x.deaths) || 0))),
         injured: Math.max(0, Math.min(2000, Math.round(Number(x.injured) || 0))),
         severity: ([1, 2, 3].includes(x.severity) ? x.severity : 2) as 1 | 2 | 3,
-      });
+      } });
     }
-    // Candidates the AI skipped stay out: it read them.
+    // Candidates the AI did not mention (an answer cut short): read again next time.
+    batch.forEach((c, k) => !seen.has(k + 1) && undecided.push(c));
   }
-  // Duplicates across batches.
-  const merged = mergeCandidates(events.map((e) => ({ ...e, text: e.summary })), 0.5).map(({ text: _t, ...e }) => e as ElEvent);
-  return { events: merged.filter((e) => e.day >= from && e.day <= to).sort((a, b) => a.day.localeCompare(b.day)), curated };
+  return { decided, undecided };
+}
+
+// ── The incident store: curated once, kept current ──────────────────────
+
+let storeReady = false;
+export async function ensureIncidentStore(env: Env): Promise<void> {
+  if (storeReady) return;
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS election_incidents (id TEXT PRIMARY KEY, day TEXT NOT NULL, category TEXT NOT NULL, county_code TEXT, data TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'kept', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS election_incidents_day ON election_incidents (status, day)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS election_incident_keys (key TEXT PRIMARY KEY, incident_id TEXT NOT NULL, decided_at TEXT NOT NULL)"),
+  ]);
+  storeReady = true;
+}
+
+/** The kept incidents in a period, oldest first. */
+export async function storedIncidents(env: Env, from: string, to: string): Promise<ElEvent[]> {
+  await ensureIncidentStore(env);
+  const rows = (await env.DB.prepare("SELECT data FROM election_incidents WHERE status = 'kept' AND day >= ? AND day <= ? ORDER BY day").bind(from, to).all<{ data: string }>()).results ?? [];
+  return rows.map((r) => JSON.parse(r.data) as ElEvent).filter((e) => isCategory(e.category));
+}
+
+/** Incidents the analyst removed: gone from every report and the spotlight, and never read in again. */
+export async function removeIncidents(env: Env, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  await ensureIncidentStore(env);
+  const now = new Date().toISOString();
+  await env.DB.batch(ids.map((id) => env.DB.prepare("UPDATE election_incidents SET status = 'removed', updated_at = ? WHERE id = ?").bind(now, id)));
+}
+
+export interface RefreshResult {
+  watchReports: number;
+  lensRecords: number;
+  candidates: number;
+  read: number;
+  added: number;
+  joined: number;
+  undecided: Candidate[];
+}
+
+/**
+ * Brings the store up to date for a period: every candidate not yet decided is read by the AI (newest first, at most
+ * `max` per run); an incident it keeps is stored, or joins the stored incident it repeats; what it rejects is
+ * remembered so it is not read again. Run every hour by the schedule, and before each report.
+ */
+export async function refreshElectionIncidents(env: Env, opts: { from: string; to: string; max?: number }): Promise<RefreshResult> {
+  await ensureIncidentStore(env);
+  const { from, to } = opts;
+  const watch = await watchCandidates(env, from, to).catch(() => ({ list: [] as Candidate[], reports: 0 }));
+  const { rows } = await conflictRows(env, "KE", from, to, from).catch(() => ({ rows: [] as Row[] }));
+  const lens = lensCandidates(rows);
+  const cands = mergeCandidates([...lens, ...watch.list]);
+  // What is already decided.
+  const allKeys = [...new Set(cands.flatMap((c) => c.keys))];
+  const known = new Map<string, string>();
+  for (let i = 0; i < allKeys.length; i += 90) {
+    const part = allKeys.slice(i, i + 90);
+    const r = (await env.DB.prepare(`SELECT key, incident_id FROM election_incident_keys WHERE key IN (${part.map(() => "?").join(",")})`).bind(...part).all<{ key: string; incident_id: string }>()).results ?? [];
+    for (const k of r) known.set(k.key, k.incident_id);
+  }
+  const now = new Date().toISOString();
+  const link = (keys: string[], id: string) => keys.filter((k) => !known.has(k)).map((k) => (known.set(k, id), env.DB.prepare("INSERT OR IGNORE INTO election_incident_keys (key, incident_id, decided_at) VALUES (?,?,?)").bind(k, id, now)));
+  // A candidate partly decided: its new reports join the same decision.
+  const late = cands.filter((c) => c.keys.some((k) => known.has(k)) && c.keys.some((k) => !known.has(k)));
+  const lateStmts = late.flatMap((c) => link(c.keys, known.get(c.keys.find((k) => known.has(k))!)!));
+  if (lateStmts.length) await env.DB.batch(lateStmts);
+  const fresh = cands.filter((c) => !c.keys.some((k) => known.has(k))).sort((a, b) => b.day.localeCompare(a.day)).slice(0, opts.max ?? 80);
+  const result: RefreshResult = { watchReports: watch.reports, lensRecords: lens.length, candidates: cands.length, read: 0, added: 0, joined: 0, undecided: [] };
+  if (!fresh.length) return result;
+  const prefs = (await getGuide(env).catch(() => null))?.prefs;
+  const { decided, undecided } = await curate(env, fresh, from, to, { rejected: prefs?.electionRejected });
+  result.undecided = undecided;
+  result.read = decided.length;
+  // Kept incidents are compared with those stored around the same days, so one incident stays one.
+  const stored = new Map((await storedIncidents(env, from > "0" ? shift(from, -3) : from, shift(to, 3))).map((e) => [e.id, e]));
+  const stmts: D1PreparedStatement[] = [];
+  for (const { cand, event } of decided) {
+    if (!event) {
+      stmts.push(...link(cand.keys, ""));
+      continue;
+    }
+    const ew = wordSet(`${event.title} ${event.summary}`);
+    const same = [...stored.values()].find((e) => dayDiff(e.day, event.day) <= 2 && e.category === event.category && (e.countyCode === event.countyCode || !e.countyCode || !event.countyCode) && overlap(wordSet(`${e.title} ${e.summary}`), ew) >= 0.42);
+    if (same) {
+      same.sources = [...same.sources, ...event.sources.filter((s) => !same.sources.some((x) => x.url === s.url))].slice(0, 8);
+      same.deaths = Math.max(same.deaths, event.deaths);
+      same.injured = Math.max(same.injured, event.injured);
+      stmts.push(env.DB.prepare("UPDATE election_incidents SET data = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(same), now, same.id), ...link(cand.keys, same.id));
+      result.joined++;
+      continue;
+    }
+    stored.set(event.id, event);
+    stmts.push(env.DB.prepare("INSERT INTO election_incidents (id, day, category, county_code, data, status, created_at, updated_at) VALUES (?,?,?,?,?,'kept',?,?)").bind(event.id, event.day, event.category, event.countyCode, JSON.stringify(event), now, now), ...link(cand.keys, event.id));
+    result.added++;
+  }
+  for (let i = 0; i < stmts.length; i += 80) await env.DB.batch(stmts.slice(i, i + 80));
+  return result;
 }
 
 // ── Statistics ───────────────────────────────────────────────────────────
@@ -701,13 +819,11 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
     const arch = await bounded(runArchiveJob(env, KE_WATCH, { months, maxSlices: Math.ceil(days / 14) + 1, paceMs: 1500 }).catch(() => null), 45_000);
     topUp = `feeds ${fresh ? `${fresh.inserted} new of ${fresh.scanned}` : "not reached"}; archive ${arch ? `${arch.status}, ${arch.inserted} new` : "not reached"} (${Math.round((Date.now() - t0) / 1000)} s)`;
   }
-  // 2. Candidates from Election Watch and the Lens's own records; merged; curated.
-  const watch = await watchCandidates(env, from, to).catch(() => ({ list: [] as Candidate[], reports: 0 }));
-  const { rows } = await conflictRows(env, "KE", from, to, from).catch(() => ({ rows: [] as Row[] }));
-  const lens = lensCandidates(rows);
-  const cands = mergeCandidates([...lens, ...watch.list]);
-  const prefs = (await getGuide(env).catch(() => null))?.prefs;
-  const { events, curated } = await curate(env, cands.slice(0, 240), from, to, { rejected: prefs?.electionRejected });
+  // 2. The incident store brought up to date for the period (the AI reads what it has not decided), then read.
+  const refresh = await refreshElectionIncidents(env, { from, to, max: 240 });
+  // What the AI could not read this time is shown as the rules coded it, and read again on the next run.
+  const events = [...(await storedIncidents(env, from, to)), ...refresh.undecided.map(asFallback)].sort((a, b) => a.day.localeCompare(b.day));
+  const curated = refresh.undecided.length === 0;
   const stats = measure(events, from, to);
 
   // 3. The write-ups, word for word, with their infographics.
@@ -722,7 +838,14 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
 
   // 5. The written analysis.
   const material = await developmentsMaterial(env, from, to);
-  const timeline = KE_2027_TIMELINE.map((m) => ({ ...m }));
+  // The calendar, with the events from the news that an analyst approved (lib/electionTimeline.ts).
+  const approved = await publishedEntries(env, "KE").catch(() => []);
+  const timeline: Milestone[] = [
+    ...KE_2027_TIMELINE.map((m) => ({ ...m })),
+    ...approved
+      .filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.date) && !KE_2027_TIMELINE.some((m) => m.date === x.date && wordSet(m.label).size && overlap(wordSet(m.label), wordSet(x.title)) > 0.5))
+      .map((x): Milestone => ({ id: `n-${x.id}`, date: x.date, when: new Date(`${x.date}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }), label: x.title.slice(0, 90), detail: x.detail ?? x.title, phase: phaseOf(x.date), source: x.sourceDomain ?? "News report, reviewed" })),
+  ].sort((a, b) => a.date.localeCompare(b.date));
   const today = new Date().toISOString().slice(0, 10);
   const next = timeline.filter((m) => m.date >= today).slice(0, 5);
   const wuText = writeups.map((s) => `== ${s.heading}\n${s.intro.join("\n")}\n${s.articles.map((a) => `-- ${a.title}\n${a.paragraphs.join("\n")}`).join("\n")}`).join("\n\n");
@@ -792,7 +915,7 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
     timeline,
     outlook: clean(w?.outlook),
     indicators: texts(w?.indicators).map(clean).filter(Boolean).slice(0, 8),
-    collection: { watchReports: watch.reports, lensRecords: lens.length, candidates: cands.length, kept: events.length, merged: watch.list.length + lens.length - cands.length, curated, topUp },
+    collection: { watchReports: refresh.watchReports, lensRecords: refresh.lensRecords, candidates: refresh.candidates, kept: events.length, merged: 0, curated, topUp },
     sectionOrder: guide?.prefs.electionOrder,
     edited: null,
   };
