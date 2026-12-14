@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
+import { syncReports } from "../lib/electionReport";
 import { addIncident, editIncidentField, EL_CATEGORIES, ensureIncidentStore, lastRefresh, refreshElectionIncidents, removeIncidents, seedStoreFromReports, storedIncidents, updateStoredIncidents, withIncident, type ElEvent } from "../lib/electionReport";
 import { applyElectionEdits, electionTexts, normaliseElection, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
 import { electionHtml, liveViolenceHtml } from "../lib/electionPage";
@@ -97,6 +98,8 @@ electionReportsRouter.post("/live/edit", requireAdmin, async (c) => {
     await updateStoredIncidents(c.env, edited);
   }
   const removedIds = p.data.removed ?? [];
+  // The written election reports follow the same changes.
+  await syncReports(c.env, { edited, removed: removedIds });
   if (!removedIds.length) return c.json({ ok: true, removed: 0, edited: edited.length });
   const rows = (await c.env.DB.prepare(`SELECT data FROM election_incidents WHERE id IN (${removedIds.map(() => "?").join(",")})`).bind(...removedIds).all<{ data: string }>()).results ?? [];
   await removeIncidents(c.env, removedIds);
@@ -125,6 +128,7 @@ electionReportsRouter.post("/incidents", requireAdmin, async (c) => {
   const p = addSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!p.success) return c.json({ error: `Check the incident: ${p.error.issues[0]?.path.join(".")} ${p.error.issues[0]?.message ?? ""}`.trim() }, 400);
   const e = await addIncident(c.env, { ...p.data, sourceUrl: p.data.sourceUrl || undefined });
+  await syncReports(c.env, { added: [e] }, p.data.reportId);
   if (!p.data.reportId) return c.json({ ok: true, incident: e });
   const row = await getElectionReport(c.env, p.data.reportId);
   if (!row?.content) return c.json({ ok: true, incident: e });
@@ -178,7 +182,10 @@ electionReportsRouter.put("/:id", requireAdmin, async (c) => {
   // incidents corrected in it are corrected in the store.
   if (p.data.removed?.length) await removeIncidents(c.env, p.data.removed);
   const was = new Map(before.events.map((x) => [x.id, JSON.stringify(x)]));
-  await updateStoredIncidents(c.env, next.events.filter((x) => was.has(x.id) && was.get(x.id) !== JSON.stringify(x)));
+  const corrected = next.events.filter((x) => was.has(x.id) && was.get(x.id) !== JSON.stringify(x));
+  await updateStoredIncidents(c.env, corrected);
+  // The other written reports that hold these incidents follow.
+  await syncReports(c.env, { edited: corrected, removed: p.data.removed ?? [] }, row.id);
   // The platform learns from the analyst's rewrites, and keeps the section order for the next analysis.
   const teach = async () => {
     const n = await recordRewrites(c.env, "election", `Election analysis ${next.to}`, rewritesOf(electionTexts(before), electionTexts(next)), c.get("userId"));
