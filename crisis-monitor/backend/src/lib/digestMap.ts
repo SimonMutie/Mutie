@@ -130,7 +130,15 @@ export function digestMap(opts: {
   roads?: MapRoad[];
   /** Where the page gets the MapTiler tiles (lib/basemap.ts); no base map without it. */
   basemap?: string;
+  /** Hover cards with the whole text, never cut (the weekly and monthly reports). */
+  fullCards?: boolean;
+  /** The span the map covers, for its headings ("PAST 7 DAYS" by default). */
+  spanLabel?: string;
 }): DigestMap | null {
+  // Wider cards and every line of the text when full; the digest's short cards otherwise.
+  const CW = opts.fullCards ? 380 : 290;
+  const CH = opts.fullCards ? 62 : 46;
+  const lines = (n: number) => (opts.fullCards ? 60 : n);
   const continent = opts.scope === "AFR";
   const africa = new Set(Object.keys(AFRICA_GEO_COUNTRIES));
   const own = PROVINCES.filter((p) => (continent ? africa.has(p.country) : p.country === opts.scope));
@@ -257,8 +265,8 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
 
   // Hover card for a marker, drawn in the top layer and shown while the marker is hovered (CSS :has).
   const card = (id: string, x: number, y: number, color: string, kicker: string, title: string, body: string[], link: boolean) => {
-    const cw = 290;
-    const titleLines = wrap(title, 40, 2);
+    const cw = CW;
+    const titleLines = wrap(title, CH - 6, opts.fullCards ? 4 : 2);
     const ch = 30 + titleLines.length * 16 + body.length * 14.5 + (link ? 18 : 0) + 8;
     const bx = x + 16 + cw > MAP.x + MAP.w ? x - 16 - cw : x + 16;
     const by = Math.min(Math.max(MAP.y + 6, y - ch / 2), MAP.y + MAP.h - ch - 6);
@@ -314,7 +322,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     const body = [
       clip(`${i.actor} · ${i.tactic}`, 46),
       ...(i.deaths ? [`${i.deaths} civilian death${i.deaths === 1 ? "" : "s"} recorded`] : []),
-      ...wrap(i.details || "No details recorded.", 46, 4),
+      ...wrap(i.details || "No details recorded.", CH, lines(4)),
       ...(i.reviewed ? [] : ["Awaiting review in the incident queue"]),
     ];
     card(id, x, y - 6, i.color, `Incident · ${age === 0 ? "on the day" : age === 1 ? "1 day earlier" : `${age} days earlier`}`, i.place || "Incident", body, false);
@@ -328,7 +336,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     const c = LEVEL_COLOR[e.level] ?? "#ffc94a";
     const id = `dge${idx}`;
  o.push(`<g id="${id}" class="dghv an-drop" style="--i:${idx + 12}" tabindex="0"><circle cx="${f(x)}" cy="${f(y)}" r="20" fill="none" stroke="${c}" stroke-width="2" class="dgPulse"/><rect x="${f(x - 8)}" y="${f(y - 8)}" width="16" height="16" transform="rotate(45 ${f(x)} ${f(y)})" fill="${c}" stroke="#fff" stroke-width="1.6" filter="url(#dgShadow)"/><text x="${f(x)}" y="${f(y + 4)}" text-anchor="middle" font-size="11" font-weight="900" fill="#1a0a0a">!</text></g>`);
-    const body = [clip(`${e.place}`, 46), ...wrap(e.summary || "", 46, 5)].filter(Boolean);
+    const body = [clip(`${e.place}`, CH), ...wrap(e.summary || "", CH, lines(5))].filter(Boolean);
     card(id, x, y, c, `Escalation · ${e.level}`, e.headline, body, false);
     spots.push({ id, kind: "escalation", x, y, r: 14, title: e.headline, lines: [`${e.level.toUpperCase()} escalation`, ...body], url: null, color: c, meta: [`${e.level} escalation`, e.place].filter(Boolean), full: e.summary || "" });
   });
@@ -355,7 +363,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     const body = [
       clip([pin.place, pin.countryName].filter(Boolean).join(", "), 46),
       [pin.priority && `${pin.priority} priority`, `${pin.risk} risk`, pin.confidence && `${pin.confidence} confidence`].filter(Boolean).join(" · "),
-      ...wrap(pin.summary ?? "", 46, 5),
+      ...wrap(pin.summary ?? "", CH, lines(5)),
     ].filter(Boolean);
     card(id, x, y - 18, color, `Development ${pin.n}`, pin.title, body, !!pin.url);
     spots.push({ id, kind: "development", x, y: y - 18, r: 15, title: `${pin.n}. ${pin.title}`, lines: body, url: pin.url ?? null, color, meta: body.slice(0, 2), full: pin.summary ?? "" });
@@ -412,7 +420,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
 
   // Title strip.
   o.push(`<rect x="0" y="0" width="${W}" height="${TOP}" fill="#0f1b2d"/><rect x="0" y="${TOP - 2}" width="${W}" height="2" fill="#d4af37"/>`);
-  o.push(`<text x="24" y="28" font-size="11" letter-spacing="3" font-weight="700" fill="#d4af37">CONFLICT &amp; SECURITY · PAST 7 DAYS</text>`);
+  o.push(`<text x="24" y="28" font-size="11" letter-spacing="3" font-weight="700" fill="#d4af37">CONFLICT &amp; SECURITY · ${esc((opts.spanLabel ?? "past 7 days").toUpperCase())}</text>`);
   o.push(`<text x="24" y="54" font-size="20" font-weight="700" fill="#fff">${esc(opts.scopeName)} — ${esc(opts.dayLabel)}</text>`);
   o.push(`<text x="${W - 24}" y="54" text-anchor="end" font-size="11" fill="#8fa6c4">Hover a marker for details · click a numbered pin for its source</text>`);
 
@@ -455,7 +463,7 @@ ${RISK_ORDER.map((r) => `<radialGradient id="dgHalo${r}"><stop offset="0" stop-c
     o.push(`<path transform="translate(${x + 6},${y + 4}) scale(0.45)" d="M0,0 c-3,-7 -11,-11 -11,-19 a11,11 0 1 1 22,0 c0,8 -8,12 -11,19z" fill="${color}" stroke="#fff" stroke-width="2"/><text x="${x + 16}" y="${y}" font-size="10.5" fill="#c9d6e8">${label}</text>`);
   });
   ly += 62;
-  head("INCIDENTS PER AREA, PAST 7 DAYS");
+  head(`INCIDENTS PER AREA, ${(opts.spanLabel ?? "past 7 days").toUpperCase()}`);
   HEAT.forEach((c, i) => o.push(`<rect x="${P + 20 + i * 40}" y="${ly - 10}" width="40" height="10" fill="${c}" fill-opacity="${f(0.4 + i * 0.12)}"/>`));
   o.push(`<text x="${P + 20}" y="${ly + 12}" font-size="9.5" fill="#8fa6c4">fewer</text><text x="${P + 220}" y="${ly + 12}" text-anchor="end" font-size="9.5" fill="#8fa6c4">more (${maxHeat})</text>`);
   ly += 34;
