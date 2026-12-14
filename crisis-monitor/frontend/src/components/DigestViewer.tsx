@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, type DigestSummary } from "../api";
+import AssessmentViewer from "./AssessmentViewer";
 
 /**
  * Daily country digests (backend lib/dailyDigest.ts): yesterday's major security, political and humanitarian
@@ -46,6 +47,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
+  const [assessments, setAssessments] = useState(false);
 
   const loadList = useCallback(async () => {
     const r = await api.digests();
@@ -175,6 +177,9 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
       <div onClick={(e) => e.stopPropagation()} style={{ flex: 1, display: "flex", flexDirection: "column", maxWidth: 1000, margin: "0 auto", background: "#141b2b", borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)", overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap", color: "#e6e9ef" }}>
           <b style={{ fontSize: 14, marginRight: 6 }}>📰 Daily Digests</b>
+          <button style={btn(true)} onClick={() => setAssessments(true)} title="Weekly and monthly security assessments: key-incident map, statistics, strategic context and regions at a glance">
+            Weekly &amp; monthly assessments
+          </button>
           <select
             value={id ?? ""}
             onChange={(e) => setId(e.target.value || null)}
@@ -237,6 +242,7 @@ export default function DigestViewer({ initialId, isAdmin, onClose }: { initialI
           {html && <iframe ref={frame} title={fileName} srcDoc={html} sandbox="allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox" style={{ width: "100%", height: "100%", border: 0 }} />}
         </div>
       </div>
+      {assessments && <AssessmentViewer isAdmin={isAdmin} onClose={() => setAssessments(false)} />}
     </div>,
     document.body
   );
