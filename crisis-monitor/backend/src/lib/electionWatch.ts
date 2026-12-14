@@ -164,6 +164,10 @@ const ABDUCT_ANY = /\b(abduct\w*|kidnap\w*|forcibly disappeared|enforced disappe
 const MISSING_ACTIVIST = /\b(missing|whereabouts unknown|disappear\w*)\b[^.]{0,60}\b(activist|critic|blogger|influencer|human rights defender|whistle-?blower|journalist|youth leader)\b|\b(activist|critic|blogger|influencer|human rights defender|whistle-?blower|journalist|youth leader)\b[^.]{0,60}\b(missing|whereabouts|disappear\w*)\b/i;
 const ABDUCT_POLITICAL = /\b(activists?|critics?|government critic|blogger|influencer|human rights defenders?|whistle-?blower|journalists?|youth leader|dissidents?|gen ?z|protesters?|masked (?:men|gunmen|officers)|armed men|plain-?clothes|police officers|(?:suspected|believed to be) (?:police|officers|state agents)|state agents|unmarked (?:car|vehicle)|enforced disappearance\w*|forcibly disappeared)\b/i;
 const ABDUCT_CRIME = /\b(ransom|child|children|boy|girl|pupil|schoolgirl|schoolboy|toddler|baby|infant|minor|defil\w*|cattle|livestock)\b/i;
+/** A kidnapping that is ordinary crime: for ransom, of children, of livestock. */
+export function isCrimeKidnap(text: string): boolean {
+  return ABDUCT_CRIME.test(text);
+}
 export function isPoliticalAbduction(text: string): boolean {
   return (MISSING_ACTIVIST.test(text) || (ABDUCT_ANY.test(text) && ABDUCT_POLITICAL.test(text))) && !ABDUCT_CRIME.test(text);
 }
