@@ -9,16 +9,21 @@ import PushPrompt from "./components/PushPrompt";
 import { enableMonitorLayer } from "./monitorLayers";
 import type { SpotlightScope } from "./spotlightRegions";
 import { speakWelcomeIfPending } from "./intro";
-import ErrorBoundary, { isStaleBuildError } from "./components/ErrorBoundary";
+import ErrorBoundary from "./components/ErrorBoundary";
 
 /** A view's code, loaded when first opened. If the browser holds a failed copy of the file (for example from the
  *  minute a new version was going live), it is asked for once more with a fresh address, which bypasses that copy. */
+import { isStaleBuildError, reloadForNewVersion } from "./staleBuild";
 function lazyView<T extends React.ComponentType<any>>(load: () => Promise<{ default: T }>) {
   return lazy(() =>
     load().catch((err: unknown) => {
       const url = err instanceof Error ? /https?:\/\/\S+?\.js/.exec(err.message)?.[0] : undefined;
       if (!url) throw err;
-      return import(/* @vite-ignore */ `${url}?retry=${Date.now()}`) as Promise<{ default: T }>;
+      return (import(/* @vite-ignore */ `${url}?retry=${Date.now()}`) as Promise<{ default: T }>).catch((again: unknown) => {
+        // The file is gone because a new version went live: reload to it (once).
+        if (isStaleBuildError(again) && reloadForNewVersion(again)) return new Promise<{ default: T }>(() => undefined);
+        throw again;
+      });
     })
   );
 }
