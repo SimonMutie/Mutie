@@ -552,6 +552,22 @@ export function displayOrder(entries: DigestEntry[], scope: string): DigestEntry
   });
 }
 
+/**
+ * Where a development goes in a country digest (14 Dec 2026, strict): the country's own developments stay in their
+ * section; one placed in a neighbour goes to the neighbours' section; one filed under neighbours but placed in the
+ * country itself, or placed in any other country, is left out.
+ */
+export function placeDevelopment<D extends { section: DigestSection; country?: string | null }>(d: D, code: string): D[] {
+  const c = (d.country ?? "").toUpperCase();
+  const neighbours = NEIGHBOURS[code] ?? [];
+  if (d.section === "neighbours") {
+    if (c && c === code) return []; // filed as a neighbour but in the country itself: its section is unknown, so it is left out
+    return c && neighbours.includes(c) ? [{ ...d, country: c }] : [];
+  }
+  if (!c || c === code) return [{ ...d, country: code }];
+  return neighbours.includes(c) ? [{ ...d, section: "neighbours" as DigestSection, country: c }] : [];
+}
+
 async function compose(env: Env, code: string, day: string, items: Item[], earlier: string[], stats: GatherStats): Promise<DigestContent> {
   const continent = code === CONTINENT;
   const name = scopeName(code);
@@ -565,7 +581,10 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
     : `"security" (fighting, attacks, killings, armed groups, security forces, crime of note, inside ${name}); ` +
       `"politics" (government, leaders, parties, appointments, elections, peace process, diplomacy, courts, inside ${name}); ` +
       `"humanitarian" (displacement, refugees, food, health, disease, floods, aid and access, inside ${name}); ` +
-      `"neighbours" (the main security, conflict or political developments in ${neighbourNames})`;
+      `"neighbours" (the main security, conflict or political developments in ${neighbourNames}). ` +
+      `STRICT RULE: the first three sections take ONLY developments that happened in ${name}, or whose main actors or victims are ${name}'s own government, forces or citizens; set their country to ${code}. ` +
+      `A development in another country about that country's own affairs (its politics, its fighting, its crashes, its troops, its relations with a third country) is NOT a ${name} development, ` +
+      `whatever outlet reports it and even if ${name} is mentioned in passing: put it in "neighbours" with that country's code if it is one of ${neighbourNames}, otherwise leave it out`;
   const told = earlier.length
     ? `\n\nAlready reported in earlier digests (do NOT repeat these; use a headline about the same story only if it reports a new event or new facts):\n${earlier.map((t) => `- ${t}`).join("\n")}`
     : "";
@@ -599,6 +618,10 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
     );
     picked = picked.concat((more ?? []).filter((d) => d.items?.some((n) => items[n - 1])).map((d) => ({ ...d, section: sec })));
   }
+  // The strict rule, enforced (14 Dec 2026): in a country digest only the country's own developments go in its
+  // sections; a neighbour's go in the neighbours' section; anyone else's are left out.
+  if (!continent) picked = picked.flatMap((d) => placeDevelopment(d, code));
+
   // One headline belongs to one development.
   const taken = new Set<number>();
   picked = picked
@@ -646,7 +669,8 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
           `Rate confidence in the claims, not in the outlet: an official statement is a primary source for what was said, not proof that its claims are true; a single source cannot be High; conflicting accounts lower confidence; never invent corroboration. ` +
           `Note where sources disagree in "conflicting". Mark is_update when it develops an event reported before the day. ` +
           `Use only the material given; never add facts, dates or numbers that are not in it; say "reportedly" where sources are unconfirmed; keep allegations attributed. Plain, neutral British English. ` +
-          `Then a two- or three-sentence overview of the day's most important developments.`,
+          `Then a two- or three-sentence overview of the day's most important developments` +
+          (continent ? "." : ` in ${name} itself; never lead with or summarise the neighbours' developments, which have their own section.`),
         user: blocks.join("\n\n"),
         schema: WRITE_SCHEMA,
       })
@@ -658,6 +682,13 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
   for (const [i, d] of picked.entries()) {
     const w = written?.data.entries.find((e) => e.n === i + 1);
     if (!w?.title || !w.summary) continue;
+    // The writer reads the articles: if it places a development in another country, the strict rule applies again.
+    if (!continent) {
+      const placed = placeDevelopment({ ...d, country: (w.country || d.country || "").toUpperCase() || d.country }, code);
+      if (!placed.length) continue;
+      d.section = placed[0].section;
+      d.country = placed[0].country;
+    }
     const country = (continent ? (w.country || d.country) : d.section === "neighbours" ? d.country : code)?.toUpperCase() || null;
     let lat: number | null = null;
     let lon: number | null = null;
@@ -714,9 +745,13 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
   // Assessment: executive summary, outlook, early warnings and what to watch, from the developments and the
   // measured patterns only.
   let assessed: Assessed | null = null;
-  if (entries.length) {
+  // A country digest's key judgements, outlook, early warnings and watch list are about the country alone: the
+  // neighbours' developments are numbered out of them (they appear only in their own section).
+  const assessable = (e: DigestEntry) => continent || e.section !== "neighbours";
+  if (entries.some(assessable)) {
     const numbered = entries
-      .map((e, i) => `#${i + 1} [${e.section}; ${nameOfCountry(e.country ?? code) || name}; ${e.priority} priority; ${e.confidence} confidence${e.isUpdate ? "; update" : ""}] ${e.title} — ${e.place ?? ""}. ${e.summary}${e.significance ? ` Significance: ${e.significance}` : ""}`)
+      .map((e, i) => (assessable(e) ? `#${i + 1} [${e.section}; ${nameOfCountry(e.country ?? code) || name}; ${e.priority} priority; ${e.confidence} confidence${e.isUpdate ? "; update" : ""}] ${e.title} — ${e.place ?? ""}. ${e.summary}${e.significance ? ` Significance: ${e.significance}` : ""}` : ""))
+      .filter(Boolean)
       .join("\n\n");
     const measured = picture
       ? `\n\nMeasured by the Lens's conflict monitoring (incident database and escalation monitor):\n` +
@@ -740,7 +775,8 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
         `each with its evidence from the material (cite development numbers like (#3) or the measured pattern), the geography, the possible implications, a confidence and what to monitor next; ` +
         `and 3 to 6 developments to watch over the next 24 to 72 hours. ` +
         `Never present a forecast or possibility as an established fact; use "could", "may", "risks". Do not invent events, figures or sources. If the evidence for a warning is thin, give it Low confidence or leave it out. ` +
-        `A lack of reporting is not evidence that nothing happened. Plain, neutral British English.`,
+        `A lack of reporting is not evidence that nothing happened. Plain, neutral British English.` +
+        (continent ? "" : ` Everything you write is about ${name} only: no development, warning or watch item about another country's own affairs.`),
       user: numbered + measured + roadsNote,
       schema: ASSESS_SCHEMA,
     }).catch((err) => {
@@ -753,6 +789,8 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
   // Early warnings, placed for their map.
   const earlyWarnings: EarlyWarning[] = [];
   for (const w of (assessed?.early_warnings ?? []).filter((x) => x.indicator && x.evidence)) {
+    // In a country digest, an early warning centred in another country is left out.
+    if (!continent && w.country && w.country.toUpperCase() !== code) continue;
     const country = (w.country || (continent ? "" : code)).toUpperCase() || null;
     let lat: number | null = null;
     let lon: number | null = null;
@@ -803,7 +841,7 @@ async function compose(env: Env, code: string, day: string, items: Item[], earli
     entries,
     itemsScanned: items.length,
     generatedAt: nowIso(),
-    executive: (assessed?.executive ?? []).filter((x) => entries[x.n - 1]).slice(0, continent ? 10 : 6),
+    executive: (assessed?.executive ?? []).filter((x) => entries[x.n - 1] && (continent || entries[x.n - 1].section !== "neighbours")).slice(0, continent ? 10 : 6),
     outlook: assessed?.outlook?.trim() || undefined,
     earlyWarnings,
     watch: (assessed?.watch ?? []).filter(Boolean).slice(0, 8),
@@ -956,7 +994,8 @@ export function threatLevel(c: DigestContent): (typeof LEVELS)[number] {
 export function digestLayout(c: DigestContent) {
   const ordered = c.version ? c.entries : displayOrder(c.entries, c.country);
   const numOf = new Map(ordered.map((e, i) => [e, i + 1]));
-  const security = ordered.filter((e) => (e.kind ? e.kind === "security" : e.section === "security") && e.lat != null && e.lon != null);
+  // The country's own security developments only: the neighbours' are on the regional map (14 Dec 2026).
+  const security = ordered.filter((e) => (e.kind ? e.kind === "security" : e.section === "security") && e.lat != null && e.lon != null && (c.country === CONTINENT || e.section !== "neighbours"));
   const dayLabel = longDay(c.day).replace(/^\w+, /, "");
   const map = digestMap({
     scope: c.country,
