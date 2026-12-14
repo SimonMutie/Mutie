@@ -55,7 +55,7 @@ vi.mock("../src/lib/llm", () => ({
 }));
 
 import * as R from "../src/lib/electionReport";
-import { electionHtml } from "../src/lib/electionPage";
+import { electionHtml, liveViolenceHtml } from "../src/lib/electionPage";
 import { ensureElectionWatchTables, KE_WATCH } from "../src/lib/electionWatch";
 import { EDIT_SCRIPT } from "../src/lib/editMode";
 
@@ -178,6 +178,30 @@ describe("election analysis", () => {
     for (const t of ['data-edit="executiveSummary.0"', 'data-edit="writeups.0.articles.0.paragraphs.0"', 'data-cycle="risk"', 'data-move="sec:timeline"', 'data-move="art:v1"']) expect(ed).toContain(t);
     writeFileSync("/tmp/rep/election.html", html);
     writeFileSync("/tmp/rep/election-edit.html", ed);
+
+    // The store: each report decided once; a new report is read on the next refresh; removals hold everywhere.
+    const curations = () => llm.calls.filter((x) => x.toolName === "curate_election_incidents").length;
+    const before = curations();
+    expect((await R.storedIncidents(env, "2026-10-16", "2026-12-14")).length).toBe(8);
+    const again = await R.refreshElectionIncidents(env, { from: "2026-10-16", to: "2026-12-14" });
+    expect(again.read).toBe(0);
+    expect(curations()).toBe(before);
+    await d1.DB.prepare(`INSERT INTO ${KE_WATCH.t.items} (id,url,title,summary,domain,published_at,category,severity,county_code,fatalities,cluster_id,method,status,created_at) VALUES ('n1','https://news.example/n1','Rival supporters clash in Kakamega','Rival supporters clashed in Kakamega.','nation.africa','2026-12-13T08:00:00.000Z','political_violence',2,'037',NULL,'n1','rules','auto','x')`).run();
+    const fresh = await R.refreshElectionIncidents(env, { from: "2026-10-16", to: "2026-12-14" });
+    expect(fresh.read).toBe(1);
+    expect(fresh.added).toBe(1);
+    const live = await R.storedIncidents(env, "2026-10-16", "2026-12-14");
+    expect(live.some((e) => e.county === "Kakamega")).toBe(true);
+    await R.removeIncidents(env, [live.find((e) => e.county === "Kakamega")!.id]);
+    expect((await R.storedIncidents(env, "2026-10-16", "2026-12-14")).some((e) => e.county === "Kakamega")).toBe(false);
+    expect((await R.refreshElectionIncidents(env, { from: "2026-10-16", to: "2026-12-14" })).read).toBe(0);
+    const lv = liveViolenceHtml(live, "2026-10-16", "2026-12-14", { updatedAt: "2026-12-14T10:00:00Z" });
+    for (const t of ["Live", "elmap", "THE LATEST INCIDENTS", "Kakamega"]) expect(lv).toContain(t);
+    writeFileSync("/tmp/rep/live.html", lv);
+    expect(liveViolenceHtml(live, "2026-10-16", "2026-12-14", { editable: true })).toContain(`data-remove="${live[0].id}"`);
+    // The timeline follows the spotlight's phases.
+    expect(c.timeline.find((m) => m.id === "lists")!.phase).toBe("Primaries");
+    expect(R.phaseOf("2027-07-01")).toBe("Campaign");
 
     // The writer answering in odd shapes still makes a report.
     llm.odd = true;
