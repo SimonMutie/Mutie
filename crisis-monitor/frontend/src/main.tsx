@@ -5,9 +5,11 @@ import IntroOverlay from "./components/IntroOverlay";
 import ErrorBoundary from "./components/ErrorBoundary";
 import UpdateBanner from "./components/UpdateBanner";
 import "./theme.css";
-import { isStaleBuildError, reloadForNewVersion } from "./staleBuild";
+import { clearReloadMark, freshReload, isStaleBuildError, reloadForNewVersion } from "./staleBuild";
 
-// A file of the previous version that no longer exists (a new version went live): reload to the new one, once.
+clearReloadMark();
+
+// A file of the previous version that no longer exists (a new version went live): reload to the new one.
 window.addEventListener("vite:preloadError", (e) => {
   if (reloadForNewVersion((e as Event & { payload?: unknown }).payload)) e.preventDefault();
 });
@@ -23,8 +25,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           <div style={{ maxWidth: 560 }}>
             <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>Something went wrong loading The Lens</div>
             <pre style={{ opacity: 0.75, whiteSpace: "pre-wrap", textAlign: "left", marginBottom: 14 }}>{error.message}</pre>
-            <button onClick={() => (isStaleBuildError(error) ? location.reload() : retry())} style={{ padding: "8px 18px", cursor: "pointer", marginRight: 8 }}>Try again</button>
-            <button onClick={() => location.reload()} style={{ padding: "8px 18px", cursor: "pointer" }}>Reload</button>
+            <button onClick={() => (isStaleBuildError(error) ? freshReload() : retry())} style={{ padding: "8px 18px", cursor: "pointer", marginRight: 8 }}>Try again</button>
+            <button onClick={() => freshReload()} style={{ padding: "8px 18px", cursor: "pointer" }}>Reload</button>
           </div>
         </div>
       )
