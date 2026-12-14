@@ -1,6 +1,8 @@
 import type { Env } from "../bindings";
 import { newId } from "../ids";
 import { callStructured } from "./llm";
+import { wordSet, overlap } from "./duplicateCheck";
+import { houseStyle, getGuide } from "./houseStyle";
 import { conflictRows, rowCategory, actorGroup, ACTOR_COLOR, type Row, type PictureEscalation, type ActorGroup } from "./conflictPicture";
 import { PROVINCES, provinceAt, type Province } from "./conflictZones";
 import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
@@ -283,6 +285,92 @@ function toEvents(rows: Row[], code: string): Ev[] {
   });
 }
 
+/**
+ * One incident, one entry (14 Dec 2026). Before anything is counted, mapped or written, reports of the same incident
+ * are merged: the same Lens incident or record; or the same kind of event within a day of each other at the same place
+ * (or within 15 km) told in mostly the same words, or with the same toll. The fullest account is kept, with the highest
+ * toll reported. Borderline pairs are left to the AI (aiDuplicates).
+ */
+export function mergeDuplicates<E extends Pick<Ev, "row" | "day" | "category" | "place" | "deaths" | "abduction" | "aid" | "region">>(evs: E[], extra: [number, number][] = []): E[] {
+  const parent = evs.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const join = (a: number, b: number) => {
+    const x = find(a), y = find(b);
+    if (x !== y) parent[y] = x;
+  };
+  const words = evs.map((e) => wordSet(`${e.row.tactic ?? ""} ${e.row.details ?? ""}`));
+  const day = (d: string) => Date.parse(`${d.slice(0, 10)}T12:00:00Z`);
+  const place = (e: E) => e.place.toLowerCase().normalize("NFKD").replace(/[^a-z]/g, "");
+  const byKey = new Map<string, number>();
+  evs.forEach((e, i) => {
+    for (const k of [e.row.incidentId ? `i:${e.row.incidentId}` : null, e.row.ref ? `r:${e.row.ref}` : null]) {
+      if (!k) continue;
+      const j = byKey.get(k);
+      if (j === undefined) byKey.set(k, i);
+      else join(j, i);
+    }
+  });
+  for (let i = 0; i < evs.length; i++)
+    for (let j = 0; j < i; j++) {
+      const a = evs[i], b = evs[j];
+      if (a.category !== b.category || Math.abs(day(a.day) - day(b.day)) > 86_400_000) continue;
+      const near =
+        (place(a) && place(a) !== "unspecifiedplace" && place(a) === place(b)) ||
+        (a.row.latitude != null && b.row.latitude != null && kmBetween(a.row.latitude, a.row.longitude!, b.row.latitude, b.row.longitude!) <= 15 && a.region === b.region);
+      if (!near) continue;
+      if (overlap(words[i], words[j]) >= 0.45 || (a.deaths > 0 && a.deaths === b.deaths)) join(j, i);
+    }
+  for (const [a, b] of extra) if (evs[a] && evs[b]) join(a, b);
+  const groups = new Map<number, E[]>();
+  evs.forEach((e, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), e]));
+  return [...groups.values()].map((g) => {
+    if (g.length === 1) return g[0];
+    const best = [...g].sort((x, y) => (y.row.details?.length ?? 0) - (x.row.details?.length ?? 0))[0];
+    const first = g.map((e) => e.day).sort()[0];
+    return { ...best, day: first, deaths: Math.max(...g.map((e) => e.deaths)), abduction: g.some((e) => e.abduction), aid: g.some((e) => e.aid), row: { ...best.row, d: first, deaths: Math.max(...g.map((e) => e.deaths)), reviewed: Math.max(...g.map((e) => Number(e.row.reviewed) || 0)) } };
+  });
+}
+const kmBetween = (la1: number, lo1: number, la2: number, lo2: number) => {
+  const r = Math.PI / 180, dLa = (la2 - la1) * r, dLo = (lo2 - lo1) * r;
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(dLo / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+};
+
+/** Pairs of the period's entries that the rules could not settle, put to the AI: is each the same incident? */
+async function aiDuplicates(env: Env, evs: Ev[], from: string, to: string): Promise<[number, number][]> {
+  const day = (d: string) => Date.parse(`${d.slice(0, 10)}T12:00:00Z`);
+  const words = evs.map((e) => wordSet(`${e.place} ${e.row.tactic ?? ""} ${e.row.details ?? ""}`));
+  const pairs: { a: number; b: number; s: number }[] = [];
+  for (let i = 0; i < evs.length; i++) {
+    if (evs[i].day < from || evs[i].day > to) continue;
+    for (let j = 0; j < i; j++) {
+      const a = evs[i], b = evs[j];
+      if (Math.abs(day(a.day) - day(b.day)) > 2 * 86_400_000) continue;
+      const geo = a.row.latitude != null && b.row.latitude != null ? kmBetween(a.row.latitude, a.row.longitude!, b.row.latitude, b.row.longitude!) <= 120 : a.region != null && a.region === b.region;
+      if (!geo) continue;
+      const s = overlap(words[i], words[j]);
+      if (a.category !== b.category && s < 0.3) continue;
+      if (s < 0.15 && !(a.deaths > 0 && a.deaths === b.deaths)) continue;
+      pairs.push({ a: i, b: j, s });
+    }
+  }
+  if (!pairs.length) return [];
+  const ask = pairs.sort((x, y) => y.s - x.s).slice(0, 40);
+  const line = (e: Ev) => `${e.day} · ${e.place}${e.region ? `, ${e.region}` : ""} · ${e.category} · ${e.deaths} dead · ${(e.row.details ?? e.row.tactic ?? "").slice(0, 260)}`;
+  const r = await callStructured<{ same: number[] }>(env, {
+    role: "coder",
+    feature: "reports",
+    toolName: "same_incidents",
+    toolDescription: "Say which pairs report the same incident",
+    maxTokens: 800,
+    schema: { type: "object", properties: { same: { type: "array", items: { type: "integer" }, description: "the numbers of the pairs that are the same real-world incident" } }, required: ["same"] },
+    system:
+      "For each numbered pair of incident reports, decide whether both describe the SAME real-world incident: the same act by the same actors in the same place or area (a town and its county or region count as the same place), within two days, even if worded differently, from different outlets or with different tolls. Two attacks, clashes or protests on different days, in different places or by different actors are different incidents, even in the same conflict. When unsure, they are different.",
+    user: ask.map((p, k) => `PAIR ${k + 1}\n A: ${line(evs[p.a])}\n B: ${line(evs[p.b])}`).join("\n\n"),
+  }).catch(() => null);
+  return (r?.data?.same ?? []).map((n: number) => ask[n - 1]).filter(Boolean).map((p) => [p.b, p.a] as [number, number]);
+}
+
 function totals(evs: Ev[]): Totals {
   const sec = evs.filter((e) => e.security);
   return {
@@ -449,7 +537,7 @@ const ASSESS_SCHEMA = {
       type: "array",
       items: { type: "string" },
       description:
-        "the executive summary: 2 or 3 paragraphs of 110 to 170 words, flowing prose, bottom line up front: the period's key developments, the patterns and trends behind them and what they mean. It folds in the key judgements in estimative language (almost certainly, very likely, likely, roughly even chance, unlikely) WITHOUT numbering, bullet points or confidence labels ('high confidence' etc.); quote the figures that matter",
+        "the executive summary, the report's one summary of the period (there is no separate 'in brief' section): 3 paragraphs of 110 to 170 words, flowing prose, bottom line up front: the security picture first (the key developments, the patterns and trends behind them and what they mean), then the political, governance, economic, humanitarian and international developments as they bear on security and operations, woven in rather than listed. It folds in the key judgements in estimative language (almost certainly, very likely, likely, roughly even chance, unlikely) WITHOUT numbering, bullet points or confidence labels ('high confidence' etc.); quote the figures that matter",
     },
     key_judgements: {
       type: "array",
@@ -463,12 +551,11 @@ const ASSESS_SCHEMA = {
         type: "object",
         properties: {
           text: { type: "string" },
-          target: { type: "string", description: "'overview', 'stats', 'article:1' (2, 3: the article's number), 'region:<exact region name>', 'neighbours' or 'outlook'" },
+          target: { type: "string", description: "'stats', 'article:1' (2, 3: the article's number), 'region:<exact region name>', 'neighbours' or 'outlook'" },
         },
         required: ["text", "target"],
       },
     },
-    overview: { type: "array", items: { type: "string" }, description: "the period in brief: 3 or 4 paragraphs of 70 to 120 words on politics and governance, the economy, the humanitarian situation and international relations, as they bear on security and operations" },
     articles: {
       type: "array",
       description: "2 or 3 strategic context articles on the period's major themes, the most consequential first",
@@ -523,7 +610,7 @@ const ASSESS_SCHEMA = {
     outlook: { type: "string", description: "outlook for the next week (weekly) or month (monthly): 4 to 6 sentences, estimative, with the most likely course and the main alternative" },
     indicators: { type: "array", items: { type: "string" }, description: "4 to 6 indicators and warnings to watch, each specific and observable" },
   },
-  required: ["title", "executive_summary", "bluf", "key_judgements", "overview", "articles", "domains", "outlook", "indicators"],
+  required: ["title", "executive_summary", "bluf", "key_judgements", "articles", "domains", "outlook", "indicators"],
 };
 interface Assessed {
   title: string;
@@ -662,7 +749,9 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
   const trendSpans = trendPeriods(kind, from, to);
   const loadFrom = [periods[0].from, prevFrom, trendSpans[0].from].sort()[0];
   const { rows, escalations, sources } = await conflictRows(env, code, loadFrom, to, from);
-  const evs = toEvents(rows, code);
+  // One incident, one entry, before anything is counted or written.
+  const raw = mergeDuplicates(toEvents(rows, code));
+  const evs = mergeDuplicates(raw, await aiDuplicates(env, raw, prevFrom < from ? prevFrom : from, to).catch(() => []));
   const inSpan = (a: string, b: string) => evs.filter((e) => e.day >= a && e.day <= b);
   const cur = inSpan(from, to), prev = inSpan(prevFrom, prevTo);
   const days = daysBetween(from, to), prevDays = daysBetween(prevFrom, prevTo);
@@ -820,6 +909,8 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
     `THE NEIGHBOURS (for the neighbourhood section only)\n${ctx.neighbours.join("\n") || "(none reported)"}\n\n` +
     `SOURCES (cite as [n])\n${ctx.sources.map((x, i) => `[${i + 1}] ${x.outlet}, ${x.day}: ${x.title}`).join("\n") || "(none)"}\n\n` +
     `REGIONS (exact names, for summary targets): ${regions.map((r) => r.name).join("; ")}`;
+  // What the analyst has taught the platform: the house style, and the order they put a report's sections in.
+  const [house, guide] = await Promise.all([houseStyle(env, "analysis"), getGuide(env).catch(() => null)]);
   const [assessed, regionNotes] = await Promise.all([
     callStructured<Assessed>(env, {
       role: "analyst",
@@ -832,7 +923,8 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
         `You write the ${countryName} ${kind === "week" ? "Weekly" : "Monthly"} Security Assessment for Afrilens Consulting, read by security managers, humanitarian leaders, diplomats and investors. ${STYLE} ` +
         `The executive summary is the report's second page and what leaders read if they read nothing else: prose, bottom line up front, on the patterns, trends and key developments; no lists, no numbering, no confidence labels. ` +
         `The strategic context articles must each take a major theme of the ${periodLabel} (a conflict dynamic, an actor's shift, a region, a political process, a cross-border effect), not repeat the incident list: three paragraphs of descriptive analysis (what happened and what it means, the patterns, trends and nuances), then three analytical reflections that interpret and anticipate. ` +
-        `Cover only ${countryName}; a neighbour matters only through its effect on ${countryName}.`,
+        `Cover only ${countryName}; a neighbour matters only through its effect on ${countryName}.` +
+        house,
       user,
     }).catch(() => null),
     regions.length
@@ -843,7 +935,7 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
           toolDescription: "Write a note on each region's period",
           maxTokens: 5000,
           schema: REGION_SCHEMA,
-          system: `You write the "regions at a glance" section of the ${countryName} ${periodLabel}ly security assessment. ${STYLE} For each region listed, explain what drove its level and its change, with local nuance.`,
+          system: `You write the "regions at a glance" section of the ${countryName} ${periodLabel}ly security assessment. ${STYLE} For each region listed, explain what drove its level and its change, with local nuance.${house}`,
           user:
             `${figures}\n\nREGIONS TO WRITE (exactly these names):\n` +
             regions
@@ -906,7 +998,8 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
     threatMatrix,
     log,
     summary: (a?.summary ?? []).map((x) => ({ text: clean(x.text), target: clean(x.target) })).filter((x) => x.text).slice(0, 9),
-    overview: (a?.overview ?? []).map(clean).filter(Boolean).slice(0, 5),
+    overview: [],
+    sectionOrder: guide?.prefs.sectionOrder,
     neighbours: a?.neighbours?.title && a.neighbours.paragraphs?.some(Boolean)
       ? { title: clean(a.neighbours.title), paragraphs: a.neighbours.paragraphs.map(clean).filter(Boolean).slice(0, 3), reflections: (a.neighbours.reflections ?? []).map(clean).filter(Boolean).slice(0, 3), countries: a.neighbours.countries ?? [] }
       : null,
@@ -1070,5 +1163,24 @@ export function applyEdits(c: ReportContent, e: ReportEdits, by: string): Report
   if (e.calendar) out.calendar = e.calendar.map((x) => ({ date: t(x.date, 60), event: t(x.event, 200), note: t(x.note, 600), alert: (["Low", "Moderate", "High", "Extreme"].includes(x.alert) ? x.alert : "Moderate") as "Low" | "Moderate" | "High" | "Extreme" })).filter((x) => x.event).slice(0, 12);
   if (e.highlights) out.articles = out.articles.map((a) => (e.highlights![a.id] ? { ...a, highlights: e.highlights![a.id].map((x) => t(x, 400)).filter(Boolean).slice(0, 5) } : a));
   out.edited = { by, at: new Date().toISOString() };
+  return out;
+}
+
+/** The report's written parts, by where they sit: what the house style learns from when the analyst rewrites them. */
+export function textsOf(c: ReportContent): Record<string, string> {
+  const out: Record<string, string> = { title: c.title, outlook: c.outlook };
+  (c.executiveSummary ?? []).forEach((p, i) => (out[`executive summary ${i + 1}`] = p));
+  c.articles.forEach((a) => {
+    out[`article ${a.id} title`] = a.title;
+    a.paragraphs.forEach((p, i) => (out[`article ${a.id} paragraph ${i + 1}`] = p));
+    a.reflections.forEach((p, i) => (out[`article ${a.id} reflection ${i + 1}`] = p));
+  });
+  c.regions.forEach((r) => {
+    out[`region ${r.name} note`] = r.note;
+    out[`region ${r.name} outlook`] = r.outlook;
+  });
+  if (c.neighbours) c.neighbours.paragraphs.forEach((p, i) => (out[`neighbourhood paragraph ${i + 1}`] = p));
+  (c.domains ?? []).forEach((d) => (out[`${d.domain} outlook`] = d.note));
+  c.indicators.forEach((x, i) => (out[`indicator ${i + 1}`] = x));
   return out;
 }
