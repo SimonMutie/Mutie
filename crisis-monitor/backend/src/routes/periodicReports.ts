@@ -67,6 +67,7 @@ const editSchema = z.object({
   articles: z.array(z.object({ id: z.string().max(20), kicker: z.string().max(80), title: z.string().max(300), highlights: z.array(z.string().max(600)).max(6).optional(), paragraphs: z.array(z.string().max(8000)).max(8), reflections: z.array(z.string().max(2000)).max(8), confidence: conf })).max(6).optional(),
   summary: z.array(z.object({ text: z.string().max(1500), target: z.string().max(160) })).max(14).optional(),
   overview: z.array(z.string().max(8000)).max(8).optional(),
+  executiveSummary: z.array(z.string().max(8000)).max(5).optional(),
   neighbours: z.object({ title: z.string().max(300), paragraphs: z.array(z.string().max(8000)).max(5), reflections: z.array(z.string().max(2000)).max(5) }).nullable().optional(),
   domains: z.array(z.object({ domain: z.string().max(40), level: z.enum(["Severe", "Significant", "Moderate", "Negligible"]), trend: z.enum(["up", "steady", "down"]), note: z.string().max(1000) })).max(8).optional(),
   calendar: z.array(z.object({ date: z.string().max(80), event: z.string().max(300), note: z.string().max(800), alert: z.enum(["Low", "Moderate", "High", "Extreme"]) })).max(14).optional(),
