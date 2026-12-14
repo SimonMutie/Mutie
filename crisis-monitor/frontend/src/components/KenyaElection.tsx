@@ -329,7 +329,7 @@ function ViolenceLive({ isAdmin }: { isAdmin: boolean }) {
     void load();
   };
   return (
-    <Section id="violence" kicker="Live · curated every hour" title="Political violence and incitement" intro={<p>Politically motivated incidents only: fighting between political groups, political protests, political abductions, open calls for violence against groups or communities, and arrests for incitement. Collected every fifteen minutes from the news and the Lens’s monitoring, read and coded by the AI analyst every hour, each counted once. Hover a dot for the incident; click it for the source.</p>}>
+    <Section id="violence" kicker="" title="Political violence, incitement, arrests and an emerging pattern of abductions" intro={<p>Politically motivated incidents only: fighting between political groups, political protests, political abductions, open calls for violence against groups or communities, and arrests for incitement. Collected every fifteen minutes from the news and the Lens’s monitoring, read and coded by the AI analyst every hour, each counted once. Hover a dot for the incident; click it for the source.</p>}>
       <div className="el-vlive">
         <div className="el-vlive__bar">
           <div className="rm-tabs" role="tablist" aria-label="Period">
@@ -368,7 +368,7 @@ function ViolenceLive({ isAdmin }: { isAdmin: boolean }) {
           <iframe
             ref={frame}
             key={editing ? "edit" : "view"}
-            title="Political violence and incitement, live"
+            title="Political violence, incitement, arrests and an emerging pattern of abductions"
             srcDoc={data.html}
             sandbox={editing ? "allow-scripts allow-modals" : "allow-same-origin allow-popups allow-popups-to-escape-sandbox"}
             onLoad={fit}
