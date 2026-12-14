@@ -1,4 +1,5 @@
 import { countryName } from "./africaGeo";
+import { clientFlaggedIncidents, profileForUser } from "./clientEscalation";
 import { domainOf as analysisDomain, listAnalyses, newAnalysesSince, themeLabel, type AnalysisView, type DomainId } from "./strategicAnalysis";
 import { buildMapScene, mapCaption, sceneToPng, toBase64 } from "./staticMap";
 import { all, first, run, nowIso } from "../db";
@@ -556,6 +557,7 @@ export async function dispatchAlertSubscriptions(env: Env): Promise<void> {
   const now = Date.now();
   const ai = { left: MAX_AI_PER_RUN };
   let flagged: IncidentView[] | null = null;
+  const clientFlagged = new Map<string, IncidentView[]>();
 
   for (const sub of subs) {
     try {
@@ -565,8 +567,16 @@ export async function dispatchAlertSubscriptions(env: Env): Promise<void> {
         continue;
       }
       if (sub.scope === "escalations") {
-        flagged ??= await getFlaggedIncidents(env);
-        await runEscalationSub(env, sub, flagged, now);
+        // A client with its own escalation profile is sent what its profile flags (lib/clientEscalation.ts).
+        const mine = await profileForUser(env, sub.owner_id, await roleOf(env, sub.owner_id));
+        if (mine) {
+          const list = clientFlagged.get(mine.clientId) ?? (await clientFlaggedIncidents(env, mine.profile));
+          clientFlagged.set(mine.clientId, list);
+          await runEscalationSub(env, sub, list, now);
+        } else {
+          flagged ??= await getFlaggedIncidents(env);
+          await runEscalationSub(env, sub, flagged, now);
+        }
       } else if (sub.scope === "analyses") {
         await runAnalysesSub(env, sub, now);
       } else if (sub.scope === "geofence") {
@@ -621,7 +631,8 @@ export async function sendTestMessage(env: Env, sub: Subscription): Promise<{ ok
     return sendNotification(env, sub.channel, sub.destination, message);
   }
   if (sub.scope === "escalations") {
-    const flagged = (await getFlaggedIncidents(env)).filter((i) => LEVEL_RANK[i.level] >= LEVEL_RANK[sub.min_level]);
+    const mine = await profileForUser(env, sub.owner_id, await roleOf(env, sub.owner_id));
+    const flagged = (mine ? await clientFlaggedIncidents(env, mine.profile) : await getFlaggedIncidents(env)).filter((i) => LEVEL_RANK[i.level] >= LEVEL_RANK[sub.min_level]);
     if (flagged.length === 0) {
       const sample: Notification = {
         subject: "[Test] Escalation alert",
@@ -655,3 +666,8 @@ export async function sendTestMessage(env: Env, sub: Subscription): Promise<{ ok
 }
 
 export const newSubscriptionId = newId;
+
+async function roleOf(env: Env, userId: string): Promise<string> {
+  const r = await first<{ role: string }>(env.DB, "SELECT role FROM users WHERE id = ?", [userId]).catch(() => null);
+  return r?.role ?? "client";
+}
