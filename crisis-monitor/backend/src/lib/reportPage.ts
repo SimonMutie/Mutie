@@ -768,7 +768,7 @@ export function reportHtml(c: ReportContent, opts: { tileBase?: string; editable
 ${dist.length ? `<div class="exdist">${dist.map((x) => `<i style="--l:${LEVEL_COLOR[x.l]};--w:${f((x.n / totalR) * 100)}%" title="${esc(`${x.n} region${x.n === 1 ? "" : "s"} ${x.l}`)}"></i>`).join("")}</div><div class="exdk">${dist.map((x) => `<span><b style="color:${LEVEL_COLOR[x.l]}">■</b> ${x.n} ${esc(x.l)}</span>`).join("")}</div>` : ""}
 <p>The country is rated at the level of its most dangerous region; the regions above are rated on the same scale (Annex B).</p></div>
 </div>
-<nav class="toc2"><span>In this report</span><a href="#map">Highlights</a>${c.overview?.length ? `<a href="#overview">In brief</a>` : ""}<a href="#stats">Statistics</a><a href="#context">Strategic analysis</a><a href="#regions">Regions</a>${c.neighbours ? `<a href="#neighbours">Neighbourhood</a>` : ""}<a href="#outlook">Outlook</a><a href="#log">Incident log</a></nav>
+<nav class="toc2"><span>In this report</span><a href="#map">Highlights</a><a href="#stats">Statistics</a><a href="#context">Strategic analysis</a><a href="#regions">Regions</a>${c.neighbours ? `<a href="#neighbours">Neighbourhood</a>` : ""}<a href="#outlook">Outlook</a><a href="#log">Incident log</a></nav>
 </section>`;
 
   // Highlights and key incidents.
@@ -790,9 +790,8 @@ ${hl ? `<div class="hlframe rv">${hl}</div>` : ""}
 </section>`;
 
   // The period in brief.
-  const overviewSec = c.overview?.length
-    ? `<section class="sec ovw">${opener("overview", "Politics, economy, humanitarian, international", `The ${periodWord} in brief`)}<div class="ovcols">${c.overview.map((p, i) => `<p${i === 0 ? ' class="dc"' : ""}${A.edit(`overview.${i}`)}>${esc(p)}</p>`).join("")}</div></section>`
-    : "";
+  // "The week in brief" is folded into the executive summary (14 Dec 2026): one summary of the period.
+  const overviewSec = "";
 
   // Statistics.
   const callouts = c.callouts?.length
