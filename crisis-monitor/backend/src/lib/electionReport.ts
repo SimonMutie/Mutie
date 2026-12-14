@@ -2,7 +2,7 @@ import type { Env } from "../bindings";
 import { newId } from "../ids";
 import { callStructured } from "./llm";
 import { conflictRows, type Row } from "./conflictPicture";
-import { codeReport, collectElectionItems, COUNTY_LIST, ensureElectionWatchTables, findCounty, KE_WATCH, runArchiveJob } from "./electionWatch";
+import { codeReport, collectElectionItems, COUNTY_LIST, ensureElectionWatchTables, findCounty, isCrimeKidnap, KE_WATCH, runArchiveJob } from "./electionWatch";
 import { wordSet, overlap } from "./duplicateCheck";
 import { houseStyle, getGuide } from "./houseStyle";
 import { publishedEntries } from "./electionTimeline";
@@ -31,9 +31,9 @@ import countiesJson from "../data/kenyaCounties.json";
 export const EL_CATEGORIES = ["political_violence", "protest_policing", "abduction", "hate_speech", "incitement_arrest"] as const;
 export type ElCategory = (typeof EL_CATEGORIES)[number];
 export const EL_STYLE: Record<ElCategory, { label: string; short: string; color: string; group: "violence" | "incitement"; def: string }> = {
-  political_violence: { label: "Fighting between political groups", short: "Political clashes", color: "#b42318", group: "violence", def: "clashes between rival supporters or political groups; attacks by politically hired gangs on rallies, politicians, aspirants, supporters or party offices; politically motivated killings and assaults" },
+  political_violence: { label: "Fighting between political groups", short: "Political clashes", color: "#b42318", group: "violence", def: "clashes between rival supporters or political groups; attacks on rallies, meetings, politicians, aspirants, their homes, aides or supporters, or party offices, by hired gangs or by unknown people (teargas lobbed into a rally, a meeting stormed, a convoy stoned); politically motivated killings and assaults" },
   protest_policing: { label: "Political protests", short: "Protests", color: "#e2611b", group: "violence", def: "protests and demonstrations over politics or the elections, including how police met them and any violence at them" },
-  abduction: { label: "Political abductions", short: "Abductions", color: "#7a1f5c", group: "violence", def: "abductions and enforced disappearances of politicians, aspirants, activists, critics or supporters" },
+  abduction: { label: "Political abductions", short: "Abductions", color: "#7a1f5c", group: "violence", def: "abductions and enforced disappearances of politically connected people (politicians, aspirants, their aides, staff and supporters, activists, critics, journalists, protesters, and foreign dissidents and students taken in Kenya), and any abduction with the marks of enforced disappearance (armed men in plain clothes or resembling police, unmarked vehicles, victims held incommunicado, found far away or released after public pressure) even when no motive is reported; not kidnapping for ransom, of children or of livestock" },
   hate_speech: { label: "Open calls for violence", short: "Calls for violence", color: "#6d28d9", group: "incitement", def: "a specific, public call for violence against certain groups or communities because of politics or the elections" },
   incitement_arrest: { label: "Arrests for incitement", short: "Incitement arrests", color: "#1d4ed8", group: "incitement", def: "police arrests of people accused of incitement or hate speech" },
 };
@@ -412,14 +412,24 @@ async function watchCandidates(env: Env, from: string, to: string): Promise<{ li
   return { list, reports: rows.length };
 }
 
-/** The Lens's own incident records in Kenya that are political (coded by the election rules, or Political in the master taxonomy). */
-function lensCandidates(rows: Row[]): Candidate[] {
+/**
+ * The Lens's own incident records in Kenya that may be political, cast wide (the AI decides): coded by the election
+ * rules; Political in the master taxonomy; any abduction, disappearance or seizure of people that is not ordinary
+ * kidnapping (ransom, children, livestock), whoever the victim ("raided the MP's home and took five people", "an
+ * armed group abducted a student"); and violence at or against rallies, parties, aspirants or supporters.
+ */
+const ABDUCTISH = /\b(abduct\w*|kidnap\w*|disappear\w*|bundled|seized|whisked|picked up|taken away|took (?:away )?(?:\w+ ){0,2}(?:people|men|youths|aides|staff|members|supporters)|went missing|missing since)\b/i;
+const POLITICAL_SETTING = /\b(rall(?:y|ies)|campaign\w*|aspirants?|MPs?|MCAs?|senators?|governors?|part(?:y|ies)|supporters|jubilee|odm|uda|dcp|wiper|kanu|azimio|linda mwananchi|united opposition|politicians?|political|opposition|presidential|ruto|gachagua|sifuna|kalonzo|matiang\W?i)\b/;
+const VIOLENT_ACT = /\b(attack\w*|tear ?gas\w*|canisters?|clash\w*|goons|ston(?:ed|ing)|injur\w*|shot|killed|disrupt\w*|chaos|torch\w*|petrol bomb|assault\w*|beat(?:en|ing)|machetes?|hurl\w*|lobb\w*|raid\w*)\b/i;
+export function lensCandidates(rows: Row[]): Candidate[] {
   const out: Candidate[] = [];
   for (const r of rows) {
     const text = `${r.tactic ?? ""}. ${r.details ?? ""}`.trim();
     const coded = codeReport(r.details ?? r.tactic ?? "", r.tactic ?? "", "");
     let cat = coded ? fromWatch(coded.category, text) : null;
     if (!cat && r.category === "POL") cat = "political_violence";
+    if (!cat && ((Number(r.kidnapped) || 0) > 0 || ABDUCTISH.test(text)) && !isCrimeKidnap(text)) cat = "abduction";
+    if (!cat && POLITICAL_SETTING.test(text) && VIOLENT_ACT.test(text)) cat = "political_violence";
     if (!cat) continue;
     const county = (r.latitude != null && r.longitude != null ? countyAt(r.latitude, r.longitude) : null) ?? countyCodeOf(r.county) ?? countyCodeOf(r.province) ?? findCounty(r.details ?? "", r.precise_location ?? r.city ?? "");
     out.push({
@@ -532,6 +542,7 @@ async function curate(env: Env, cands: Candidate[], from: string, to: string, op
       system:
         `You curate the incident dataset of an election-monitoring report on Kenya's 2027 General Election, for ${from} to ${to}. Keep a candidate ONLY if it is a real, politically motivated INCIDENT in Kenya in that period of one of these five kinds, and nothing more:\n` +
         EL_CATEGORIES.map((k) => `- ${k}: ${EL_STYLE[k].label}: ${EL_STYLE[k].def}.`).join("\n") +
+        `\nWhen in doubt about an abduction or an attack on a rally, meeting, politician or their people, keep it: the analyst reviews every incident. ` +
         `\nReject everything else, however political: threats or intimidation with no violence and no call for violence; disinformation; attacks on election offices or staff not by political groups; administrative, legal and court matters; polls, declarations, coalition talks; opinion and analysis; protests over prices, wages, services or other non-political grievances; ordinary crime without a political motive; anything outside Kenya; and duplicates (mark duplicate_of the earlier candidate). ` +
         (opts.rejected?.length ? `\nThe analyst removed these from earlier reports as out of scope; reject incidents like them:\n${opts.rejected.slice(0, 30).map((x) => `- ${x}`).join("\n")}\n` : "") +
         `Code what the report says; never invent a toll, a place or an actor; county must be one of Kenya's 47 counties or ''. Plain British English.`,
@@ -737,6 +748,13 @@ export async function refreshElectionIncidents(env: Env, opts: { from: string; t
   await ensureIncidentStore(env);
   await seedStoreFromReports(env).catch(() => 0);
   await markRefreshed(env);
+  // The rules widened (14 Dec 2026: abductions with the marks of enforced disappearance, attacks on rallies by
+  // unknown people): what the AI turned down before is read again, once, under the new rules.
+  const RULES = "rules-2026-12-14b";
+  if (!(await env.DB.prepare("SELECT value FROM election_store_state WHERE key = ?").bind(RULES).first())) {
+    await env.DB.prepare("INSERT OR REPLACE INTO election_store_state (key, value) VALUES (?, ?)").bind(RULES, new Date().toISOString()).run();
+    await env.DB.prepare("DELETE FROM election_incident_keys WHERE incident_id = ''").run();
+  }
   const { from, to } = opts;
   const watch = await watchCandidates(env, from, to).catch(() => ({ list: [] as Candidate[], reports: 0 }));
   const { rows } = await conflictRows(env, "KE", from, to, from).catch(() => ({ rows: [] as Row[] }));
@@ -756,7 +774,8 @@ export async function refreshElectionIncidents(env: Env, opts: { from: string; t
   const late = cands.filter((c) => c.keys.some((k) => known.has(k)) && c.keys.some((k) => !known.has(k)));
   const lateStmts = late.flatMap((c) => link(c.keys, known.get(c.keys.find((k) => known.has(k))!)!));
   if (lateStmts.length) await env.DB.batch(lateStmts);
-  const fresh = cands.filter((c) => !c.keys.some((k) => known.has(k))).sort((a, b) => b.day.localeCompare(a.day)).slice(0, opts.max ?? 80);
+  const rank = (c: Candidate) => (c.category === "abduction" ? 0 : c.category === "political_violence" ? 1 : 2);
+  const fresh = cands.filter((c) => !c.keys.some((k) => known.has(k))).sort((a, b) => rank(a) - rank(b) || b.day.localeCompare(a.day)).slice(0, opts.max ?? 80);
   const result: RefreshResult = { watchReports: watch.reports, lensRecords: lens.length, candidates: cands.length, read: 0, added: 0, joined: 0, undecided: [] };
   if (!fresh.length) return result;
   const prefs = (await getGuide(env).catch(() => null))?.prefs;
