@@ -9,7 +9,7 @@ vi.mock("../src/lib/llm", () => ({
     llm.calls.push(call);
     if (call.toolName === "curate_election_incidents") {
       const lines = [...call.user.matchAll(/^#(\d+) \[(\d{4}-\d{2}-\d{2})\] \(([^;)]+)(?:; ([^;)]+))?/gm)];
-      const cat: Record<string, string> = { "Political clashes": "political_violence", "Protests": "protest_policing", "Calls for violence": "hate_speech", "Incitement arrests": "incitement_arrest", "Abductions": "abduction" };
+      const cat: Record<string, string> = { "Political clashes": "political_violence", "Protests": "protest_policing", "Calls for violence": "hate_speech", "Incitement & arrests": "incitement_arrest", "Abductions": "abduction" };
       return {
         provider: "t", model: "t",
         data: {
@@ -152,7 +152,7 @@ describe("election analysis", () => {
     expect(new Set(c.events.map((e) => e.category))).toEqual(new Set(["political_violence", "protest_policing", "hate_speech", "incitement_arrest", "abduction"]));
     const cur = llm.calls.find((x) => x.toolName === "curate_election_incidents")!;
     expect(cur.system).toContain("nothing more");
-    expect(cur.system).toContain("Incitement arrests");
+    expect(cur.system).toContain("Incitement & arrests");
     expect(c.stats.deaths).toBe(c.events.reduce((a, e) => a + e.deaths, 0));
     expect(c.stats.byCounty.slice(0, 2).map((x) => x.name).sort()).toEqual(["Kisumu", "Nairobi"]);
     expect(c.hotspots.map((h) => h.county)).toContain("Nairobi");
