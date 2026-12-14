@@ -217,10 +217,15 @@ function Editor({ content, busy, onSave, onCancel }: { content: AssessmentConten
     bluf: content.bluf,
     overall: content.overall,
     keyJudgements: content.keyJudgements.map((k) => ({ ...k })),
-    articles: content.articles.map((a) => ({ ...a, paragraphs: [...a.paragraphs, "", "", ""].slice(0, Math.max(3, a.paragraphs.length)), reflections: [...a.reflections, "", "", ""].slice(0, Math.max(3, a.reflections.length)) })),
+    articles: content.articles.map((a) => ({ ...a, highlights: [...(a.highlights ?? []), "", ""].slice(0, Math.max(2, a.highlights?.length ?? 0)), paragraphs: [...a.paragraphs, "", "", ""].slice(0, Math.max(3, a.paragraphs.length)), reflections: [...a.reflections, "", "", ""].slice(0, Math.max(3, a.reflections.length)) })),
     regions: content.regions.map((r) => ({ name: r.name, headline: r.headline, note: r.note, outlook: r.outlook, level: r.level })),
     outlook: content.outlook,
     indicators: [...content.indicators],
+    summary: (content.summary ?? []).map((x) => ({ ...x })),
+    overview: [...(content.overview ?? [])],
+    neighbours: content.neighbours ? { title: content.neighbours.title, paragraphs: [...content.neighbours.paragraphs], reflections: [...content.neighbours.reflections] } : null,
+    domains: (content.domains ?? []).map((x) => ({ ...x })),
+    calendar: (content.calendar ?? []).map((x) => ({ ...x })),
   }));
   const set = (patch: Partial<typeof d>) => setD((x) => ({ ...x, ...patch }));
   const area = (value: string, onChange: (v: string) => void, rows = 4, ph = "") => <textarea value={value} placeholder={ph} rows={rows} onChange={(e) => onChange(e.target.value)} style={{ ...field, resize: "vertical" }} />;
@@ -254,6 +259,21 @@ function Editor({ content, busy, onSave, onCancel }: { content: AssessmentConten
         </div>
       ))}
       <button style={btn()} onClick={() => set({ keyJudgements: [...kjs, { text: "", confidence: "Moderate" }] })}>+ Judgement</button>
+      <H>EXECUTIVE SUMMARY</H>
+      {small("Each point links to its section: overview, stats, article:1, region:<name>, neighbours, outlook")}
+      {(d.summary ?? []).map((x, i) => (
+        <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 130px 28px", gap: 6, marginBottom: 6 }}>
+          {area(x.text, (v) => set({ summary: (d.summary ?? []).map((y, j) => (j === i ? { ...y, text: v } : y)) }), 2)}
+          <input value={x.target} onChange={(e) => set({ summary: (d.summary ?? []).map((y, j) => (j === i ? { ...y, target: e.target.value } : y)) })} style={field} />
+          <button style={btn()} onClick={() => set({ summary: (d.summary ?? []).filter((_, j) => j !== i) })}>✕</button>
+        </div>
+      ))}
+      <button style={btn()} onClick={() => set({ summary: [...(d.summary ?? []), { text: "", target: "overview" }] })}>+ Summary point</button>
+      <H>THE PERIOD IN BRIEF</H>
+      {(d.overview ?? []).map((p, i) => (
+        <div key={i} style={{ marginBottom: 6 }}>{area(p, (v) => set({ overview: (d.overview ?? []).map((y, j) => (j === i ? v : y)) }), 4)}</div>
+      ))}
+      <button style={btn()} onClick={() => set({ overview: [...(d.overview ?? []), ""] })}>+ Paragraph</button>
       <H>STRATEGIC CONTEXT</H>
       {arts.map((a, i) => {
         const upd = (patch: Partial<typeof a>) => set({ articles: arts.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
@@ -263,6 +283,11 @@ function Editor({ content, busy, onSave, onCancel }: { content: AssessmentConten
               <input value={a.kicker} placeholder="Theme" onChange={(e) => upd({ kicker: e.target.value })} style={field} />
               <input value={a.title} placeholder="Headline" onChange={(e) => upd({ title: e.target.value })} style={{ ...field, fontWeight: 700 }} />
             </div>
+            {small("Highlights (read before the article)")}
+            {(a.highlights ?? []).map((h, k) => (
+              <input key={k} value={h} onChange={(e) => upd({ highlights: (a.highlights ?? []).map((x, m) => (m === k ? e.target.value : x)) })} style={{ ...field, marginBottom: 4 }} />
+            ))}
+            {small("Cite sources as [n], the numbers in the report's source notes")}
             {a.paragraphs.map((p, k) => (
               <div key={k}>
                 {small(`Paragraph ${k + 1}`)}
@@ -299,6 +324,46 @@ function Editor({ content, busy, onSave, onCancel }: { content: AssessmentConten
           </div>
         );
       })}
+      <H>THE NEIGHBOURHOOD</H>
+      {d.neighbours ? (
+        <div style={{ border: "1px solid rgba(255,255,255,0.12)", borderRadius: 8, padding: 10 }}>
+          <input value={d.neighbours.title} placeholder="Headline" onChange={(e) => set({ neighbours: { ...d.neighbours!, title: e.target.value } })} style={{ ...field, fontWeight: 700, marginBottom: 4 }} />
+          {d.neighbours.paragraphs.map((p, k) => <div key={k} style={{ marginBottom: 4 }}>{area(p, (v) => set({ neighbours: { ...d.neighbours!, paragraphs: d.neighbours!.paragraphs.map((x, m) => (m === k ? v : x)) } }), 4)}</div>)}
+          {small("What it means for the country")}
+          {d.neighbours.reflections.map((p, k) => <div key={k} style={{ marginBottom: 4 }}>{area(p, (v) => set({ neighbours: { ...d.neighbours!, reflections: d.neighbours!.reflections.map((x, m) => (m === k ? v : x)) } }), 2)}</div>)}
+          <button style={btn()} onClick={() => set({ neighbours: null })}>Remove section</button>
+        </div>
+      ) : (
+        <button style={btn()} onClick={() => set({ neighbours: { title: "", paragraphs: ["", ""], reflections: ["", ""] } })}>+ Neighbourhood section</button>
+      )}
+      <H>THREAT OUTLOOK BY DOMAIN</H>
+      {(d.domains ?? []).map((x, i) => {
+        const upd = (patch: Partial<typeof x>) => set({ domains: (d.domains ?? []).map((y, j) => (j === i ? { ...y, ...patch } : y)) });
+        return (
+          <div key={i} style={{ display: "grid", gridTemplateColumns: "90px 120px 90px 1fr", gap: 6, marginBottom: 6, alignItems: "start" }}>
+            <b style={{ fontSize: 12.5, paddingTop: 8 }}>{x.domain}</b>
+            <select value={x.level} onChange={(e) => upd({ level: e.target.value as typeof x.level })} style={field}>{["Severe", "Significant", "Moderate", "Negligible"].map((l) => <option key={l}>{l}</option>)}</select>
+            <select value={x.trend} onChange={(e) => upd({ trend: e.target.value as typeof x.trend })} style={field}><option value="up">▲ rising</option><option value="steady">▶ steady</option><option value="down">▼ easing</option></select>
+            {area(x.note, (v) => upd({ note: v }), 2)}
+          </div>
+        );
+      })}
+      <H>SECURITY CALENDAR</H>
+      {(d.calendar ?? []).map((x, i) => {
+        const upd = (patch: Partial<typeof x>) => set({ calendar: (d.calendar ?? []).map((y, j) => (j === i ? { ...y, ...patch } : y)) });
+        return (
+          <div key={i} style={{ display: "grid", gridTemplateColumns: "100px 1fr 100px 28px", gap: 6, marginBottom: 6 }}>
+            <input value={x.date} placeholder="Date" onChange={(e) => upd({ date: e.target.value })} style={field} />
+            <div>
+              <input value={x.event} placeholder="Event" onChange={(e) => upd({ event: e.target.value })} style={{ ...field, marginBottom: 4 }} />
+              {area(x.note, (v) => upd({ note: v }), 2, "Why it matters")}
+            </div>
+            <select value={x.alert} onChange={(e) => upd({ alert: e.target.value as typeof x.alert })} style={field}>{["Low", "Moderate", "High", "Extreme"].map((l) => <option key={l}>{l}</option>)}</select>
+            <button style={btn()} onClick={() => set({ calendar: (d.calendar ?? []).filter((_, j) => j !== i) })}>✕</button>
+          </div>
+        );
+      })}
+      <button style={btn()} onClick={() => set({ calendar: [...(d.calendar ?? []), { date: "", event: "", note: "", alert: "Moderate" }] })}>+ Calendar date</button>
       <H>OUTLOOK</H>
       {area(d.outlook ?? "", (v) => set({ outlook: v }), 5)}
       <H>INDICATORS AND WARNINGS</H>
