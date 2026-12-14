@@ -18,9 +18,14 @@ vi.mock("../src/lib/llm", () => ({
         bluf: "Violence rose sharply in the north-east. We assess al-Shabaab is very likely to sustain IED attacks on the Mandera corridor.",
         key_judgements: [{ text: "Al-Shabaab will very likely keep up IED attacks on the Mandera–Elwak road.", confidence: "Moderate" }, { text: "Banditry in the Kerio Valley is likely to ease with the rains.", confidence: "Low" }],
         articles: [
-          { kicker: "North-east", title: "The border war moves onto the roads", paragraphs: ["P1 north-east.", "P2.", "P3."], reflections: ["R1.", "R2.", "R3."], confidence: "Moderate", regions: ["Mandera"] },
+          { kicker: "North-east", title: "The border war moves onto the roads", highlights: ["IED attacks doubled on the Mandera–Elwak road", "Two police convoys hit"], paragraphs: ["Al-Shabaab shifted its effort from fixed positions to the roads of Mandera, striking police convoys twice in a week [1]. The pattern mirrors its 2021 campaign.", "P2.", "P3."], reflections: ["R1.", "R2.", "R3."], confidence: "Moderate", regions: ["Mandera"] },
           { kicker: "Rift Valley", title: "Banditry and the disarmament dilemma", paragraphs: ["Q1.", "Q2.", "Q3."], reflections: ["S1.", "S2.", "S3."], confidence: "Low" },
         ],
+        summary: [{ text: "Violence rose in the north-east as al-Shabaab moved onto the roads.", target: "article:1" }, { text: "Incidents rose by half on the week before.", target: "stats" }, { text: "North-Eastern is now the most dangerous region.", target: "region:North-Eastern" }, { text: "Politics stayed calm.", target: "overview" }],
+        overview: ["Parliament passed the finance bill amid protests in Nairobi.", "Food prices rose again in the north."],
+        neighbours: { title: "Jubaland's war spills south", paragraphs: ["SNA and Jubaland forces fought in Gedo.", "Refugees crossed into Mandera."], reflections: ["Cross-border attacks are likely to rise."], countries: ["SO"] },
+        domains: [{ domain: "Political", level: "Moderate", trend: "steady", note: "Calm." }, { domain: "Security", level: "Severe", trend: "up", note: "IED attacks rising." }],
+        calendar: [{ date: "2 April", event: "Garissa University attack anniversary", note: "Anniversaries draw militant messaging.", alert: "High" }],
         outlook: "Over the next week attacks on the border roads are likely to continue.",
         indicators: ["IED finds on the Mandera–Elwak road", "KDF redeployments"],
       },
@@ -87,9 +92,16 @@ describe("weekly and monthly reports", () => {
     // The analyst model is told to cover the country only, and gets the figures and incidents.
     expect(llm.calls[0].user).toContain("KEY INCIDENTS");
     const html = reportHtml(c, { tileBase: "https://api.example/api/basemap/tile" });
-    for (const t of ["BOTTOM LINE UP FRONT", "Key judgements", "Key incidents of the week", "The week in statistics", "Strategic context", "ANALYTIC REFLECTIONS", "Regions at a glance", "RISK MATRIX", "Outlook and indicators", "machine researched and analyst curated"]) expect(html).toContain(t);
+    expect(c.callouts!.length).toBeGreaterThan(1);
+    expect(c.trend!.labels).toHaveLength(12);
+    expect(c.threatMatrix!.rows.length).toBeGreaterThan(2);
+    expect(c.log!.length).toBe(c.stats.cur.incidents);
+    expect(c.domains).toHaveLength(5);
+    expect(c.neighbours?.title).toContain("Jubaland");
+    expect(c.regions[0].stat).toMatch(/activity/);
+    for (const t of ["Executive summary", "ANNEX A", "Incident log", "The neighbourhood", "THREAT OUTLOOK BY DOMAIN", "RISK BY THREAT", "THE LONGER VIEW", "HIGHLIGHTS", "BOTTOM LINE UP FRONT", "Key judgements", "highlights and key incidents", "The week in statistics", "Strategic analysis", "ANALYTIC REFLECTIONS", "Regions at a glance", "RISK OVER TIME", "INDICATORS AND WARNINGS", "machine researched and analyst curated"]) expect(html).toContain(t);
     expect(html).toContain("api.example/api/basemap/tile/streets-v2-dark/");
-    writeFileSync("/tmp/rep/week.html", html);
+    writeFileSync("/tmp/rep/week.html", reportHtml(c));
     const m = await P.composeReport(env, "KE", "month", "2026-11-01", "2026-11-30", "2026-10-01", "2026-10-31");
     expect(m.matrix.periods).toHaveLength(4);
     writeFileSync("/tmp/rep/month.html", reportHtml(m));
