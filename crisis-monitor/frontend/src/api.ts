@@ -3075,6 +3075,14 @@ export const api = {
   houseStyleDelete: (id: string) => req<{ ok: boolean }>(`/api/house-style/examples/${id}`, { method: "DELETE" }),
   houseStyleSetGuide: (guide: string) => req<{ guide: HouseStyleGuide }>("/api/house-style/guide", { method: "PUT", body: JSON.stringify({ guide }) }),
   houseStyleLearn: () => req<{ guide: HouseStyleGuide }>("/api/house-style/learn", { method: "POST" }),
+  // Election analysis (backend routes/electionReports.ts).
+  electionReports: () => req<{ reports: ElectionReportSummary[]; writeups: string }>("/api/election-reports"),
+  electionReport: (id: string) => req<{ report: ElectionReportSummary; title: string | null; html: string | null; share: string | null }>(`/api/election-reports/${id}`),
+  electionForEditing: (id: string) => req<{ editHtml: string | null }>(`/api/election-reports/${id}?edit=1`),
+  electionRun: (body: { days: number; writeups: string }) => req<{ report: { id: string; status: string } }>("/api/election-reports/run", { method: "POST", body: JSON.stringify(body) }),
+  electionEdit: (id: string, edits: AssessmentPageEdits) => req<{ ok: boolean; html: string }>(`/api/election-reports/${id}`, { method: "PUT", body: JSON.stringify(edits) }),
+  shareElection: (id: string) => req<{ path: string }>(`/api/election-reports/${id}/share`, { method: "POST" }),
+  unshareElection: (id: string) => req<{ ok: boolean }>(`/api/election-reports/${id}/share`, { method: "DELETE" }),
   /** The copy of the report drawn for editing on the page itself (admins). */
   assessmentForEditing: (id: string) => req<{ editHtml: string | null }>(`/api/periodic-reports/${id}?edit=1`),
   assessmentEdit: (id: string, edits: AssessmentEdits | AssessmentPageEdits) => req<{ ok: boolean; content: AssessmentContent; html: string }>(`/api/periodic-reports/${id}`, { method: "PUT", body: JSON.stringify(edits) }),
@@ -3446,6 +3454,10 @@ export const publicScenarioApi = {
 };
 
 /** A weekly or monthly assessment opened from its published link (/shared-assessment/<token>). */
+/** An election analysis opened from its published link (/shared-election/<token>). */
+export const publicElectionApi = {
+  get: (token: string) => req<{ title: string; from: string; to: string; html: string | null }>(`/api/public/election-reports/${token}`),
+};
 export const publicAssessmentApi = {
   get: (token: string) => req<{ title: string; from: string; to: string; html: string | null }>(`/api/public/periodic-reports/${token}`),
 };
@@ -3805,4 +3817,16 @@ export interface HouseStyleExample {
   after_text: string;
   words: number;
   created_at: string;
+}
+
+export interface ElectionReportSummary {
+  id: string;
+  country_code: string;
+  period_from: string;
+  period_to: string;
+  status: "pending" | "ready" | "failed";
+  error: string | null;
+  created_at: string;
+  written_at: string | null;
+  edited_at: string | null;
 }
