@@ -18,7 +18,7 @@ import {
 } from "../data/kenyaElection";
 import { ElectionDataCtx, mergeLive, type Live } from "../data/electionLive";
 import { api, watchApi } from "../api";
-import { GroupedHBars, HBars, Timeline, type TimelineEvent } from "./charts";
+import { GroupedHBars, HBars } from "./charts";
 import ElectionManage from "./ElectionManage";
 import ElectionReviewPanel from "./ElectionReviewPanel";
 import ElectionSimulator from "./ElectionSimulator";
@@ -38,6 +38,7 @@ import "./Election.css";
 
 const SECTIONS = [
   { id: "overview", label: "Overview" },
+  { id: "violence", label: "Violence map" },
   { id: "report", label: "Monitor" },
   { id: "timeline", label: "Timeline" },
   { id: "voters", label: "Voters" },
@@ -134,6 +135,7 @@ export default function KenyaElection({ onBack, isAdmin = false }: { onBack: () 
       </nav>
 
       <main className="el-wrap">
+        <ViolenceLive isAdmin={isAdmin} />
         <Section id="report" kicker="Live monitoring and monthly report" title="Election and violence monitor" intro={<p>Live: violence, rhetoric and incidents as the platform collects them every 15 minutes, coded by county. Month: scrub or play through the months to watch the figures, map and trend move, and read the written analysis for each month. Figures are frozen when a month is published.</p>}>
           <MonthlyReport country="ke" isAdmin={isAdmin} />
         </Section>
@@ -237,78 +239,260 @@ function Overview() {
 
 /* ── timeline ─────────────────────────────────────────────── */
 
-const BASIS: Record<Milestone["basis"], string> = { gazetted: "IEBC gazette", constitution: "Constitution", event: "Event" };
+const BASIS: Record<Milestone["basis"], string> = { gazetted: "IEBC gazette", constitution: "Constitution", event: "Event", planned: "Programme" };
+
+/* ── political violence and incitement, live ─────────────────── */
+
+/**
+ * The election analysis's violence section, live: every politically motivated incident kept in the curated store
+ * (lib/electionReport.ts), read in by the AI every hour, on the county map with its statistics. It refreshes itself
+ * every five minutes and when the reader comes back to the tab. Admins can remove an incident that does not belong.
+ */
+function ViolenceLive({ isAdmin }: { isAdmin: boolean }) {
+  const [days, setDays] = useState(60);
+  const [data, setData] = useState<{ html: string; updatedAt: string | null; incidents: number } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [height, setHeight] = useState(1400);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const load = () =>
+    api
+      .electionLive(days, editing)
+      .then((r) => {
+        setData(r);
+        setFailed(false);
+      })
+      .catch(() => setFailed(true));
+  useEffect(() => {
+    void load();
+    if (editing) return;
+    const t = setInterval(load, 5 * 60_000);
+    const onVisible = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [days, editing]);
+  useEffect(() => {
+    if (!editing) return;
+    const on = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow) return;
+      const m = e.data as { type?: string; removed?: string[] };
+      if (m?.type === "lens-edit-cancel") setEditing(false);
+      if (m?.type === "lens-edit-save") {
+        const ids = m.removed ?? [];
+        (ids.length ? api.electionLiveRemove(ids) : Promise.resolve({ removed: 0 }))
+          .then((r) => {
+            setMsg(r.removed ? `${r.removed} incident${r.removed === 1 ? "" : "s"} removed; the map and figures are counted again` : "Nothing removed");
+            setEditing(false);
+          })
+          .catch((err) => frame.current?.contentWindow?.postMessage({ type: "lens-edit-failed", why: err instanceof Error ? err.message : String(err) }, "*"));
+      }
+    };
+    window.addEventListener("message", on);
+    return () => window.removeEventListener("message", on);
+  }, [editing]);
+  const fit = () => {
+    try {
+      const doc = frame.current?.contentDocument;
+      if (doc?.body) setHeight(Math.max(600, doc.documentElement.scrollHeight + 4));
+    } catch {
+      /* editing copy runs in its own origin: it keeps a fixed height */
+    }
+  };
+  return (
+    <Section id="violence" kicker="Live · curated every hour" title="Political violence and incitement" intro={<p>Politically motivated incidents only: fighting between political groups, political protests, political abductions, open calls for violence against groups or communities, and arrests for incitement. Collected every fifteen minutes from the news and the Lens’s monitoring, read and coded by the AI analyst every hour, each counted once. Hover a dot for the incident; click it for the source.</p>}>
+      <div className="el-vlive">
+        <div className="el-vlive__bar">
+          <div className="rm-tabs" role="tablist" aria-label="Period">
+            {[30, 60, 90].map((d) => (
+              <button key={d} type="button" role="tab" aria-selected={days === d} onClick={() => setDays(d)}>
+                Last {d === 30 ? "month" : `${d / 30} months`}
+              </button>
+            ))}
+          </div>
+          {data && <span className="el-faint">{data.incidents} incident{data.incidents === 1 ? "" : "s"}{data.updatedAt ? ` · updated ${new Date(data.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span>}
+          {msg && <span className="el-small" style={{ color: "var(--signal)" }}>{msg}</span>}
+          {isAdmin && (
+            <button type="button" className="el-link" style={{ marginLeft: "auto" }} onClick={() => { setMsg(""); setEditing(!editing); }}>
+              {editing ? "Stop removing" : "Remove incidents"}
+            </button>
+          )}
+        </div>
+        {failed && !data && <p className="el-notice">The live map could not be loaded. It will try again in a few minutes.</p>}
+        {!failed && !data && <p className="el-notice">Loading the live map…</p>}
+        {data && (
+          <iframe
+            ref={frame}
+            key={editing ? "edit" : "view"}
+            title="Political violence and incitement, live"
+            srcDoc={data.html}
+            sandbox={editing ? "allow-scripts allow-modals" : "allow-same-origin allow-popups allow-popups-to-escape-sandbox"}
+            onLoad={fit}
+            style={{ height: editing ? 1900 : height }}
+          />
+        )}
+      </div>
+    </Section>
+  );
+}
+
+/** A title without the date it repeats ("9 May 2027: Party primaries end." → "Party primaries end"). */
+const cleanTitle = (t: string) => t.replace(/^\d{1,2} \w+( \d{4})?( to \d{1,2} \w+ \d{4})?:\s*/, "").replace(/\.$/, "");
 
 function TimelineSection() {
   const { timeline: TIMELINE } = useContext(ElectionDataCtx);
+  const [view, setView] = useState<"all" | "deadlines" | "events">("all");
   const [showPast, setShowPast] = useState(false);
-  const [showAdded, setShowAdded] = useState(true);
   const now = Date.now();
-  const addedCount = TIMELINE.filter((m) => m.added).length;
-  const items = TIMELINE.filter((m) => showAdded || !m.added).sort((a, b) => at(a.date) - at(b.date));
-  const past = items.filter((m) => at(m.until ?? m.date) < now - DAY);
-  const rest = items.filter((m) => !past.includes(m));
-  const nextId = rest[0] ? rest[0].date + rest[0].title : "";
+  const todayIso = new Date().toLocaleDateString("en-CA");
+  const all = [...TIMELINE].sort((a, b) => at(a.date) - at(b.date));
+  // Phases of the road to polling day, as the gazetted calendar sets them.
+  const PHASES = [
+    { from: "2026-08-20", to: "2027-03-16", label: "Parties prepare", tone: "#2f66f0" },
+    { from: "2027-03-16", to: "2027-05-09", label: "Primaries", tone: "#8a3ffc" },
+    { from: "2027-05-09", to: "2027-06-11", label: "Nominations", tone: "#b3690b" },
+    { from: "2027-06-11", to: ELECTION_DAY, label: "Campaign", tone: "#d1352b" },
+    { from: ELECTION_DAY, to: "2027-09-09", label: "After the vote", tone: "#0d9488" },
+  ];
+  const s0 = at(PHASES[0].from), s1 = at(PHASES[PHASES.length - 1].to);
+  const pos = (iso: string) => Math.max(0, Math.min(100, ((at(iso) - s0) / (s1 - s0)) * 100));
+  const phaseNow = PHASES.find((p) => at(p.from) <= now && now < at(p.to)) ?? PHASES[0];
+  const toPoll = Math.ceil((at(ELECTION_DAY) - now) / DAY);
+  const isDeadline = (m: Milestone) => m.basis === "gazetted" || m.basis === "constitution";
+  const dated = all.filter((m) => !m.until || at(m.until) - at(m.date) < 20 * DAY);
+  const ongoing = all.filter((m) => m.until && at(m.until) - at(m.date) >= 20 * DAY && at(m.date) <= now && now <= at(m.until));
+  const upcoming = dated.filter((m) => at(m.until ?? m.date) >= now - DAY);
+  const next = upcoming.find((m) => isDeadline(m) || m.key) ?? upcoming[0];
+  const shown = dated.filter((m) => (view === "all" ? true : view === "deadlines" ? isDeadline(m) : !isDeadline(m)));
+  const past = shown.filter((m) => at(m.until ?? m.date) < now - DAY);
+  const list = showPast ? shown : shown.filter((m) => !past.includes(m));
+  const months = new Map<string, Milestone[]>();
+  for (const m of list) {
+    const k = m.date.slice(0, 7);
+    months.set(k, [...(months.get(k) ?? []), m]);
+  }
+  const reported = all.filter((m) => m.added).length;
+  const whenOf = (m: Milestone) => m.when ?? (m.until ? `${fmtDate(m.date, { day: "numeric", month: "short" })} – ${fmtDate(m.until, { day: "numeric", month: "short", year: "numeric" })}` : fmtDate(m.date, { day: "numeric", month: "long", year: "numeric" }));
 
   return (
-    <Section id="timeline" kicker="Calendar" title="The road to 10 August 2027" intro={<p>Dates set by IEBC’s gazetted election period (Notice 13497, 20 August 2026) and by the Constitution, with the events that shaped the field. Dates that follow from other dates, such as petitions and the run-off, are approximate.</p>}>
-      <Timeline
-        label="Timeline from October 2026 to polling day, 10 August 2027"
-        start="2026-10-01"
-        end="2027-09-15"
-        today={new Date().toLocaleDateString("en-CA")}
-        phases={[
-          { from: "2026-10-01", to: "2027-03-16", label: "Parties prepare", tone: "#2f66f0" },
-          { from: "2027-03-16", to: "2027-05-09", label: "Primaries", tone: "#8a3ffc" },
-          { from: "2027-05-09", to: "2027-06-11", label: "Nominations", tone: "#b3690b" },
-          { from: "2027-06-11", to: "2027-08-10", label: "Campaign", tone: "#d1352b" },
-          { from: "2027-08-10", to: "2027-09-09", label: "After the vote", tone: "#0d9488" },
-        ]}
-        events={items.map((m): TimelineEvent => ({ id: m.date + m.title, date: m.date, until: m.until, title: m.short ?? m.title, detail: m.detail, key: m.key }))}
-      />
-      {past.length > 0 && (
-        <button type="button" className="el-link" onClick={() => setShowPast(!showPast)}>
-          {showPast ? "Hide" : "Show"} earlier events ({past.length})
-        </button>
-      )}
-      {addedCount > 0 && (
-        <button type="button" className="el-link" aria-pressed={showAdded} onClick={() => setShowAdded(!showAdded)}>
-          {showAdded ? "Hide" : "Show"} events reported in the news ({addedCount})
-        </button>
-      )}
-      <ol className="el-timeline">
-        {(showPast ? [...past, ...rest] : rest).map((m) => {
-          const isPast = past.includes(m);
-          const isNext = m.date + m.title === nextId;
-          const d = Math.ceil((at(m.date) - now) / DAY);
-          return (
-            <li key={m.date + m.title} className={`${isPast ? "is-past" : ""} ${isNext ? "is-next" : ""} ${m.key ? "is-key" : ""}`}>
-              <div className="el-timeline__date">
-                <strong>{fmtDate(m.date, { day: "numeric", month: "short" })}</strong>
-                <span>{fmtDate(m.date, { year: "numeric" })}</span>
-                {m.until && <em>to {fmtDate(m.until, { day: "numeric", month: "short" })}</em>}
+    <Section id="timeline" kicker="Calendar · kept current as events are reviewed" title="The road to 10 August 2027" intro={<p>The IEBC’s gazetted election period (Notice 13497, 20 August 2026), the Constitution’s deadlines, the institutions’ announced programmes and the events that shaped the field. Events reported in the news join the calendar once reviewed; dates that follow from other dates, such as petitions and a run-off, are approximate.</p>}>
+      <div className="rm">
+        <div className="rm-head">
+          <div className="rm-count">
+            <strong>{toPoll > 0 ? toPoll : 0}</strong>
+            <span>days to polling day</span>
+            <em>{fmtDate(ELECTION_DAY, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</em>
+          </div>
+          {next && (
+            <div className="rm-next">
+              <span className="rm-label">Next milestone · in {Math.max(0, Math.ceil((at(next.date) - now) / DAY))} days</span>
+              <strong>{cleanTitle(next.title)}</strong>
+              <span>{whenOf(next)}</span>
+            </div>
+          )}
+          <div className="rm-phase">
+            <span className="rm-label">Now</span>
+            <strong style={{ color: phaseNow.tone }}>{phaseNow.label}</strong>
+            <span>until {fmtDate(phaseNow.to, { day: "numeric", month: "long" })}</span>
+          </div>
+        </div>
+
+        <div className="rm-rail" aria-label="The phases of the election">
+          {PHASES.map((p) => {
+            const done = now >= at(p.to), cur = p === phaseNow;
+            const fill = cur ? ((now - at(p.from)) / (at(p.to) - at(p.from))) * 100 : done ? 100 : 0;
+            return (
+              <div key={p.label} className={`rm-seg${cur ? " is-cur" : ""}${done ? " is-done" : ""}`} style={{ flexGrow: at(p.to) - at(p.from), ["--tone" as string]: p.tone }}>
+                <div className="rm-bar"><i style={{ width: `${fill}%` }} /></div>
+                <b>{p.label}</b>
+                <span>{fmtDate(p.from, { day: "numeric", month: "short" })} – {fmtDate(p.to, { day: "numeric", month: "short" })}</span>
               </div>
-              <div className="el-timeline__dot" aria-hidden="true" />
-              <div className="el-timeline__body">
-                <p className="el-timeline__meta">
-                  <span className={`el-chip el-chip--${m.basis}`}>{BASIS[m.basis]}</span>
-                  {m.added && <span className="el-chip">Reported</span>}
-                  <span>{m.phase}</span>
-                  {isNext && <span className="el-chip el-chip--next">Next{d > 0 ? ` · ${d} days` : ""}</span>}
-                  {!isPast && !isNext && d > 0 && <span className="el-faint">in {d} days</span>}
-                </p>
-                <h3>{m.title}</h3>
-                <p>{m.detail}</p>
-                {m.added && m.sourceUrl && (
-                  <p className="el-small">
-                    Reported by <a href={m.sourceUrl} target="_blank" rel="noreferrer noopener">{m.source ?? "a news source"}</a>. Added after review.
-                  </p>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
+            );
+          })}
+          <div className="rm-today" style={{ left: `${pos(todayIso)}%` }}><span>Today</span></div>
+          {dated.filter((m) => m.key).map((m) => (
+            <i key={m.date + m.title} className={`rm-key${at(m.date) < now ? " is-past" : ""}`} style={{ left: `${pos(m.date)}%` }} title={`${whenOf(m)}: ${m.title}`} />
+          ))}
+        </div>
+
+        {ongoing.length > 0 && (
+          <div className="rm-ongoing">
+            <span className="rm-label">Under way</span>
+            {ongoing.map((m) => {
+              const k = ((now - at(m.date)) / (at(m.until!) - at(m.date))) * 100;
+              return (
+                <div key={m.date + m.title} className="rm-prog" title={m.detail}>
+                  <b>{m.short ?? m.title}</b>
+                  <span className="rm-pbar"><i style={{ width: `${k}%` }} /></span>
+                  <span>to {fmtDate(m.until!, { month: "short", year: "numeric" })}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="rm-tools">
+          <div className="rm-tabs" role="tablist">
+            {([["all", "Everything"], ["deadlines", "Deadlines"], ["events", "Events and programmes"]] as const).map(([k, l]) => (
+              <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}>{l}</button>
+            ))}
+          </div>
+          {reported > 0 && <span className="el-faint el-small">{reported} from reviewed news reports</span>}
+          {past.length > 0 && (
+            <button type="button" className="el-link" onClick={() => setShowPast(!showPast)}>
+              {showPast ? "Hide" : "Show"} what has passed ({past.length})
+            </button>
+          )}
+        </div>
+
+        <div className="rm-list">
+          {[...months.entries()].map(([k, ms]) => (
+            <section key={k} className="rm-month">
+              <h3>{fmtDate(`${k}-01`, { month: "long", year: "numeric" })}</h3>
+              <ol>
+                {ms.map((m) => {
+                  const isPast = at(m.until ?? m.date) < now - DAY;
+                  const isNext = next && m.date + m.title === next.date + next.title;
+                  const d = Math.ceil((at(m.date) - now) / DAY);
+                  return (
+                    <li key={m.date + m.title} className={`rm-item${isPast ? " is-past" : ""}${isNext ? " is-next" : ""}${m.key ? " is-key" : ""}`}>
+                      <div className="rm-day">
+                        {m.when ? <span className="rm-approx">{m.when}</span> : (
+                          <>
+                            <strong>{fmtDate(m.date, { day: "numeric" })}</strong>
+                            <span>{fmtDate(m.date, { weekday: "short" })}</span>
+                          </>
+                        )}
+                      </div>
+                      <div className="rm-card">
+                        <div className="rm-meta">
+                          <span className={`el-chip el-chip--${m.basis}`}>{BASIS[m.basis]}</span>
+                          {m.added && <span className="el-chip">Reported</span>}
+                          <span className="el-faint">{m.phase}</span>
+                          {isNext && <span className="el-chip el-chip--next">Next · {d > 0 ? `${d} days` : "today"}</span>}
+                          {!isPast && !isNext && d > 0 && <span className="el-faint">in {d} days</span>}
+                          {m.until && <span className="el-faint">to {fmtDate(m.until, { day: "numeric", month: "short" })}</span>}
+                        </div>
+                        <h4>{cleanTitle(m.title)}</h4>
+                        <p>{m.detail}</p>
+                        {m.added && m.sourceUrl && (
+                          <p className="el-small el-faint">
+                            Reported by <a href={m.sourceUrl} target="_blank" rel="noreferrer noopener">{m.source ?? "a news source"}</a>; added after review.
+                          </p>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          ))}
+        </div>
+      </div>
     </Section>
   );
 }
