@@ -159,7 +159,7 @@ export interface ConflictPicture {
   };
 }
 
-interface Row {
+export interface Row {
   d: string;
   country: string | null;
   province: string | null;
@@ -205,8 +205,20 @@ function scopeOf(scope: string): { codes: string[]; names: string[] } {
 }
 
 export async function conflictPicture(env: Env, scope: string, day: string): Promise<ConflictPicture> {
+  const { rows, escalations, awaiting, sources } = await conflictRows(env, scope, shift(day, -29), day);
+  const picture = summarise(scope, day, rows, escalations, awaiting);
+  picture.sources = sources;
+  return picture;
+}
+
+/**
+ * Every incident the Lens holds for a scope between two days (the incident database, the day's rows awaiting
+ * review, the conflict monitor and the non-armed security events, each counted once), and the escalations with
+ * events from `escFrom` (the last week by default) to `day`. Used by the digest's picture and by the weekly and
+ * monthly reports (lib/periodicReport.ts).
+ */
+export async function conflictRows(env: Env, scope: string, from: string, day: string, escFrom = shift(day, -6)) {
   const { codes, names } = scopeOf(scope);
-  const from = shift(day, -29);
   const rows: Row[] = [];
   // Written into the query rather than bound: the continent's list is longer than D1's 100 bound values.
   const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
@@ -374,8 +386,8 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
       `SELECT id, level, headline, summary, location_label, admin1, country_name, lat, lon FROM escalation_incidents
         WHERE country_code IN (${codes.map(lit).join(",")}) AND status != 'dismissed'
           AND ((last_event_date BETWEEN ? AND ?) OR (first_event_date <= ? AND last_event_date >= ?) OR substr(updated_at,1,10) BETWEEN ? AND ?)
-        ORDER BY CASE level WHEN 'critical' THEN 0 WHEN 'elevated' THEN 1 ELSE 2 END, last_event_date DESC LIMIT 40`
-    ).bind(shift(day, -6), day, day, shift(day, -6), shift(day, -6), day).all<{ id: string; level: string; headline: string | null; summary: string | null; location_label: string | null; admin1: string | null; country_name: string; lat: number; lon: number }>();
+        ORDER BY CASE level WHEN 'critical' THEN 0 WHEN 'elevated' THEN 1 ELSE 2 END, last_event_date DESC LIMIT 80`
+    ).bind(escFrom, day, day, escFrom, escFrom, day).all<{ id: string; level: string; headline: string | null; summary: string | null; location_label: string | null; admin1: string | null; country_name: string; lat: number; lon: number }>();
     escalations = (r.results ?? []).map((e) => ({
       id: e.id, level: e.level, headline: clean(e.headline) || "Escalation", summary: wholeSentences(clean(e.summary), 1400),
       place: [e.location_label, e.admin1].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "), country: e.country_name, lat: e.lat, lon: e.lon,
@@ -385,9 +397,7 @@ export async function conflictPicture(env: Env, scope: string, day: string): Pro
   }
 
   checkRowPoints(rows);
-  const picture = summarise(scope, day, rows, escalations, awaiting);
-  picture.sources = { database: dbCount, awaitingReview: awaiting, monitor: monitorCount, gdelt: gdeltCount };
-  return picture;
+  return { rows, escalations, awaiting, sources: { database: dbCount, awaitingReview: awaiting, monitor: monitorCount, gdelt: gdeltCount } };
 }
 
 /**
