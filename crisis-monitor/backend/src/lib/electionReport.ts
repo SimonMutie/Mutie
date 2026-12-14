@@ -582,15 +582,52 @@ async function curate(env: Env, cands: Candidate[], from: string, to: string, op
 
 // ── The incident store: curated once, kept current ──────────────────────
 
-let storeReady = false;
+const storeReady = new WeakSet<object>();
 export async function ensureIncidentStore(env: Env): Promise<void> {
-  if (storeReady) return;
+  if (storeReady.has(env.DB)) return;
   await env.DB.batch([
     env.DB.prepare("CREATE TABLE IF NOT EXISTS election_incidents (id TEXT PRIMARY KEY, day TEXT NOT NULL, category TEXT NOT NULL, county_code TEXT, data TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'kept', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS election_incidents_day ON election_incidents (status, day)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS election_incident_keys (key TEXT PRIMARY KEY, incident_id TEXT NOT NULL, decided_at TEXT NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS election_store_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS election_live_shares (token TEXT PRIMARY KEY, days INTEGER NOT NULL, created_by TEXT, created_at TEXT NOT NULL, revoked_at TEXT)"),
   ]);
-  storeReady = true;
+  storeReady.add(env.DB);
+}
+
+/**
+ * The store starts from the incidents of the reports already written (their curation and the analyst's corrections),
+ * once; incidents the analyst removed from a report stay out. Read-ins after that join them rather than repeat them.
+ */
+export async function seedStoreFromReports(env: Env): Promise<number> {
+  await ensureIncidentStore(env);
+  const done = await env.DB.prepare("SELECT value FROM election_store_state WHERE key = 'seeded'").first<{ value: string }>();
+  if (done) return 0;
+  await env.DB.prepare("INSERT OR REPLACE INTO election_store_state (key, value) VALUES ('seeded', ?)").bind(new Date().toISOString()).run();
+  await ensureElectionReportTables(env);
+  const rows = (await env.DB.prepare("SELECT content FROM election_reports WHERE status = 'ready' AND content IS NOT NULL ORDER BY created_at DESC LIMIT 20").all<{ content: string }>()).results ?? [];
+  const now = new Date().toISOString();
+  const seen = new Set<string>();
+  const stmts: D1PreparedStatement[] = [];
+  for (const r of rows) {
+    const c = normaliseElection(JSON.parse(r.content) as ElectionContent);
+    for (const e of c.events) {
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+      stmts.push(env.DB.prepare("INSERT OR IGNORE INTO election_incidents (id, day, category, county_code, data, status, created_at, updated_at) VALUES (?,?,?,?,?,'kept',?,?)").bind(e.id, e.day, e.category, e.countyCode, JSON.stringify(e), now, now));
+    }
+  }
+  for (let i = 0; i < stmts.length; i += 80) await env.DB.batch(stmts.slice(i, i + 80));
+  return stmts.length;
+}
+
+/** When the store was last brought up to date, and noting a new run. */
+export async function lastRefresh(env: Env): Promise<string | null> {
+  await ensureIncidentStore(env);
+  return (await env.DB.prepare("SELECT value FROM election_store_state WHERE key = 'refreshed'").first<{ value: string }>())?.value ?? null;
+}
+async function markRefreshed(env: Env) {
+  await env.DB.prepare("INSERT OR REPLACE INTO election_store_state (key, value) VALUES ('refreshed', ?)").bind(new Date().toISOString()).run();
 }
 
 /** The kept incidents in a period, oldest first. */
@@ -621,9 +658,11 @@ export function editIncidentField(e: ElEvent, field: string, raw: string): ElEve
     return { ...e, [field]: Math.min(5000, n), severity: field === "deaths" && n > 0 ? 3 : e.severity };
   }
   if (field === "day" && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v === e.day ? null : { ...e, day: v };
+  if (field === "actor") return (ACTORS as readonly string[]).includes(v) && v !== e.actor ? { ...e, actor: v } : null;
+  if (field === "target") return (TARGETS as readonly string[]).includes(v) && v !== e.target ? { ...e, target: v } : null;
   return null;
 }
-export const INCIDENT_FIELDS = ["title", "summary", "place", "county", "category", "deaths", "injured", "day"];
+export const INCIDENT_FIELDS = ["title", "summary", "place", "county", "category", "deaths", "injured", "day", "actor", "target"];
 
 /** Incidents corrected by the analyst, written back to the store (the spotlight and later reports show them). */
 export async function updateStoredIncidents(env: Env, events: ElEvent[]): Promise<void> {
@@ -696,6 +735,8 @@ export interface RefreshResult {
  */
 export async function refreshElectionIncidents(env: Env, opts: { from: string; to: string; max?: number }): Promise<RefreshResult> {
   await ensureIncidentStore(env);
+  await seedStoreFromReports(env).catch(() => 0);
+  await markRefreshed(env);
   const { from, to } = opts;
   const watch = await watchCandidates(env, from, to).catch(() => ({ list: [] as Candidate[], reports: 0 }));
   const { rows } = await conflictRows(env, "KE", from, to, from).catch(() => ({ rows: [] as Row[] }));
@@ -1009,9 +1050,9 @@ export interface ElectionRow {
   edited_at: string | null;
 }
 
-let ready = false;
+const ready = new WeakSet<object>();
 export async function ensureElectionReportTables(env: Env): Promise<void> {
-  if (ready) return;
+  if (ready.has(env.DB)) return;
   await env.DB.batch([
     env.DB.prepare(
       "CREATE TABLE IF NOT EXISTS election_reports (id TEXT PRIMARY KEY, country_code TEXT NOT NULL, period_from TEXT NOT NULL, period_to TEXT NOT NULL, status TEXT NOT NULL, content TEXT, writeups TEXT, error TEXT, created_by TEXT, created_at TEXT NOT NULL, written_at TEXT, edited_at TEXT, edited_by TEXT)"
@@ -1019,7 +1060,7 @@ export async function ensureElectionReportTables(env: Env): Promise<void> {
     env.DB.prepare("CREATE INDEX IF NOT EXISTS election_reports_country ON election_reports (country_code, created_at)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS election_report_shares (token TEXT PRIMARY KEY, report_id TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL, revoked_at TEXT)"),
   ]);
-  ready = true;
+  ready.add(env.DB);
 }
 
 export async function listElectionReports(env: Env) {
