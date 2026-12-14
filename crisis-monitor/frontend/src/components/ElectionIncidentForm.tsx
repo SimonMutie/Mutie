@@ -10,7 +10,7 @@ export const INCIDENT_KINDS: [string, string][] = [
   ["protest_policing", "Protests"],
   ["abduction", "Abductions"],
   ["hate_speech", "Calls for violence"],
-  ["incitement_arrest", "Incitement arrests"],
+  ["incitement_arrest", "Incitement & arrests"],
 ];
 export interface NewIncident {
   day: string;
