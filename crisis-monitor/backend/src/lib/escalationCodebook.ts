@@ -322,7 +322,21 @@ function plural(n: number, word: string): string {
  *
  * A report the article itself frames as de-escalation (withdrawal, truce taking hold) contributes nothing.
  */
-export function decideLevel(reports: ScoringReport[]): LevelDecision {
+/** The numbers the level rules use; a client's escalation profile can set its own (lib/escalationProfile.ts). */
+export interface LevelThresholds {
+  criticalDeaths: number;
+  elevatedDeaths: number;
+  elevatedSources: number;
+  criticalPostureCount: number;
+}
+export const DEFAULT_THRESHOLDS: LevelThresholds = {
+  criticalDeaths: MASS_CASUALTY_THRESHOLD,
+  elevatedDeaths: NOTABLE_FATALITY_THRESHOLD,
+  elevatedSources: 2,
+  criticalPostureCount: MULTI_DOMAIN_POSTURE_COUNT,
+};
+
+export function decideLevel(reports: ScoringReport[], t: LevelThresholds = DEFAULT_THRESHOLDS): LevelDecision {
   const criteriaMet: string[] = [];
   const notes: string[] = [];
   const live = reports.filter((r) => r.trajectory !== "de-escalation" && r.indicators.length > 0);
@@ -349,14 +363,14 @@ export function decideLevel(reports: ScoringReport[]): LevelDecision {
 
   // C2
   const maxFatalities = Math.max(0, ...live.map((r) => r.fatalities ?? 0));
-  if (maxFatalities >= MASS_CASUALTY_THRESHOLD) {
+  if (maxFatalities >= t.criticalDeaths) {
     level = "critical";
-    criteriaMet.push(`${maxFatalities} deaths reported in a single event (threshold for Critical: ${MASS_CASUALTY_THRESHOLD}).`);
+    criteriaMet.push(`${maxFatalities} deaths reported in a single event (threshold for Critical: ${t.criticalDeaths}).`);
   }
 
   // C3 / E1
   const posture = present("posture");
-  if (posture.length >= MULTI_DOMAIN_POSTURE_COUNT) {
+  if (posture.length >= t.criticalPostureCount) {
     level = "critical";
     criteriaMet.push(`${posture.length} distinct military-posture indicators (${posture.map((d) => d.label.toLowerCase()).join(", ")}) across ${plural(sources.size, "source")}.`);
   }
@@ -370,15 +384,15 @@ export function decideLevel(reports: ScoringReport[]): LevelDecision {
   if (contextual.length > 0) {
     const reasons: string[] = [];
     const contextualSources = new Set(live.filter((r) => r.indicators.some((id) => INDICATOR_BY_ID[id]?.tier === "contextual")).map((r) => r.sourceKey));
-    if (contextualSources.size >= 2) reasons.push(`${contextualSources.size} independent sources`);
-    if (maxFatalities >= NOTABLE_FATALITY_THRESHOLD) reasons.push(`${maxFatalities} deaths reported`);
+    if (contextualSources.size >= t.elevatedSources) reasons.push(`${contextualSources.size} independent sources`);
+    if (maxFatalities >= t.elevatedDeaths) reasons.push(`${maxFatalities} deaths reported`);
     if (live.some((r) => r.trajectory === "escalation")) reasons.push("described in the reporting as an escalation");
     const labels = contextual.map((d) => d.label.toLowerCase()).join(", ");
     if (reasons.length > 0) {
       if (level === "watch") level = "elevated";
       criteriaMet.push(`${labels.charAt(0).toUpperCase()}${labels.slice(1)} reported, with ${reasons.join("; ")}.`);
     } else {
-      notes.push(`${labels.charAt(0).toUpperCase()}${labels.slice(1)} reported by one source with fewer than ${NOTABLE_FATALITY_THRESHOLD} deaths and no escalation framing — below the Elevated threshold.`);
+      notes.push(`${labels.charAt(0).toUpperCase()}${labels.slice(1)} reported by fewer than ${t.elevatedSources} sources with fewer than ${t.elevatedDeaths} deaths and no escalation framing — below the Elevated threshold.`);
     }
   }
 
