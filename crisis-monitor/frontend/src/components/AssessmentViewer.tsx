@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ProductSwitch, TypePicker } from "./DigestViewer";
 import StyleLibrary from "./StyleLibrary";
-import { api, type AssessmentContent, type AssessmentPageEdits, type AssessmentSummary } from "../api";
+import { api, ApiError, type AssessmentContent, type AssessmentPageEdits, type AssessmentSummary } from "../api";
 
 /**
  * Weekly and monthly security assessments (backend lib/periodicReport.ts): the key-incident map, the period in
@@ -12,6 +12,12 @@ import { api, type AssessmentContent, type AssessmentPageEdits, type AssessmentS
  */
 
 const fmt = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const whyNotSaved = (e: unknown) =>
+  e instanceof ApiError && e.status === 401
+    ? "Your sign-in has lapsed. Sign in again in another tab, then press Save here again: your changes are kept."
+    : e instanceof Error
+      ? e.message
+      : String(e);
 const btn = (on = false): React.CSSProperties => ({
   background: on ? "rgba(212,175,55,0.16)" : "rgba(255,255,255,0.06)",
   border: `1px solid ${on ? "rgba(212,175,55,0.6)" : "rgba(255,255,255,0.18)"}`,
@@ -157,7 +163,7 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
       setMsg("Saved and republished");
       setEditHtml(null);
     } catch (e) {
-      const why = e instanceof Error ? e.message : String(e);
+      const why = whyNotSaved(e);
       setMsg(why);
       // The page keeps what was typed; its Save button can be pressed again.
       editFrame.current?.contentWindow?.postMessage({ type: "lens-edit-failed", why }, "*");
