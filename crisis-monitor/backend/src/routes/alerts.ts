@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { alertScopeFor } from "../lib/clientEscalation";
 import { all, nowIso } from "../db";
 import { rowToAlert } from "../mappers";
 import { canAccessQuery, canAccessAlert } from "../ownership";
@@ -72,6 +73,11 @@ alertsRouter.get("/", async (c) => {
     params.push(queryId);
   } else if (unscopedOnly) {
     conditions.push("a.query_id IS NULL");
+    // The escalation feed a login sees: its client's own alerts when it has an escalation profile, else the
+    // platform's (lib/clientEscalation.ts).
+    const scope = await alertScopeFor(c.env, c.get("userId"), c.get("role"));
+    conditions.push(scope.sql);
+    params.push(...scope.params);
   }
 
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
