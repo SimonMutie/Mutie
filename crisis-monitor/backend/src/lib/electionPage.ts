@@ -2,7 +2,7 @@ import { attr, withEditing } from "./editMode";
 import { basemapSvg, mercatorFrame } from "./basemap";
 import { PROVINCES } from "./conflictZones";
 import { afrilensMark, coverPlateOf, CSS, CSS2, esc, f, GOLD, longDay, NAVY, ringPath, shortDay, span, wrapWords } from "./reportPage";
-import { EL_CATEGORIES, EL_LEVELS, EL_STYLE, KE_COUNTIES, measure, normaliseElection, type ElArticle, type ElEvent, type ElectionContent, type ElLevel, type Figure, type Milestone } from "./electionReport";
+import { ACTORS, countyLevel, EL_CATEGORIES, EL_LEVELS, EL_STYLE, KE_COUNTIES, measure, normaliseElection, TARGETS, type ElArticle, type ElEvent, type ElectionContent, type ElLevel, type Figure, type Milestone } from "./electionReport";
 
 /**
  * The election analysis page (lib/electionReport.ts): the cover plate, the executive summary, the electoral timeline,
@@ -153,7 +153,7 @@ function placeEvents(events: ElEvent[], px: (lon: number, lat: number) => [numbe
   });
 }
 
-function countyMapSvg(c: Pick<ElectionContent, "events" | "stats">, tileBase?: string, editable = false): string {
+function countyMapSvg(c: Pick<ElectionContent, "events" | "stats">, tileBase?: string, editable = false, layers = false, days = 60): string {
   const W = 760, H = 860;
   const fr = mercatorFrame(33.8, -4.8, 42.0, 5.1, { x: 10, y: 10, w: W - 20, h: H - 20 });
   const id = "elmap";
@@ -165,10 +165,25 @@ function countyMapSvg(c: Pick<ElectionContent, "events" | "stats">, tileBase?: s
   o.push(base);
   const v = fr.view;
   for (const p of PROVINCES.filter((p) => p.country !== "KE" && !(p.bbox[2] < v.w || p.bbox[0] > v.e || p.bbox[3] < v.s || p.bbox[1] > v.n))) o.push(`<path d="${ringPath(fr, p.rings)}" fill="#c9d2dc" fill-opacity="${base ? 0.55 : 1}" stroke="#aab6c3" stroke-width=".6" fill-rule="evenodd"/>`);
-  for (const k of KE_COUNTIES) {
+  // Layers: the counties shaded by their incidents; on the dashboard also the hotspot layer (each county's risk level)
+  // and a switch for each (CSS only, so it works in the published page too).
+  const tip = (k: (typeof KE_COUNTIES)[number], extra = "") => {
     const s = by.get(k.code);
-    o.push(`<path d="${ringPath(fr, k.rings)}" fill="${s ? ramp(s.n, max) : "#fbfcfd"}" fill-opacity="${base ? 0.88 : 1}" stroke="#aab7c5" stroke-width=".8" fill-rule="evenodd"><title>${esc(`${k.name}: ${s?.n ?? 0} incident${s?.n === 1 ? "" : "s"}${s?.deaths ? `, ${s.deaths} dead` : ""}`)}</title></path>`);
-  }
+    return `<title>${esc(`${k.name}: ${s?.n ?? 0} incident${s?.n === 1 ? "" : "s"}${s?.deaths ? `, ${s.deaths} dead` : ""}${extra}`)}</title>`;
+  };
+  if (layers) o.push(`<g>${KE_COUNTIES.map((k) => `<path d="${ringPath(fr, k.rings)}" fill="#fbfcfd" fill-opacity="${base ? 0.88 : 1}" stroke="#aab7c5" stroke-width=".8" fill-rule="evenodd"/>`).join("")}</g>`);
+  o.push(`<g class="lyr-shade">${KE_COUNTIES.map((k) => {
+    const s = by.get(k.code);
+    if (layers && !s) return "";
+    return `<path d="${ringPath(fr, k.rings)}" fill="${s ? ramp(s.n, max) : "#fbfcfd"}" fill-opacity="${base ? 0.88 : 1}" stroke="#aab7c5" stroke-width=".8" fill-rule="evenodd">${tip(k)}</path>`;
+  }).join("")}</g>`);
+  if (layers)
+    o.push(`<g class="lyr-risk">${c.stats.byCounty.map((x) => {
+      const k = KE_COUNTIES.find((y) => y.code === x.code);
+      if (!k) return "";
+      const lv = countyLevel(c.events.filter((e) => e.countyCode === x.code), days);
+      return `<path d="${ringPath(fr, k.rings)}" fill="${LV[lv]}" fill-opacity=".72" stroke="#fff" stroke-width="1.2" fill-rule="evenodd">${tip(k, ` · hotspot level ${lv}`)}</path>`;
+    }).join("")}</g>`);
   o.push(`<path d="${KE_COUNTIES.map((k) => ringPath(fr, k.rings)).join("")}" fill="none" stroke="${NAVY}" stroke-width="1.8" stroke-opacity=".75"/>`);
   // Labels: the busiest counties.
   for (const s of c.stats.byCounty.slice(0, 9)) {
@@ -179,6 +194,7 @@ function countyMapSvg(c: Pick<ElectionContent, "events" | "stats">, tileBase?: s
   }
   const pos = placeEvents(c.events, fr.px, 11);
   const cards: string[] = [], css: string[] = [];
+  o.push(`<g class="lyr-dots">`);
   c.events.forEach((e, i) => {
     const p = pos[i];
     if (!p) return;
@@ -193,10 +209,11 @@ function countyMapSvg(c: Pick<ElectionContent, "events" | "stats">, tileBase?: s
     cards.push(cd.svg);
     css.push(cd.css);
   });
+  o.push(`</g>`);
   // Legend.
   const cats = c.stats.byCategory;
-  const lh = 30 + cats.length * 17 + 46;
-  o.push(`<g transform="translate(${W - 238},14)"><rect width="224" height="${lh}" rx="6" fill="#fff" fill-opacity=".94" stroke="#d9dee5"/><text x="12" y="20" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">INCIDENTS BY KIND</text>${cats.map((x, k) => `<circle cx="18" cy="${36 + k * 17}" r="5" fill="${EL_STYLE[x.code].color}"/><text x="30" y="${40 + k * 17}" font-size="10.5" fill="#3a4655">${esc(EL_STYLE[x.code].label)} · ${x.n}</text>`).join("")}<text x="12" y="${44 + cats.length * 17}" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">COUNTY SHADE: INCIDENTS</text>${[0, 0.25, 0.5, 0.75, 1].map((k, j) => `<rect x="${12 + j * 40}" y="${52 + cats.length * 17}" width="40" height="9" fill="${ramp(k * max, max)}"/>`).join("")}<text x="12" y="${73 + cats.length * 17}" font-size="9" fill="#6b7684">0</text><text x="212" y="${73 + cats.length * 17}" text-anchor="end" font-size="9" fill="#6b7684">${max}</text></g>`);
+  const lh = 30 + cats.length * 17 + 46 + (layers ? 48 : 0);
+  o.push(`<g transform="translate(${W - 238},14)"><rect width="224" height="${lh}" rx="6" fill="#fff" fill-opacity=".94" stroke="#d9dee5"/><text x="12" y="20" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">INCIDENTS BY KIND</text>${cats.map((x, k) => `<circle cx="18" cy="${36 + k * 17}" r="5" fill="${EL_STYLE[x.code].color}"/><text x="30" y="${40 + k * 17}" font-size="10.5" fill="#3a4655">${esc(EL_STYLE[x.code].label)} · ${x.n}</text>`).join("")}<text x="12" y="${44 + cats.length * 17}" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">COUNTY SHADE: INCIDENTS</text>${[0, 0.25, 0.5, 0.75, 1].map((k, j) => `<rect x="${12 + j * 40}" y="${52 + cats.length * 17}" width="40" height="9" fill="${ramp(k * max, max)}"/>`).join("")}<text x="12" y="${73 + cats.length * 17}" font-size="9" fill="#6b7684">0</text><text x="212" y="${73 + cats.length * 17}" text-anchor="end" font-size="9" fill="#6b7684">${max}</text>${layers ? `<g class="lyr-riskkey"><text x="12" y="${92 + cats.length * 17}" font-size="9.5" font-weight="800" letter-spacing="1.4" fill="${NAVY}">HOTSPOT LEVEL</text>${EL_LEVELS.map((l, j) => `<rect x="${12 + j * 42}" y="${99 + cats.length * 17}" width="40" height="9" fill="${LV[l]}"/><text x="${12 + j * 42}" y="${119 + cats.length * 17}" font-size="8" fill="#6b7684">${l}</text>`).join("")}</g>` : ""}</g>`);
   o.push(cards.join(""), hoverStyle(css), `</svg>`);
   return o.join("");
 }
@@ -313,11 +330,11 @@ export function figureHtml(fig: Figure): string {
 
 
 /** The map and the statistics of the political violence section: in the report, and live on the spotlight. */
-function violencePanels(c: Pick<ElectionContent, "events" | "stats">, tileBase: string | undefined, E: boolean): string {
+function violencePanels(c: Pick<ElectionContent, "events" | "stats">, tileBase: string | undefined, E: boolean, layers = false, days = 60): string {
   const s = c.stats;
   const group = (g: "violence" | "incitement") => s.byCategory.filter((x) => EL_STYLE[x.code].group === g).reduce((a, x) => a + x.n, 0);
   return `<div class="elgrid">
-<div class="elmapw rv">${countyMapSvg(c, tileBase, E)}${s.unplaced ? `<p class="elnote">${s.unplaced} incident${s.unplaced === 1 ? "" : "s"} without a stated county ${s.unplaced === 1 ? "is" : "are"} counted but not mapped.</p>` : ""}</div>
+<div class="elmapw rv">${layers ? `<div class="lyrs"><span>Layers</span><label><input type="checkbox" id="ly-dots" checked> Incidents</label><label><input type="checkbox" id="ly-shade" checked> Incidents by county</label><label><input type="checkbox" id="ly-risk"> Hotspot levels</label></div>` : ""}${countyMapSvg(c, tileBase, E, layers, days)}${s.unplaced ? `<p class="elnote">${s.unplaced} incident${s.unplaced === 1 ? "" : "s"} without a stated county ${s.unplaced === 1 ? "is" : "are"} counted but not mapped.</p>` : ""}</div>
 <div class="elside">
 <div class="panel rv"><h4>VIOLENCE AND INCITEMENT</h4><div class="elvd">${donut([{ label: "Violence", n: group("violence"), color: "#b42318" }, { label: "Calls for violence and arrests for incitement", n: group("incitement"), color: "#6d28d9" }], n0(s.events), "incidents")}<ul><li><i style="background:#b42318"></i><b>${group("violence")}</b> violent incidents${s.fatal ? `, ${s.fatal} deadly` : ""}</li><li><i style="background:#6d28d9"></i><b>${group("incitement")}</b> calls for violence and arrests for incitement</li></ul></div></div>
 <div class="panel rv"><h4>BY KIND</h4>${barsHtml(s.byCategory.map((x) => ({ label: EL_STYLE[x.code].label, n: x.n, color: EL_STYLE[x.code].color, sub: x.deaths ? `${x.deaths} dead` : "" })))}</div>
@@ -344,7 +361,7 @@ function incidentRow(e: ElEvent, E: boolean, full: boolean): string {
   const place = E ? `<br><span class="mute"${p("place")}>${esc(e.place)}</span>` : e.place && e.place !== e.county && full ? `<br><span class="mute">${esc(e.place)}</span>` : "";
   return (
     `<tr${E ? ` data-evrow="${esc(e.id)}"` : ""}><td${p("day")}>${esc(E ? e.day : shortDay(e.day))}</td><td><span${p("county")}>${esc(e.county ?? (E ? "" : "—"))}</span>${place}</td><td>${kind}</td>` +
-    (full ? `<td>${esc(e.actor)} → ${esc(e.target)}</td>` : "") +
+    (full ? `<td><span${A.cycle(`events.${e.id}.actor`, e.actor, [...ACTORS])}>${esc(e.actor)}</span> → <span${A.cycle(`events.${e.id}.target`, e.target, [...TARGETS])}>${esc(e.target)}</span></td>` : "") +
     `<td><b${p("title")}>${esc(e.title)}</b>${E ? "<br>" : ". "}<span${p("summary")}>${esc(e.summary)}</span>${toll}</td><td>${e.sources.slice(0, full ? 3 : 2).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.outlet || "Source")}</a>`).join("<br>")}</td>` +
     (E ? `<td><button class="edrm" data-remove="${esc(e.id)}" title="Remove this incident: not politically motivated violence of the five kinds">✕</button></td>` : "") +
     `</tr>`
@@ -519,7 +536,17 @@ export function liveViolenceHtml(events: ElEvent[], from: string, to: string, op
   const E = !!opts.editable;
   const c = { events, stats: measure(events, from, to) };
   const s = c.stats;
-  const latest = [...events].sort((a, b) => b.day.localeCompare(a.day)).slice(0, E ? 500 : 12);
+  const latest = [...events].sort((a, b) => b.day.localeCompare(a.day));
+  const days = Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000) + 1;
+  const hot = s.byCounty
+    .map((x) => ({ ...x, level: countyLevel(events.filter((e) => e.countyCode === x.code), days) }))
+    .sort((a, b) => EL_LEVELS.indexOf(a.level) - EL_LEVELS.indexOf(b.level) || b.n - a.n)
+    .slice(0, 6);
+  const hotHtml = hot.length
+    ? `<h4 class="sub">HOTSPOT COUNTIES</h4><div class="elhot">${hot
+        .map((h, i) => `<article class="hot"><div class="hmap">${miniCounty(h.code, events.filter((e) => e.countyCode === h.code), h.level, i, E)}</div><div class="htx"><div class="hhd"><h3>${esc(h.name)}</h3><span class="lvl" style="--l:${LV[h.level]}">${esc(h.level)}</span></div><span class="hst">${h.n} incident${h.n === 1 ? "" : "s"}${h.deaths ? ` · ${h.deaths} dead` : ""} · mostly ${esc(EL_STYLE[h.top].short.toLowerCase())}</span><p>${events.filter((e) => e.countyCode === h.code).sort((a, b) => b.day.localeCompare(a.day)).slice(0, 3).map((e) => `<b>${esc(shortDay(e.day))}</b> ${esc(e.title)}`).join("<br>")}</p></div></article>`)
+        .join("")}</div>`
+    : "";
   const kpis: [string, number][] = [["Incidents", s.events], ["Deaths", s.deaths], ["Injured", s.injured], ["Counties affected", s.counties], ["Calls for violence and incitement arrests", s.incitement]];
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Political violence and incitement — Kenya</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,700&display=swap" rel="stylesheet">
@@ -527,9 +554,10 @@ export function liveViolenceHtml(events: ElEvent[], from: string, to: string, op
 <section class="sec">
 <div class="lvhd"><span class="lvdot"></span><b>Live</b><span>${esc(span(from, to))} · politically motivated incidents only, each read and coded, each counted once${opts.updatedAt ? ` · updated ${esc(new Date(opts.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Nairobi" }))} EAT` : ""}</span></div>
 <div class="kpis">${kpis.map(([l, v], i) => `<div class="kpi rv" style="--i:${i}"><span class="kl">${esc(l)}</span><b>${n0(v)}</b></div>`).join("")}</div>
-${s.events ? violencePanels(c, opts.tileBase, E) : `<p class="none">No incident has been recorded in the period yet.</p>`}
-${latest.length ? `<h4 class="sub">${E ? "EVERY INCIDENT · click any part to correct it; ✕ removes one that does not belong" : "THE LATEST INCIDENTS"}</h4><table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${latest
-    .map((e) => incidentRow(e, E, false))
+${s.events ? violencePanels(c, opts.tileBase, E, true, days) : `<p class="none">No incident has been recorded in the period yet.</p>`}
+${hotHtml}
+${latest.length ? `<h4 class="sub" id="chronology">INCIDENT CHRONOLOGY · newest first${E ? " · click any part of an incident to correct it (date as YYYY-MM-DD, county by name; click the kind, who or whom to change them); ✕ removes it" : ""}</h4><table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>Who → whom</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${latest
+    .map((e) => incidentRow(e, E, true))
     .join("")}</tbody></table>` : ""}
 <p class="lvfoot">Scope: ${EL_CATEGORIES.map((k) => esc(EL_STYLE[k].label.toLowerCase())).join(" · ")}. Collected every fifteen minutes from the news and the Lens's monitoring; read and coded by the AI analyst every hour; reviewed by Afrilens analysts.</p>
 </section></main></body></html>`;
@@ -541,4 +569,7 @@ body.live{background:transparent}.live main{max-width:none;box-shadow:none;backg
 .lvhd{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:12.5px;color:var(--mute)}.lvhd b{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#b42318}.lvdot{width:9px;height:9px;border-radius:50%;background:#b42318;box-shadow:0 0 0 0 rgba(180,35,24,.6);animation:lvp 1.8s infinite}@keyframes lvp{70%{box-shadow:0 0 0 9px rgba(180,35,24,0)}100%{box-shadow:0 0 0 0 rgba(180,35,24,0)}}
 .live .kpis{margin-bottom:18px}.lvfoot{font-size:11.5px;color:var(--mute);margin:14px 0 0}
 .live .rv{animation:none}
+.lyrs{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:8px 12px;background:#fff;border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink2)}.lyrs span{font-size:10px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}.lyrs label{display:inline-flex;gap:5px;align-items:center;cursor:pointer}
+body:has(#ly-dots:not(:checked)) .lyr-dots,body:has(#ly-shade:not(:checked)) .lyr-shade,body:has(#ly-risk:not(:checked)) .lyr-risk,body:has(#ly-risk:not(:checked)) .lyr-riskkey{display:none}
+.live .elhot{margin-bottom:10px}.live .htx p{font-size:12px;line-height:1.55}
 `;
