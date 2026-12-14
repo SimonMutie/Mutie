@@ -225,6 +225,33 @@ describe("election analysis", () => {
     expect(ed).toContain(`data-remove="${c.events[0].id}"`);
     expect(ed).toContain(`data-ev="${c.events[0].id}"`);
 
+    // Correcting an incident on the page: its narrative, county, kind and toll; the map and figures follow.
+    const target = c.events.find((e) => e.county === "Nairobi")!;
+    const fixed = R.applyElectionEdits(c, { paths: { [`events.${target.id}.summary`]: "Armed men believed to be police seized the activist in Ruai.", [`events.${target.id}.county`]: "Kakamega", [`events.${target.id}.deaths`]: "1" }, cycles: { [`events.${target.id}.category`]: "abduction" }, removed: [c.events.find((e) => e.id !== target.id)!.id] }, "u");
+    const t2 = fixed.events.find((e) => e.id === target.id)!;
+    expect(t2.summary).toContain("Ruai");
+    expect(t2.county).toBe("Kakamega");
+    expect(t2.lat).toBeNull();
+    expect(t2.category).toBe("abduction");
+    expect(t2.deaths).toBe(1);
+    expect(fixed.events).toHaveLength(c.events.length - 1);
+    expect(fixed.stats.byCounty.some((x) => x.name === "Kakamega")).toBe(true);
+    expect(electionHtml(fixed)).toContain("Ruai");
+    expect(ed).toContain(`data-edit="events.${c.events[0].id}.summary"`);
+    expect(ed).toContain(`data-cycle="events.${c.events[0].id}.category"`);
+    // An unchanged field sent back by the page changes nothing.
+    expect(R.editIncidentField(target, "title", target.title)).toBeNull();
+    expect(R.editIncidentField(target, "county", "Atlantis")).toBeNull();
+
+    // Adding an incident the collection missed: into the store and into the report.
+    const added = await R.addIncident(env, { day: "2026-12-10", category: "abduction", county: "Nairobi", place: "Ruai", title: "Activist Patrick Osoi abducted in Ruai", summary: "Armed men seized the activist.", sourceUrl: "https://example.org/osoi" });
+    expect((await R.storedIncidents(env, "2026-10-16", "2026-12-14")).some((e) => e.id === added.id)).toBe(true);
+    const withIt = R.withIncident(c, added);
+    expect(withIt.events.some((e) => e.id === added.id)).toBe(true);
+    expect(withIt.stats.events).toBe(c.stats.events + 1);
+    await R.updateStoredIncidents(env, [{ ...added, summary: "Corrected." }]);
+    expect((await R.storedIncidents(env, "2026-10-16", "2026-12-14")).find((e) => e.id === added.id)!.summary).toBe("Corrected.");
+
     // A report written before the five kinds: what is out of scope is dropped and the figures counted again.
     const old = { ...c, events: [...c.events, { ...c.events[0], id: "old1", category: "disinformation" as never }] };
     old.stats = { ...old.stats, byCategory: [...old.stats.byCategory, { code: "disinformation" as never, n: 1, deaths: 0 }] };
