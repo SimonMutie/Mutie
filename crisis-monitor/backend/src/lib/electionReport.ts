@@ -600,6 +600,77 @@ export async function storedIncidents(env: Env, from: string, to: string): Promi
   return rows.map((r) => JSON.parse(r.data) as ElEvent).filter((e) => isCategory(e.category));
 }
 
+/**
+ * One field of an incident as the analyst corrected it: its title, narrative, place, county (the map moves it to the
+ * county), kind, toll. Anything else, or a value that does not fit, is ignored. Returns the incident changed, or null.
+ */
+export function editIncidentField(e: ElEvent, field: string, raw: string): ElEvent | null {
+  const v = String(raw ?? "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  if (field === "title" && v) return v === e.title ? null : { ...e, title: v.slice(0, 160) };
+  if (field === "summary" && v) return v === e.summary ? null : { ...e, summary: v.slice(0, 800) };
+  if (field === "place") return v === e.place ? null : { ...e, place: v.slice(0, 80) };
+  if (field === "county") {
+    const code = countyCodeOf(v);
+    if (!code || code === e.countyCode) return null;
+    return { ...e, countyCode: code, county: countyNameOf(code), lat: null, lon: null, precise: false };
+  }
+  if (field === "category") return isCategory(v) && v !== e.category ? { ...e, category: v } : null;
+  if (field === "deaths" || field === "injured") {
+    const n = Number(v.replace(/[^\d]/g, ""));
+    if (!Number.isFinite(n) || n === e[field]) return null;
+    return { ...e, [field]: Math.min(5000, n), severity: field === "deaths" && n > 0 ? 3 : e.severity };
+  }
+  if (field === "day" && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v === e.day ? null : { ...e, day: v };
+  return null;
+}
+export const INCIDENT_FIELDS = ["title", "summary", "place", "county", "category", "deaths", "injured", "day"];
+
+/** Incidents corrected by the analyst, written back to the store (the spotlight and later reports show them). */
+export async function updateStoredIncidents(env: Env, events: ElEvent[]): Promise<void> {
+  if (!events.length) return;
+  await ensureIncidentStore(env);
+  const now = new Date().toISOString();
+  await env.DB.batch(events.map((e) => env.DB.prepare("UPDATE election_incidents SET data = ?, day = ?, category = ?, county_code = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(e), e.day, e.category, e.countyCode, now, e.id)));
+}
+
+/** An incident the analyst adds by hand (one the collection missed): kept in the store as any other. */
+export async function addIncident(env: Env, x: { day: string; category: string; county: string; place?: string; title: string; summary: string; deaths?: number; injured?: number; actor?: string; target?: string; sourceUrl?: string }): Promise<ElEvent> {
+  await ensureIncidentStore(env);
+  if (!isCategory(x.category)) throw new Error("The kind must be one of the five");
+  const code = countyCodeOf(x.county);
+  const url = x.sourceUrl?.trim();
+  const e: ElEvent = {
+    id: newId(),
+    day: x.day,
+    category: x.category,
+    title: x.title.trim().slice(0, 160),
+    summary: x.summary.trim().slice(0, 800),
+    countyCode: code,
+    county: countyNameOf(code),
+    place: (x.place?.trim() || countyNameOf(code) || "").slice(0, 80),
+    lat: null,
+    lon: null,
+    precise: false,
+    actor: (ACTORS as readonly string[]).includes(x.actor ?? "") ? x.actor! : "Unknown assailants",
+    target: (TARGETS as readonly string[]).includes(x.target ?? "") ? x.target! : "The public",
+    deaths: Math.max(0, Math.round(x.deaths ?? 0)),
+    injured: Math.max(0, Math.round(x.injured ?? 0)),
+    severity: (x.deaths ?? 0) > 0 ? 3 : EL_STYLE[x.category].group === "violence" ? 2 : 1,
+    sources: url ? [{ outlet: outletOf(url), url, title: x.title.trim().slice(0, 160) }] : [],
+  };
+  const now = new Date().toISOString();
+  await env.DB.prepare("INSERT INTO election_incidents (id, day, category, county_code, data, status, created_at, updated_at) VALUES (?,?,?,?,?,'kept',?,?)").bind(e.id, e.day, e.category, e.countyCode, JSON.stringify(e), now, now).run();
+  if (url) await env.DB.prepare("INSERT OR IGNORE INTO election_incident_keys (key, incident_id, decided_at) VALUES (?,?,?)").bind(`m:${url}`, e.id, now).run();
+  return e;
+}
+
+/** Adds an incident to a report already written: its map and figures counted again. */
+export function withIncident(c: ElectionContent, e: ElEvent): ElectionContent {
+  const out = normaliseElection(c);
+  if (e.day < out.from || e.day > out.to) return out;
+  return recount({ ...out, events: [...out.events, e].sort((a, b) => a.day.localeCompare(b.day)) });
+}
+
 /** Incidents the analyst removed: gone from every report and the spotlight, and never read in again. */
 export async function removeIncidents(env: Env, ids: string[]): Promise<void> {
   if (!ids.length) return;
@@ -998,6 +1069,19 @@ export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<strin
     out = recount(out);
   }
   const isText = new Set(["title", "executiveSummary", "riskNote", "outlook", "indicators", "violence", "developments", "hotspots", "writeups", "timeline"]);
+  // Incidents corrected on the page: events.<id>.<field>.
+  let touched = false;
+  for (const [path, raw] of [...Object.entries(e.paths ?? {}), ...Object.entries(e.cycles ?? {})]) {
+    const k = path.split(".");
+    const i = k[0] === "events" ? out.events.findIndex((x) => x.id === k[1]) : -1;
+    if (i < 0) continue;
+    const next = editIncidentField(out.events[i], k[2], raw);
+    if (next) {
+      out.events[i] = next;
+      touched = true;
+    }
+  }
+  if (touched) out = recount({ ...out, events: [...out.events].sort((a, b) => a.day.localeCompare(b.day)) });
   for (const [path, raw] of Object.entries(e.paths ?? {})) {
     const k = path.split(".");
     if (!isText.has(k[0])) continue;
@@ -1015,7 +1099,7 @@ export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<strin
     } else if (typeof (node as Record<string, unknown>)[last] === "string") (node as Record<string, unknown>)[last] = last === "title" && !v ? (node as Record<string, string>)[last] : v;
   }
   for (const [path, v] of Object.entries(e.cycles ?? {})) {
-    if (!(EL_LEVELS as readonly string[]).includes(v)) continue;
+    if (path.startsWith("events.") || !(EL_LEVELS as readonly string[]).includes(v)) continue;
     const k = path.split(".");
     if (k[0] === "risk") out.risk = v as ElLevel;
     else if (k[0] === "hotspots" && out.hotspots[Number(k[1])]) out.hotspots[Number(k[1])].level = v as ElLevel;
