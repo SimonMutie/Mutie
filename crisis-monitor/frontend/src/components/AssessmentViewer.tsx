@@ -24,7 +24,7 @@ const field: React.CSSProperties = { width: "100%", background: "#0f1624", color
 const CONFS: AssessmentConfidence[] = ["High", "Moderate", "Low"];
 const LEVELS: AssessmentLevel[] = ["Critical", "High", "Elevated", "Moderate", "Low"];
 
-export default function AssessmentViewer({ isAdmin, onClose, initialKind = "week", initialCountry }: { isAdmin: boolean; onClose: () => void; initialKind?: "week" | "month"; initialCountry?: string }) {
+export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKind = "week", initialCountry }: { isAdmin: boolean; onClose: () => void; onSwitch?: (k: "digest" | "week" | "month" | "scenarios") => void; initialKind?: "week" | "month"; initialCountry?: string }) {
   const [list, setList] = useState<AssessmentSummary[]>([]);
   const [available, setAvailable] = useState<{ code: string; name: string }[]>([]);
   const [id, setId] = useState<string | null>(null);
@@ -153,7 +153,7 @@ export default function AssessmentViewer({ isAdmin, onClose, initialKind = "week
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(5,9,18,0.72)", zIndex: 3001, display: "flex", padding: 20 }}>
       <div onClick={(e) => e.stopPropagation()} style={{ flex: 1, display: "flex", flexDirection: "column", maxWidth: editing ? 1600 : 1240, margin: "0 auto", background: "#141b2b", borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)", overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap", color: "#e6e9ef" }}>
-          <ProductSwitch current="analysis" onPick={(k) => (k === "digest" ? onClose() : undefined)} />
+          <ProductSwitch current="analysis" onPick={(k) => (k === "digest" ? onClose() : k === "scenarios" ? onSwitch?.("scenarios") : undefined)} />
           <select value={id ?? ""} onChange={(e) => setId(e.target.value || null)} style={{ ...btn(), padding: "6px 8px", background: "#1d2638", maxWidth: 380 }} aria-label="Report">
             {!ready.length && <option value="">No reports yet</option>}
             {ready.map((r) => (
