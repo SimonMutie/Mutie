@@ -15,9 +15,9 @@ export const periodicReportsRouter = new Hono<{ Bindings: Env; Variables: Authed
 periodicReportsRouter.use("*", requireAuth);
 
 const titleOf = (c: ReportContent) => `${c.countryName} ${c.kind === "week" ? "Weekly" : "Monthly"} Security Assessment`;
-async function page(env: Env, content: ReportContent, apiOrigin: string) {
+async function page(env: Env, content: ReportContent, apiOrigin: string, editable = false) {
   const tileBase = (await maptilerKey(env).catch(() => null)) ? `${apiOrigin}/api/basemap/tile` : undefined;
-  return reportHtml(content, { tileBase });
+  return reportHtml(content, { tileBase, editable });
 }
 const activeShare = (env: Env, id: string) =>
   env.DB.prepare("SELECT token FROM periodic_report_shares WHERE report_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1").bind(id).first<{ token: string }>();
@@ -37,6 +37,8 @@ periodicReportsRouter.get("/:id", async (c) => {
     report: meta,
     title: content ? titleOf(content) : null,
     html: content ? await page(c.env, content, new URL(c.req.url).origin) : null,
+    // The copy for editing on the page itself, for admins who ask for it (?edit=1).
+    editHtml: content && c.req.query("edit") === "1" && c.get("role") === "admin" ? await page(c.env, content, new URL(c.req.url).origin, true) : null,
     content,
     share: share ? `/shared-assessment/${share.token}` : null,
   });
@@ -68,6 +70,11 @@ const editSchema = z.object({
   summary: z.array(z.object({ text: z.string().max(1500), target: z.string().max(160) })).max(14).optional(),
   overview: z.array(z.string().max(8000)).max(8).optional(),
   executiveSummary: z.array(z.string().max(8000)).max(5).optional(),
+  sectionOrder: z.array(z.string().max(20)).max(12).optional(),
+  paths: z.record(z.string().max(60), z.string().max(8000)).optional(),
+  cycles: z.record(z.string().max(60), z.string().max(20)).optional(),
+  order: z.object({ sec: z.array(z.string().max(20)).max(12).optional(), art: z.array(z.string().max(40)).max(12).optional(), reg: z.array(z.string().max(120)).max(40).optional() }).optional(),
+  regionOrder: z.array(z.string().max(120)).max(40).optional(),
   neighbours: z.object({ title: z.string().max(300), paragraphs: z.array(z.string().max(8000)).max(5), reflections: z.array(z.string().max(2000)).max(5) }).nullable().optional(),
   domains: z.array(z.object({ domain: z.string().max(40), level: z.enum(["Severe", "Significant", "Moderate", "Negligible"]), trend: z.enum(["up", "steady", "down"]), note: z.string().max(1000) })).max(8).optional(),
   calendar: z.array(z.object({ date: z.string().max(80), event: z.string().max(300), note: z.string().max(800), alert: z.enum(["Low", "Moderate", "High", "Extreme"]) })).max(14).optional(),
