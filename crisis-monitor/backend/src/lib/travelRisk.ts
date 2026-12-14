@@ -130,6 +130,9 @@ export interface AreaRisk {
   week: number;
   lastWeek: number;
   threat: string;
+  /** The threats found, most serious first (labels), and the advice for the area. */
+  threats?: string[];
+  advice?: string;
 }
 export interface TravelRisk {
   overall: TravelLevel;
@@ -138,7 +141,7 @@ export interface TravelRisk {
   basis: string;
 }
 
-export const ROAD_TACTIC = /ambush|ied|improvised|roadside|road|highway|convoy|vehicle|bus\b|truck|lorry|checkpoint|robber|carjack|kidnap|abduct|bandit|hijack|mine|blockade|extortion/i;
+export const ROAD_TACTIC = /ambush|\bied\b|improvised|roadside|highway|convoy|vehicle|\bbus\b|truck|lorry|checkpoint|carjack|kidnap|abduct|bandit|hijack|\bmines?\b|blockade|extortion/i;
 const HEAVY = /armed clash|clash|attack|airstrike|air strike|drone|shell|assault|raid|massacre/i;
 const LIGHT = /protest|demonstrat|riot|unrest|arrest|security operation|patrol/i;
 export function weight(tactic: string): number {
@@ -150,18 +153,103 @@ export function weight(tactic: string): number {
 export function levelOf(score: number): TravelLevel {
   return score >= 14 ? "Extreme" : score >= 6 ? "High" : score >= 2 ? "Moderate" : "Low";
 }
-export function advise(level: TravelLevel, threats: string[], roadThreat: boolean): string {
-  const t = threats.length ? ` Recorded threats: ${threats.slice(0, 3).join(", ").toLowerCase()}.` : "";
-  switch (level) {
-    case "Extreme":
-      return `Avoid. Essential movement only, after a fresh security assessment, with escort and tracked communications.${t}`;
-    case "High":
-      return `Essential travel only, in daylight, in convoy of at least two vehicles, with a journey plan and check-ins${roadThreat ? "; do not stop between towns" : ""}.${t}`;
-    case "Moderate":
-      return `Travel in daylight only; check the latest reports before setting off and keep to the main road.${t}`;
-    default:
-      return "No significant incident recorded on this road in the past two weeks. Normal precautions; avoid night travel.";
+
+/**
+ * The rules for rating a road or an area (14 Dec 2026, set by the analyst), on top of the incident score:
+ *
+ *   - Critical (Extreme) or Elevated (High), never lower, where there has been roadside banditry, intense
+ *     intercommunal violence, terrorism, IEDs, non-state armed group presence or fighting, roadside armed robbery
+ *     or roadside abduction, or where protests are reported or expected.
+ *     Critical where IEDs or terrorism are reported, where armed groups fight with deaths, or where the serious
+ *     threats repeat (three or more, or deaths among five or more killed).
+ *   - Low to Medium (never above Moderate) where only opportunistic crime away from the roads is reported, however
+ *     often: then the advice is strong personal and situational awareness, not avoidance.
+ */
+export type Threat = "ied" | "terrorism" | "nsag" | "abduction" | "banditry" | "road-robbery" | "intercommunal" | "protest" | "opportunistic" | "other";
+const SERIOUS: Threat[] = ["ied", "terrorism", "nsag", "abduction", "banditry", "road-robbery", "intercommunal", "protest"];
+const ON_ROAD = /\broads?\b|roadside|highway|route|axe\b|corridor|vehicle|\bbus(es)?\b|matatu|truck|lorry|lorries|motorist|motorcycle|boda|travell?er|passenger|convoy|checkpoint|road ?block|transport|carjack|hijack|en route|along the|between .+ and/i;
+export function threatOf(i: { tactic?: string | null; details?: string | null; actor?: string | null; category?: string | null; deaths?: number; age?: number }): Threat {
+  const t = `${i.tactic ?? ""} ${i.details ?? ""}`;
+  if (/\bied\b|improvised explosive|roadside bomb|land ?mine|\bmines?\b|explosive device|engin explosif/i.test(t)) return "ied";
+  if (/terror|suicide (bomb|attack)|al[- ]?shabaa?b|boko haram|iswap|\bjnim\b|islamic state|\bisis\b|\bis[- ]?sahel\b|\badf\b|ansaru|jihad/i.test(t)) return "terrorism";
+  if (/kidnap|abduct|hostage|enl[eè]v/i.test(t)) return "abduction";
+  if (/bandit|highway robber|carjack|hijack|illegal (checkpoint|road ?block)|ambush(ed)? (a |the )?(vehicle|bus|truck|lorry|convoy|travell?ers|motorists)|coupeurs? de route|zargina/i.test(t)) return "banditry";
+  if (/robb|hold-?up|braquage/i.test(t) && ON_ROAD.test(t)) return "road-robbery";
+  if (/protest|demonstrat|riot|maandamano|march(es)?\b|sit-?in|strike action|unrest|manifest/i.test(t)) return "protest";
+  const armedGroup = i.category === "NSAG" || /Non-State Armed Group/i.test(i.actor ?? "") || /militant|insurgent|rebel|armed group|jihadist|\bnsag\b/i.test(t);
+  if (armedGroup && !/arrest|surrender|defect/i.test(t)) return "nsag";
+  if (i.actor === "Tribal" || i.actor === "Militia" || /inter-?communal|inter-?clan|\bclan\b|ethnic|communal|herders?|farmers?.*clash|cattle raid|rustl|retaliat|pastoralist/i.test(t)) return "intercommunal";
+  if (/robb|theft|thief|thieves|burglar|mugg|snatch|pickpocket|break-?in|house ?break|steal|stolen|fraud|con men|cambrio|vol\b/i.test(t) || i.category === "CRM") return "opportunistic";
+  return "other";
+}
+
+const THREAT_LABEL: Record<Threat, string> = {
+  ied: "IEDs", terrorism: "terrorism", nsag: "armed group activity", abduction: "abductions", banditry: "roadside banditry",
+  "road-robbery": "roadside armed robbery", intercommunal: "intercommunal violence", protest: "protests", opportunistic: "opportunistic crime", other: "other incidents",
+};
+
+export interface Rated {
+  level: TravelLevel;
+  /** The threats found, the most serious first. */
+  threats: Threat[];
+}
+/**
+ * The level for a road or an area from its incident score and the threats recorded there (the rules above).
+ * `expectedProtest` is a protest announced or expected there.
+ */
+export function rateThreats(score: number, found: { threat: Threat; deaths: number; age?: number }[], expectedProtest = false): Rated {
+  const count = (t: Threat) => found.filter((f) => f.threat === t).length;
+  const serious = found.filter((f) => SERIOUS.includes(f.threat) && (f.threat !== "intercommunal" || f.deaths > 0 || count("intercommunal") >= 2) && (f.threat !== "protest" || (f.age ?? 0) <= 3));
+  const threats = [...new Set(found.map((f) => f.threat))].sort((a, b) => order(a) - order(b));
+  if (expectedProtest && !threats.includes("protest")) threats.splice(threats.findIndex((t) => order(t) > order("protest")) >>> 0, 0, "protest");
+  let level = levelOf(score);
+  if (serious.length || expectedProtest) {
+    const deaths = serious.reduce((s, f) => s + f.deaths, 0);
+    const critical =
+      serious.some((f) => f.threat === "ied" || f.threat === "terrorism") ||
+      serious.some((f) => f.threat === "nsag" && f.deaths > 0) ||
+      serious.length >= 3 ||
+      deaths >= 5;
+    const floor: TravelLevel = critical ? "Extreme" : "High";
+    if (TRAVEL_ORDER.indexOf(level) > TRAVEL_ORDER.indexOf(floor)) level = floor;
+  } else if (TRAVEL_ORDER.indexOf(level) < TRAVEL_ORDER.indexOf("Moderate")) {
+    // Only opportunistic or minor crime away from the roads: Low to Medium, however often.
+    level = "Moderate";
   }
+  return { level, threats };
+}
+const order = (t: Threat) => ["ied", "terrorism", "nsag", "abduction", "banditry", "road-robbery", "intercommunal", "protest", "opportunistic", "other"].indexOf(t);
+
+/** What the levels are called in the digest. */
+export const TRAVEL_LABEL: Record<TravelLevel, string> = { Extreme: "Critical", High: "Elevated", Moderate: "Medium", Low: "Low" };
+
+/** Curated advice for a road or an area, by its level and its main threats. */
+export function advise(level: TravelLevel, threats: Threat[] | string[], onRoad = true): string {
+  const ts = (threats as string[]).filter((t): t is Threat => t in THREAT_LABEL);
+  const seen = ts.length ? ` Reported: ${ts.slice(0, 3).map((t) => THREAT_LABEL[t]).join(", ")}.` : "";
+  const has = (...t: Threat[]) => t.some((x) => ts.includes(x));
+  const parts: string[] = [];
+  if (level === "Extreme") {
+    parts.push(onRoad ? "Avoid this road. Move only if essential, on a fresh security assessment and management approval." : "Avoid the area. Essential movement only, on a fresh security assessment and management approval.");
+    parts.push("If movement cannot be avoided: armed or vetted escort where policy allows, at least two vehicles, a fixed journey plan with check-in calls at set points, tracked vehicles and a satellite phone.");
+  } else if (level === "High") {
+    parts.push(onRoad ? "Essential travel only, in daylight, with time to arrive at least two hours before dark." : "Essential movement only; keep visits short and leave well before dark.");
+    parts.push("Travel in two or more vehicles with a journey plan, check-ins and a working communications plan; carry enough fuel, water and a first-aid kit not to need to stop.");
+  } else if (level === "Moderate") {
+    parts.push(onRoad ? "Travel in daylight; check the latest reports before setting off and keep to the main road." : "Normal movement with strong personal and situational awareness.");
+  } else {
+    parts.push("No significant incident recorded in the past two weeks. Normal precautions; avoid travel after dark.");
+  }
+  if (has("ied")) parts.push("Keep to tarmac and the tracks of other traffic; do not drive over freshly disturbed ground, debris or abandoned objects; avoid being first on the road in the morning and do not follow military or police convoys closely.");
+  if (has("terrorism", "nsag")) parts.push("Avoid security forces' convoys, bases and checkpoints where you can; do not stop in open country or isolated settlements; turn back if the road is unusually empty or locals warn of trouble.");
+  if (has("abduction")) parts.push("Vary routes and timings, do not share movement plans openly, avoid predictable stops, and keep a duress word with the base.");
+  if (has("banditry", "road-robbery")) parts.push("Do not stop for roadblocks that are not clearly official, people waving down vehicles, or apparent accidents; keep doors locked and windows up; carry little cash and a decoy wallet; if stopped by armed men, comply and do not resist.");
+  if (has("intercommunal")) parts.push("Avoid grazing and watering areas and the places of recent clashes; give herds and armed herders a wide berth; seek local advice before entering contested villages.");
+  if (has("protest")) parts.push("Avoid gatherings, marches and the main squares and roads they use; plan detours and stay indoors at the expected times; keep a low profile and do not film or photograph protesters or police.");
+  if (level === "Moderate" || level === "Low" || has("opportunistic")) {
+    parts.push("Keep strong personal and situational awareness: car windows up and doors locked, valuables out of sight, no movement after dark, keep to busy, well-lit roads and avoid abandoned or isolated roads and shortcuts; park in guarded places and do not walk alone at night.");
+  }
+  return parts.join(" ") + seen;
 }
 
 let ready = new WeakSet<object>();
@@ -200,6 +288,9 @@ async function roadLine(env: Env, key: string, stops: { lat: number; lon: number
   return { line, approximate: true };
 }
 
+/** A protest announced, called or expected (not one that has happened). */
+const PROTEST_EXPECTED = /(planned|expected|called for|calls? for|announced|threaten(s|ed)? to (hold|stage)|set to (hold|stage)|will (hold|stage|march)|ahead of)[^.]{0,60}(protest|demonstration|march|strike|maandamano)|(protest|demonstration|march|maandamano)s? (planned|expected|called|announced)/i;
+
 /** Travel risk from the picture's past-week incidents (and those of the week before, from `older`). */
 export async function travelRisk(
   env: Env,
@@ -226,15 +317,17 @@ export async function travelRisk(
       corridors.push(rateCorridor(key, code, stops, line, approximate, risky, older, picture.escalations));
     }
   }
-  corridors.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  corridors.sort((a, b) => TRAVEL_ORDER.indexOf(a.level) - TRAVEL_ORDER.indexOf(b.level) || b.score - a.score || a.name.localeCompare(b.name));
   const shown = scope === "AFR" ? corridors.filter((c) => c.level !== "Low").slice(0, 10) : corridors;
 
   // Areas: the week's incidents by state or province.
-  const byArea = new Map<string, { place: string; country: string; score: number; week: number; tactics: Map<string, number> }>();
+  const byArea = new Map<string, { place: string; country: string; score: number; week: number; tactics: Map<string, number>; found: { threat: Threat; deaths: number; age?: number }[]; expected: boolean }>();
   for (const i of risky) {
     const place = i.place.split(", ").pop() || i.place;
     const k = `${place}|${i.country}`;
-    const a = byArea.get(k) ?? { place, country: i.country, score: 0, week: 0, tactics: new Map() };
+    const a = byArea.get(k) ?? { place, country: i.country, score: 0, week: 0, tactics: new Map<string, number>(), found: [] as { threat: Threat; deaths: number; age?: number }[], expected: false };
+    a.found.push({ threat: threatOf(i), deaths: i.deaths, age: i.age });
+    if (PROTEST_EXPECTED.test(`${i.tactic} ${i.details}`)) a.expected = true;
     a.score += weight(i.tactic) * (1 + Math.min(i.deaths, 20) / 5) * (i.age != null && i.age <= 2 ? 1.2 : 1);
     a.week++;
     a.tactics.set(i.tactic, (a.tactics.get(i.tactic) ?? 0) + 1);
@@ -244,17 +337,23 @@ export async function travelRisk(
   const areas: AreaRisk[] = [...byArea.values()]
     .sort((a, b) => b.score - a.score)
     .slice(0, 10)
-    .map((a) => ({
-      place: a.place, country: a.country, level: levelOf(a.score * 0.5), week: a.week, lastWeek: lastWeekOf.get(`${a.place}|${a.country}`) ?? 0,
-      threat: [...a.tactics].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "",
-    }));
+    .map((a) => {
+      const rated = rateThreats(a.score * 0.5, a.found, a.expected);
+      return {
+        place: a.place, country: a.country, level: rated.level, week: a.week, lastWeek: lastWeekOf.get(`${a.place}|${a.country}`) ?? 0,
+        threat: rated.threats[0] ? THREAT_LABEL[rated.threats[0]] : [...a.tactics].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "",
+        threats: rated.threats.filter((t) => t !== "other").map((t) => THREAT_LABEL[t]),
+        advice: advise(rated.level, rated.threats, false),
+      };
+    })
+    .sort((x, y) => TRAVEL_ORDER.indexOf(x.level) - TRAVEL_ORDER.indexOf(y.level));
   const all = [...shown.map((c) => c.level), ...areas.map((a) => a.level)];
   const overall = TRAVEL_ORDER.find((l) => all.includes(l)) ?? "Low";
   return {
     overall,
     corridors: shown,
     areas,
-    basis: `Incidents the Lens recorded within 10 km of each road over the past 7 days (trend against the 7 days before) and the escalations it flagged nearby. A road with no recorded incident is not necessarily safe: reporting is incomplete.`,
+    basis: `Incidents the Lens recorded within 10 km of each road over the past 7 days (trend against the 7 days before) and the escalations it flagged nearby. Roads and areas with roadside banditry or robbery, abductions, IEDs, terrorism, armed group activity, intense intercommunal violence, or protests reported or expected are rated Elevated or Critical; where only opportunistic crime away from the roads is reported, Low to Medium. A road with no recorded incident is not necessarily safe: reporting is incomplete.`,
   };
 }
 
@@ -273,14 +372,15 @@ export function rateCorridor(
   let score = 0;
   let deaths = 0;
   const threats = new Map<string, number>();
-  let roadThreat = false;
+  const found: { threat: Threat; deaths: number; age?: number }[] = [];
   for (const i of incidents) {
     const { off, at } = alongLine(line, i);
     if (off > 10) continue;
     const w = weight(i.tactic) * (1 + Math.min(i.deaths, 20) / 5) * (i.age != null && i.age <= 2 ? 1.25 : 1);
     score += w;
     deaths += i.deaths;
-    if (ROAD_TACTIC.test(i.tactic)) roadThreat = true;
+    // Near the road counts as on it for the threats the road can bring: within 10 km.
+    found.push({ threat: threatOf(i), deaths: i.deaths, age: i.age });
     threats.set(i.tactic, (threats.get(i.tactic) ?? 0) + 1);
     events.push({ at: Math.round(at), actor: i.actor, tactic: i.tactic, age: i.age ?? 0, deaths: i.deaths, place: i.place });
   }
@@ -292,8 +392,13 @@ export function rateCorridor(
     lastWeek++;
   }
   const near = escalations.filter((e) => alongLine(line, e).off <= 25);
-  for (const e of near) score += e.level === "critical" ? 6 : e.level === "elevated" ? 3 : 1;
-  const level = levelOf(score);
+  for (const e of near) {
+    score += e.level === "critical" ? 6 : e.level === "elevated" ? 3 : 1;
+    if (e.level === "critical" || e.level === "elevated") found.push({ threat: threatOf({ tactic: e.headline, details: e.summary }), deaths: 0, age: 0 });
+  }
+  const expected = near.some((e) => PROTEST_EXPECTED.test(`${e.headline} ${e.summary ?? ""}`)) || incidents.some((i) => alongLine(line, i).off <= 10 && PROTEST_EXPECTED.test(`${i.tactic} ${i.details}`));
+  const rated = rateThreats(score, found, expected);
+  const level = rated.level;
   const trend = score > lastScore * 1.3 + 1 ? "up" : score < lastScore * 0.7 - 1 ? "down" : "steady";
   const topThreats = [...threats].sort((a, b) => b[1] - a[1]).map(([t]) => t).filter((t) => t !== "Unspecified");
   return {
@@ -310,10 +415,10 @@ export function rateCorridor(
     week: events.length,
     lastWeek,
     deaths,
-    threats: topThreats.slice(0, 4),
+    threats: rated.threats.some((t) => t !== "other") ? rated.threats.filter((t) => t !== "other").map((t) => THREAT_LABEL[t]).slice(0, 4) : topThreats.slice(0, 4),
     events: events.sort((a, b) => a.at - b.at),
     escalations: near.map((e) => `${e.level}: ${e.headline}`),
-    advice: advise(level, topThreats, roadThreat),
+    advice: advise(level, rated.threats, true),
   };
 }
 
