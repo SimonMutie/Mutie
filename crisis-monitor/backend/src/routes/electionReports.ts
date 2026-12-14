@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
-import { addIncident, editIncidentField, EL_CATEGORIES, ensureIncidentStore, removeIncidents, storedIncidents, updateStoredIncidents, withIncident, type ElEvent } from "../lib/electionReport";
+import { addIncident, editIncidentField, EL_CATEGORIES, ensureIncidentStore, lastRefresh, refreshElectionIncidents, removeIncidents, seedStoreFromReports, storedIncidents, updateStoredIncidents, withIncident, type ElEvent } from "../lib/electionReport";
 import { applyElectionEdits, electionTexts, normaliseElection, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
 import { electionHtml, liveViolenceHtml } from "../lib/electionPage";
 import { maptilerKey } from "../lib/basemap";
@@ -26,15 +26,50 @@ electionReportsRouter.get("/", async (c) => c.json({ reports: await listElection
 
 const dayShift = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 /** The live political-violence section of the Kenya Election spotlight, from the curated incident store. */
+/** The live dashboard for a span of days, from the store: started from the reports written, read in every hour. */
+type Later = { waitUntil(p: Promise<unknown>): void };
+async function livePage(env: Env, origin: string, days: number, editable: boolean, ctx?: Later) {
+  const to = dayShift(0), from = dayShift(-(days - 1));
+  await ensureIncidentStore(env);
+  await seedStoreFromReports(env).catch(() => 0);
+  // Not brought up to date in the last hour (the schedule may not have reached it): do it now, in the background.
+  const last = await lastRefresh(env).catch(() => null);
+  if (ctx && (!last || Date.now() - Date.parse(last) > 3_600_000)) ctx.waitUntil(refreshElectionIncidents(env, { from: dayShift(-89), to, max: 40 }).catch((e) => console.error("[election-incidents]", e)));
+  const events = await storedIncidents(env, from, to);
+  const updatedAt = (await env.DB.prepare("SELECT MAX(updated_at) AS t FROM election_incidents").first<{ t: string | null }>())?.t ?? null;
+  const tileBase = (await maptilerKey(env).catch(() => null)) ? `${origin}/api/basemap/tile` : undefined;
+  return { from, to, updatedAt, incidents: events.length, html: liveViolenceHtml(events, from, to, { tileBase, editable, updatedAt }) };
+}
+const execCtx = (c: { executionCtx: Later }): Later | undefined => {
+  try {
+    return c.executionCtx;
+  } catch {
+    return undefined;
+  }
+};
 electionReportsRouter.get("/live", async (c) => {
   const days = Math.min(180, Math.max(7, Number(c.req.query("days")) || 60));
-  const to = dayShift(0), from = dayShift(-(days - 1));
-  await ensureIncidentStore(c.env);
-  const events = await storedIncidents(c.env, from, to);
-  const updatedAt = (await c.env.DB.prepare("SELECT MAX(updated_at) AS t FROM election_incidents").first<{ t: string | null }>())?.t ?? null;
-  const tileBase = (await maptilerKey(c.env).catch(() => null)) ? `${new URL(c.req.url).origin}/api/basemap/tile` : undefined;
   const editable = c.req.query("edit") === "1" && c.get("role") === "admin";
-  return c.json({ from, to, updatedAt, incidents: events.length, html: liveViolenceHtml(events, from, to, { tileBase, editable, updatedAt }) });
+  const out = await livePage(c.env, new URL(c.req.url).origin, days, editable, execCtx(c));
+  const share = await c.env.DB.prepare("SELECT token, days FROM election_live_shares WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 1").first<{ token: string; days: number }>();
+  return c.json({ ...out, share: share ? `/shared-election-live/${share.token}` : null });
+});
+/** Publishes the live dashboard (map and graphs) at a link anyone can open, kept current; one link at a time. */
+electionReportsRouter.post("/live/share", requireAdmin, async (c) => {
+  const p = z.object({ days: z.number().int().min(7).max(180) }).safeParse(await c.req.json().catch(() => ({})));
+  const days = p.success ? p.data.days : 60;
+  await ensureIncidentStore(c.env);
+  const now = new Date().toISOString();
+  await c.env.DB.prepare("UPDATE election_live_shares SET revoked_at = ? WHERE revoked_at IS NULL").bind(now).run();
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  await c.env.DB.prepare("INSERT INTO election_live_shares (token, days, created_by, created_at) VALUES (?,?,?,?)").bind(token, days, c.get("userId"), now).run();
+  return c.json({ path: `/shared-election-live/${token}` });
+});
+electionReportsRouter.delete("/live/share", requireAdmin, async (c) => {
+  await ensureIncidentStore(c.env);
+  await c.env.DB.prepare("UPDATE election_live_shares SET revoked_at = ? WHERE revoked_at IS NULL").bind(new Date().toISOString()).run();
+  return c.json({ ok: true });
 });
 /**
  * Corrections and removals from the spotlight (admins), straight into the store: the spotlight, and every report
@@ -182,6 +217,14 @@ electionReportsRouter.delete("/:id/share", requireAdmin, async (c) => {
 
 /** The published link: anyone with it, no account. */
 export const publicElectionReportsRouter = new Hono<{ Bindings: Env }>();
+/** The live dashboard's published link: the map and graphs as they stand now, for anyone with it. */
+publicElectionReportsRouter.get("/live/:token", async (c) => {
+  await ensureIncidentStore(c.env);
+  const s = await c.env.DB.prepare("SELECT days FROM election_live_shares WHERE token = ? AND revoked_at IS NULL").bind(c.req.param("token")).first<{ days: number }>();
+  if (!s) return c.json({ error: "This link is not active" }, 404);
+  const out = await livePage(c.env, new URL(c.req.url).origin, s.days, false, execCtx(c));
+  return c.json({ title: "Kenya 2027 · Political violence and incitement (live)", from: out.from, to: out.to, html: out.html });
+});
 publicElectionReportsRouter.get("/:token", async (c) => {
   await ensureElectionReportTables(c.env);
   const s = await c.env.DB.prepare("SELECT report_id FROM election_report_shares WHERE token = ? AND revoked_at IS NULL").bind(c.req.param("token")).first<{ report_id: string }>();
