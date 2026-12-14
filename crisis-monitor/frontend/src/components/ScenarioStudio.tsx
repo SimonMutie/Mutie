@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ProductSwitch } from "./DigestViewer";
+import StyleLibrary from "./StyleLibrary";
 import { api, type ScenarioContent, type ScenarioEdits, type ScenarioSpec, type ScenarioStudySummary, type ScenarioType, type ScenarioViewpoint } from "../api";
 
 /**
@@ -48,6 +49,7 @@ export default function ScenarioStudio({ isAdmin, onClose, onSwitch, initialCoun
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [panel, setPanel] = useState<null | "new" | "rewrite" | "edit">(null);
+  const [styleOpen, setStyleOpen] = useState(false);
   const [draft, setDraft] = useState<ScenarioSpec>(() => blankSpec(initialCountry && initialCountry !== "AFR" ? initialCountry : "KE"));
   const frame = useRef<HTMLIFrameElement>(null);
 
@@ -85,10 +87,10 @@ export default function ScenarioStudio({ isAdmin, onClose, onSwitch, initialCoun
     if (id) void open(id);
   }, [id, open]);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && !panel && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !panel && !styleOpen && onClose();
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [onClose, panel]);
+  }, [onClose, panel, styleOpen]);
 
   const nameOf = (code: string) => available.find((a) => a.code === code)?.name ?? code;
   const write = async () => {
@@ -213,6 +215,7 @@ export default function ScenarioStudio({ isAdmin, onClose, onSwitch, initialCoun
             <button style={btn(true)} disabled={!html} onClick={pdf} title="In the print window choose “Save as PDF” (A4, background graphics on)">PDF (as designed)</button>
             {isAdmin && <button style={btn(!!shareUrl)} disabled={!html || busy === "share"} onClick={() => void share()}>{shareUrl ? "Copy share link" : "Share link"}</button>}
             {isAdmin && shareUrl && <button style={btn()} onClick={() => void unshare()}>Unpublish</button>}
+{isAdmin && <button style={btn(styleOpen)} onClick={() => setStyleOpen(true)} title="What the platform has learned about how you write: your rewrites and the articles you admire. Add articles here.">House style</button>}
             <button style={btn()} onClick={onClose} aria-label="Close">✕</button>
           </span>
         </div>
@@ -227,6 +230,7 @@ export default function ScenarioStudio({ isAdmin, onClose, onSwitch, initialCoun
           </div>
         </div>
       </div>
+      {styleOpen && <StyleLibrary onClose={() => setStyleOpen(false)} />}
     </div>,
     document.body
   );
