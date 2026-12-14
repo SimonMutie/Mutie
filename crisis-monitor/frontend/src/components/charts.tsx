@@ -455,7 +455,7 @@ export interface TimelinePhase {
  */
 const TL = { axis: 190, card: 44, gap: 52, band: 14, lead: 40, stage: 408, cardW: 132, minGap: 21, rise: 56 };
 
-export function Timeline({ events: allEvents, start, end, label, today, countdown, onPick, picked, phases: allPhases = [] }: { events: TimelineEvent[]; start: string; end: string; label: string; today?: string; countdown?: { to: string; label: string }; onPick?: (id: string) => void; picked?: string | null; phases?: TimelinePhase[] }) {
+export function Timeline({ events: allEvents, start, end, label, today, todayNote, countdown, onPick, picked, phases: allPhases = [] }: { events: TimelineEvent[]; start: string; end: string; label: string; today?: string; /** Shown with "Today" on the marker, e.g. "239 days to polls". */ todayNote?: string; countdown?: { to: string; label: string }; onPick?: (id: string) => void; picked?: string | null; phases?: TimelinePhase[] }) {
   // Only what falls inside the window is drawn. A period that began before the window keeps its bar but not its
   // card (its card would sit at the edge, far from where it began); ranges and phases are cut at the edges.
   const events = useMemo(
@@ -623,7 +623,7 @@ export function Timeline({ events: allEvents, start, end, label, today, countdow
                   until {countdown.label}
                 </span>
               )}
-              <span className="vzt__now">Today</span>
+              <span className="vzt__now">Today{todayNote ? ` · ${todayNote}` : ""}</span>
             </div>
           )}
           <div className="vzt__axis" style={{ top: axisY }} />
