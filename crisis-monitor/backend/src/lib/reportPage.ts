@@ -1,4 +1,5 @@
 import { digestMap } from "./digestMap";
+import { attr, withEditing } from "./editMode";
 import { ACTOR_COLOR } from "./conflictPicture";
 import { PROVINCES } from "./conflictZones";
 import { attributionSvg, basemapSvg, mercatorFrame } from "./basemap";
@@ -699,7 +700,10 @@ ${field(1600, 900, { x: 900, y: 90, w: 620, h: 720 }, "land")}${field(1180, 1669
 const DOMAIN_COLOR: Record<string, string> = { Severe: "#b42318", Significant: "#e2611b", Moderate: "#e0b100", Negligible: "#3f8f5f" };
 const ALERT_COLOR: Record<string, string> = { Extreme: "#b42318", High: "#e2611b", Moderate: "#e0b100", Low: "#3f8f5f" };
 
-export function reportHtml(c: ReportContent, opts: { tileBase?: string } = {}): string {
+export function reportHtml(c: ReportContent, opts: { tileBase?: string; editable?: boolean } = {}): string {
+  const E = !!opts.editable;
+  const A = attr(E);
+  const CONFS = ["High", "Moderate", "Low"], CONF_COLS = CONFS.map((k) => CONF_COLOR[k as keyof typeof CONF_COLOR]);
   const s = c.stats;
   const periodWord = c.kind === "week" ? "week" : "month";
   const Kind = c.kind === "week" ? "Weekly" : "Monthly";
@@ -710,7 +714,7 @@ export function reportHtml(c: ReportContent, opts: { tileBase?: string } = {}): 
   const arrow = (t: string) => (t === "up" ? `<b class="ar up" title="rising">▲</b>` : t === "down" ? `<b class="ar down" title="easing">▼</b>` : `<b class="ar eq" title="steady">▶</b>`);
   let sec = 0;
   const opener = (id: string, kicker: string, title: string, lead = "") =>
-    `<header class="op" id="${id}"><span class="no">${String(++sec).padStart(2, "0")}</span><div><span class="kick">${esc(kicker)}</span><h2>${title}</h2>${lead ? `<p class="lead">${lead}</p>` : ""}</div></header>`;
+    `<header class="op" id="${id}"><span class="no">§§${(sec++, "")}</span><div><span class="kick">${esc(kicker)}</span><h2>${title}</h2>${lead ? `<p class="lead">${lead}</p>` : ""}</div></header>`;
   const targetOf = (t: string) => {
     if (t === "overview" || t === "stats" || t === "neighbours" || t === "outlook" || t === "regions" || t === "map") return `#${t}`;
     const art = /^article:(\d+)$/.exec(t);
@@ -756,11 +760,11 @@ export function reportHtml(c: ReportContent, opts: { tileBase?: string } = {}): 
   const bluf = `<section class="sec exec" id="summary">
 <div class="exhd"><span>${afrilensMark(20)} AFRILENS · STRATEGIC ${esc(Kind.toUpperCase())} ANALYSIS · ${esc(c.countryName.toUpperCase())}</span><span>${esc(span(c.from, c.to).toUpperCase())}</span></div>
 <span class="kick">Executive summary</span>
-<h2 class="extitle">${esc(c.title)}</h2>
-<div class="exprose">${prose.map((p, k) => `<p${k === 0 ? ' class="dc"' : ""}>${esc(p)}</p>`).join("")}</div>
+<h2 class="extitle"${A.edit("title")}>${esc(c.title)}</h2>
+<div class="exprose">${(E && prose.length < 3 ? [...prose, ""] : prose).map((p, k) => `<p${k === 0 ? ' class="dc"' : ""}${A.edit(`executiveSummary.${k}`)}>${esc(p)}</p>`).join("")}</div>
 <div class="exfoot">
 <div class="exstats"><h4>KEY STATISTICS · THIS ${periodWord.toUpperCase()} AGAINST THE ${periodWord.toUpperCase()} BEFORE</h4>${kpiHtml}</div>
-<div class="exrisk"><h4>OVERALL RISK RATING</h4><div class="exlv">${levelChip(c.overall, true)}${move(c.overall, c.prevOverall)}</div>
+<div class="exrisk"><h4>OVERALL RISK RATING</h4><div class="exlv">${E ? `<span class="lvl big" style="--l:${LEVEL_COLOR[c.overall]}"${A.cycle("overall", c.overall, RISK_LEVELS, undefined, RISK_LEVELS.map((l) => LEVEL_COLOR[l]))}>${esc(c.overall)}</span>` : levelChip(c.overall, true)}${move(c.overall, c.prevOverall)}</div>
 ${dist.length ? `<div class="exdist">${dist.map((x) => `<i style="--l:${LEVEL_COLOR[x.l]};--w:${f((x.n / totalR) * 100)}%" title="${esc(`${x.n} region${x.n === 1 ? "" : "s"} ${x.l}`)}"></i>`).join("")}</div><div class="exdk">${dist.map((x) => `<span><b style="color:${LEVEL_COLOR[x.l]}">■</b> ${x.n} ${esc(x.l)}</span>`).join("")}</div>` : ""}
 <p>The country is rated at the level of its most dangerous region; the regions above are rated on the same scale (Annex B).</p></div>
 </div>
@@ -787,7 +791,7 @@ ${hl ? `<div class="hlframe rv">${hl}</div>` : ""}
 
   // The period in brief.
   const overviewSec = c.overview?.length
-    ? `<section class="sec ovw">${opener("overview", "Politics, economy, humanitarian, international", `The ${periodWord} in brief`)}<div class="ovcols">${c.overview.map((p, i) => `<p${i === 0 ? ' class="dc"' : ""}>${esc(p)}</p>`).join("")}</div></section>`
+    ? `<section class="sec ovw">${opener("overview", "Politics, economy, humanitarian, international", `The ${periodWord} in brief`)}<div class="ovcols">${c.overview.map((p, i) => `<p${i === 0 ? ' class="dc"' : ""}${A.edit(`overview.${i}`)}>${esc(p)}</p>`).join("")}</div></section>`
     : "";
 
   // Statistics.
@@ -807,19 +811,25 @@ ${c.trend ? `<div class="panel rv wide"><h4>THE LONGER VIEW · ${c.kind === "wee
 
   // Strategic analysis.
   const articles = c.articles
-    .map((a) => {
+    .map((a, ai) => {
       const used = new Set<number>();
-      const paras = a.paragraphs.filter(Boolean).map((p, k) => `<p${k === 0 ? ' class="dc"' : ""}>${cite(p, sources, used)}</p>`).join("");
-      const refl = a.reflections.filter(Boolean).map((r) => `<li>${cite(r, sources, used)}</li>`).join("");
+      // Editing keeps every paragraph (even empty) at its own place, and shows citations as typed: [n].
+      const paras = E
+        ? a.paragraphs.map((p, k) => `<p${k === 0 ? ' class="dc"' : ""}${A.edit(`articles.${ai}.paragraphs.${k}`)}>${esc(p)}</p>`).join("")
+        : a.paragraphs.filter(Boolean).map((p, k) => `<p${k === 0 ? ' class="dc"' : ""}>${cite(p, sources, used)}</p>`).join("");
+      const refl = E
+        ? a.reflections.map((r, k) => `<li${A.edit(`articles.${ai}.reflections.${k}`)}>${esc(r)}</li>`).join("")
+        : a.reflections.filter(Boolean).map((r) => `<li>${cite(r, sources, used)}</li>`).join("");
       const notes = [...used].sort((x, y) => x - y).map((n) => sources.find((x) => x.n === n)!).filter(Boolean);
-      return `<article class="art rv" id="${esc(a.id)}"><div class="ahd"><span class="akick">${esc(a.kicker)}</span><span class="cf" style="--c:${CONF_COLOR[a.confidence]}">${esc(a.confidence)} confidence</span></div><h3>${esc(a.title)}</h3>
-${a.highlights?.length ? `<div class="ahl"><span class="tag">HIGHLIGHTS</span><ul>${a.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul></div>` : ""}
+      const hls = E ? [...(a.highlights ?? []), ...(a.highlights?.length ? [] : ["", ""])] : a.highlights ?? [];
+      return `<article class="art rv" id="${esc(a.id)}"${A.move(`art:${a.id}`)}><div class="ahd"><span class="akick"${A.edit(`articles.${ai}.kicker`)}>${esc(a.kicker)}</span><span class="cf" style="--c:${CONF_COLOR[a.confidence]}"${A.cycle(`articles.${ai}.confidence`, a.confidence, CONFS, undefined, CONF_COLS, " confidence")}>${esc(a.confidence)} confidence</span></div><h3${A.edit(`articles.${ai}.title`)}>${esc(a.title)}</h3>
+${hls.length ? `<div class="ahl"><span class="tag">HIGHLIGHTS</span><ul>${hls.map((h, k) => `<li${A.edit(`articles.${ai}.highlights.${k}`)}>${esc(h)}</li>`).join("")}</ul></div>` : ""}
 <div class="abody">${paras || `<p class="none">To be written by the analyst.</p>`}</div>
 ${refl ? `<aside class="refl"><span class="tag">ANALYTIC REFLECTIONS</span><ul>${refl}</ul></aside>` : ""}
 ${notes.length ? `<ol class="fns">${notes.map((x) => `<li id="src-${x.n}" value="${x.n}"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.outlet)}, ${esc(longDay(x.day))}: ${esc(x.title)}</a></li>`).join("")}</ol>` : ""}</article>`;
     })
     .join("");
-  const contextSec = `<section class="sec ctx">${opener("context", "Assessment", "Strategic analysis", `What the ${periodWord}'s events mean: the dynamics behind them, the patterns they form and where they are heading. Judgements use the estimative scale above; numbers in superscript are the sources.`)}${articles}</section>`;
+  const contextSec = `<section class="sec ctx">${opener("context", "Assessment", "Strategic analysis", `What the ${periodWord}'s events mean: the dynamics behind them, the patterns they form and where they are heading. Judgements use the scale in Annex B; numbers in superscript are the sources.`)}${articles}</section>`;
 
   // Regions.
   const matrix = c.matrix.rows.length
@@ -841,12 +851,13 @@ ${notes.length ? `<ol class="fns">${notes.map((x) => `<li id="src-${x.n}" value=
     .map((r, i) => {
       const total = Math.max(1, r.categories.reduce((x, k) => x + k.n, 0));
       // Banner map, then a strip of figures, then the prose in justified columns: no blank space anywhere.
-      const paras = splitParas(r.note);
-      return `<article class="reg rv" id="reg-${slug(r.name)}">
-<div class="rhd"><h3>${esc(r.name)}</h3>${levelChip(r.level)}${move(r.level, r.prevLevel)}${r.headline ? `<span class="rhl">${esc(r.headline)}</span>` : ""}</div>
+      const paras = E && !r.note ? [""] : splitParas(r.note);
+      const ri = i;
+      return `<article class="reg rv" id="reg-${slug(r.name)}"${A.move(`reg:${r.name}`)}>
+<div class="rhd"><h3>${esc(r.name)}</h3>${E ? `<span class="lvl" style="--l:${LEVEL_COLOR[r.level]}"${A.cycle(`regions.${ri}.level`, r.level, RISK_LEVELS, undefined, RISK_LEVELS.map((l) => LEVEL_COLOR[l]))}>${esc(r.level)}</span>` : levelChip(r.level)}${move(r.level, r.prevLevel)}${r.headline || E ? `<span class="rhl"${A.edit(`regions.${ri}.headline`)}>${esc(r.headline)}</span>` : ""}</div>
 <div class="rmw">${regionMapSvg(r, c.country, i, opts.tileBase)}</div>
 <div class="rstrip"><div><b>${r.cur}</b><span>incidents</span>${delta(r.cur, r.prev)}</div><div><b>${r.deaths}</b><span>killed</span>${delta(r.deaths, r.prevDeaths)}</div><div class="rsp">${sparkSvg(r.series, LEVEL_COLOR[r.level])}<span>${c.kind === "week" ? "incidents day by day" : "incidents week by week"}</span></div><div class="rmix"><div class="rcat">${r.categories.map((k) => `<i style="--w:${f((k.n / total) * 100)}%;--c:${CATEGORY_STYLE[k.code]?.color ?? "#9ca3af"}" title="${esc(`${CATEGORY_STYLE[k.code]?.label}: ${k.n}`)}"></i>`).join("")}</div><div class="rcl">${r.categories.slice(0, 4).map((k) => `<span><i style="--c:${CATEGORY_STYLE[k.code]?.color}"></i>${esc(CATEGORY_STYLE[k.code]?.label)} ${k.n}</span>`).join("")}</div></div></div>
-<div class="rprose">${r.stat ? `<p class="rst"><b>Statistics.</b> ${esc(r.stat)}</p>` : ""}${paras.length ? paras.map((p) => `<p>${esc(p)}</p>`).join("") : `<p class="none">Note to be written by the analyst.</p>`}${r.outlook ? `<p class="rol"><b>Outlook.</b> ${esc(r.outlook)}</p>` : ""}${r.places.length ? `<p class="rpl"><b>Most active:</b> ${esc(r.places.join(" · "))}</p>` : ""}</div></article>`;
+<div class="rprose">${r.stat ? `<p class="rst"><b>Statistics.</b> ${esc(r.stat)}</p>` : ""}${paras.length ? paras.map((p, k) => `<p${A.edit(`regions.${ri}.notep.${k}`)}>${esc(p)}</p>`).join("") : `<p class="none">Note to be written by the analyst.</p>`}${r.outlook || E ? `<p class="rol"><b>Outlook.</b> <span${A.edit(`regions.${ri}.outlook`)}>${esc(r.outlook)}</span></p>` : ""}${r.places.length ? `<p class="rpl"><b>Most active:</b> ${esc(r.places.join(" · "))}</p>` : ""}</div></article>`;
     })
     .join("");
   const others = c.otherRegions.length
@@ -859,22 +870,22 @@ ${matrix}${regionCards}${others}</section>`;
   // The neighbourhood.
   const nb = c.neighbours;
   const neighboursSec = nb
-    ? `<section class="sec ctx">${opener("neighbours", "Regional context", "The neighbourhood", `The development next door that matters most for ${esc(c.countryName)}.`)}<article class="art rv"><h3>${esc(nb.title)}</h3><div class="abody">${nb.paragraphs.map((p, k) => `<p${k === 0 ? ' class="dc"' : ""}>${esc(p)}</p>`).join("")}</div>${nb.reflections.length ? `<aside class="refl"><span class="tag">WHAT IT MEANS FOR ${esc(c.countryName.toUpperCase())}</span><ul>${nb.reflections.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></aside>` : ""}</article></section>`
+    ? `<section class="sec ctx">${opener("neighbours", "Regional context", "The neighbourhood", `The development next door that matters most for ${esc(c.countryName)}.`)}<article class="art rv"><h3${A.edit("neighbours.title")}>${esc(nb.title)}</h3><div class="abody">${nb.paragraphs.map((p, k) => `<p${k === 0 ? ' class="dc"' : ""}${A.edit(`neighbours.paragraphs.${k}`)}>${esc(p)}</p>`).join("")}</div>${nb.reflections.length ? `<aside class="refl"><span class="tag">WHAT IT MEANS FOR ${esc(c.countryName.toUpperCase())}</span><ul>${nb.reflections.map((r, k) => `<li${A.edit(`neighbours.reflections.${k}`)}>${esc(r)}</li>`).join("")}</ul></aside>` : ""}</article></section>`
     : "";
 
   // Outlook.
   const domains = c.domains?.length
     ? `<div class="doms">${c.domains
-        .map((d, i) => `<div class="dom rv" style="--i:${i};--d:${DOMAIN_COLOR[d.level] ?? "#e0b100"}"><div class="dball"><span>${esc(d.domain)}</span>${arrow(d.trend)}</div><b class="dlv">${esc(d.level)}</b><p>${esc(d.note)}</p></div>`)
+        .map((d, i) => `<div class="dom rv" style="--i:${i};--d:${DOMAIN_COLOR[d.level] ?? "#e0b100"}"><div class="dball"><span>${esc(d.domain)}</span>${E ? `<b class="ar"${A.cycle(`domains.${i}.trend`, d.trend, ["up", "steady", "down"], ["▲", "▶", "▼"])}>${d.trend === "up" ? "▲" : d.trend === "down" ? "▼" : "▶"}</b>` : arrow(d.trend)}</div><b class="dlv"${A.cycle(`domains.${i}.level`, d.level, ["Severe", "Significant", "Moderate", "Negligible"], undefined, ["#b42318", "#e2611b", "#e0b100", "#3f8f5f"])}>${esc(d.level)}</b><p${A.edit(`domains.${i}.note`)}>${esc(d.note)}</p></div>`)
         .join("")}</div><div class="mxk dk">${Object.entries(DOMAIN_COLOR).map(([k, v]) => `<span><i style="--l:${v}"></i>${k}</span>`).join("")}<span>▲ rising · ▶ steady · ▼ easing</span></div>`
     : "";
   const calendar = c.calendar?.length
-    ? `<div class="panel rv wide"><h4>THE ${periodWord.toUpperCase()} AHEAD · SECURITY CALENDAR</h4><table class="cal"><thead><tr><th>Date</th><th>Event</th><th>Why it matters</th><th>Alert</th></tr></thead><tbody>${c.calendar.map((x) => `<tr><td><b>${esc(x.date)}</b></td><td>${esc(x.event)}</td><td>${esc(x.note)}</td><td><span class="lvl" style="--l:${ALERT_COLOR[x.alert]}">${esc(x.alert)}</span></td></tr>`).join("")}</tbody></table></div>`
+    ? `<div class="panel rv wide"><h4>THE ${periodWord.toUpperCase()} AHEAD · SECURITY CALENDAR</h4><table class="cal"><thead><tr><th>Date</th><th>Event</th><th>Why it matters</th><th>Alert</th></tr></thead><tbody>${c.calendar.map((x, i) => `<tr><td><b${A.edit(`calendar.${i}.date`)}>${esc(x.date)}</b></td><td${A.edit(`calendar.${i}.event`)}>${esc(x.event)}</td><td${A.edit(`calendar.${i}.note`)}>${esc(x.note)}</td><td><span class="lvl" style="--l:${ALERT_COLOR[x.alert]}"${A.cycle(`calendar.${i}.alert`, x.alert, ["Low", "Moderate", "High", "Extreme"], undefined, ["#3f8f5f", "#e0b100", "#e2611b", "#b42318"])}>${esc(x.alert)}</span></td></tr>`).join("")}</tbody></table></div>`
     : "";
   const outlookSec = `<section class="sec">${opener("outlook", `Next ${periodWord}`, "Outlook")}
 ${domains ? `<h4 class="sub">THREAT OUTLOOK BY DOMAIN</h4>${domains}` : ""}
-${c.outlook ? `<div class="outl rv"><p>${esc(c.outlook)}</p></div>` : ""}
-${c.indicators.length ? `<div class="ind rv"><h4>INDICATORS AND WARNINGS TO WATCH</h4><ul>${c.indicators.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+${c.outlook || E ? `<div class="outl rv"><p${A.edit("outlook")}>${esc(c.outlook)}</p></div>` : ""}
+${c.indicators.length || E ? `<div class="ind rv"><h4>INDICATORS AND WARNINGS TO WATCH</h4><ul>${(E ? [...c.indicators, ""] : c.indicators).map((x, i) => `<li${A.edit(`indicators.${i}`)}>${esc(x)}</li>`).join("")}</ul></div>` : ""}
 ${calendar}
 </section>`;
 
@@ -907,9 +918,20 @@ ${calendar}
 <p class="meth">${c.edited ? `Edited by the analyst on ${esc(longDay(c.edited.at.slice(0, 10)))}. ` : ""}Issued ${esc(longDay(c.generatedAt.slice(0, 10)))}.</p>
 <p class="brand">Afrilens Consulting · Nairobi · afrilensconsulting.com</p></section>`;
 
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Strategic ${Kind} Analysis — ${esc(c.countryName)} — ${esc(span(c.from, c.to))}</title>
+  // The movable sections, in the analyst's order (if set), each with its move handle when editing.
+  const movable: Record<string, string> = { map: mapSec, overview: overviewSec, stats: statsSec, context: contextSec, regions: regionsSec, neighbours: neighboursSec, outlook: outlookSec };
+  const order = [...(c.sectionOrder ?? []).filter((k) => k in movable), ...Object.keys(movable).filter((k) => !(c.sectionOrder ?? []).includes(k))];
+  const body = order
+    .filter((k) => movable[k])
+    .map((k) => movable[k].replace(/^<section class="([^"]*)"/, `<section class="$1"${A.move(`sec:${k}`)}`))
+    .join("");
+  const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Strategic ${Kind} Analysis — ${esc(c.countryName)} — ${esc(span(c.from, c.to))}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
-<style>${CSS}${CSS2}</style></head><body><main>${cover}${bluf}${mapSec}${overviewSec}${statsSec}${contextSec}${regionsSec}${neighboursSec}${outlookSec}${log}${defs}${closing}</main></body></html>`;
+<style>${CSS}${CSS2}</style></head><body><main>${cover}${bluf}${body}${log}${defs}${closing}</main></body></html>`;
+  // Sections numbered in the order they appear.
+  let n = 0;
+  const numbered = page.replace(/§§/g, () => String(++n).padStart(2, "0"));
+  return E ? withEditing(numbered) : numbered;
 }
 
 export const CSS2 = `
