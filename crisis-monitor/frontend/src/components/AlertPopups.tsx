@@ -1,4 +1,6 @@
 import { EscalationMap } from "./EscalationMap";
+import { viewerIsAdmin } from "../viewer";
+import { playAlertSound, repeatEvery, type AlertSoundName } from "../alertSounds";
 import { useEffect, useRef, useState } from "react";
 import { api, type AlertItem, type BroadcastMessage, type EscalationIncident } from "../api";
 import IncidentMiniMap, { focusZoom } from "./IncidentMiniMap";
@@ -26,46 +28,6 @@ const soundOn = () => {
 
 let audio: AudioContext | null = null;
 
-/** The aid-worker alert's own sound (13 Dec 2026): a bright bell-like rising call, three notes then a long high one,
- *  unlike the Critical siren or the Elevated two-tone, so it is recognised before the card is read. */
-function aidChime(onNote?: () => void) {
-  const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) return;
-  try {
-    audio = audio ?? new Ctx();
-    const ctx = audio;
-    void ctx.resume();
-    const notes: [number, number][] = [
-      [784, 0.18],
-      [988, 0.18],
-      [1175, 0.18],
-      [1568, 0.55],
-    ];
-    let t = ctx.currentTime;
-    notes.forEach(([hz, len], i) => {
-      for (const [mult, vol] of [
-        [1, 0.11],
-        [2.01, 0.035],
-      ] as const) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "triangle";
-        osc.frequency.value = hz * mult;
-        gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.exponentialRampToValueAtTime(vol, t + 0.012);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + len * 1.6);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(t);
-        osc.stop(t + len * 1.7);
-      }
-      if (onNote) setTimeout(onNote, (t - ctx.currentTime) * 1000);
-      t += len;
-      void i;
-    });
-  } catch {
-    /* audio not available */
-  }
-}
 /** Plays the tone for a level. Fails silently when the browser has not yet allowed audio. */
 function beep(level: AlertItem["level"], onNote?: () => void) {
   const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -150,25 +112,29 @@ export default function AlertPopups({
     const al = liveMessage.payload as AlertItem;
     if (!al?.id || seen.current.has(al.id)) return;
     seen.current.add(al.id);
+    // A client's own alert (its escalation profile) reaches the live socket of Afrilens admins too: it is the
+    // client's, not the platform's, so it does not open here.
+    if (viewerIsAdmin() && al.metric_snapshot?.clientId) return;
     if (alertsPaused()) return; // peace of mind: nothing opens, nothing sounds
     setCards((prev) => [al, ...prev].slice(0, 4));
   }, [liveMessage]);
 
   // The sound repeats until every open card has been silenced or dismissed.
   // An alert involving aid or NGO staff sounds first, with its own chime.
-  const rank = (c: AlertItem) => (c.metric_snapshot?.aidWorkers ? 0 : c.level === "critical" ? 1 : 2);
+  // A client's own criteria can carry their own sound (alertSounds.ts).
+  const rank = (c: AlertItem) => (c.metric_snapshot?.aidWorkers ? 0 : c.metric_snapshot?.sound && c.metric_snapshot.sound !== "standard" ? 1 : c.level === "critical" ? 2 : 3);
   const loudest = cards.filter((c) => !silenced.has(c.id)).sort((a, b) => rank(a) - rank(b))[0];
   const loudestId = loudest?.id;
   const loudestLevel = loudest?.level;
-  const loudestAid = !!loudest?.metric_snapshot?.aidWorkers;
+  const loudestSound: AlertSoundName | undefined = loudest?.metric_snapshot?.sound ?? (loudest?.metric_snapshot?.aidWorkers ? "aid" : undefined);
   useEffect(() => {
     if (!loudestId || !loudestLevel || paused || !sound) return;
     const blink = () => setPulse((n) => n + 1);
-    const play = () => (loudestAid ? aidChime(blink) : beep(loudestLevel, blink));
-    play();
-    const t = setInterval(play, loudestAid ? 3000 : loudestLevel === "critical" ? 2600 : 3200);
+    const ring = () => playAlertSound(loudestSound, loudestLevel, blink);
+    ring();
+    const t = setInterval(ring, repeatEvery(loudestSound, loudestLevel));
     return () => clearInterval(t);
-  }, [loudestId, loudestLevel, loudestAid, paused, sound]);
+  }, [loudestId, loudestLevel, loudestSound, paused, sound]);
   // Pausing alerts closes whatever is open.
   useEffect(() => {
     if (paused) setCards([]);
@@ -207,6 +173,11 @@ export default function AlertPopups({
                   AID WORKERS
                 </span>
               )}
+              {snap?.matched?.map((m) => (
+                <span key={m} title="One of your own alert criteria" style={{ background: "#0f766e", color: "#fff", fontWeight: 700, fontSize: 10.5, padding: "2px 7px", borderRadius: 4 }}>
+                  {m}
+                </span>
+              ))}
               {snap?.abduction && (
                 <span style={{ background: "#7c3aed", color: "#fff", fontWeight: 800, fontSize: 10.5, letterSpacing: "0.08em", padding: "2px 7px", borderRadius: 4 }}>ABDUCTION</span>
               )}
