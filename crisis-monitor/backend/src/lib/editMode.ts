@@ -27,7 +27,10 @@ body.editing{padding-top:58px}
 .edmv{position:absolute;top:8px;right:8px;z-index:20;display:flex;gap:4px}.edmv button{width:30px;height:28px;border-radius:6px;border:1px solid #c9a227;background:#0d1b2a;color:#f3d77a;font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)}.edmv button:hover{background:#c9a227;color:#0d1b2a}
 .edmv i{font:700 10px Inter,system-ui,sans-serif;letter-spacing:.12em;color:#8a6d00;background:#fff8e6;border:1px solid #e9d48a;border-radius:6px;padding:6px 8px;font-style:normal;text-transform:uppercase}
 .editing .rv,.editing .pop,.editing .barx,.editing .grow{animation:none!important}
-.edmoved{animation:edflash 1s ease-out}@keyframes edflash{from{box-shadow:0 0 0 4px #c9a227}}
+.edmoved{animation:edflash 1s ease-out}
+.editing [data-ev]{cursor:pointer}.editing [data-ev].edgone{opacity:.12}.editing tr.edgone td{opacity:.4;text-decoration:line-through}.editing tr.edgone td:last-child{opacity:1;text-decoration:none}
+.edrm{width:28px;height:26px;border-radius:6px;border:1px solid #d9a3a3;background:#fff5f5;color:#b42318;font-weight:800;cursor:pointer}.edrm:hover{background:#b42318;color:#fff}tr.edgone .edrm{background:#3f8f5f;border-color:#3f8f5f;color:#fff}
+.edcount{color:#f3d77a!important;flex:none!important;font-weight:700}@keyframes edflash{from{box-shadow:0 0 0 4px #c9a227}}
 `;
 
 export const EDIT_SCRIPT = `
@@ -64,6 +67,19 @@ export const EDIT_SCRIPT = `
     function flash(){el.classList.remove('edmoved');void el.offsetWidth;el.classList.add('edmoved');el.scrollIntoView({block:'nearest',behavior:'smooth'});}
     el.insertBefore(h,el.firstChild);
   });
+  // Incidents the analyst removes: the dot fades, the log row is struck through; saved with the rest.
+  var removed={};
+  var count=document.createElement('span');count.className='edcount';
+  function toggle(id){
+    removed[id]=!removed[id];
+    document.querySelectorAll('[data-ev="'+id+'"],[data-evrow="'+id+'"]').forEach(function(n){n.classList.toggle('edgone',!!removed[id]);});
+    document.querySelectorAll('[data-remove="'+id+'"]').forEach(function(b){b.textContent=removed[id]?'↺':'✕';b.title=removed[id]?'Keep this incident':'Remove this incident';});
+    var n=Object.keys(removed).filter(function(k){return removed[k];}).length;
+    count.textContent=n?n+' incident'+(n===1?'':'s')+' to remove':'';
+  }
+  document.querySelectorAll('[data-ev]').forEach(function(el){el.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();toggle(el.dataset.ev);});});
+  document.querySelectorAll('[data-remove]').forEach(function(el){el.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();toggle(el.dataset.remove);});});
+  if(document.querySelector('[data-ev],[data-remove]')){bar.querySelector('span').textContent+=' · click a dot or ✕ in the incident log to remove an incident';bar.insertBefore(count,bar.querySelector('button'));}
   bar.addEventListener('click',function(e){
     var a=e.target&&e.target.dataset&&e.target.dataset.a;if(!a)return;
     if(a==='cancel'){parent.postMessage({type:'lens-edit-cancel'},'*');return;}
@@ -72,7 +88,7 @@ export const EDIT_SCRIPT = `
     document.querySelectorAll('[data-cycle]').forEach(function(el){cycles[el.dataset.cycle]=el.dataset.value;});
     document.querySelectorAll('[data-move]').forEach(function(el){var m=el.dataset.move,k=m.split(':')[0],v=m.slice(k.length+1);(order[k]=order[k]||[]).push(v);});
     e.target.textContent='Saving…';e.target.disabled=true;
-    parent.postMessage({type:'lens-edit-save',edits:edits,cycles:cycles,order:order},'*');
+    parent.postMessage({type:'lens-edit-save',edits:edits,cycles:cycles,order:order,removed:Object.keys(removed).filter(function(k){return removed[k];})},'*');
   });
   window.addEventListener('message',function(e){
     if(!e.data||e.data.type!=='lens-edit-failed')return;
