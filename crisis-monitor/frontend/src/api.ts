@@ -303,6 +303,10 @@ export interface AlertItem {
     abduction?: boolean;
     /** A flagged non-armed event (an aid-worker crash, a criminal abduction). */
     situationId?: string;
+    /** A client's own alert: its sound and the names of its criteria that matched (lib/clientEscalation.ts). */
+    sound?: "standard" | "aid" | "siren" | "bell" | "pulse";
+    matched?: string[];
+    clientId?: string;
     criteriaMet?: string[];
     indicators?: string[];
     sourceCount?: number;
@@ -2535,6 +2539,11 @@ export const api = {
     > & { default_filters?: Record<string, string> | null }
   ) => req<MapDefaultSettings>("/api/map-settings", { method: "PATCH", body: JSON.stringify(data) }),
   listClientAccounts: (clientId: string) => req<AuthUser[]>(`/api/clients/${clientId}/accounts`),
+  /** A client's own definition of escalation (Admin → client → Escalation). */
+  getEscalationProfile: (clientId: string) => req<EscalationProfileResponse>(`/api/clients/${clientId}/escalation-profile`),
+  saveEscalationProfile: (clientId: string, profile: EscalationProfile) =>
+    req<{ profile: EscalationProfile; custom: boolean }>(`/api/clients/${clientId}/escalation-profile`, { method: "PUT", body: JSON.stringify(profile) }),
+  resetEscalationProfile: (clientId: string) => req<{ profile: EscalationProfile; custom: boolean }>(`/api/clients/${clientId}/escalation-profile`, { method: "DELETE" }),
   createClientAccount: (clientId: string, data: { username: string; password: string; display_name?: string; read_only?: boolean }) =>
     req<AuthUser>(`/api/clients/${clientId}/accounts`, { method: "POST", body: JSON.stringify(data) }),
   updateClientAccount: (clientId: string, userId: string, data: { is_client_admin?: boolean; display_name?: string; read_only?: boolean; disabled?: boolean }) =>
@@ -3609,4 +3618,43 @@ export interface Lesson {
   active: boolean;
   uses: number;
   createdAt: string;
+}
+
+
+/** A client's own definition of escalation (backend lib/escalationProfile.ts). */
+export type AlertSound = "standard" | "aid" | "siren" | "bell" | "pulse";
+export interface ProfileCircle {
+  name: string;
+  lat: number;
+  lng: number;
+  radiusKm: number;
+}
+export interface ProfileCriterion {
+  id: string;
+  name: string;
+  level: "elevated" | "critical";
+  sound: AlertSound;
+  categories: string[];
+  subcategories: string[];
+  keywords: string[];
+  countries: string[];
+  areas: ProfileCircle[];
+  minDeaths: number;
+  minSources: number;
+  enabled: boolean;
+}
+export interface EscalationProfile {
+  areas: { countries: string[]; circles: ProfileCircle[] };
+  categories: string[];
+  deadlyCrime: boolean;
+  thresholds: { criticalDeaths: number; elevatedDeaths: number; elevatedSources: number; criticalPostureCount: number };
+  alwaysFlag: { abductions: boolean; aidWorkers: boolean; keywords: string[]; keywordLevel: "elevated" | "critical" };
+  criteria: ProfileCriterion[];
+}
+export interface EscalationProfileResponse {
+  profile: EscalationProfile;
+  custom: boolean;
+  defaults: EscalationProfile;
+  sounds: AlertSound[];
+  categories: string[];
 }
