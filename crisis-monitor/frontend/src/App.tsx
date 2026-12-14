@@ -40,6 +40,7 @@ const RegionalSpotlight = lazyView(() => import("./components/RegionalSpotlight"
 const PublicSpotlightView = lazyView(() => import("./components/PublicSpotlightView"));
 const SharedReport = lazyView(() => import("./components/SharedReport"));
 const SharedDigest = lazyView(() => import("./components/SharedDigest"));
+const SharedAssessment = lazyView(() => import("./components/SharedAssessment"));
 const DutyOfCareView = lazyView(() => import("./components/duty/DutyOfCareView"));
 const DutyAlertPopups = lazyView(() => import("./components/duty/DutyAlertPopups"));
 
@@ -80,6 +81,12 @@ function usePublicDigestToken(): string | null {
   return match ? match[1] : null;
 }
 
+/** A weekly or monthly assessment, opened by its published link (/shared-assessment/<token>). */
+function usePublicAssessmentToken(): string | null {
+  const match = /^\/shared-assessment\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
+  return match ? match[1] : null;
+}
+
 /** One published visual, opened by its link (/visual/<token>). */
 function usePublicVisualToken(): string | null {
   const match = /^\/visual\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
@@ -116,6 +123,7 @@ export default function App() {
   const sharedDashboardToken = usePublicShareToken();
   const sharedReportToken = usePublicReportToken();
   const sharedDigestToken = usePublicDigestToken();
+  const sharedAssessmentToken = usePublicAssessmentToken();
   const sharedVisualToken = usePublicVisualToken();
   const sharedPoiToken = usePublicPoiToken();
   const sharedMapToken = usePublicMapToken();
@@ -264,6 +272,14 @@ export default function App() {
     return (
       <Suspense fallback={viewLoadingFallback}>
         <SharedVisual token={sharedVisualToken} />
+      </Suspense>
+    );
+  }
+
+  if (sharedAssessmentToken) {
+    return (
+      <Suspense fallback={viewLoadingFallback}>
+        <SharedAssessment token={sharedAssessmentToken} />
       </Suspense>
     );
   }
