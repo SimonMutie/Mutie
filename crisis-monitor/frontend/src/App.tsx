@@ -88,6 +88,12 @@ function usePublicAssessmentToken(): string | null {
   return match ? match[1] : null;
 }
 
+/** The live election-violence dashboard, opened by its published link (/shared-election-live/<token>). */
+function usePublicElectionLiveToken(): string | null {
+  const match = /^\/shared-election-live\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
+  return match ? match[1] : null;
+}
+
 /** An election analysis, opened by its published link (/shared-election/<token>). */
 function usePublicElectionToken(): string | null {
   const match = /^\/shared-election\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
@@ -139,6 +145,7 @@ export default function App() {
   const sharedAssessmentToken = usePublicAssessmentToken();
   const sharedScenarioToken = usePublicScenarioToken();
   const sharedElectionToken = usePublicElectionToken();
+  const sharedElectionLiveToken = usePublicElectionLiveToken();
   const sharedVisualToken = usePublicVisualToken();
   const sharedPoiToken = usePublicPoiToken();
   const sharedMapToken = usePublicMapToken();
@@ -295,6 +302,14 @@ export default function App() {
     return (
       <Suspense fallback={viewLoadingFallback}>
         <SharedScenarios token={sharedScenarioToken} />
+      </Suspense>
+    );
+  }
+
+  if (sharedElectionLiveToken) {
+    return (
+      <Suspense fallback={viewLoadingFallback}>
+        <SharedAssessment token={sharedElectionLiveToken} source="election-live" />
       </Suspense>
     );
   }
