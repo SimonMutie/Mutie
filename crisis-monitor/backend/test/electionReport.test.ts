@@ -9,7 +9,7 @@ vi.mock("../src/lib/llm", () => ({
     llm.calls.push(call);
     if (call.toolName === "curate_election_incidents") {
       const lines = [...call.user.matchAll(/^#(\d+) \[(\d{4}-\d{2}-\d{2})\] \(([^;)]+)(?:; ([^;)]+))?/gm)];
-      const cat: Record<string, string> = { "Fighting between political groups": "political_violence", "Political protests": "protest_policing", "Open calls for violence": "hate_speech", "Arrests for incitement": "incitement_arrest", "Political abductions": "abduction" };
+      const cat: Record<string, string> = { "Political clashes": "political_violence", "Protests": "protest_policing", "Calls for violence": "hate_speech", "Incitement arrests": "incitement_arrest", "Abductions": "abduction" };
       return {
         provider: "t", model: "t",
         data: {
@@ -152,7 +152,7 @@ describe("election analysis", () => {
     expect(new Set(c.events.map((e) => e.category))).toEqual(new Set(["political_violence", "protest_policing", "hate_speech", "incitement_arrest", "abduction"]));
     const cur = llm.calls.find((x) => x.toolName === "curate_election_incidents")!;
     expect(cur.system).toContain("nothing more");
-    expect(cur.system).toContain("Arrests for incitement");
+    expect(cur.system).toContain("Incitement arrests");
     expect(c.stats.deaths).toBe(c.events.reduce((a, e) => a + e.deaths, 0));
     expect(c.stats.byCounty.slice(0, 2).map((x) => x.name).sort()).toEqual(["Kisumu", "Nairobi"]);
     expect(c.hotspots.map((h) => h.county)).toContain("Nairobi");
@@ -208,6 +208,16 @@ describe("election analysis", () => {
     expect(await R.seedStoreFromReports(env2)).toBe(c.events.length);
     expect((await R.storedIncidents(env2, "2026-10-16", "2026-12-14")).length).toBe(c.events.length);
     expect(await R.seedStoreFromReports(env2)).toBe(0);
+    // Changes to incidents reach the written reports: corrected, removed, added; each report counted again.
+    const ev0 = c.events[0], ev1 = c.events[1];
+    const synced = await R.syncReports(env2, { edited: [{ ...ev0, category: "abduction", title: "Corrected title" }], removed: [ev1.id], added: [{ ...ev0, id: "new1", day: "2026-12-01" }] });
+    expect(synced).toBe(1);
+    const after = JSON.parse((await d2.DB.prepare("SELECT content FROM election_reports WHERE id = 'r1'").first<{ content: string }>())!.content);
+    expect(after.events.find((e: { id: string }) => e.id === ev0.id).title).toBe("Corrected title");
+    expect(after.events.some((e: { id: string }) => e.id === ev1.id)).toBe(false);
+    expect(after.events.some((e: { id: string }) => e.id === "new1")).toBe(true);
+    expect(after.stats.events).toBe(c.events.length);
+    expect(R.EL_STYLE.abduction.label).toBe("Abductions");
     expect(liveViolenceHtml(live, "2026-10-16", "2026-12-14", { editable: true })).toContain(`data-remove="${live[0].id}"`);
     // The timeline follows the spotlight's phases.
     expect(c.timeline.find((m) => m.id === "lists")!.phase).toBe("Primaries");
