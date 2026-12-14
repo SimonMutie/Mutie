@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ProductSwitch, TypePicker } from "./DigestViewer";
 import { api, type AssessmentConfidence, type AssessmentContent, type AssessmentEdits, type AssessmentLevel, type AssessmentSummary } from "../api";
 
 /**
@@ -23,7 +24,7 @@ const field: React.CSSProperties = { width: "100%", background: "#0f1624", color
 const CONFS: AssessmentConfidence[] = ["High", "Moderate", "Low"];
 const LEVELS: AssessmentLevel[] = ["Critical", "High", "Elevated", "Moderate", "Low"];
 
-export default function AssessmentViewer({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => void }) {
+export default function AssessmentViewer({ isAdmin, onClose, initialKind = "week", initialCountry }: { isAdmin: boolean; onClose: () => void; initialKind?: "week" | "month"; initialCountry?: string }) {
   const [list, setList] = useState<AssessmentSummary[]>([]);
   const [available, setAvailable] = useState<{ code: string; name: string }[]>([]);
   const [id, setId] = useState<string | null>(null);
@@ -35,8 +36,8 @@ export default function AssessmentViewer({ isAdmin, onClose }: { isAdmin: boolea
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [pick, setPick] = useState("KE");
-  const [kind, setKind] = useState<"week" | "month">("week");
+  const [pick, setPick] = useState(initialCountry && initialCountry !== "AFR" ? initialCountry : "KE");
+  const [kind, setKind] = useState<"week" | "month">(initialKind);
   const [period, setPeriod] = useState<"last" | "current">("last");
   const frame = useRef<HTMLIFrameElement>(null);
 
@@ -152,7 +153,7 @@ export default function AssessmentViewer({ isAdmin, onClose }: { isAdmin: boolea
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(5,9,18,0.72)", zIndex: 3001, display: "flex", padding: 20 }}>
       <div onClick={(e) => e.stopPropagation()} style={{ flex: 1, display: "flex", flexDirection: "column", maxWidth: editing ? 1600 : 1240, margin: "0 auto", background: "#141b2b", borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)", overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap", color: "#e6e9ef" }}>
-          <b style={{ fontSize: 14, marginRight: 6 }}>🛰 Weekly &amp; monthly assessments</b>
+          <ProductSwitch current="analysis" onPick={(k) => (k === "digest" ? onClose() : undefined)} />
           <select value={id ?? ""} onChange={(e) => setId(e.target.value || null)} style={{ ...btn(), padding: "6px 8px", background: "#1d2638", maxWidth: 380 }} aria-label="Report">
             {!ready.length && <option value="">No reports yet</option>}
             {ready.map((r) => (
@@ -177,17 +178,13 @@ export default function AssessmentViewer({ isAdmin, onClose }: { isAdmin: boolea
         </div>
         {isAdmin && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap", color: "#c9d1dd", fontSize: 12.5, background: "#111827" }}>
-            <span style={{ fontSize: 11, letterSpacing: "0.12em", fontWeight: 700, color: "#8b93a3" }}>WRITE A REPORT</span>
+            <span style={{ fontSize: 11, letterSpacing: "0.12em", fontWeight: 700, color: "#8b93a3" }}>WRITE NOW</span>
+            <TypePicker current={kind} onPick={(k) => (k === "digest" ? onClose() : setKind(k))} />
             <select value={pick} onChange={(e) => setPick(e.target.value)} style={{ ...btn(), padding: "6px 8px", background: "#1d2638" }} aria-label="Country">
               {(available.length ? available : [{ code: "KE", name: "Kenya" }]).map((a) => (
                 <option key={a.code} value={a.code}>{a.name}</option>
               ))}
             </select>
-            <span style={{ display: "inline-flex" }}>
-              {(["week", "month"] as const).map((k, i) => (
-                <button key={k} style={{ ...btn(kind === k), borderRadius: i ? "0 6px 6px 0" : "6px 0 0 6px" }} onClick={() => setKind(k)}>{k === "week" ? "Weekly" : "Monthly"}</button>
-              ))}
-            </span>
             <span style={{ display: "inline-flex" }}>
               {(["last", "current"] as const).map((p, i) => (
                 <button key={p} style={{ ...btn(period === p), borderRadius: i ? "0 6px 6px 0" : "6px 0 0 6px" }} onClick={() => setPeriod(p)}>
@@ -195,7 +192,7 @@ export default function AssessmentViewer({ isAdmin, onClose }: { isAdmin: boolea
                 </button>
               ))}
             </span>
-            <button style={{ ...btn(true), fontWeight: 700 }} disabled={!!busy} onClick={() => void write()}>{busy === "write" ? "Writing…" : "Write now"}</button>
+            <button style={{ ...btn(true), fontWeight: 700 }} disabled={!!busy} onClick={() => void write()}>{busy === "write" ? "Writing…" : `Write the ${kind === "week" ? "weekly" : "monthly"} analysis`}</button>
           </div>
         )}
         <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
