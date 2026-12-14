@@ -1,22 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { publicAssessmentApi } from "../api";
+import { publicAssessmentApi, publicElectionApi } from "../api";
 
 /**
  * A weekly or monthly assessment opened from its published link (/shared-assessment/<token>), for anyone with the
  * link and no account: the report full page, animated, with its maps and hover cards, and its PDF in the same design.
  */
-export default function SharedAssessment({ token }: { token: string }) {
+export default function SharedAssessment({ token, source = "assessment" }: { token: string; source?: "assessment" | "election" }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof publicAssessmentApi.get>> | null | undefined>(undefined);
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
-    publicAssessmentApi
+    (source === "election" ? publicElectionApi : publicAssessmentApi)
       .get(token)
       .then((d) => {
         setData(d);
         document.title = `${d.title} — ${d.from} to ${d.to}`;
       })
       .catch(() => setData(null));
-  }, [token]);
+  }, [token, source]);
 
   if (data === undefined) return <p style={{ padding: "48px 24px", fontFamily: "system-ui", color: "#64707d" }}>Opening the assessment…</p>;
   if (data === null || !data.html)
