@@ -330,6 +330,27 @@ function violencePanels(c: Pick<ElectionContent, "events" | "stats">, tileBase: 
 </div>`;
 }
 
+/**
+ * One incident in a log table. When editing, every part can be corrected on the page: the date, county and place, the
+ * kind (click to change), the title, what happened and the toll; ✕ removes it. Saved, the map and figures follow.
+ */
+function incidentRow(e: ElEvent, E: boolean, full: boolean): string {
+  const A = attr(E);
+  const p = (f: string) => A.edit(`events.${e.id}.${f}`);
+  const kind = `<span class="lt" style="--c:${EL_STYLE[e.category].color}"${A.cycle(`events.${e.id}.category`, e.category, [...EL_CATEGORIES], EL_CATEGORIES.map((k) => EL_STYLE[k].short), EL_CATEGORIES.map((k) => EL_STYLE[k].color))}>${esc(EL_STYLE[e.category].short)}</span>`;
+  const toll = E
+    ? `<span class="edtoll">Killed: <b${p("deaths")}>${e.deaths}</b> · Injured: <b${p("injured")}>${e.injured}</b></span>`
+    : `${e.deaths ? ` <b class="k">${e.deaths} killed.</b>` : ""}${e.injured && full ? ` <b class="k">${e.injured} injured.</b>` : ""}`;
+  const place = E ? `<br><span class="mute"${p("place")}>${esc(e.place)}</span>` : e.place && e.place !== e.county && full ? `<br><span class="mute">${esc(e.place)}</span>` : "";
+  return (
+    `<tr${E ? ` data-evrow="${esc(e.id)}"` : ""}><td${p("day")}>${esc(E ? e.day : shortDay(e.day))}</td><td><span${p("county")}>${esc(e.county ?? (E ? "" : "—"))}</span>${place}</td><td>${kind}</td>` +
+    (full ? `<td>${esc(e.actor)} → ${esc(e.target)}</td>` : "") +
+    `<td><b${p("title")}>${esc(e.title)}</b>${E ? "<br>" : ". "}<span${p("summary")}>${esc(e.summary)}</span>${toll}</td><td>${e.sources.slice(0, full ? 3 : 2).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.outlet || "Source")}</a>`).join("<br>")}</td>` +
+    (E ? `<td><button class="edrm" data-remove="${esc(e.id)}" title="Remove this incident: not politically motivated violence of the five kinds">✕</button></td>` : "") +
+    `</tr>`
+  );
+}
+
 // ── The page ─────────────────────────────────────────────────────────────
 
 export function electionHtml(content: ElectionContent, opts: { tileBase?: string; editable?: boolean } = {}): string {
@@ -433,8 +454,8 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
 <div class="outl rv"><p${A.edit("outlook")}>${esc(c.outlook)}</p></div>
 <div class="ind rv"><h4>INDICATORS OF ESCALATION TO WATCH</h4><ul>${(E ? [...c.indicators, ""] : c.indicators).map((x, i) => `<li${A.edit(`indicators.${i}`)}>${esc(x)}</li>`).join("")}</ul></div></section>`;
 
-  const log = `<section class="sec annex" id="log"><header class="ax-h"><span>ANNEX A</span><h2>Incident log</h2><p class="lead">Every incident of political violence and incitement in the period, in date order (${s.events}).${E ? " Editing: ✕ removes an incident; press it again to keep it." : ""}</p></header>${s.events ? `<table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>Who → whom</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${c.events
-    .map((e) => `<tr${E ? ` data-evrow="${esc(e.id)}"` : ""}><td>${esc(shortDay(e.day))}</td><td>${esc(e.county ?? "—")}${e.place && e.place !== e.county ? `<br><span class="mute">${esc(e.place)}</span>` : ""}</td><td><span class="lt" style="--c:${EL_STYLE[e.category].color}">${esc(EL_STYLE[e.category].short)}</span></td><td>${esc(e.actor)} → ${esc(e.target)}</td><td><b>${esc(e.title)}.</b> ${esc(e.summary)}${e.deaths ? ` <b class="k">${e.deaths} killed.</b>` : ""}${e.injured ? ` <b class="k">${e.injured} injured.</b>` : ""}</td><td>${e.sources.slice(0, 3).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.outlet || "Source")}</a>`).join("<br>")}</td>${E ? `<td><button class="edrm" data-remove="${esc(e.id)}" title="Remove this incident: not politically motivated violence of the five kinds">✕</button></td>` : ""}</tr>`)
+  const log = `<section class="sec annex" id="log"><header class="ax-h"><span>ANNEX A</span><h2>Incident log</h2><p class="lead">Every incident of political violence and incitement in the period, in date order (${s.events}).${E ? " Editing: click any part of an incident to correct it (date as YYYY-MM-DD, county by its name; click the kind to change it); ✕ removes it, press again to keep it. The map and figures follow when you save." : ""}</p></header>${s.events ? `<table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>Who → whom</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${c.events
+    .map((e) => incidentRow(e, E, true))
     .join("")}</tbody></table>` : `<p class="none">No incident was recorded in the period.</p>`}</section>`;
 
   const col = c.collection;
@@ -485,6 +506,7 @@ const ELCSS = `
 .elstat{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}.elstat div{background:var(--paper);padding:10px 12px;border-left:3px solid var(--gold)}.elstat b{display:block;font:800 22px/1.1 var(--serif);color:var(--navy)}.elstat span{font-size:11.5px;color:var(--ink2)}
 .eldefs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px}.eldefs div{display:flex;gap:8px;align-items:center;font-size:12.5px}.eldefs i{width:12px;height:12px;border-radius:3px}
 .mute{color:var(--mute);font-size:11px}
+.edtoll{display:block;margin-top:4px;font-size:11.5px;color:var(--mute)}.edtoll b{color:#b42318}
 @media (max-width:900px){.elgrid,.elrow,.elhot,.tlnext,.wu.hasfig .wub{grid-template-columns:1fr}.hot{grid-template-columns:1fr}.wu:not(.hasfig) .wut{columns:1}.eldefs{grid-template-columns:1fr 1fr}}
 @media print{.elgrid{grid-template-columns:1.2fr 1fr}.elrow{grid-template-columns:1.5fr 1fr 1fr}.hot,.wu .elfig,.tln,.panel{break-inside:avoid}.wuf{position:static}}
 `;
@@ -497,7 +519,7 @@ export function liveViolenceHtml(events: ElEvent[], from: string, to: string, op
   const E = !!opts.editable;
   const c = { events, stats: measure(events, from, to) };
   const s = c.stats;
-  const latest = [...events].sort((a, b) => b.day.localeCompare(a.day)).slice(0, 12);
+  const latest = [...events].sort((a, b) => b.day.localeCompare(a.day)).slice(0, E ? 500 : 12);
   const kpis: [string, number][] = [["Incidents", s.events], ["Deaths", s.deaths], ["Injured", s.injured], ["Counties affected", s.counties], ["Calls for violence and incitement arrests", s.incitement]];
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Political violence and incitement — Kenya</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,700&display=swap" rel="stylesheet">
@@ -506,8 +528,8 @@ export function liveViolenceHtml(events: ElEvent[], from: string, to: string, op
 <div class="lvhd"><span class="lvdot"></span><b>Live</b><span>${esc(span(from, to))} · politically motivated incidents only, each read and coded, each counted once${opts.updatedAt ? ` · updated ${esc(new Date(opts.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Nairobi" }))} EAT` : ""}</span></div>
 <div class="kpis">${kpis.map(([l, v], i) => `<div class="kpi rv" style="--i:${i}"><span class="kl">${esc(l)}</span><b>${n0(v)}</b></div>`).join("")}</div>
 ${s.events ? violencePanels(c, opts.tileBase, E) : `<p class="none">No incident has been recorded in the period yet.</p>`}
-${latest.length ? `<h4 class="sub">THE LATEST INCIDENTS${E ? " · click ✕ to remove one that does not belong" : ""}</h4><table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${latest
-    .map((e) => `<tr${E ? ` data-evrow="${esc(e.id)}"` : ""}><td>${esc(shortDay(e.day))}</td><td>${esc(e.county ?? "—")}</td><td><span class="lt" style="--c:${EL_STYLE[e.category].color}">${esc(EL_STYLE[e.category].short)}</span></td><td><b>${esc(e.title)}.</b> ${esc(e.summary)}${e.deaths ? ` <b class="k">${e.deaths} killed.</b>` : ""}</td><td>${e.sources.slice(0, 2).map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.outlet || "Source")}</a>`).join("<br>")}</td>${E ? `<td><button class="edrm" data-remove="${esc(e.id)}">✕</button></td>` : ""}</tr>`)
+${latest.length ? `<h4 class="sub">${E ? "EVERY INCIDENT · click any part to correct it; ✕ removes one that does not belong" : "THE LATEST INCIDENTS"}</h4><table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${latest
+    .map((e) => incidentRow(e, E, false))
     .join("")}</tbody></table>` : ""}
 <p class="lvfoot">Scope: ${EL_CATEGORIES.map((k) => esc(EL_STYLE[k].label.toLowerCase())).join(" · ")}. Collected every fifteen minutes from the news and the Lens's monitoring; read and coded by the AI analyst every hour; reviewed by Afrilens analysts.</p>
 </section></main></body></html>`;
