@@ -2,8 +2,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
+import { ensureIncidentStore, removeIncidents, storedIncidents } from "../lib/electionReport";
 import { applyElectionEdits, electionTexts, normaliseElection, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
-import { electionHtml } from "../lib/electionPage";
+import { electionHtml, liveViolenceHtml } from "../lib/electionPage";
 import { maptilerKey } from "../lib/basemap";
 import { getGuide, learn, recordRewrites, rewritesOf, setPrefs } from "../lib/houseStyle";
 
@@ -22,6 +23,33 @@ const titleOf = (c: ElectionContent) => `Election Analysis — ${c.countryName} 
 const activeShare = (env: Env, id: string) => env.DB.prepare("SELECT token FROM election_report_shares WHERE report_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1").bind(id).first<{ token: string }>();
 
 electionReportsRouter.get("/", async (c) => c.json({ reports: await listElectionReports(c.env), writeups: c.get("role") === "admin" ? await lastWriteups(c.env) : "" }));
+
+const dayShift = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+/** The live political-violence section of the Kenya Election spotlight, from the curated incident store. */
+electionReportsRouter.get("/live", async (c) => {
+  const days = Math.min(180, Math.max(7, Number(c.req.query("days")) || 60));
+  const to = dayShift(0), from = dayShift(-(days - 1));
+  await ensureIncidentStore(c.env);
+  const events = await storedIncidents(c.env, from, to);
+  const updatedAt = (await c.env.DB.prepare("SELECT MAX(updated_at) AS t FROM election_incidents").first<{ t: string | null }>())?.t ?? null;
+  const tileBase = (await maptilerKey(c.env).catch(() => null)) ? `${new URL(c.req.url).origin}/api/basemap/tile` : undefined;
+  const editable = c.req.query("edit") === "1" && c.get("role") === "admin";
+  return c.json({ from, to, updatedAt, incidents: events.length, html: liveViolenceHtml(events, from, to, { tileBase, editable, updatedAt }) });
+});
+/** Removes incidents from the store (admins, from the spotlight): gone everywhere; the curation learns from them. */
+electionReportsRouter.post("/live/remove", requireAdmin, async (c) => {
+  const p = z.object({ removed: z.array(z.string().max(40)).min(1).max(500) }).safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return c.json({ error: "removed: the incidents' ids" }, 400);
+  await ensureIncidentStore(c.env);
+  const rows = (await c.env.DB.prepare(`SELECT data FROM election_incidents WHERE id IN (${p.data.removed.map(() => "?").join(",")})`).bind(...p.data.removed).all<{ data: string }>()).results ?? [];
+  await removeIncidents(c.env, p.data.removed);
+  const gone = rows.map((r) => JSON.parse(r.data) as { title: string; summary: string }).map((e) => `${e.title} — ${e.summary}`.slice(0, 220));
+  if (gone.length) {
+    const g = await getGuide(c.env);
+    await setPrefs(c.env, { electionRejected: [...gone, ...(g.prefs.electionRejected ?? [])].slice(0, 60) });
+  }
+  return c.json({ ok: true, removed: rows.length });
+});
 
 electionReportsRouter.get("/:id", async (c) => {
   const row = await getElectionReport(c.env, c.req.param("id") ?? "");
@@ -64,6 +92,8 @@ electionReportsRouter.put("/:id", requireAdmin, async (c) => {
   const before = JSON.parse(row.content) as ElectionContent;
   const next = applyElectionEdits(before, p.data, c.get("userId"));
   await c.env.DB.prepare("UPDATE election_reports SET content = ?, edited_at = ?, edited_by = ? WHERE id = ?").bind(JSON.stringify(next), new Date().toISOString(), c.get("userId"), row.id).run();
+  // Removed from the report: removed from the store too, so the spotlight and later reports leave them out.
+  if (p.data.removed?.length) await removeIncidents(c.env, p.data.removed);
   // The platform learns from the analyst's rewrites, and keeps the section order for the next analysis.
   const teach = async () => {
     const n = await recordRewrites(c.env, "election", `Election analysis ${next.to}`, rewritesOf(electionTexts(before), electionTexts(next)), c.get("userId"));
