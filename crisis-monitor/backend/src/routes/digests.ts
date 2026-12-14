@@ -8,14 +8,14 @@ import {
 } from "../lib/dailyDigest";
 import { isReviewCountry } from "../lib/reviewCollector";
 import { AFRICA_GEO_COUNTRIES } from "../lib/africaGeo";
-import { BASEMAP_STYLE, maptilerKey, servable, tileBytes } from "../lib/basemap";
+import { maptilerKey, servable, tileBytes } from "../lib/basemap";
 
 /** Base-map tiles for the digest maps, for anyone (shared digests too): only the Lens's own style and region. */
 export const basemapRouter = new Hono<{ Bindings: Env }>();
 basemapRouter.get("/tile/:style/:z/:x/:yjpg", async (c) => {
   const [style, z, x] = [c.req.param("style"), Number(c.req.param("z")), Number(c.req.param("x"))];
   const y = Number(c.req.param("yjpg").replace(/\.jpg$/, ""));
-  if (style !== BASEMAP_STYLE || !servable(style, z, x, y)) return c.text("Not found", 404);
+  if (!servable(style, z, x, y)) return c.text("Not found", 404);
   const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
   const hit = await cache?.match(c.req.raw).catch(() => undefined);
   if (hit) return hit;
