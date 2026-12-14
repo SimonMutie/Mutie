@@ -198,7 +198,8 @@ describe("election analysis", () => {
     const lv = liveViolenceHtml(live, "2026-10-16", "2026-12-14", { updatedAt: "2026-12-14T10:00:00Z" });
     for (const t of ["Live", "elmap", "INCIDENT CHRONOLOGY", "Kakamega"]) expect(lv).toContain(t);
     writeFileSync("/tmp/rep/live.html", lv);
-    for (const t of ['id="ly-risk"', "lyr-risk", "lyr-dots", "HOTSPOT COUNTIES", "INCIDENT CHRONOLOGY"]) expect(lv).toContain(t);
+    for (const t of ['id="ly-risk"', "lyr-risk", "lyr-dots", "INCIDENT CHRONOLOGY"]) expect(lv).toContain(t);
+    expect(lv).not.toContain("HOTSPOT COUNTIES");
     // A fresh store starts from the reports already written.
     const d2 = fakeD1();
     const env2 = { DB: d2.DB } as unknown as Env;
