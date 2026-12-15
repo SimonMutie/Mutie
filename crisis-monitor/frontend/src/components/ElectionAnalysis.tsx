@@ -134,7 +134,7 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
       if (e.source !== editFrame.current?.contentWindow) return;
       const m = e.data as { type?: string; edits?: Record<string, string>; removed?: string[] } & Partial<AssessmentPageEdits>;
       if (m?.type === "lens-edit-cancel") setEditHtml(null);
-      else if (m?.type === "lens-edit-save") void save({ paths: m.edits ?? m.paths ?? {}, cycles: m.cycles ?? {}, order: m.order ?? {}, removed: m.removed ?? [], dropped: m.dropped ?? [] });
+      else if (m?.type === "lens-edit-save") void save({ paths: m.edits ?? m.paths ?? {}, cycles: m.cycles ?? {}, order: m.order ?? {}, removed: m.removed ?? [], dropped: m.dropped ?? [], hidden: m.hidden ?? [] });
     };
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
