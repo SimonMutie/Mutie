@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
 import { addRiskMatrix, kpiNotes, setKpiNote, syncReports, withLiveRisk } from "../lib/electionReport";
-import { addRiskPoint, editMonthReading, editRiskPoint, removeRiskPoints, riskStatus, riskStep } from "../lib/electionRiskStore";
+import { addRiskPoint, approveAll, editMonthReading, editRiskPoint, removeRiskPoints, riskStatus, riskStep } from "../lib/electionRiskStore";
 import { addIncident, editIncidentField, EL_CATEGORIES, ensureIncidentStore, lastRefresh, refreshElectionIncidents, removeIncidents, seedStoreFromReports, storedIncidents, updateStoredIncidents, withIncident, type ElEvent } from "../lib/electionReport";
 import { applyElectionEdits, electionTexts, normaliseElection, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
 import { electionHtml, liveViolenceHtml } from "../lib/electionPage";
@@ -20,7 +20,7 @@ electionReportsRouter.use("*", requireAuth);
 async function page(env: Env, content: ElectionContent, apiOrigin: string, editable = false) {
   const tileBase = (await maptilerKey(env).catch(() => null)) ? `${apiOrigin}/api/basemap/tile` : undefined;
   // The risk quadrant is drawn from the store as it stands: incidents as corrected, developments as edited.
-  const live = await withLiveRisk(env, content).catch((err) => {
+  const live = await withLiveRisk(env, content, { pending: editable }).catch((err) => {
     console.error("[election-risk] live points failed", err);
     return content;
   });
@@ -220,7 +220,7 @@ electionReportsRouter.put("/:id", requireAdmin, async (c) => {
   // The platform learns from the analyst's rewrites, and keeps the section order for the next analysis.
   const teach = async () => {
     const n = await recordRewrites(c.env, "election", `Election analysis ${next.to}`, rewritesOf(electionTexts(before), electionTexts(next)), c.get("userId"));
-    if (next.sectionOrder?.length && JSON.stringify(next.sectionOrder) !== JSON.stringify(before.sectionOrder)) await setPrefs(c.env, { electionOrder: next.sectionOrder.filter((k) => !/^w\d+$/.test(k)) });
+    if (next.sectionOrder?.length && JSON.stringify(next.sectionOrder) !== JSON.stringify(before.sectionOrder)) await setPrefs(c.env, { electionOrder2: next.sectionOrder.filter((k) => !/^w\d+$/.test(k)) });
     // The incidents removed teach the curation what to leave out next time (the latest 60).
     const gone = before.events.filter((e) => p.data.removed?.includes(e.id)).map((e) => `${e.title} — ${e.summary}`.slice(0, 220));
     if (gone.length) {
@@ -240,7 +240,10 @@ electionReportsRouter.put("/:id", requireAdmin, async (c) => {
 /** Edits to the quadrant's store carried in a page's save; they hold for every report and the next. */
 async function applyRiskEdits(env: Env, d: { paths?: Record<string, string>; cycles?: Record<string, string>; removed?: string[] }): Promise<number> {
   let n = 0;
-  for (const [path, v] of [...Object.entries(d.paths ?? {}), ...Object.entries(d.cycles ?? {})]) {
+  // The approval chip is applied after the corrections (a correction approves a point; an explicit "No" stands).
+  const entries = [...Object.entries(d.paths ?? {}), ...Object.entries(d.cycles ?? {})].sort(([a], [b]) => Number(a.endsWith(".approved")) - Number(b.endsWith(".approved")));
+  if (d.cycles?.["rpall.approve"] === "Yes") n += await approveAll(env, "0000-01-01", "9999-12-31");
+  for (const [path, v] of entries) {
     const k = path.split(".");
     if (k[0] === "rp" && k.length === 3 && (await editRiskPoint(env, k[1], k[2], v))) n++;
     if (k[0] === "rm" && k.length === 3 && (await editMonthReading(env, k[1], k[2], v))) n++;
@@ -248,7 +251,7 @@ async function applyRiskEdits(env: Env, d: { paths?: Record<string, string>; cyc
   const gone = (d.removed ?? []).filter((x) => x.startsWith("rp:")).map((x) => x.slice(3));
   if (gone.length) n += await removeRiskPoints(env, gone);
   for (const k of Object.keys(d.paths ?? {})) if (/^r[pm]\./.test(k)) delete d.paths![k];
-  for (const k of Object.keys(d.cycles ?? {})) if (/^r[pm]\./.test(k)) delete d.cycles![k];
+  for (const k of Object.keys(d.cycles ?? {})) if (/^(r[pm]|rpall)\./.test(k)) delete d.cycles![k];
   return n;
 }
 
