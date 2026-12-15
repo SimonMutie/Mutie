@@ -72,6 +72,27 @@ export const EDIT_SCRIPT = `
     el.insertBefore(h,el.firstChild);
   });
   var artCount=document.createElement('span');artCount.className='edcount';bar.insertBefore(artCount,bar.querySelector('button'));
+  // Points dragged on a chart (the risk quadrant): the new place is written into the point x and y fields, or kept
+  // for the save when the page has none. The svg data-frame gives the plot edges (left, right, top, bottom).
+  var drags={};
+  document.querySelectorAll('svg [data-drag]').forEach(function(g){
+    var svg=g.ownerSVGElement;var fr=(svg&&svg.dataset.frame||'').split(',').map(Number);if(fr.length<4)return;
+    g.addEventListener('pointerdown',function(e){
+      e.preventDefault();e.stopPropagation();
+      var pt=svg.createSVGPoint();
+      function loc(ev){pt.x=ev.clientX;pt.y=ev.clientY;return pt.matrixTransform(svg.getScreenCTM().inverse());}
+      var s0=loc(e),bx=Number(g.dataset.x),by=Number(g.dataset.y),nx=bx,ny=by,moved=false;
+      try{g.setPointerCapture(e.pointerId);}catch(err){}
+      function mv(ev){var p=loc(ev);nx=Math.max(fr[0],Math.min(fr[1],bx+p.x-s0.x));ny=Math.max(fr[2],Math.min(fr[3],by+p.y-s0.y));moved=true;g.setAttribute('transform','translate('+(nx-bx)+' '+(ny-by)+')');}
+      function up(){
+        g.removeEventListener('pointermove',mv);g.removeEventListener('pointerup',up);if(!moved)return;
+        var vx=((nx-fr[0])/(fr[1]-fr[0])*10).toFixed(1),vy=((fr[3]-ny)/(fr[3]-fr[2])*10).toFixed(1),k=g.dataset.drag;
+        [['x',vx],['y',vy]].forEach(function(a){var el=document.querySelector('[data-edit="'+k+'.'+a[0]+'"]');if(el)el.textContent=a[1];else drags[k+'.'+a[0]]=a[1];});
+        g.classList.add('edmoved');
+      }
+      g.addEventListener('pointermove',mv);g.addEventListener('pointerup',up);
+    });
+  });
   // Incidents the analyst removes: the dot fades, the log row is struck through; saved with the rest.
   var removed={};
   var count=document.createElement('span');count.className='edcount';
@@ -90,6 +111,7 @@ export const EDIT_SCRIPT = `
     if(a==='cancel'){parent.postMessage({type:'lens-edit-cancel'},'*');return;}
     var edits={},cycles={},order={};
     document.querySelectorAll('[data-edit]').forEach(function(el){edits[el.dataset.edit]=(el.innerText||'').replace(/\\u00a0/g,' ').trim();});
+    Object.keys(drags).forEach(function(k){edits[k]=drags[k];});
     document.querySelectorAll('[data-cycle]').forEach(function(el){cycles[el.dataset.cycle]=el.dataset.value;});
     var dropped=[];
     document.querySelectorAll('[data-move]').forEach(function(el){var m=el.dataset.move,k=m.split(':')[0],v=m.slice(k.length+1);if(k==='art'&&el.classList.contains('edgone')){dropped.push(v);return;}(order[k]=order[k]||[]).push(v);});
