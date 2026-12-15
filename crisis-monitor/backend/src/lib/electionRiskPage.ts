@@ -84,9 +84,14 @@ export function quadrantSvg(m: RiskMatrix, editable = false): string {
     const tx = right ? X1 - 16 : X0 + 16, anchor = right ? "end" : "start";
     const ty = top ? Y0 + 28 : Y1 - 38;
     const n = m.points.filter((p) => p.day.startsWith(last) && quadrantOf(p.x, p.y) === q.id).length;
+    const all = m.points.filter((p) => p.day.startsWith(last)).length;
+    const pct = all ? Math.round((n / all) * 100) : 0;
+    // The quadrant's share of the latest month's points, large, above the name at the bottom, below it at the top.
+    const py = top ? ty + 66 : ty - 20;
     o.push(
       `<text x="${tx}" y="${ty}" text-anchor="${anchor}" font-size="10" font-weight="800" letter-spacing="2.2" fill="${QTINT[q.id]}" fill-opacity=".95">QUADRANT ${q.n} · ${n} IN ${esc(monthName(last).toUpperCase())}</text>` +
-        `<text x="${tx}" y="${ty + 24}" text-anchor="${anchor}" font-family="Source Serif 4,Georgia,serif" font-size="22" font-weight="700" fill="#fff" fill-opacity=".9">${esc(q.name)}</text>`
+        `<text x="${tx}" y="${ty + 24}" text-anchor="${anchor}" font-family="Source Serif 4,Georgia,serif" font-size="22" font-weight="700" fill="#fff" fill-opacity=".9">${esc(q.name)}</text>` +
+        `<text x="${tx}" y="${py}" text-anchor="${anchor}" font-family="Source Serif 4,Georgia,serif" font-size="34" font-weight="800" fill="${QTINT[q.id]}" fill-opacity="${pct ? 1 : 0.55}">${pct}%<tspan font-family="Inter,system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#9fb2c8" dx="8">of ${esc(monthName(last))} points</tspan></text>`
     );
   }
   // Axis titles.
@@ -148,39 +153,6 @@ function filters(m: RiskMatrix): { html: string; css: string } {
 }
 
 type Edit = ReturnType<typeof attr>;
-
-/** Each month: a small quadrant of how its points spread, which way the centre moved, and the month's written reading. */
-function monthReadings(m: RiskMatrix, E: boolean, A: Edit): string {
-  const months = monthSummary(m.points);
-  if (!months.length) return "";
-  const cell = (s: (typeof months)[number], q: (typeof QUADRANTS)[number]) => {
-    const n = s.by[q.id], share = s.n ? n / s.n : 0;
-    return `<div class="rqmc" style="--c:${QTINT[q.id]};--a:${f(0.1 + share * 0.9)}"><b>${n}</b><span>${Math.round(share * 100)}%</span></div>`;
-  };
-  const drift = (a: (typeof months)[number], b: (typeof months)[number]) => {
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const parts = [dy > 0.25 ? "more violent" : dy < -0.25 ? "less violent" : "", dx > 0.25 ? "more institutionally strained" : dx < -0.25 ? "less institutionally strained" : ""].filter(Boolean);
-    const text = parts.length ? parts.join(", ") : "little change";
-    const arrow = dx > 0.25 && dy > 0.25 ? "↗" : dx > 0.25 && dy < -0.25 ? "↘" : dx < -0.25 && dy > 0.25 ? "↖" : dx < -0.25 && dy < -0.25 ? "↙" : dx > 0.25 ? "→" : dx < -0.25 ? "←" : dy > 0.25 ? "↑" : dy < -0.25 ? "↓" : "•";
-    return `<span class="rqdrc${dx + dy > 0.4 ? " worse" : dx + dy < -0.4 ? " better" : ""}"><b>${arrow}</b> On ${esc(monthName(a.month))}: ${esc(text)} <em>(${dx >= 0 ? "+" : ""}${dx.toFixed(1)} institutional, ${dy >= 0 ? "+" : ""}${dy.toFixed(1)} security)</em></span>`;
-  };
-  const readings = new Map((m.months ?? []).map((r) => [r.month, r]));
-  return `<div class="rqmr">${months
-    .map((s, k) => {
-      const r = readings.get(s.month);
-      const grid = `<div class="rqmg">${cell(s, QUADRANTS[2])}${cell(s, QUADRANTS[3])}${cell(s, QUADRANTS[0])}${cell(s, QUADRANTS[1])}</div>`;
-      const inc = m.points.filter((p) => p.day.startsWith(s.month) && p.theme === "incident").length;
-      const card = `<div class="rqm"><h5>${esc(monthName(s.month, true))}</h5><span class="rqmn">${s.n} points · ${inc} incidents · ${s.n - inc} developments</span>${grid}<span class="rqmk">Top: Q3, Q4 · bottom: Q1, Q2</span><span class="rqmn">Centre ${s.x.toFixed(1)} institutional · ${s.y.toFixed(1)} security</span></div>`;
-      const paras = r?.paragraphs.length ? r.paragraphs : E ? [""] : [];
-      const text =
-        `<div class="rqmt">${k ? drift(months[k - 1], s) : `<span class="rqdrc">The first month of the series</span>`}` +
-        (r?.headline || E ? `<h4${A.edit(`rm.${s.month}.headline`)}>${esc(r?.headline ?? "")}</h4>` : "") +
-        (paras.length ? paras.map((p, j) => `<p${A.edit(`rm.${s.month}.${j}`)}>${esc(p)}</p>`).join("") : `<p class="rqpend">This month's reading is being written from its points; it appears here within the hour.</p>`) +
-        `</div>`;
-      return `<article class="rqmrow rv" style="--i:${k}">${card}${text}</article>`;
-    })
-    .join("")}</div>`;
-}
 
 /**
  * The statements and developments on the quadrant, newest first, editable in full and awaiting the analyst's approval
@@ -313,7 +285,6 @@ export function riskSectionHtml(m: RiskMatrix, opts: { editable: boolean; opener
 <div class="rq"><style>${fl.css}</style>${fl.html}<div class="rqw2 rv">${quadrantSvg(m, E)}</div>${legend}</div>
 ${pointsLog(m, E, A)}
 <div class="rqgrid">${quadCards}</div>
-<h3 class="rqh3">Month by month: how the quadrant looks and what it means</h3>${monthReadings(m, E, A)}
 <h3 class="rqh3">The eight risks</h3>${alert}
 <div class="rqreg"><div class="rqhm"><h5>Likelihood × impact</h5>${heatMatrix(m)}<p>Score = likelihood × impact: 1–4 low, 5–9 moderate, 10–15 high, 16–25 critical. A prioritisation aid, not a probability.${m.previous ? ` Change against the assessment of ${esc(dayName(m.previous.at.slice(0, 10)))}.` : ""}</p></div>
 <table class="rqtab"><thead><tr><th></th><th>Risk and evidence</th><th>Score</th><th>L × I</th><th>Trajectory</th><th>Status</th></tr></thead><tbody>${register}</tbody></table></div>
