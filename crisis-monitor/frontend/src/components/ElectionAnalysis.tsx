@@ -260,7 +260,7 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
                     const r = await api.electionRiskStep();
                     const pts = r.status.months.reduce((a, m) => a + m.points, 0);
                     const toWrite = r.status.months.filter((m) => m.points && m.stale).length;
-                    setMsg(r.status.unread ? `Reading coverage: ${r.status.unread} stories left · ${pts} points placed` : toWrite ? `Writing the monthly readings: ${toWrite} to go · ${pts} points` : `Quadrant filled: ${pts} points over ${r.status.months.filter((m) => m.points).length} months`);
+                    setMsg(r.status.unread ? `Reading coverage: ${r.status.unread} stories left · ${pts} points placed` : toWrite ? `Writing the monthly readings: ${toWrite} to go · ${pts} points` : `Quadrant filled: ${pts} points over ${r.status.months.filter((m) => m.points).length} months${r.status.pending ? ` · ${r.status.pending} await your approval in ✎ Edit` : ""}`);
                     if (!r.status.unread && (!toWrite || (!r.wrote && !r.refresh.read))) break;
                   }
                   const again = await api.electionReport(id);
