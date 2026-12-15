@@ -209,31 +209,46 @@ describe("election analysis", () => {
     expect(write.user).toContain("ODM and UDA sign cooperation pact");
 
     const html = electionHtml(c);
-    for (const t of ["Election<br>Analysis", "Executive summary", "The electoral timeline", "Political violence, incitement, arrests and an emerging pattern of abductions", "Hotspot counties", "Electoral Calendar Progress", "Opinion Polls", "Key developments", "Outlook", "ANNEX A", "General Election", "machine researched and analyst curated", "days to polling day"]) expect(html).toContain(t);
+    for (const t of ["Election<br>Analysis", "Executive summary", "The electoral timeline", "Political violence, incitement, arrests and an emerging pattern of abductions", "HOTSPOT COUNTIES", "THE CALENDAR IN FULL", "Hide ▲", "Electoral Calendar Progress", "Opinion Polls", "Key developments", "Outlook", "ANNEX A", "General Election", "machine researched and analyst curated", "days to polling day"]) expect(html).toContain(t);
     expect(html).not.toContain("§§");
     // The risk observatory: every incident placed, the developments too, right after the violence map.
     expect(c.riskMatrix!.points.filter((p) => p.kind === "incident").length).toBe(c.events.length);
-    expect(c.riskMatrix!.points.some((p) => p.kind === "statement" && p.theme === "political")).toBe(true);
-    expect(c.riskMatrix!.points.some((p) => p.theme === "procurement")).toBe(true);
+    // Statements and developments wait for approval: none is published yet. The incidents sit in security deterioration.
+    expect(c.riskMatrix!.points.some((p) => p.theme !== "incident")).toBe(false);
+    expect(c.riskMatrix!.points.every((p) => p.x < 5 && p.y >= 5)).toBe(true);
     // Placed by the AI and stored: the incidents keep their own details, only their place is the store's.
     const placedInc = c.riskMatrix!.points.find((p) => p.theme === "incident" && /abduct/i.test(p.title))!;
     expect(placedInc.y).toBe(7.4);
     expect(c.riskMatrix!.register.length).toBe(8);
     for (const t of ["Where the electoral risk lies", "Convergence alert", "Systemic instability", "Month by month", "Convergence pathways", "Strategic takeaway", "Likelihood × impact"]) expect(html).toContain(t);
-    expect(html.indexOf('id="risk"')).toBeGreaterThan(html.indexOf('id="violence"'));
-    expect(html.indexOf('id="risk"')).toBeLessThan(html.indexOf('id="hotspots"'));
+    // The house order: violence (its hotspot counties under the dashboard), the observatory, the calendar's progress,
+    // the timeline, the other write-ups, key developments, the outlook, the incident log.
+    const at = (t: string) => html.indexOf(t);
+    const seq = ['id="violence"', 'id="hotspots"', 'id="risk"', "<h2>Electoral Calendar Progress", 'id="timeline"', "<h2>Preparedness of key institutions", "<h2>Opinion Polls", 'id="developments"', 'id="outlook"', 'id="log"'].map(at);
+    expect(seq.every((v) => v > 0)).toBe(true);
+    expect([...seq].sort((a, b) => a - b)).toEqual(seq);
     const firstArt = c.writeups[0]?.articles[0] ?? c.violence[0];
     const noArt = R.applyElectionEdits(c, { dropped: [firstArt.id] }, "t");
     expect(JSON.stringify(noArt)).not.toContain(`"id":"${firstArt.id}"`);
     const lost = R.applyElectionEdits(c, { removed: [c.events[0].id] }, "t");
     expect(lost.riskMatrix!.points.some((p) => p.ref === `e:${c.events[0].id}`)).toBe(false);
     expect(R.applyElectionEdits(c, { paths: { "riskMatrix.takeaway.0": "Rewritten." } }, "t").riskMatrix!.takeaway[0]).toBe("Rewritten.");
-    expect(electionHtml({ ...c, sectionOrder: ["outlook", "violence", "timeline"] }).indexOf('id="risk"')).toBeGreaterThan(electionHtml({ ...c, sectionOrder: ["outlook", "violence", "timeline"] }).indexOf('id="violence"'));
+    const withSec = electionHtml({ ...c, writeups: c.writeups.map((w, i) => (i === 1 ? { ...w, heading: "Security Assessment" } : w)) });
+    expect(withSec.indexOf("<h2>Security Assessment")).toBeLessThan(withSec.indexOf('id="violence"'));
+    expect(withSec.indexOf("<h2>Security Assessment")).toBeGreaterThan(withSec.indexOf("Executive summary"));
+    const mine = electionHtml({ ...c, sectionOrder: ["outlook", "violence", "timeline"], layout: 2 });
+    expect(mine.indexOf('id="risk"')).toBeGreaterThan(mine.indexOf('id="violence"'));
+    expect(mine.indexOf('id="outlook"')).toBeLessThan(mine.indexOf('id="violence"'));
+    // An order saved under the old layout is not applied.
+    const oldOrder = electionHtml({ ...c, sectionOrder: ["outlook", "violence", "timeline"] });
+    expect(oldOrder.indexOf('id="outlook"')).toBeGreaterThan(oldOrder.indexOf('id="violence"'));
+    expect(R.applyElectionEdits(c, { order: { sec: ["violence", "risk"] } }, "t").layout).toBe(2);
     expect(html).not.toContain("data-edit");
     const ed = electionHtml(c, { editable: true });
     for (const t of ['data-edit="riskMatrix.intro.0"', 'data-edit="riskMatrix.register.0.note"', 'data-edit="executiveSummary.0"', 'data-edit="writeups.0.articles.0.paragraphs.0"', 'data-cycle="risk"', 'data-move="sec:timeline"', 'data-move="art:v1"']) expect(ed).toContain(t);
     // The quadrant is drawn from the store as it stands: corrections, removals and the monthly readings show at once.
-    const live0 = await R.withLiveRisk(env, c);
+    const live0 = await R.withLiveRisk(env, c, { pending: true });
+    expect(live0.riskMatrix!.points.filter((p) => p.theme !== "incident").every((p) => p.pending)).toBe(true);
     const proc = live0.riskMatrix!.points.find((p) => p.theme === "procurement")!;
     const other = live0.riskMatrix!.points.find((p) => p.theme === "political")!;
     const inc = live0.riskMatrix!.points.find((p) => p.theme === "incident")!;
@@ -242,12 +257,18 @@ describe("election analysis", () => {
     expect(await RS.editRiskPoint(env, proc.id, "risk", "neutrality")).toBe(true);
     expect(await RS.editRiskPoint(env, inc.id, "y", "9.1")).toBe(true);
     expect(await RS.editRiskPoint(env, inc.id, "title", "Not here")).toBe(false);
+    expect(await RS.editRiskPoint(env, inc.id, "x", "8")).toBe(true);
     expect(await RS.removeRiskPoints(env, [other.id])).toBe(1);
     expect(await RS.writeMonthReading(env, "2026-11")).not.toBeNull();
     expect(await RS.editMonthReading(env, "2026-11", "headline", "November: coercion follows the rallies")).toBe(true);
     const renamed = R.applyElectionEdits(c, { paths: { [`events.${inc.id.slice(4)}.title`]: "Renamed in the incident log" } }, "t");
     const lv2 = await R.withLiveRisk(env, renamed);
     const pts = lv2.riskMatrix!.points;
+    // Corrected, so approved and published; the ones still waiting are not, until approved.
+    const waiting = live0.riskMatrix!.points.filter((p) => p.pending && p.id !== proc.id && p.id !== other.id);
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(pts.some((p) => p.id === waiting[0].id)).toBe(false);
+    expect(pts.find((p) => p.id === inc.id)!.x).toBe(4.8);
     expect(pts.find((p) => p.id === proc.id)!.x).toBe(8.5);
     expect(pts.find((p) => p.id === proc.id)!.title).toBe("IEBC tender halted by court");
     expect(pts.find((p) => p.id === proc.id)!.risk).toBe("neutrality");
@@ -257,10 +278,14 @@ describe("election analysis", () => {
     expect(lv2.riskMatrix!.months!.find((m) => m.month === "2026-11")!.headline).toBe("November: coercion follows the rallies");
     const liveHtml = electionHtml(lv2);
     expect(liveHtml).toContain("November: coercion follows the rallies");
-    expect(liveHtml).toContain("The points on the quadrant");
-    const liveEd = electionHtml(lv2, { editable: true });
-    for (const t of [`data-edit="rp.${proc.id}.title"`, `data-remove="rp:${proc.id}"`, `data-edit="rp.${inc.id}.y"`, 'data-edit="rm.2026-11.headline"']) expect(liveEd).toContain(t);
-    expect(liveEd).not.toContain(`data-edit="rp.${inc.id}.title"`);
+    expect(liveHtml).toContain("The other points on the quadrant");
+    const lvEd = await R.withLiveRisk(env, renamed, { pending: true });
+    const liveEd = electionHtml(lvEd, { editable: true });
+    for (const t of [`data-edit="rp.${proc.id}.title"`, `data-remove="rp:${proc.id}"`, `data-drag="rp.${proc.id}"`, `data-cycle="rp.${waiting[0].id}.approved"`, 'data-cycle="rpall.approve"', "Awaiting approval", 'data-edit="rm.2026-11.headline"']) expect(liveEd).toContain(t);
+    expect(liveEd).not.toContain(`data-edit="rp.${inc.id}.`);
+    expect(liveEd).not.toContain(`data-drag="rp.${inc.id}"`);
+    expect(await RS.approveAll(env, "2026-01-01", "2026-12-31")).toBe(waiting.length);
+    expect((await R.withLiveRisk(env, renamed)).riskMatrix!.points.some((p) => p.id === waiting[0].id)).toBe(true);
     const st = await RS.riskStatus(env);
     expect(st.months.length).toBeGreaterThan(0);
     writeFileSync("/tmp/rep/election-live.html", liveHtml);
