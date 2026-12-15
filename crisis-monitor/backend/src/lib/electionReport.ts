@@ -168,6 +168,8 @@ export interface ElectionContent {
   outlook: string;
   indicators: string[];
   collection: { watchReports: number; lensRecords: number; candidates: number; kept: number; merged: number; curated: boolean; topUp: string };
+  /** 2: the section order was set under the layout of 15 December 2026 (older orders are not applied). */
+  layout?: number;
   /** The Electoral Risk Observatory (lib/electionRisk.ts); absent in reports written before 15 December 2026. */
   riskMatrix?: RiskMatrix | null;
   sectionOrder?: string[];
@@ -1121,7 +1123,8 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
     indicators: texts(w?.indicators).map(clean).filter(Boolean).slice(0, 8),
     collection: { watchReports: refresh.watchReports, lensRecords: refresh.lensRecords, candidates: refresh.candidates, kept: events.length, merged: 0, curated, topUp },
     riskMatrix,
-    sectionOrder: guide?.prefs.electionOrder,
+    sectionOrder: guide?.prefs.electionOrder2,
+    layout: guide?.prefs.electionOrder2 ? 2 : undefined,
     edited: null,
   };
 }
@@ -1138,11 +1141,12 @@ export async function observatoryPoints(env: Env, from: string, to: string, even
 }
 
 /** A report with its risk quadrant drawn from the store as it stands, and each month's reading. */
-export async function withLiveRisk(env: Env, c: ElectionContent): Promise<ElectionContent> {
+export async function withLiveRisk(env: Env, c: ElectionContent, opts: { pending?: boolean } = {}): Promise<ElectionContent> {
   if (!c.riskMatrix) return c;
   const start = monthStart(c.to, 2) < c.from ? monthStart(c.to, 2) : c.from;
   const earlier = start < c.from ? await storedIncidents(env, start, shift(c.from, -1)) : [];
-  const points = await resolvePoints(env, start, c.to, [...earlier, ...normaliseElection(c).events]);
+  // Published: the incidents and the approved statements and developments; while editing, those awaiting approval too.
+  const points = await resolvePoints(env, start, c.to, [...earlier, ...normaliseElection(c).events], { pending: opts.pending });
   const months = (await monthReadings(env, monthsOf(points))).filter((m) => m.paragraphs.length || m.headline);
   return { ...c, riskMatrix: { ...c.riskMatrix, points, months } };
 }
@@ -1302,7 +1306,10 @@ export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<strin
     for (const w of out.writeups) w.articles = w.articles.filter((a) => !gone.has(a.id));
   }
   const o = e.order ?? {};
-  if (o.sec?.length) out.sectionOrder = o.sec.filter((k) => EL_SECTIONS.includes(k) || /^w\d+$/.test(k));
+  if (o.sec?.length) {
+    out.sectionOrder = o.sec.filter((k) => EL_SECTIONS.includes(k) || /^w\d+$/.test(k));
+    out.layout = 2;
+  }
   if (o.art?.length) {
     const pos = new Map(o.art.map((id, i) => [id, i]));
     const sort = <T extends { id: string }>(a: T[]) => [...a].sort((x, y) => (pos.get(x.id) ?? 999) - (pos.get(y.id) ?? 999));
