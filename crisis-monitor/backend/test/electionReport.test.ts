@@ -227,6 +227,14 @@ describe("election analysis", () => {
     const seq = ['id="violence"', 'id="hotspots"', 'id="risk"', "<h2>Electoral Calendar Progress", 'id="timeline"', "<h2>Preparedness of key institutions", "<h2>Opinion Polls", 'id="developments"', 'id="outlook"', 'id="log"'].map(at);
     expect(seq.every((v) => v > 0)).toBe(true);
     expect([...seq].sort((a, b) => a - b)).toEqual(seq);
+    const sec2 = R.applyElectionEdits(c, { paths: { "headings.timeline.kicker": "", "headings.risk.title": "Risk picture", [`headings.${c.writeups[0].id}.title`]: "Calendar" }, hidden: ["developments"] }, "t");
+    const sec2Html = electionHtml(sec2);
+    expect(sec2Html).toContain("<h2>Risk picture</h2>");
+    expect(sec2Html).toContain("<h2>Calendar</h2>");
+    expect(sec2Html).not.toContain('id="developments"');
+    expect(sec2Html).not.toContain("days to go");
+    expect(electionHtml(sec2, { editable: true })).toMatch(/<section class="sec ctx edgone" data-move="sec:developments"/);
+    expect(EDIT_SCRIPT).toContain("hidden:hidden");
     const firstArt = c.writeups[0]?.articles[0] ?? c.violence[0];
     const noArt = R.applyElectionEdits(c, { dropped: [firstArt.id] }, "t");
     expect(JSON.stringify(noArt)).not.toContain(`"id":"${firstArt.id}"`);
