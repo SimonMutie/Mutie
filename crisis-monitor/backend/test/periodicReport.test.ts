@@ -169,6 +169,9 @@ describe("weekly and monthly reports", () => {
     const hidEd = reportHtml(hid, { editable: true });
     expect(hidEd).toMatch(/<section class="sec edgone" data-move="sec:regions"/);
     expect(hidEd).toContain('data-edit="headings.map.title" data-orig=');
+    // Custom dates: exactly that span, compared with the span of the same length before it.
+    expect(P.reportPeriod("month", "2026-11-03..2026-11-20")).toEqual({ from: "2026-11-03", to: "2026-11-20", prevFrom: "2026-10-16", prevTo: "2026-11-02" });
+    expect(P.reportPeriod("week", "2026-12-10..2026-12-01")).toEqual({ from: "2026-12-01", to: "2026-12-10", prevFrom: "2026-11-21", prevTo: "2026-11-30" });
     const dropped = P.applyEdits(c, { dropped: [c.articles[0].id] }, "a");
     expect(dropped.articles.map((a) => a.id)).toEqual(c.articles.slice(1).map((a) => a.id));
     expect(r0.level).toBe("Low");
