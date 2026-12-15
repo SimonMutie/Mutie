@@ -353,8 +353,13 @@ export const RISKCSS = `
 .rqmr{display:flex;flex-direction:column;gap:14px}.rqmrow{display:grid;grid-template-columns:230px minmax(0,1fr);gap:22px;background:#fff;border:1px solid var(--rule);border-radius:6px;padding:16px 18px}
 .rqmrow .rqm{border:0;padding:0;flex:none}.rqmt h4{font:700 20px/1.25 var(--serif);color:var(--navy);margin:8px 0 8px}.rqmt p{font:400 15.5px/1.62 var(--serif);color:#1d2733;margin:0 0 10px}.rqmt p.rqpend{font-style:italic;color:var(--mute)}
 .rqdrc{display:inline-flex;gap:6px;align-items:baseline;font-size:12px;font-weight:700;color:var(--ink2);background:#eef1f5;border-radius:999px;padding:4px 12px}.rqdrc b{font-size:15px}.rqdrc em{font-style:normal;font-weight:500;color:var(--mute)}.rqdrc.worse{background:#fdecea;color:#b42318}.rqdrc.better{background:#ecf6f0;color:#1f8a5b}
-@media (max-width:900px){.rqmrow{grid-template-columns:1fr}}
+@media screen and (max-width:900px){.rqmrow{grid-template-columns:1fr}}
 .rqmeth{font-size:11px;color:var(--mute);margin-top:14px;max-width:960px}
-@media (max-width:900px){.rqgrid,.rqps,.rqchgs,.rqdt{grid-template-columns:1fr}.rqreg{grid-template-columns:1fr}}
+@media screen and (max-width:900px){.rqgrid,.rqps,.rqchgs,.rqdt{grid-template-columns:1fr}.rqreg{grid-template-columns:1fr}}
 @media print{.rqf{display:none}.rqsvg .pt{animation:none}}
+/* Balanced prose (16 Dec 2026): justified across the full measure; no ragged right edge or empty right-hand column. */
+.wusec .wuin p,.rqsec .rqintro p,.rqtake p,.rqhow,.rqmeth,.sec .op .lead,.wu p,.abody p,.rqp>p,.rqql,.rqqn,.rqwhy,.elnote,.outl p,.wu li{max-width:none;text-align:justify;text-justify:inter-word;hyphens:auto;-webkit-hyphens:auto}
+.wu h3,.art h3{max-width:none}
+/* Print without holes: long pieces flow across pages; headings stay with what follows; no forced full pages. */
+@media print{.art,.wu,.panel,.kj,.rqmrow,.rqp,.rqq{break-inside:auto}.op,h2,h3,h4,h5,.rqh3{break-after:avoid}p,li{orphans:3;widows:3}svg,figure,.wufig,.elfig,tr,.kpi,.rqchg,.rqalert{break-inside:avoid}.exec{min-height:0!important;break-after:auto!important}}
 `;
