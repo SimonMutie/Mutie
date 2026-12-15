@@ -7,6 +7,7 @@ import { wordSet, overlap } from "./duplicateCheck";
 import { houseStyle, getGuide } from "./houseStyle";
 import { publishedEntries } from "./electionTimeline";
 import countiesJson from "../data/kenyaCounties.json";
+import { composeRiskMatrix, withoutIncidents, type PriorMatrix, type RiskMatrix } from "./electionRisk";
 
 /**
  * Election analysis (14 Dec 2026): the Lens's election product, first for Kenya's 10 August 2027 General Election.
@@ -165,6 +166,8 @@ export interface ElectionContent {
   outlook: string;
   indicators: string[];
   collection: { watchReports: number; lensRecords: number; candidates: number; kept: number; merged: number; curated: boolean; topUp: string };
+  /** The Electoral Risk Observatory (lib/electionRisk.ts); absent in reports written before 15 December 2026. */
+  riskMatrix?: RiskMatrix | null;
   sectionOrder?: string[];
   edited?: { by: string; at: string } | null;
 }
@@ -1053,7 +1056,12 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
     `NEXT MILESTONES\n${next.map((m) => `${m.when}: ${m.label}`).join("\n")}\n\n` +
     `KEY DEVELOPMENTS (the period's election coverage, newest first)\n${material.join("\n") || "(none collected)"}\n\n` +
     `THE ANALYST'S OWN WRITE-UPS (published in the report as written; agree with them, build on them, do not repeat them)\n${wuText || "(none)"}`;
-  const [house, guide] = await Promise.all([houseStyle(env, "election"), getGuide(env).catch(() => null)]);
+  const [house, guide, prior] = await Promise.all([houseStyle(env, "election"), getGuide(env).catch(() => null), priorRiskMatrix(env, from).catch(() => null)]);
+  // The risk observatory is written alongside the analysis, from the same material.
+  const riskJob = composeRiskMatrix(env, { from, to, events, material, writeups: wuText, house, prior, style: STYLE, label: (k) => EL_STYLE[k].label }).catch((err) => {
+    console.error("[election-report] risk matrix failed", err);
+    return null;
+  });
   const w = (
     await callStructured<Written>(env, {
       role: "analyst",
@@ -1067,6 +1075,7 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
     }).catch(() => null)
   )?.data;
 
+  const riskMatrix = await riskJob;
   const clean = (s: unknown) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim() : "");
   const article = (a: { kicker: string; title: string; paragraphs: string[]; reflections: string[]; figure?: Figure }, i: number, pre: string, groundText: string): ElArticle => {
     let figure: Figure | null = null;
@@ -1107,9 +1116,33 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
     outlook: clean(w?.outlook),
     indicators: texts(w?.indicators).map(clean).filter(Boolean).slice(0, 8),
     collection: { watchReports: refresh.watchReports, lensRecords: refresh.lensRecords, candidates: refresh.candidates, kept: events.length, merged: 0, curated, topUp },
+    riskMatrix,
     sectionOrder: guide?.prefs.electionOrder,
     edited: null,
   };
+}
+
+/** The risk observatory of the latest report written before this period ends, for its earlier months and scores. */
+async function priorRiskMatrix(env: Env, before: string): Promise<PriorMatrix | null> {
+  await ensureElectionReportTables(env);
+  const rows = (await env.DB.prepare("SELECT content, written_at FROM election_reports WHERE country_code = 'KE' AND status = 'ready' AND content LIKE '%\"riskMatrix\":{%' ORDER BY written_at DESC LIMIT 3").all<{ content: string; written_at: string }>()).results ?? [];
+  for (const r of rows) {
+    try {
+      const c = JSON.parse(r.content) as ElectionContent;
+      if (c.riskMatrix?.points && c.from <= before) return { at: r.written_at, matrix: c.riskMatrix };
+    } catch {
+      /* skip */
+    }
+  }
+  return null;
+}
+
+/** Adds the risk observatory to a report written before it existed, from the report's own incidents and the period's coverage. */
+export async function addRiskMatrix(env: Env, c: ElectionContent, writeups: string): Promise<ElectionContent> {
+  const [material, house, prior] = await Promise.all([developmentsMaterial(env, c.from, c.to), houseStyle(env, "election"), priorRiskMatrix(env, c.from).catch(() => null)]);
+  const wuText = parseWriteups(writeups).map((s) => `== ${s.heading}\n${s.intro.join("\n")}\n${s.articles.map((a) => `-- ${a.title}\n${a.paragraphs.join("\n")}`).join("\n")}`).join("\n\n");
+  const riskMatrix = await composeRiskMatrix(env, { from: c.from, to: c.to, events: c.events, material, writeups: wuText, house, prior, style: STYLE, label: (k) => EL_STYLE[k].label });
+  return { ...c, riskMatrix };
 }
 
 // ── Storage ──────────────────────────────────────────────────────────────
@@ -1174,7 +1207,7 @@ export async function writeElectionReport(env: Env, opts: { days: number; writeu
 
 // ── Editing on the page ──────────────────────────────────────────────────
 
-export const EL_SECTIONS = ["timeline", "violence", "hotspots", "writeups", "developments", "outlook"];
+export const EL_SECTIONS = ["timeline", "violence", "risk", "hotspots", "writeups", "developments", "outlook"];
 
 /**
  * What the analyst typed, changed and moved on the page: a text at a path is set only where the content already
@@ -1186,9 +1219,10 @@ export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<strin
   if (e.removed?.length) {
     const gone = new Set(e.removed);
     out.events = out.events.filter((x) => !gone.has(x.id));
+    if (out.riskMatrix) out.riskMatrix = withoutIncidents(out.riskMatrix, e.removed);
     out = recount(out);
   }
-  const isText = new Set(["title", "executiveSummary", "riskNote", "outlook", "indicators", "violence", "developments", "hotspots", "writeups", "timeline"]);
+  const isText = new Set(["title", "executiveSummary", "riskNote", "outlook", "indicators", "violence", "developments", "hotspots", "writeups", "timeline", "riskMatrix"]);
   // Incidents corrected on the page: events.<id>.<field>.
   let touched = false;
   for (const [path, raw] of [...Object.entries(e.paths ?? {}), ...Object.entries(e.cycles ?? {})]) {
@@ -1226,6 +1260,7 @@ export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<strin
   }
   const keep = (a: string[]) => a.filter((x) => x.trim());
   out.executiveSummary = keep(out.executiveSummary);
+  if (out.riskMatrix) [out.riskMatrix.intro, out.riskMatrix.takeaway] = [keep(out.riskMatrix.intro), keep(out.riskMatrix.takeaway)];
   out.indicators = keep(out.indicators);
   for (const a of [...out.violence, ...out.developments]) [a.paragraphs, a.reflections] = [keep(a.paragraphs), keep(a.reflections)];
   for (const s of out.writeups) {
@@ -1271,5 +1306,7 @@ export function electionTexts(c: ElectionContent): Record<string, string> {
   }
   c.hotspots.forEach((h) => (out[`hotspot ${h.county}`] = h.note));
   c.indicators.forEach((x, i) => (out[`indicator ${i + 1}`] = x));
+  c.riskMatrix?.intro.forEach((p, i) => (out[`risk quadrant introduction ${i + 1}`] = p));
+  c.riskMatrix?.takeaway.forEach((p, i) => (out[`strategic takeaway ${i + 1}`] = p));
   return out;
 }
