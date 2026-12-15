@@ -56,7 +56,10 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
   const [styleOpen, setStyleOpen] = useState(false);
   const [pick, setPick] = useState(initialCountry && initialCountry !== "AFR" ? initialCountry : "KE");
   const [kind, setKind] = useState<"week" | "month">(initialKind);
-  const [period, setPeriod] = useState<"last" | "current">("last");
+  const [period, setPeriod] = useState<"last" | "current" | "custom">("last");
+  // Custom dates: any span, compared with the span of the same length before it.
+  const [cFrom, setCFrom] = useState("");
+  const [cTo, setCTo] = useState("");
   const frame = useRef<HTMLIFrameElement>(null);
   const editFrame = useRef<HTMLIFrameElement>(null);
 
@@ -105,7 +108,8 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
     setHtml(null);
     setEditing(false);
     try {
-      const r = await api.assessmentRun(pick, kind, period);
+      if (period === "custom" && (!cFrom || !cTo)) throw new Error("Choose the first and last day of the custom period.");
+      const r = await api.assessmentRun(pick, kind, period === "custom" ? `${cFrom}..${cTo}` : period);
       await loadList();
       setId(r.report.id);
       await open(r.report.id);
@@ -222,12 +226,19 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
               ))}
             </select>
             <span style={{ display: "inline-flex" }}>
-              {(["last", "current"] as const).map((p, i) => (
-                <button key={p} style={{ ...btn(period === p), borderRadius: i ? "0 6px 6px 0" : "6px 0 0 6px" }} onClick={() => setPeriod(p)}>
-                  {p === "last" ? `Last full ${kind}` : `This ${kind} so far`}
+              {(["last", "current", "custom"] as const).map((p, i) => (
+                <button key={p} style={{ ...btn(period === p), borderRadius: i === 0 ? "6px 0 0 6px" : i === 2 ? "0 6px 6px 0" : 0 }} onClick={() => setPeriod(p)}>
+                  {p === "last" ? `Last full ${kind}` : p === "current" ? `This ${kind} so far` : "Custom dates"}
                 </button>
               ))}
             </span>
+            {period === "custom" && (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+                <input type="date" value={cFrom} max={cTo || undefined} onChange={(e) => setCFrom(e.target.value)} style={dateInput} aria-label="First day" />
+                <span>to</span>
+                <input type="date" value={cTo} min={cFrom || undefined} onChange={(e) => setCTo(e.target.value)} style={dateInput} aria-label="Last day" />
+              </span>
+            )}
             <button style={{ ...btn(true), fontWeight: 700 }} disabled={!!busy} onClick={() => void write()}>{busy === "write" ? "Writing…" : `Write the ${kind === "week" ? "weekly" : "monthly"} analysis`}</button>
           </div>
         )}
@@ -247,3 +258,5 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
     document.body
   );
 }
+
+const dateInput: React.CSSProperties = { background: "#0f172a", color: "#e6e9ef", border: "1px solid rgba(255,255,255,0.18)", borderRadius: 6, padding: "4px 6px", fontSize: 12, colorScheme: "dark" };
