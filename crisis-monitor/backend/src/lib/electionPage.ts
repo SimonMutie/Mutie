@@ -555,7 +555,7 @@ const ELCSS = `
 .eldefs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px}.eldefs div{display:flex;gap:8px;align-items:center;font-size:12.5px}.eldefs i{width:12px;height:12px;border-radius:3px}
 .mute{color:var(--mute);font-size:11px}
 .edtoll{display:block;margin-top:4px;font-size:11.5px;color:var(--mute)}.edtoll b{color:#b42318}
-@media (max-width:900px){.elgrid,.elrow,.elhot,.tlnext,.wu.hasfig .wub{grid-template-columns:1fr}.hot{grid-template-columns:1fr}.wu:not(.hasfig) .wut{columns:1}.eldefs{grid-template-columns:1fr 1fr}}
+@media screen and (max-width:900px){.elgrid,.elrow,.elhot,.tlnext,.wu.hasfig .wub{grid-template-columns:1fr}.hot{grid-template-columns:1fr}.wu:not(.hasfig) .wut{columns:1}.eldefs{grid-template-columns:1fr 1fr}}
 @media print{.elgrid{grid-template-columns:1.2fr 1fr}.elrow{grid-template-columns:1.5fr 1fr 1fr}.hot,.wu .elfig,.tln,.panel{break-inside:avoid}.wuf{position:static}}
 `;
 
@@ -603,7 +603,7 @@ body.live{background:transparent}.live main{max-width:none;box-shadow:none;backg
 .lvtop .kv{display:flex;align-items:center;gap:12px}.lvtop .kv b{flex:none}.lvtop .kn{font-size:11.5px;line-height:1.4;max-width:30ch;color:#d6deea;font-style:italic}
 .editing .lvtop .kn{min-width:6em}
 .lvtop .kpi{display:flex;flex-direction:column;justify-content:space-between;gap:6px}
-@media (max-width:700px){.lvtop .kpis{grid-template-columns:1fr 1fr!important}}.lvfoot{font-size:11.5px;color:var(--mute);margin:14px 0 0}
+@media screen and (max-width:700px){.lvtop .kpis{grid-template-columns:1fr 1fr!important}}.lvfoot{font-size:11.5px;color:var(--mute);margin:14px 0 0}
 .live .rv{animation:none}
 .lyrs{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:8px 12px;background:#fff;border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink2)}.lyrs span{font-size:10px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}.lyrs label{display:inline-flex;gap:5px;align-items:center;cursor:pointer}
 body:has(#ly-dots:not(:checked)) .lyr-dots,body:has(#ly-shade:not(:checked)) .lyr-shade,body:has(#ly-risk:not(:checked)) .lyr-risk,body:has(#ly-risk:not(:checked)) .lyr-riskkey{display:none}
