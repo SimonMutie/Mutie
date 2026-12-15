@@ -133,6 +133,7 @@ describe("election analysis", () => {
 
   it("ships an editing script that parses", () => {
     expect(() => new Function(EDIT_SCRIPT)).not.toThrow();
+    expect(EDIT_SCRIPT).toContain("dropped:dropped");
   });
 
   it("draws only figures the text states", () => {
@@ -221,6 +222,9 @@ describe("election analysis", () => {
     for (const t of ["Where the electoral risk lies", "Convergence alert", "Systemic instability", "Month by month", "Convergence pathways", "Strategic takeaway", "Likelihood × impact"]) expect(html).toContain(t);
     expect(html.indexOf('id="risk"')).toBeGreaterThan(html.indexOf('id="violence"'));
     expect(html.indexOf('id="risk"')).toBeLessThan(html.indexOf('id="hotspots"'));
+    const firstArt = c.writeups[0]?.articles[0] ?? c.violence[0];
+    const noArt = R.applyElectionEdits(c, { dropped: [firstArt.id] }, "t");
+    expect(JSON.stringify(noArt)).not.toContain(`"id":"${firstArt.id}"`);
     const lost = R.applyElectionEdits(c, { removed: [c.events[0].id] }, "t");
     expect(lost.riskMatrix!.points.some((p) => p.ref === `e:${c.events[0].id}`)).toBe(false);
     expect(R.applyElectionEdits(c, { paths: { "riskMatrix.takeaway.0": "Rewritten." } }, "t").riskMatrix!.takeaway[0]).toBe("Rewritten.");
