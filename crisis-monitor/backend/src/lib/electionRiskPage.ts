@@ -57,7 +57,8 @@ function marker(p: RiskPoint, x: number, y: number, r: number, color: string): s
 export function quadrantSvg(m: RiskMatrix, editable = false): string {
   const months = monthSummary(m.points);
   const last = months[months.length - 1]?.month ?? "";
-  const o: string[] = [`<svg viewBox="0 0 ${W} ${H}" class="rqsvg" role="img" aria-label="Electoral risk quadrant">`];
+  // data-frame: the plot's edges, for dragging points while editing (lib/editMode.ts).
+  const o: string[] = [`<svg viewBox="0 0 ${W} ${H}" class="rqsvg" role="img" aria-label="Electoral risk quadrant" data-frame="${X0},${X1},${Y0},${Y1}">`];
   o.push(`<defs>` +
     QUADRANTS.map((q) => {
       const cx = q.id === "q1" || q.id === "q3" ? "0%" : "100%", cy = q.id === "q3" || q.id === "q4" ? "0%" : "100%";
@@ -120,9 +121,11 @@ export function quadrantSvg(m: RiskMatrix, editable = false): string {
     const x = X(p.x), y = Y(p.y);
     const risk = RISK_BY_ID[p.risk] ?? RISKS[3];
     const cur = p.day.startsWith(last);
-    const removable = editable && p.theme !== "incident";
-    o.push(`<g id="${pid}" class="rqhv pt m${p.day.slice(0, 7)} r${p.risk}${cur ? "" : " old"}" tabindex="0" style="--i:${Math.min(i, 80)}"${removable ? ` data-ev="rp:${esc(p.id)}"` : ""}><circle cx="${f(x)}" cy="${f(y)}" r="13" fill="transparent"/>${marker(p, x, y, cur ? 7 : 5.2, risk.color)}</g>`);
-    const c = hoverCard(pid, x, y, risk.color, `${dayName(p.day)} · ${themeOf(p)} · ${risk.short}`, p.title, `${p.detail}${p.why ? ` Placed here: ${p.why}` : ""} Confidence ${p.confidence.toLowerCase()}, ${p.verified ? "independently verified" : "not independently verified"}.${p.source ? ` Source: ${p.source}.` : ""}`);
+    // While editing, a statement or development can be dragged to a new place; one awaiting approval wears a gold ring.
+    const movable = editable && p.theme !== "incident";
+    const ring = editable && p.pending ? `<circle cx="${f(x)}" cy="${f(y)}" r="11" fill="none" stroke="#f3d77a" stroke-width="1.6" stroke-dasharray="3 2.5"/>` : "";
+    o.push(`<g id="${pid}" class="rqhv pt m${p.day.slice(0, 7)} r${p.risk}${cur ? "" : " old"}${movable ? " drag" : ""}" tabindex="0" style="--i:${Math.min(i, 80)}"${movable ? ` data-drag="rp.${esc(p.id)}" data-x="${f(x)}" data-y="${f(y)}"` : ""}><circle cx="${f(x)}" cy="${f(y)}" r="13" fill="transparent"/>${ring}${marker(p, x, y, cur ? 7 : 5.2, risk.color)}</g>`);
+    const c = hoverCard(pid, x, y, risk.color, `${dayName(p.day)} · ${themeOf(p)} · ${risk.short}${editable && p.pending ? " · awaiting approval" : ""}`, p.title, `${p.detail}${p.why ? ` Placed here: ${p.why}` : ""} Confidence ${p.confidence.toLowerCase()}, ${p.verified ? "independently verified" : "not independently verified"}.${p.source ? ` Source: ${p.source}.` : ""}`);
     cards.push(c.svg);
     css.push(c.css);
   });
@@ -179,34 +182,38 @@ function monthReadings(m: RiskMatrix, E: boolean, A: Edit): string {
     .join("")}</div>`;
 }
 
-/** Every point on the quadrant, newest first: the developments editable in full, the incidents where they sit. */
+/**
+ * The statements and developments on the quadrant, newest first, editable in full and awaiting the analyst's approval
+ * (only approved ones are published). The incidents come from the violence map and sit in security deterioration.
+ */
 function pointsLog(m: RiskMatrix, E: boolean, A: Edit): string {
-  const pts = [...m.points].sort((a, b) => b.day.localeCompare(a.day));
-  if (!pts.length) return "";
+  const pts = m.points.filter((p) => p.theme !== "incident").sort((a, b) => b.day.localeCompare(a.day));
+  const incidents = m.points.length - pts.length;
+  if (!pts.length && !E) return "";
   const riskIds = RISKS.map((r) => r.id);
   const row = (p: RiskPoint) => {
-    const inc = p.theme === "incident";
     const id = esc(p.id);
     const risk = RISK_BY_ID[p.risk];
     const q = QUADRANTS.find((x) => x.id === quadrantOf(p.x, p.y))!;
-    const ed = (field: string) => (E && !inc ? A.edit(`rp.${p.id}.${field}`) : "");
-    const edPlace = (field: string) => (E ? A.edit(`rp.${p.id}.${field}`) : "");
-    const cyc = (field: string, value: string, opts: string[], show?: string[]) => (E && (!inc || field === "risk") ? A.cycle(`rp.${p.id}.${field}`, value, opts, show) : "");
-    return `<tr${E && !inc ? ` data-evrow="rp:${id}"` : ""}><td class="rqld"><b${ed("day")}>${esc(p.day)}</b></td>` +
-      `<td><span class="rqth${inc ? " inc" : ""}"${inc ? "" : cyc("theme", p.theme ?? "process", THEMES, THEMES.map((t) => THEME_LABEL[t]))}>${esc(themeOf(p))}</span>${inc ? "" : `<span class="rqsub"${cyc("kind", p.kind, ["statement", "development"], ["Statement", "Development"])}>${esc(KIND_LABEL[p.kind])}</span>`}</td>` +
-      `<td><b class="rqlt"${ed("title")}>${esc(p.title)}</b><span class="rqldt"${ed("detail")}>${esc(p.detail)}</span>${p.why || E ? `<span class="rqlw">Placed: <i${edPlace("why")}>${esc(p.why)}</i></span>` : ""}${inc && E ? `<span class="rqlw">Details are edited in the incident log.</span>` : ""}</td>` +
+    const ed = (field: string) => (E ? A.edit(`rp.${p.id}.${field}`) : "");
+    const cyc = (field: string, value: string, opts: string[], show?: string[]) => (E ? A.cycle(`rp.${p.id}.${field}`, value, opts, show) : "");
+    return `<tr${E ? ` data-evrow="rp:${id}"` : ""} class="${E && p.pending ? "pend" : ""}"><td class="rqld"><b${ed("day")}>${esc(p.day)}</b>${E ? `<span class="rqap${p.pending ? "" : " ok"}"${cyc("approved", p.pending ? "No" : "Yes", ["No", "Yes"], ["Awaiting approval", "Approved"])}>${p.pending ? "Awaiting approval" : "Approved"}</span>` : ""}</td>` +
+      `<td><span class="rqth"${cyc("theme", p.theme ?? "process", THEMES, THEMES.map((t) => THEME_LABEL[t]))}>${esc(themeOf(p))}</span><span class="rqsub"${cyc("kind", p.kind, ["statement", "development"], ["Statement", "Development"])}>${esc(KIND_LABEL[p.kind])}</span></td>` +
+      `<td><b class="rqlt"${ed("title")}>${esc(p.title)}</b><span class="rqldt"${ed("detail")}>${esc(p.detail)}</span>${p.why || E ? `<span class="rqlw">Placed: <i${ed("why")}>${esc(p.why)}</i></span>` : ""}</td>` +
       `<td><span class="rqrk" style="--c:${risk.color}"${cyc("risk", p.risk, riskIds, RISKS.map((r) => r.short))}>${risk.n}. ${esc(risk.short)}</span></td>` +
-      `<td class="rqxy"><span${edPlace("x")}>${p.x.toFixed(1)}</span></td><td class="rqxy"><span${edPlace("y")}>${p.y.toFixed(1)}</span></td>` +
+      `<td class="rqxy"><span${ed("x")}>${p.x.toFixed(1)}</span></td><td class="rqxy"><span${ed("y")}>${p.y.toFixed(1)}</span></td>` +
       `<td><span class="rqqc" style="--c:${QTINT[q.id]}">${esc(q.name)}</span></td>` +
       `<td><span${cyc("confidence", p.confidence, ["High", "Medium", "Low"])}>${esc(p.confidence)}</span><span class="rqsub"${cyc("verified", p.verified ? "Yes" : "No", ["Yes", "No"], ["Verified", "Not verified"])}>${p.verified ? "Verified" : "Not verified"}</span></td>` +
       `<td class="rqsrc">${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener"${ed("source")}>${esc(p.source || "Source")}</a>` : `<span${ed("source")}>${esc(p.source)}</span>`}</td>` +
-      (E ? `<td>${inc ? "" : `<button class="edrm" data-remove="rp:${id}" title="Remove this point">✕</button>`}</td>` : "") +
+      (E ? `<td><button class="edrm" data-remove="rp:${id}" title="Remove this point">✕</button></td>` : "") +
       `</tr>`;
   };
-  const dev = pts.filter((p) => p.theme !== "incident").length;
-  return `<details class="rqlog"${E ? " open" : ""}><summary><b>The points on the quadrant</b> <span>${pts.length} · ${pts.length - dev} incidents from the violence map, ${dev} statements and developments from open sources</span>${E ? "" : `<em>Open the log</em>`}</summary>` +
-    `${E ? `<p class="rqlhelp">Editing: click any outlined text to correct it, a chip to change the type, risk, confidence or verification; change x or y (0 to 10) to move a point; ✕ or a click on a dot removes a statement or development. Incidents follow the incident log: only where they sit is set here.</p>` : ""}` +
-    `<table class="rqltab"><thead><tr><th>Date</th><th>Type</th><th>What</th><th>Risk</th><th>x</th><th>y</th><th>Quadrant</th><th>Confidence</th><th>Source</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${pts.map(row).join("")}</tbody></table></details>`;
+  const waiting = pts.filter((p) => p.pending).length;
+  const head = `${pts.length} statements and developments from open sources${E && waiting ? ` · ${waiting} awaiting approval` : ""} · the ${incidents} incidents of the violence map sit in Security deterioration`;
+  return `<details class="fold rqlog" open><summary><span class="fl">The other points on the quadrant</span><span class="rqlsum">${esc(head)}</span><span class="fbtn"><span class="fh">Hide ▲</span><span class="fs">Show ▼</span></span></summary>` +
+    `${E ? `<div class="rqlhelp">Each statement or development waits for your approval: only approved ones are published. Click any outlined text to correct it (a correction approves it), a chip to change its type, risk, confidence, verification or approval; drag a dot on the quadrant, or change x or y (0 to 10), to move it; ✕ removes it. ${waiting ? `<span class="rqapall"${A.cycle("rpall.approve", "No", ["No", "Yes"], ["Approve all on save: no", "Approve all on save: yes"])}>Approve all on save: no</span>` : ""}</div>` : ""}` +
+    (pts.length ? `<div class="rqlscroll"><table class="rqltab"><thead><tr><th>Date</th><th>Type</th><th>What</th><th>Risk</th><th>x</th><th>y</th><th>Quadrant</th><th>Confidence</th><th>Source</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${pts.map(row).join("")}</tbody></table></div>` : `<p class="none">No statement or development read yet: the collection fills this within the hour.</p>`) +
+    `</details>`;
 }
 
 /** Likelihood by impact: the eight risks on the classic five-by-five matrix. */
@@ -267,7 +274,7 @@ export function riskSectionHtml(m: RiskMatrix, opts: { editable: boolean; opener
   const legend =
     `<div class="rqlg"><span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="#94a3b8" stroke="#fff"/></svg>Incident</span><span><svg width="14" height="14"><path d="M7 0.5L13.5 7L7 13.5L0.5 7Z" fill="#94a3b8" stroke="#fff"/></svg>Statement</span>` +
     `<span><svg width="14" height="14"><rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="#94a3b8" stroke="#fff"/></svg>Development</span><span><svg width="14" height="14"><circle cx="7" cy="7" r="5.5" fill="#94a3b8" fill-opacity=".6" stroke="#fff" stroke-dasharray="2.4 2"/></svg>Not independently verified</span>` +
-    `<span><svg width="22" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="#c9a227" stroke-width="2"/><circle cx="7" cy="7" r="2" fill="#c9a227"/></svg>A month's centre of gravity; the gold line runs from month to month</span><span class="rqlg2">Smaller, fainter points are earlier months. Hover a point for its detail.</span></div>`;
+    `<span><svg width="22" height="14"><circle cx="7" cy="7" r="5" fill="none" stroke="#c9a227" stroke-width="2"/><circle cx="7" cy="7" r="2" fill="#c9a227"/></svg>A month's centre of gravity; the gold line runs from month to month</span>${E ? `<span><svg width="22" height="22"><circle cx="11" cy="11" r="9" fill="none" stroke="#c9a227" stroke-width="1.6" stroke-dasharray="3 2.5"/><circle cx="11" cy="11" r="5" fill="#94a3b8"/></svg>Awaiting approval (seen only while editing); drag a statement or development to move it</span>` : ""}<span class="rqlg2">Smaller, fainter points are earlier months. Hover a point for its detail.</span></div>`;
 
   const register = m.register
     .map((r, i) => {
@@ -362,11 +369,13 @@ export const RISKCSS = `
 .rqtake p{font:400 17px/1.66 var(--serif);color:#e6edf6;max-width:960px;margin:10px 0 12px}
 .rqchgs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}.rqchg{position:relative;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:6px;padding:14px 16px 12px 16px}
 .rqchg>span{font:800 28px/1 var(--serif);color:var(--gold)}.rqchg h4{font:700 16px/1.3 var(--serif);color:#fff;margin:6px 0 6px}.rqchg p{font:400 13px/1.5 var(--sans);color:#c9d6e8;margin:0 0 8px}.rqchg .rqw{font-size:12px;color:#f3d77a;margin:0}.rqchg .rqw b{font-size:10px;letter-spacing:.14em;text-transform:uppercase;margin-right:4px}
-.rqlog{margin:4px 0 18px;border:1px solid var(--rule);border-radius:6px;background:#fff}.rqlog summary{cursor:pointer;padding:12px 16px;display:flex;gap:12px;align-items:baseline;list-style:none}.rqlog summary::-webkit-details-marker{display:none}
-.rqlog summary b{font:700 15px/1.2 var(--serif);color:var(--navy)}.rqlog summary span{font-size:12px;color:var(--mute)}.rqlog summary em{margin-left:auto;font-style:normal;font-size:12px;font-weight:700;color:var(--navy)}.rqlog[open] summary em{display:none}
+.rqlog{margin:8px 0 18px}.rqlog>summary{flex-wrap:wrap}.rqlsum{font-size:12px;color:var(--mute)}
+.rqap{display:inline-block;margin-top:4px;font-size:10px;font-weight:800;letter-spacing:.04em;padding:2px 7px;border-radius:999px;background:#fff4d6;color:#8a6d00;white-space:nowrap}.rqap.ok{background:#ecf6f0;color:#1f8a5b}
+.rqltab tr.pend td{background:#fffbef}.rqapall{display:inline-block;margin-left:6px;font-weight:800;color:#8a6d00;background:#fff;border:1px solid #e9d48a;border-radius:999px;padding:2px 10px}
+.editing .rqsvg .pt.drag{cursor:grab}.editing .rqsvg .pt.drag:active{cursor:grabbing}
 .rqlhelp{font-size:12px;color:var(--ink2);background:#fff8e1;margin:0;padding:8px 16px}
 .rqltab{width:100%;border-collapse:collapse;font-size:12px}.rqltab th{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);text-align:left;padding:6px 8px;border-bottom:2px solid var(--ink);background:#fafbfc}.rqltab td{padding:8px;border-bottom:1px solid var(--rule);vertical-align:top}
-.rqltab td:nth-child(3){min-width:300px}.rqmk{display:flex;justify-content:space-between;font-size:9.5px;font-weight:700;letter-spacing:.08em;color:var(--mute);margin:4px 0 2px}.rqld{white-space:nowrap}.rqlt{display:block;font:700 13px/1.3 var(--serif);color:var(--navy)}.rqldt{display:block;color:var(--ink2);line-height:1.45;margin-top:2px}.rqlw{display:block;font-size:11px;color:var(--mute);margin-top:3px}
+.rqlscroll{overflow-x:auto}.rqltab td:nth-child(3){min-width:260px}.rqmk{display:flex;justify-content:space-between;font-size:9.5px;font-weight:700;letter-spacing:.08em;color:var(--mute);margin:4px 0 2px}.rqld{white-space:nowrap}.rqlt{display:block;font:700 13px/1.3 var(--serif);color:var(--navy)}.rqldt{display:block;color:var(--ink2);line-height:1.45;margin-top:2px}.rqlw{display:block;font-size:11px;color:var(--mute);margin-top:3px}
 .rqth{display:inline-block;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:#eef1f5;color:var(--ink2);white-space:nowrap}.rqth.inc{background:#fdecea;color:#b42318}
 .rqrk{display:inline-flex;align-items:center;gap:5px;font-weight:700;white-space:nowrap;color:var(--ink2)}.rqrk:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--c)}
 .rqxy{font-variant-numeric:tabular-nums;font-weight:700;text-align:center}.rqqc{font-size:11px;font-weight:700;color:var(--c);white-space:nowrap}.rqsrc{font-size:11px;max-width:140px;overflow-wrap:anywhere}.rqsrc a{color:var(--navy)}
