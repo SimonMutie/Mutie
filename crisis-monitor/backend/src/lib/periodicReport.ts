@@ -1046,6 +1046,8 @@ export interface ReportEdits {
   cycles?: Record<string, string>;
   /** The page's order after moving: sec → section keys, art → article ids, reg → region names. */
   order?: { sec?: string[]; art?: string[]; reg?: string[] };
+  /** Articles the analyst deleted on the page, by id. */
+  dropped?: string[];
 }
 
 const SECTION_KEYS = ["map", "overview", "stats", "context", "regions", "neighbours", "outlook"];
@@ -1118,13 +1120,14 @@ function applyPageEdits(c: ReportContent, e: ReportEdits): ReportContent {
     return [...items].sort((a, b) => (pos.get(key(a)) ?? 999) - (pos.get(key(b)) ?? 999));
   };
   if (o.sec?.length) out.sectionOrder = o.sec.filter((k) => SECTION_KEYS.includes(k));
+  if (e.dropped?.length) out.articles = out.articles.filter((a) => !e.dropped!.includes(a.id));
   out.articles = byOrder(out.articles, (a) => a.id, o.art);
   out.regions = byOrder(out.regions, (r) => r.name, o.reg);
   return out;
 }
 
 export function applyEdits(c: ReportContent, e: ReportEdits, by: string): ReportContent {
-  const out: ReportContent = e.paths || e.cycles || e.order ? applyPageEdits(c, e) : { ...c };
+  const out: ReportContent = e.paths || e.cycles || e.order || e.dropped ? applyPageEdits(c, e) : { ...c };
   const t = (s: unknown, max = 6000) => (typeof s === "string" ? s.trim().slice(0, max) : "");
   if (e.title !== undefined) out.title = t(e.title, 200) || c.title;
   if (e.bluf !== undefined) out.bluf = t(e.bluf);
