@@ -220,7 +220,7 @@ describe("election analysis", () => {
     const placedInc = c.riskMatrix!.points.find((p) => p.theme === "incident" && /abduct/i.test(p.title))!;
     expect(placedInc.y).toBe(7.4);
     expect(c.riskMatrix!.register.length).toBe(8);
-    for (const t of ["Where the electoral risk lies", "Convergence alert", "Systemic instability", "Month by month", "Convergence pathways", "Strategic takeaway", "Likelihood × impact"]) expect(html).toContain(t);
+    for (const t of ["Where the electoral risk lies", "Convergence alert", "Systemic instability", "of Dec points", "Convergence pathways", "Strategic takeaway", "Likelihood × impact"]) expect(html).toContain(t);
     // The house order: violence (its hotspot counties under the dashboard), the observatory, the calendar's progress,
     // the timeline, the other write-ups, key developments, the outlook, the incident log.
     const at = (t: string) => html.indexOf(t);
@@ -277,11 +277,11 @@ describe("election analysis", () => {
     expect(pts.find((p) => p.id === inc.id)!.title).toBe("Renamed in the incident log");
     expect(lv2.riskMatrix!.months!.find((m) => m.month === "2026-11")!.headline).toBe("November: coercion follows the rallies");
     const liveHtml = electionHtml(lv2);
-    expect(liveHtml).toContain("November: coercion follows the rallies");
+    expect(liveHtml).not.toContain("Month by month");
     expect(liveHtml).toContain("The other points on the quadrant");
     const lvEd = await R.withLiveRisk(env, renamed, { pending: true });
     const liveEd = electionHtml(lvEd, { editable: true });
-    for (const t of [`data-edit="rp.${proc.id}.title"`, `data-remove="rp:${proc.id}"`, `data-drag="rp.${proc.id}"`, `data-cycle="rp.${waiting[0].id}.approved"`, 'data-cycle="rpall.approve"', "Awaiting approval", 'data-edit="rm.2026-11.headline"']) expect(liveEd).toContain(t);
+    for (const t of [`data-edit="rp.${proc.id}.title"`, `data-remove="rp:${proc.id}"`, `data-drag="rp.${proc.id}"`, `data-cycle="rp.${waiting[0].id}.approved"`, 'data-cycle="rpall.approve"', "Awaiting approval"].filter(Boolean)) expect(liveEd).toContain(t);
     expect(liveEd).not.toContain(`data-edit="rp.${inc.id}.`);
     expect(liveEd).not.toContain(`data-drag="rp.${inc.id}"`);
     expect(await RS.approveAll(env, "2026-01-01", "2026-12-31")).toBe(waiting.length);
