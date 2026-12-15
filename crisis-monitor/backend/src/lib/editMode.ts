@@ -6,6 +6,39 @@
  * saves them. The published page, the shared link and the PDF never carry it.
  */
 
+/**
+ * A section opener's kicker, title and lead, as the analyst left them (headings.<id>.<part>) or as written, each
+ * editable; a part they emptied is dropped (an emptied title falls back to the written one). data-orig lets the
+ * editor skip a part left as written, so a live figure in it (days to go) keeps updating.
+ */
+export type Headings = Record<string, { kicker?: string; title?: string; lead?: string }>;
+export function headingParts(on: boolean, h: Headings | undefined, id: string, kicker: string, title: string, lead: string) {
+  const o = h?.[id] ?? {};
+  const strip = (x: string) => x.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  const e = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const part = (k: "kicker" | "title" | "lead", dflt: string) => {
+    const over = o[k];
+    const html = over != null && !(k === "title" && !over.trim()) ? e(over) : dflt;
+    const at = on ? ` data-edit="headings.${e(id)}.${k}"${over == null ? ` data-orig="${e(strip(dflt))}"` : ""}` : "";
+    return { html, at, show: on || !!(over != null ? over.trim() || (k === "title" ? dflt : "") : dflt) };
+  };
+  return { kicker: part("kicker", kicker), title: part("title", title), lead: part("lead", lead) };
+}
+
+/** Applies the heading parts and the deleted sections of a page save to a report's content (both kinds of report). */
+export function applySectionEdits<T extends { headings?: Headings; hiddenSections?: string[] }>(c: T, e: { paths?: Record<string, string>; hidden?: string[] }, known: (id: string) => boolean): T {
+  const out = { ...c };
+  for (const [path, raw] of Object.entries(e.paths ?? {})) {
+    const k = path.split(".");
+    if (k[0] !== "headings" || k.length !== 3 || !["kicker", "title", "lead"].includes(k[2]) || !known(k[1])) continue;
+    const h = { ...(out.headings ?? {}) };
+    h[k[1]] = { ...(h[k[1]] ?? {}), [k[2]]: String(raw).replace(/\u00a0/g, " ").trim().slice(0, 600) };
+    out.headings = h;
+  }
+  if (e.hidden) out.hiddenSections = e.hidden.filter(known).slice(0, 40);
+  return out;
+}
+
 export const attr = (on: boolean) => ({
   edit: (path: string) => (on ? ` data-edit="${path}"` : ""),
   cycle: (path: string, value: string, opts: string[], show?: string[], colors?: string[], suffix = "") =>
@@ -24,7 +57,7 @@ body.editing{padding-top:58px}
 .editing [data-edit]:empty:before{content:"Type here…";color:#9aa4b1;font-style:italic}
 .editing [data-edit]:empty{display:inline-block;min-width:14em}
 .editing [data-cycle]{cursor:pointer;outline:1px dashed rgba(201,162,39,.8);outline-offset:3px}.editing [data-cycle]:hover{outline-style:solid}
-.editing article.edgone>:not(.edmv){opacity:.35;filter:grayscale(1)}.editing article.edgone h3{text-decoration:line-through}.edmv .eddel{color:#b42318!important;width:auto!important;padding:0 8px!important}
+.editing article.edgone>:not(.edmv),.editing section.edgone>:not(.edmv){opacity:.35;filter:grayscale(1)}.editing section.edgone h2{text-decoration:line-through}.editing article.edgone h3{text-decoration:line-through}.edmv .eddel{color:#b42318!important;width:auto!important;padding:0 8px!important}
 .editing [data-move]{position:relative;outline:1px dashed transparent;transition:outline-color .15s}.editing [data-move]:hover{outline-color:rgba(201,162,39,.6)}
 .edmv{position:absolute;top:8px;right:8px;z-index:20;display:flex;gap:4px}.edmv button{width:30px;height:28px;border-radius:6px;border:1px solid #c9a227;background:#0d1b2a;color:#f3d77a;font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)}.edmv button:hover{background:#c9a227;color:#0d1b2a}
 .edmv i{font:700 10px Inter,system-ui,sans-serif;letter-spacing:.12em;color:#8a6d00;background:#fff8e6;border:1px solid #e9d48a;border-radius:6px;padding:6px 8px;font-style:normal;text-transform:uppercase}
@@ -61,10 +94,12 @@ export const EDIT_SCRIPT = `
   document.querySelectorAll('[data-move]').forEach(function(el){
     var kind=el.dataset.move.split(':')[0];
     var h=document.createElement('div');h.className='edmv';
-    h.innerHTML='<i>Move '+(label[kind]||'')+'</i><button title="Move up">▲</button><button title="Move down">▼</button>'+(kind==='art'?'<button class="eddel" title="Delete this article">✕ Delete</button>':'');
+    h.innerHTML='<i>Move '+(label[kind]||'')+'</i><button title="Move up">▲</button><button title="Move down">▼</button>'+(kind==='art'||kind==='sec'?'<button class="eddel" title="Delete this '+label[kind]+'">'+(el.classList.contains('edgone')?'↺ Restore':'✕ Delete')+'</button>':'');
     var b=h.querySelectorAll('button');
     // Articles can be deleted: struck through until saved, restored with a second click.
-    if(b[2])b[2].onclick=function(e){e.preventDefault();var on=!el.classList.contains('edgone');el.classList.toggle('edgone',on);b[2].textContent=on?'↺ Restore':'✕ Delete';b[2].title=on?'Keep this article':'Delete this article';var n=document.querySelectorAll('[data-move^="art:"].edgone').length;artCount.textContent=n?n+' article'+(n===1?'':'s')+' to delete':'';};
+    // Articles and sections can be deleted: greyed until saved, restored with a second click. A section deleted
+    // earlier comes back greyed, so it can be restored.
+    if(b[2])b[2].onclick=function(e){e.preventDefault();var on=!el.classList.contains('edgone');el.classList.toggle('edgone',on);b[2].textContent=on?'↺ Restore':'✕ Delete';b[2].title=on?'Keep this '+label[kind]:'Delete this '+label[kind];var a=document.querySelectorAll('[data-move^="art:"].edgone').length,sct=document.querySelectorAll('[data-move^="sec:"].edgone').length;artCount.textContent=[a?a+' article'+(a===1?'':'s'):'',sct?sct+' section'+(sct===1?'':'s'):''].filter(Boolean).join(' and ')+(a||sct?' deleted':'');};
     function sib(dir){var s=dir<0?el.previousElementSibling:el.nextElementSibling;while(s&&!(s.dataset&&s.dataset.move&&s.dataset.move.split(':')[0]===kind))s=dir<0?s.previousElementSibling:s.nextElementSibling;return s;}
     b[0].onclick=function(e){e.preventDefault();var s=sib(-1);if(s){s.parentNode.insertBefore(el,s);flash();}};
     b[1].onclick=function(e){e.preventDefault();var s=sib(1);if(s){s.parentNode.insertBefore(el,s.nextSibling);flash();}};
@@ -110,13 +145,13 @@ export const EDIT_SCRIPT = `
     var a=e.target&&e.target.dataset&&e.target.dataset.a;if(!a)return;
     if(a==='cancel'){parent.postMessage({type:'lens-edit-cancel'},'*');return;}
     var edits={},cycles={},order={};
-    document.querySelectorAll('[data-edit]').forEach(function(el){edits[el.dataset.edit]=(el.innerText||'').replace(/\\u00a0/g,' ').trim();});
+    document.querySelectorAll('[data-edit]').forEach(function(el){var v=(el.innerText||'').replace(/\\u00a0/g,' ').trim();if(el.dataset.orig!=null&&v===el.dataset.orig.replace(/\\s+/g,' ').trim())return;edits[el.dataset.edit]=v;});
     Object.keys(drags).forEach(function(k){edits[k]=drags[k];});
     document.querySelectorAll('[data-cycle]').forEach(function(el){cycles[el.dataset.cycle]=el.dataset.value;});
-    var dropped=[];
-    document.querySelectorAll('[data-move]').forEach(function(el){var m=el.dataset.move,k=m.split(':')[0],v=m.slice(k.length+1);if(k==='art'&&el.classList.contains('edgone')){dropped.push(v);return;}(order[k]=order[k]||[]).push(v);});
+    var dropped=[],hidden=[];
+    document.querySelectorAll('[data-move]').forEach(function(el){var m=el.dataset.move,k=m.split(':')[0],v=m.slice(k.length+1);if(k==='art'&&el.classList.contains('edgone')){dropped.push(v);return;}if(k==='sec'&&el.classList.contains('edgone'))hidden.push(v);(order[k]=order[k]||[]).push(v);});
     e.target.textContent='Saving…';e.target.disabled=true;
-    parent.postMessage({type:'lens-edit-save',edits:edits,cycles:cycles,order:order,dropped:dropped,removed:Object.keys(removed).filter(function(k){return removed[k];})},'*');
+    parent.postMessage({type:'lens-edit-save',edits:edits,cycles:cycles,order:order,dropped:dropped,hidden:hidden,removed:Object.keys(removed).filter(function(k){return removed[k];})},'*');
   });
   window.addEventListener('message',function(e){
     if(!e.data||e.data.type!=='lens-edit-failed')return;
