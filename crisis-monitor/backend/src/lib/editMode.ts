@@ -74,9 +74,9 @@ export const EDIT_SCRIPT = `
   function toggle(id){
     removed[id]=!removed[id];
     document.querySelectorAll('[data-ev="'+id+'"],[data-evrow="'+id+'"]').forEach(function(n){n.classList.toggle('edgone',!!removed[id]);});
-    document.querySelectorAll('[data-remove="'+id+'"]').forEach(function(b){b.textContent=removed[id]?'↺':'✕';b.title=removed[id]?'Keep this incident':'Remove this incident';});
+    document.querySelectorAll('[data-remove="'+id+'"]').forEach(function(b){b.textContent=removed[id]?'↺':'✕';b.title=removed[id]?'Keep it':'Remove it';});
     var n=Object.keys(removed).filter(function(k){return removed[k];}).length;
-    count.textContent=n?n+' incident'+(n===1?'':'s')+' to remove':'';
+    count.textContent=n?n+' to remove':'';
   }
   document.querySelectorAll('[data-ev]').forEach(function(el){el.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();toggle(el.dataset.ev);});});
   document.querySelectorAll('[data-remove]').forEach(function(el){el.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();toggle(el.dataset.remove);});});
