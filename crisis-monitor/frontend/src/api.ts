@@ -3393,6 +3393,8 @@ export interface AssessmentPageEdits {
   removed?: string[];
   cycles: Record<string, string>;
   order: { sec?: string[]; art?: string[]; reg?: string[] };
+  /** Articles deleted on the page, by id. */
+  dropped?: string[];
 }
 export interface AssessmentEdits {
   title?: string;
