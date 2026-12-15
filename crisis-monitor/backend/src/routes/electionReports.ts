@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
-import { kpiNotes, setKpiNote, syncReports } from "../lib/electionReport";
+import { addRiskMatrix, kpiNotes, setKpiNote, syncReports } from "../lib/electionReport";
 import { addIncident, editIncidentField, EL_CATEGORIES, ensureIncidentStore, lastRefresh, refreshElectionIncidents, removeIncidents, seedStoreFromReports, storedIncidents, updateStoredIncidents, withIncident, type ElEvent } from "../lib/electionReport";
 import { applyElectionEdits, electionTexts, normaliseElection, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
 import { electionHtml, liveViolenceHtml } from "../lib/electionPage";
@@ -171,6 +171,16 @@ electionReportsRouter.post("/run", requireAdmin, async (c) => {
   const row = await writeElectionReport(c.env, { days: p.data.days ?? 60, writeups: p.data.writeups ?? "", by: c.get("userId"), topUp: p.data.topUp });
   if (!row.content) return c.json({ error: `The election analysis could not be written: ${row.error ?? "no reason was recorded"}.`, report: { id: row.id, status: row.status } }, 502);
   return c.json({ report: { id: row.id, status: row.status } });
+});
+
+/** Builds the Electoral Risk Observatory for a report (one written before it existed, or again for a fresh reading). */
+electionReportsRouter.post("/:id/risk-matrix", requireAdmin, async (c) => {
+  const row = await getElectionReport(c.env, c.req.param("id") ?? "");
+  if (!row?.content) return c.json({ error: "Report not found" }, 404);
+  const next = await addRiskMatrix(c.env, normaliseElection(JSON.parse(row.content) as ElectionContent), row.writeups ?? "");
+  if (!next.riskMatrix?.register.some((r) => r.note)) return c.json({ error: "The risk observatory could not be written just now. Try again in a minute." }, 502);
+  await c.env.DB.prepare("UPDATE election_reports SET content = ? WHERE id = ?").bind(JSON.stringify(next), row.id).run();
+  return c.json({ ok: true, points: next.riskMatrix.points.length });
 });
 
 const editSchema = z.object({
