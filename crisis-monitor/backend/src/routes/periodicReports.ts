@@ -75,6 +75,7 @@ const editSchema = z.object({
   paths: z.record(z.string().max(60), z.string().max(8000)).optional(),
   cycles: z.record(z.string().max(60), z.string().max(20)).optional(),
   order: z.object({ sec: z.array(z.string().max(20)).max(12).optional(), art: z.array(z.string().max(40)).max(12).optional(), reg: z.array(z.string().max(120)).max(40).optional() }).optional(),
+  dropped: z.array(z.string().max(40)).max(80).optional(),
   regionOrder: z.array(z.string().max(120)).max(40).optional(),
   neighbours: z.object({ title: z.string().max(300), paragraphs: z.array(z.string().max(8000)).max(5), reflections: z.array(z.string().max(2000)).max(5) }).nullable().optional(),
   domains: z.array(z.object({ domain: z.string().max(40), level: z.enum(["Severe", "Significant", "Moderate", "Negligible"]), trend: z.enum(["up", "steady", "down"]), note: z.string().max(1000) })).max(8).optional(),
