@@ -23,6 +23,26 @@ vi.mock("../src/lib/llm", () => ({
         },
       };
     }
+    if (call.toolName === "build_electoral_risk_observatory") {
+      const E = [...call.user.matchAll(/^E(\d+) (\d{4}-\d{2}-\d{2}) · ([^\n]*)$/gm)];
+      const D = [...call.user.matchAll(/^D(\d+) (\d{4}-\d{2}-\d{2}) ([^\n]*)$/gm)];
+      const placeE = (t: string) => /abduct/i.test(t) ? ["violence", 5.6, 7.4] : /killed|dead/i.test(t) ? ["violence", 4.2, 7.8] : /protest|teargas|bullets/i.test(t) ? ["protest", 5.8, 6.1] : /arrest|ethnic/i.test(t) ? ["ethnic", 3.6, 3.4] : ["violence", 3.2, 5.6];
+      const placeD = (t: string) => /IEBC|tender|technology/i.test(t) ? ["iebc", 6.9, 2.8, "development"] : /warn|says|vows|threat/i.test(t) ? ["opposition", 5.4, 4.2, "statement"] : /nomination|UDA/i.test(t) ? ["ruling", 4.6, 2.2, "development"] : ["opposition", 2.4, 1.6, "development"];
+      return { provider: "t", model: "t", data: {
+        intro: ["The quadrant separates a noisy election from a deteriorating one: it places every incident, statement and development of the period on two judgements, institutional strain and security escalation.", "This period's points crowd the upper left, where coercion grows while institutions hold, and the centre of gravity moved up and right from October to December as the IEBC dispute sharpened."],
+        points: [
+          ...E.map((m) => { const [risk, x, y] = placeE(m[3]); return { ref: `E${m[1]}`, kind: "incident", title: m[3].split(" · ").pop()!.split(":")[0].slice(0, 70), detail: m[3].slice(0, 200), risk, x, y, why: "Physical violence tied to political competition.", confidence: "High", verified: !/abduct/i.test(m[3]) }; }),
+          ...D.map((m) => { const [risk, x, y, kind] = placeD(m[3]); return { ref: `D${m[1]}`, kind, title: m[3].split(" — ")[0].slice(0, 70), detail: m[3].slice(0, 200), risk, x, y, why: "Bears on confidence in the process.", confidence: "Medium", verified: true }; }),
+        ],
+        quadrants: [{ id: "q1", now: "Coalition talks and rallies that passed off peacefully." }, { id: "q2", now: "The technology tender case keeps the IEBC under strain." }, { id: "q3", now: "Rally attacks, a killing and an abduction cluster here." }, { id: "q4", now: "Empty for now: no violence yet tied to a legitimacy dispute." }],
+        register: ["iebc", "opposition", "ruling", "violence", "protest", "ethnic", "information", "neutrality"].map((risk, i) => ({ risk, likelihood: [4, 3, 2, 4, 3, 2, 3, 3][i], impact: [4, 4, 5, 4, 4, 5, 4, 4][i], trajectory: ["Deteriorating", "Deteriorating", "Unclear", "Deteriorating", "Deteriorating", "Stable", "Deteriorating", "Unclear"][i], velocity: "Moderate", confidence: "Medium", status: ["Amber", "Amber", "Green", "Red", "Amber", "Green", "Amber", "Amber"][i], note: "Repeated rally attacks and an unresolved procurement case push this up." })),
+        drivers: ["Succession politics within the ruling coalition.", "The opposition's search for a single candidate."],
+        triggers: ["A court ruling that halts the technology tender.", "A killing at a major rally."],
+        pathways: [{ id: "A", status: "Emerging", note: "The tender dispute and the mobilisation threat are moving; bias claims not yet.", signposts: [{ text: "Opposition calls mass action over the tender", seen: true, evidence: "January demonstrations announced" }, { text: "IEBC misses a statutory deadline", seen: false, evidence: "" }] }, { id: "B", status: "Active", note: "Gangs at rallies and retaliation in Eldoret.", signposts: [{ text: "Retaliatory attacks after a rally killing", seen: true, evidence: "Eldoret clash" }] }, { id: "C", status: "Dormant", note: "Results are months away.", signposts: [{ text: "Failed technology test", seen: false, evidence: "" }] }],
+        takeaway: ["What changed is not the volume of politics but its texture: coercion now travels with campaigns.", "Three risks deteriorate together; the convergence alert is raised."],
+        changes: [{ title: "Coercion follows the rallies", implication: "Hired gangs now shadow campaign events in three counties.", watch: "Attacks on rallies outside Nairobi." }, { title: "The tender case turns political", implication: "A procurement dispute is becoming a legitimacy dispute.", watch: "The court's ruling and the opposition's response." }, { title: "Abductions without accountability", implication: "Unexplained disappearances erode trust in the police.", watch: "IPOA findings." }],
+      } };
+    }
     if (call.toolName === "draw_writeup_figures") {
       const no = (key: string) => Number(new RegExp(`^ARTICLE (\\d+): [^\\n]*${key}`, "m").exec(call.user)?.[1] ?? 0);
       return { provider: "t", model: "t", data: { figures: [
@@ -142,6 +162,8 @@ describe("election analysis", () => {
       await d1.DB.prepare(`INSERT INTO ${KE_WATCH.t.items} (id,url,title,summary,domain,published_at,category,severity,county_code,fatalities,cluster_id,method,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'rules','auto',?)`)
         .bind(`i${i}`, `https://news.example/${i}`, title, `${title}.`, "nation.africa", `${d}T08:00:00.000Z`, cat, 2, cty, dead, i === 1 ? "i0" : `i${i}`, d).run();
     await d1.DB.prepare(`INSERT INTO ${KE_WATCH.t.items} (id,url,title,summary,domain,published_at,category,severity,county_code,fatalities,cluster_id,method,status,created_at) VALUES ('c1','https://news.example/c1','ODM and UDA sign cooperation pact','The pact formalises talks','nation.africa','2026-11-15T08:00:00.000Z','coverage',1,NULL,NULL,'c1','rules','auto','x')`).run();
+    for (const [k, d, t] of [["c2", "2026-10-25", "IEBC technology tender challenged in court"], ["c3", "2026-11-20", "Opposition vows January demonstrations over IEBC tender"], ["c4", "2026-12-02", "UDA nomination rules spark row among aspirants"], ["c5", "2026-12-11", "NCIC warns politicians over hate speech"]])
+      await d1.DB.prepare(`INSERT INTO ${KE_WATCH.t.items} (id,url,title,summary,domain,published_at,category,severity,county_code,fatalities,cluster_id,method,status,created_at) VALUES (?,?,?,?,'nation.africa',?,'coverage',1,NULL,NULL,?,'rules','auto','x')`).bind(k, `https://news.example/${k}`, t, `${t}.`, `${d}T08:00:00.000Z`, k).run();
 
     const real = process.env.WRITEUPS_FILE && existsSync(process.env.WRITEUPS_FILE) ? readFileSync(process.env.WRITEUPS_FILE, "utf8") : SAMPLE;
     const c = await R.composeElection(env, { from: "2026-10-16", to: "2026-12-14", writeups: real, topUp: false });
@@ -173,9 +195,20 @@ describe("election analysis", () => {
     const html = electionHtml(c);
     for (const t of ["Election<br>Analysis", "Executive summary", "The electoral timeline", "Political violence, incitement, arrests and an emerging pattern of abductions", "Hotspot counties", "Electoral Calendar Progress", "Opinion Polls", "Key developments", "Outlook", "ANNEX A", "General Election", "machine researched and analyst curated", "days to polling day"]) expect(html).toContain(t);
     expect(html).not.toContain("§§");
+    // The risk observatory: every incident placed, the developments too, right after the violence map.
+    expect(c.riskMatrix!.points.filter((p) => p.kind === "incident").length).toBe(c.events.length);
+    expect(c.riskMatrix!.points.some((p) => p.kind === "statement")).toBe(true);
+    expect(c.riskMatrix!.register.length).toBe(8);
+    for (const t of ["Where the electoral risk lies", "Convergence alert", "Systemic instability", "Month on month", "Convergence pathways", "Strategic takeaway", "Likelihood × impact"]) expect(html).toContain(t);
+    expect(html.indexOf('id="risk"')).toBeGreaterThan(html.indexOf('id="violence"'));
+    expect(html.indexOf('id="risk"')).toBeLessThan(html.indexOf('id="hotspots"'));
+    const lost = R.applyElectionEdits(c, { removed: [c.events[0].id] }, "t");
+    expect(lost.riskMatrix!.points.some((p) => p.ref === `e:${c.events[0].id}`)).toBe(false);
+    expect(R.applyElectionEdits(c, { paths: { "riskMatrix.takeaway.0": "Rewritten." } }, "t").riskMatrix!.takeaway[0]).toBe("Rewritten.");
+    expect(electionHtml({ ...c, sectionOrder: ["outlook", "violence", "timeline"] }).indexOf('id="risk"')).toBeGreaterThan(electionHtml({ ...c, sectionOrder: ["outlook", "violence", "timeline"] }).indexOf('id="violence"'));
     expect(html).not.toContain("data-edit");
     const ed = electionHtml(c, { editable: true });
-    for (const t of ['data-edit="executiveSummary.0"', 'data-edit="writeups.0.articles.0.paragraphs.0"', 'data-cycle="risk"', 'data-move="sec:timeline"', 'data-move="art:v1"']) expect(ed).toContain(t);
+    for (const t of ['data-edit="riskMatrix.intro.0"', 'data-edit="riskMatrix.register.0.note"', 'data-edit="executiveSummary.0"', 'data-edit="writeups.0.articles.0.paragraphs.0"', 'data-cycle="risk"', 'data-move="sec:timeline"', 'data-move="art:v1"']) expect(ed).toContain(t);
     writeFileSync("/tmp/rep/election.html", html);
     writeFileSync("/tmp/rep/election-edit.html", ed);
 
