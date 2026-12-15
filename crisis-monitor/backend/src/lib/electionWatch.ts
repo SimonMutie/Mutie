@@ -128,7 +128,9 @@ export interface Coding {
 
 const POLITICAL =
   /\b(election|elections|electoral|iebc|ncic|campaign|campaigns|rally|rallies|aspirant|aspirants|politician|politicians|political|politics|mp|mps|mca|mcas|senator|governor|presidential|opposition|uda|odm|dcp|jubilee|wiper|azimio|kenya kwanza|united opposition|primaries|manifesto|ballot|voters?|nominations?|running mate|flagbearer|gachagua|ruto|kalonzo|matiangi|sifuna|raila|oburu|karua|maraga|wamalwa|muturi|protests?|protesters?|demonstrations?|demonstrators|gen z|saba saba)\b/i;
-const ELECTION_TERMS = /\b(iebc|election|elections|electoral|aspirants?|opinion polls?|campaign|campaigns|candidates?|voter registration|primaries|nominations?|running mate|flagbearer|presidential bid|declares? (?:interest|bid)|2027)\b/i;
+const ELECTION_TERMS =
+  /\b(iebc|election|elections|electoral|aspirants?|opinion polls?|campaign|campaigns|candidates?|voter registration|primaries|nominations?|running mate|flagbearer|presidential bid|declares? (?:interest|bid)|2027|tenders?|procurement|kiems|election technology|boundar(?:y|ies)|gazett\w*|deadlines?|commissioners?|coalitions?|defect\w*|succession|elections act|electoral laws?|petitions?|ipoa|ncic|national police service|judiciary|chief justice|registrar of political parties|orpp|voter register|audit|mass action|boycott\w*|walk ?out|impeach\w*|referendum)\b/i;
+// (15 Dec 2026: widened to the institutional, procurement and contestation stories the risk observatory reads.)
 const VIOLENCE =
   /\b(attack(?:ed|s)?|violence|violent|clash(?:es|ed)?|goons|thugs|hired youths|tear ?gas(?:ed)?|abduct(?:ed|ion|ions)?|kidnap(?:ped|ping)?|torched|arson|set ablaze|petrol bomb|shot|shooting|gunshots?|killed|murder(?:ed)?|stabbed|lynch(?:ed)?|mob|chaos|assaulted|roughed up|stoned|vandali[sz]ed|beaten|machete)\b/i;
 const HATE = /\b(hate speech|incitement|inciting|incite[sd]?|ncic|ethnic (?:hatred|contempt|incitement|profiling|tension|slur)|tribal (?:remarks|slurs?|rhetoric|incitement|hatred)|tribalism|dehumani[sz]\w*|inflammatory|derogatory)\b/i;
