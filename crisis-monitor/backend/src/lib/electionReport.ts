@@ -7,7 +7,9 @@ import { wordSet, overlap } from "./duplicateCheck";
 import { houseStyle, getGuide } from "./houseStyle";
 import { publishedEntries } from "./electionTimeline";
 import countiesJson from "../data/kenyaCounties.json";
-import { composeRiskMatrix, withoutIncidents, type PriorMatrix, type RiskMatrix } from "./electionRisk";
+import { composeRiskMatrix, withoutIncidents, type PriorMatrix, type RiskMatrix, type RiskPoint } from "./electionRisk";
+import { monthReadings, monthStart, refreshRiskPoints, resolvePoints } from "./electionRiskStore";
+import { monthsOf } from "./electionRisk";
 
 /**
  * Election analysis (14 Dec 2026): the Lens's election product, first for Kenya's 10 August 2027 General Election.
@@ -1058,7 +1060,9 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
     `THE ANALYST'S OWN WRITE-UPS (published in the report as written; agree with them, build on them, do not repeat them)\n${wuText || "(none)"}`;
   const [house, guide, prior] = await Promise.all([houseStyle(env, "election"), getGuide(env).catch(() => null), priorRiskMatrix(env, from).catch(() => null)]);
   // The risk observatory is written alongside the analysis, from the same material.
-  const riskJob = composeRiskMatrix(env, { from, to, events, material, writeups: wuText, house, prior, style: STYLE, label: (k) => EL_STYLE[k].label }).catch((err) => {
+  const riskJob = observatoryPoints(env, from, to, events)
+    .then((points) => composeRiskMatrix(env, { from, to, points, writeups: wuText, house, prior, style: STYLE }))
+    .catch((err) => {
     console.error("[election-report] risk matrix failed", err);
     return null;
   });
@@ -1122,6 +1126,27 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
   };
 }
 
+/**
+ * The quadrant's points for a report: its own incidents, the incidents of the months before (back to three calendar
+ * months), and the developments read from the open sources; the store is first brought up to date for the span.
+ */
+export async function observatoryPoints(env: Env, from: string, to: string, events: ElEvent[]): Promise<RiskPoint[]> {
+  const start = monthStart(to, 2) < from ? monthStart(to, 2) : from;
+  await refreshRiskPoints(env, { from: start, to, max: 60 }).catch((err) => console.error("[election-risk] refresh failed", err));
+  const earlier = start < from ? await storedIncidents(env, start, shift(from, -1)) : [];
+  return resolvePoints(env, start, to, [...earlier, ...events]);
+}
+
+/** A report with its risk quadrant drawn from the store as it stands, and each month's reading. */
+export async function withLiveRisk(env: Env, c: ElectionContent): Promise<ElectionContent> {
+  if (!c.riskMatrix) return c;
+  const start = monthStart(c.to, 2) < c.from ? monthStart(c.to, 2) : c.from;
+  const earlier = start < c.from ? await storedIncidents(env, start, shift(c.from, -1)) : [];
+  const points = await resolvePoints(env, start, c.to, [...earlier, ...normaliseElection(c).events]);
+  const months = (await monthReadings(env, monthsOf(points))).filter((m) => m.paragraphs.length || m.headline);
+  return { ...c, riskMatrix: { ...c.riskMatrix, points, months } };
+}
+
 /** The risk observatory of the latest report written before this period ends, for its earlier months and scores. */
 async function priorRiskMatrix(env: Env, before: string): Promise<PriorMatrix | null> {
   await ensureElectionReportTables(env);
@@ -1141,7 +1166,9 @@ async function priorRiskMatrix(env: Env, before: string): Promise<PriorMatrix | 
 export async function addRiskMatrix(env: Env, c: ElectionContent, writeups: string): Promise<ElectionContent> {
   const [material, house, prior] = await Promise.all([developmentsMaterial(env, c.from, c.to), houseStyle(env, "election"), priorRiskMatrix(env, c.from).catch(() => null)]);
   const wuText = parseWriteups(writeups).map((s) => `== ${s.heading}\n${s.intro.join("\n")}\n${s.articles.map((a) => `-- ${a.title}\n${a.paragraphs.join("\n")}`).join("\n")}`).join("\n\n");
-  const riskMatrix = await composeRiskMatrix(env, { from: c.from, to: c.to, events: c.events, material, writeups: wuText, house, prior, style: STYLE, label: (k) => EL_STYLE[k].label });
+  void material;
+  const points = await observatoryPoints(env, c.from, c.to, c.events);
+  const riskMatrix = await composeRiskMatrix(env, { from: c.from, to: c.to, points, writeups: wuText, house, prior, style: STYLE });
   return { ...c, riskMatrix };
 }
 
