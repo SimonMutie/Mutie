@@ -158,6 +158,9 @@ describe("weekly and monthly reports", () => {
     expect(saved.regions[0].name).toBe(second);
     const r0 = saved.regions.find((r) => r.name === c.regions[0].name)!;
     expect(r0.note).toBe("First.\n\nSecond.");
+    // An article deleted on the page is gone; the rest keep their order.
+    const dropped = P.applyEdits(c, { dropped: [c.articles[0].id] }, "a");
+    expect(dropped.articles.map((a) => a.id)).toEqual(c.articles.slice(1).map((a) => a.id));
     expect(r0.level).toBe("Low");
     expect(c.title).not.toBe("New title");
     const moved = reportHtml(saved);
