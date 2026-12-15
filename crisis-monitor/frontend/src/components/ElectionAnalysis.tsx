@@ -247,6 +247,33 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
             >
               {busy === "risk" ? "Building…" : hasRisk ? "↻ Refresh risk quadrant" : "＋ Add risk quadrant"}
             </button>
+            <button
+              style={btn(false)}
+              disabled={!html || !!busy}
+              title="Reads the last three months of election coverage (political, institutional and government statements, electoral processes, deadlines, procurement, contestation) into the risk quadrant, places the incidents, and writes each month's reading. It also runs on its own every 15 minutes."
+              onClick={async () => {
+                if (!id) return;
+                setBusy("fill");
+                setError(null);
+                try {
+                  for (let i = 0; i < 40; i++) {
+                    const r = await api.electionRiskStep();
+                    const pts = r.status.months.reduce((a, m) => a + m.points, 0);
+                    const toWrite = r.status.months.filter((m) => m.points && m.stale).length;
+                    setMsg(r.status.unread ? `Reading coverage: ${r.status.unread} stories left · ${pts} points placed` : toWrite ? `Writing the monthly readings: ${toWrite} to go · ${pts} points` : `Quadrant filled: ${pts} points over ${r.status.months.filter((m) => m.points).length} months`);
+                    if (!r.status.unread && (!toWrite || (!r.wrote && !r.refresh.read))) break;
+                  }
+                  const again = await api.electionReport(id);
+                  setHtml(again.html);
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : String(e));
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              {busy === "fill" ? "Filling…" : "⟳ Fill quadrant (3 months)"}
+            </button>
             <button style={btn(adding)} disabled={!html} onClick={() => setAdding(!adding)} title="Add an incident the collection missed: it joins this report's map, figures and log, and the spotlight's live map">＋ Add incident</button>
           </div>
         )}
