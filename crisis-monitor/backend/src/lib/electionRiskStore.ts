@@ -544,7 +544,8 @@ export async function riskStep(env: Env, opts: { max?: number; style?: string; f
   await recollectOnce(env, KE_WATCH, "risk_recollect_2026_12_15", 24 * 80, 3).catch(() => null);
   const refresh = await refreshRiskPoints(env, { from, to, max: opts.max ?? 60 });
   let wrote: string | null = null;
-  if (refresh.remaining === 0) {
+  // Monthly readings are no longer written (15 Dec 2026): the page's introduction carries the interpretation.
+  if (opts.force && refresh.remaining === 0) {
     const stale = (await env.DB.prepare("SELECT month FROM election_risk_months WHERE (stale = 1 OR written_at IS NULL) AND edited = 0 AND month >= ? ORDER BY month").bind(from.slice(0, 7)).all<{ month: string }>()).results ?? [];
     const month = stale[0]?.month;
     if (month) wrote = (await writeMonthReading(env, month, opts.style ?? "")) ? month : null;
