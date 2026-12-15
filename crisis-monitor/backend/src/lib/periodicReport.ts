@@ -1,3 +1,4 @@
+import { applySectionEdits } from "./editMode";
 import type { Env } from "../bindings";
 import { newId } from "../ids";
 import { callStructured } from "./llm";
@@ -179,6 +180,10 @@ export interface ReportContent {
   log?: { day: string; region: string | null; place: string; category: string; tactic: string; deaths: number; details: string; url: string | null }[];
   /** The analyst's order of the movable sections (map, overview, stats, context, regions, neighbours, outlook). */
   sectionOrder?: string[];
+  /** Section headings rewritten by the analyst (kicker, title, lead by section id). */
+  headings?: Record<string, { kicker?: string; title?: string; lead?: string }>;
+  /** Sections the analyst deleted (left out of the page; restorable while editing). */
+  hiddenSections?: string[];
   /** Written: the executive summary, 2 or 3 paragraphs of prose (the second page). */
   executiveSummary?: string[];
   /** Written: the summary's points, each pointing to its section ("overview", "stats", "article:a1", "region:<name>", "neighbours", "outlook"). */
@@ -1048,6 +1053,8 @@ export interface ReportEdits {
   order?: { sec?: string[]; art?: string[]; reg?: string[] };
   /** Articles the analyst deleted on the page, by id. */
   dropped?: string[];
+  /** Sections deleted on the page, by key (the full list at the time of saving). */
+  hidden?: string[];
 }
 
 const SECTION_KEYS = ["map", "overview", "stats", "context", "regions", "neighbours", "outlook"];
@@ -1120,6 +1127,7 @@ function applyPageEdits(c: ReportContent, e: ReportEdits): ReportContent {
     return [...items].sort((a, b) => (pos.get(key(a)) ?? 999) - (pos.get(key(b)) ?? 999));
   };
   if (o.sec?.length) out.sectionOrder = o.sec.filter((k) => SECTION_KEYS.includes(k));
+  Object.assign(out, applySectionEdits(out, e, (id) => SECTION_KEYS.includes(id)));
   if (e.dropped?.length) out.articles = out.articles.filter((a) => !e.dropped!.includes(a.id));
   out.articles = byOrder(out.articles, (a) => a.id, o.art);
   out.regions = byOrder(out.regions, (r) => r.name, o.reg);
@@ -1127,7 +1135,7 @@ function applyPageEdits(c: ReportContent, e: ReportEdits): ReportContent {
 }
 
 export function applyEdits(c: ReportContent, e: ReportEdits, by: string): ReportContent {
-  const out: ReportContent = e.paths || e.cycles || e.order || e.dropped ? applyPageEdits(c, e) : { ...c };
+  const out: ReportContent = e.paths || e.cycles || e.order || e.dropped || e.hidden ? applyPageEdits(c, e) : { ...c };
   const t = (s: unknown, max = 6000) => (typeof s === "string" ? s.trim().slice(0, max) : "");
   if (e.title !== undefined) out.title = t(e.title, 200) || c.title;
   if (e.bluf !== undefined) out.bluf = t(e.bluf);
