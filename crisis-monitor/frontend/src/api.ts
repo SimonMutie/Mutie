@@ -3395,6 +3395,8 @@ export interface AssessmentPageEdits {
   order: { sec?: string[]; art?: string[]; reg?: string[] };
   /** Articles deleted on the page, by id. */
   dropped?: string[];
+  /** Sections deleted on the page (the full list), by key. */
+  hidden?: string[];
 }
 export interface AssessmentEdits {
   title?: string;
