@@ -249,6 +249,11 @@ const RULES: IndicatorRule[] = [
     id: "emergency_measures",
     rx: [
       /\b((?:state of emergency|curfew) (?:declared|imposed|extended)|declar(?:es|ed) (?:a |the )?(?:state of emergency|curfew)|impos(?:es|ed) (?:a |an |the )?(?:\w+ )?curfew|couvre-feu (?:instaur[ée]|d[ée]cr[ée]t[ée])|[ée]tat d['’ ]urgence (?:d[ée]cr[ée]t[ée]|instaur[ée]|d[ée]clar[ée]))\b/i,
+      // A change in security posture: forces deployed, reinforced or stepped up somewhere (15 Dec 2026).
+      /\b(?:(?:re)?deploy(?:s|ed|ing|ment)?|reinforc(?:es|ed|ing|ements?)|beef(?:s|ed|ing)? up|step(?:s|ped|ping)? up|tighten(?:s|ed|ing)?|heighten(?:s|ed|ing)?|bolster(?:s|ed|ing)?|boost(?:s|ed|ing)?)\b[^.!?]{0,40}\b(?:troops|forces|soldiers|police|officers|security|patrols?|personnel|presence)\b/i,
+      /\b(?:troops|forces|soldiers|police|officers|security personnel)\b[^.!?]{0,30}\b(?:deployed|redeployed|dispatched|stationed|sent|rushed|massed|reinforced)\b/i,
+      /\b(?:increased|heightened|heavy|stepped-up|beefed-up) (?:military|security|police) (?:presence|deployment|patrols?)\b/i,
+      /\b(?:d[ée]ploie|d[ée]ploy[ée]e?s?|d[ée]ploiement|redéploiement|renforts?|renforcement)\b[^.!?]{0,40}\b(?:troupes|forces|soldats|militaires|policiers|gendarmes|s[ée]curit[ée]|dispositif)\b/i,
     ],
   },
 ];
