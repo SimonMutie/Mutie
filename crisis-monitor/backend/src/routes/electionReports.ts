@@ -194,6 +194,7 @@ const editSchema = z.object({
   cycles: z.record(z.string().max(80), z.string().max(40)).optional(),
   order: z.object({ sec: z.array(z.string().max(20)).max(30).optional(), art: z.array(z.string().max(40)).max(80).optional() }).optional(),
   dropped: z.array(z.string().max(40)).max(80).optional(),
+  hidden: z.array(z.string().max(40)).max(40).optional(),
   removed: z.array(z.string().max(40)).max(500).optional(),
 });
 electionReportsRouter.put("/:id", requireAdmin, async (c) => {
