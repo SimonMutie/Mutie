@@ -73,6 +73,8 @@ export interface RiskPoint {
   url?: string;
   /** Corrected by the analyst. */
   edited?: boolean;
+  /** A statement or development not yet approved by the analyst: shown only while editing. */
+  pending?: boolean;
 }
 export interface RiskEntry {
   risk: RiskId;
