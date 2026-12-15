@@ -169,12 +169,12 @@ electionReportsRouter.get("/:id", async (c) => {
   });
 });
 
-const runSchema = z.object({ days: z.number().int().min(14).max(120).optional(), writeups: z.string().max(120_000).optional(), topUp: z.boolean().optional() });
+const runSchema = z.object({ days: z.number().int().min(14).max(120).optional(), writeups: z.string().max(120_000).optional(), topUp: z.boolean().optional(), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
 /** Writes the analysis now: the collection topped up, the incidents curated, the write-ups set in, the analysis written. */
 electionReportsRouter.post("/run", requireAdmin, async (c) => {
   const p = runSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!p.success) return c.json({ error: "days (14 to 120) and the write-ups as text" }, 400);
-  const row = await writeElectionReport(c.env, { days: p.data.days ?? 60, writeups: p.data.writeups ?? "", by: c.get("userId"), topUp: p.data.topUp });
+  const row = await writeElectionReport(c.env, { days: p.data.days ?? 60, writeups: p.data.writeups ?? "", by: c.get("userId"), topUp: p.data.topUp, from: p.data.from, to: p.data.to });
   if (!row.content) return c.json({ error: `The election analysis could not be written: ${row.error ?? "no reason was recorded"}.`, report: { id: row.id, status: row.status } }, 502);
   return c.json({ report: { id: row.id, status: row.status } });
 });
