@@ -382,6 +382,8 @@ export function electionHtml(content: ElectionContent, opts: { tileBase?: string
   const opener = (id: string, kicker: string, title: string, lead = "") =>
     `<header class="op" id="${id}"><span class="no">§§${(sec++, "")}</span><div>${kicker ? `<span class="kick">${esc(kicker)}</span>` : ""}<h2>${title}</h2>${lead ? `<p class="lead">${lead}</p>` : ""}</div></header>`;
   const lvChip = (l: ElLevel, path: string | null, big = false) => `<span class="lvl${big ? " big" : ""}" style="--l:${LV[l]}"${path ? A.cycle(path, l, [...EL_LEVELS], undefined, EL_LEVELS.map((x) => LV[x])) : ""}>${esc(l)}</span>`;
+  // A part the reader can hide and show again (open to begin with).
+  const fold = (label: string, inner: string, cls = "") => `<details class="fold${cls ? ` ${cls}` : ""}" open><summary><span class="fl">${label}</span><span class="fbtn"><span class="fh">Hide ▲</span><span class="fs">Show ▼</span></span></summary>${inner}</details>`;
   const paras = (list: string[], path: string, dc = true) => (E && !list.length ? [""] : list).map((p, k) => `<p${dc && k === 0 ? ' class="dc"' : ""}${A.edit(`${path}.${k}`)}>${esc(p)}</p>`).join("");
 
   // Cover.
@@ -430,7 +432,7 @@ export function electionHtml(content: ElectionContent, opts: { tileBase?: string
   const timelineSec = `<section class="sec eltlsec">${opener("timeline", `${c.electionName} · ${toPoll} days to go`, "The electoral timeline", "The calendar from the IEBC's gazette notices to the Supreme Court's deadline: the phases, the milestones passed and those ahead. Hover any milestone for its detail and source.")}
 <div class="tlw rv">${timelineSvg(c.timeline, today, c.electionDay)}</div>
 <div class="tlnext">${upcoming.map((m, i) => `<div class="tln rv" style="--i:${i};--c:${m.key ? GOLD : PHASE[m.phase]}"><span class="tld">in ${daysBetween(today, m.date)} days</span><b>${esc(m.label)}</b><span class="tlw2">${esc(m.when)} · ${esc(m.phase)}</span><p>${esc(m.detail)}</p></div>`).join("")}</div>
-<div class="tlall"><h4>THE CALENDAR IN FULL</h4><table class="log"><thead><tr><th>When</th><th>Phase</th><th>Milestone</th><th>Detail</th><th>Source</th></tr></thead><tbody>${c.timeline.map((m) => `<tr class="${m.date <= today ? "past" : ""}"><td><b>${esc(m.when)}</b></td><td><span class="lt" style="--c:${PHASE[m.phase]}">${esc(m.phase)}</span></td><td>${esc(m.label)}</td><td>${esc(m.detail)}</td><td>${esc(m.source)}</td></tr>`).join("")}</tbody></table></div>
+<div class="tlall">${fold("THE CALENDAR IN FULL", `<table class="log"><thead><tr><th>When</th><th>Phase</th><th>Milestone</th><th>Detail</th><th>Source</th></tr></thead><tbody>${c.timeline.map((m) => `<tr class="${m.date <= today ? "past" : ""}"><td><b>${esc(m.when)}</b></td><td><span class="lt" style="--c:${PHASE[m.phase]}">${esc(m.phase)}</span></td><td>${esc(m.label)}</td><td>${esc(m.detail)}</td><td>${esc(m.source)}</td></tr>`).join("")}</tbody></table>`)}</div>
 </section>`;
 
   // Violence and incitement.
@@ -438,24 +440,25 @@ export function electionHtml(content: ElectionContent, opts: { tileBase?: string
 <div class="abody">${paras(a.paragraphs, `${base}.${i}.paragraphs`)}</div>
 ${a.reflections.length || E ? `<aside class="refl"><span class="tag">ANALYTIC REFLECTIONS</span><ul>${(E && !a.reflections.length ? [""] : a.reflections).map((r, k) => `<li${A.edit(`${base}.${i}.reflections.${k}`)}>${esc(r)}</li>`).join("")}</ul></aside>` : ""}
 ${a.figure ? `<div class="artfig">${figureHtml(a.figure)}</div>` : ""}</article>`;
-  const violenceSec = `<section class="sec">${opener("violence", "", "Political violence, incitement, arrests and an emerging pattern of abductions")}
-${violencePanels(c, opts.tileBase, E)}
-${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p class="none">The analysis of the period's violence is to be written by the analyst.</p>`)}
-</section>`;
-
-  // The Electoral Risk Observatory.
-  const riskSec = c.riskMatrix?.points ? riskSectionHtml(c.riskMatrix, { editable: E, opener: opener("risk", "Electoral risk observatory", "Where the electoral risk lies") }) : "";
-
   // Hotspots.
-  const hotspotsSec = c.hotspots.length
-    ? `<section class="sec">${opener("hotspots", "Where the risk concentrates", "Hotspot counties", "The counties where political violence and incitement weighed most in the period, rated on the scale in the annex. Hover a dot for the incident.")}<div class="elhot">${c.hotspots
+  const hotspots = c.hotspots.length
+    ? `<div class="elhotw" id="hotspots">${fold("HOTSPOT COUNTIES · rated on the scale in the annex; hover a dot for the incident", `<div class="elhot">${c.hotspots
         .map((h, i) => {
           const es = c.events.filter((e) => e.countyCode === h.code);
           const st = s.byCounty.find((x) => x.code === h.code);
           return `<article class="hot rv" style="--i:${i}"><div class="hmap">${miniCounty(h.code, es, h.level, i, E)}</div><div class="htx"><div class="hhd"><h3>${esc(h.county)}</h3>${lvChip(h.level, `hotspots.${i}.level`)}</div><span class="hst">${st?.n ?? 0} incident${st?.n === 1 ? "" : "s"}${st?.deaths ? ` · ${st.deaths} dead` : ""}${st ? ` · mostly ${esc(EL_STYLE[st.top].short.toLowerCase())}` : ""}</span>${h.headline || E ? `<b class="hhl"${A.edit(`hotspots.${i}.headline`)}>${esc(h.headline)}</b>` : ""}<p${A.edit(`hotspots.${i}.note`)}>${esc(h.note)}</p></div></article>`;
         })
-        .join("")}</div></section>`
+        .join("")}</div>`)}</div>`
     : "";
+
+  const violenceSec = `<section class="sec">${opener("violence", "", "Political violence, incitement, arrests and an emerging pattern of abductions")}
+${violencePanels(c, opts.tileBase, E)}
+${hotspots}
+${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p class="none">The analysis of the period's violence is to be written by the analyst.</p>`)}
+</section>`;
+
+  // The Electoral Risk Observatory.
+  const riskSec = c.riskMatrix?.points ? riskSectionHtml(c.riskMatrix, { editable: E, opener: opener("risk", "Electoral risk observatory", "Where the electoral risk lies") }) : "";
 
   // The analyst's write-ups, as written.
   const writeupSecs = c.writeups.map((w, wi) => {
@@ -475,9 +478,9 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
 <div class="outl rv"><p${A.edit("outlook")}>${esc(c.outlook)}</p></div>
 <div class="ind rv"><h4>INDICATORS OF ESCALATION TO WATCH</h4><ul>${(E ? [...c.indicators, ""] : c.indicators).map((x, i) => `<li${A.edit(`indicators.${i}`)}>${esc(x)}</li>`).join("")}</ul></div></section>`;
 
-  const log = `<section class="sec annex" id="log"><header class="ax-h"><span>ANNEX A</span><h2>Incident log</h2><p class="lead">Every incident of political violence and incitement in the period, in date order (${s.events}).${E ? " Editing: click any part of an incident to correct it (date as YYYY-MM-DD, county by its name; click the kind to change it); ✕ removes it, press again to keep it. The map and figures follow when you save." : ""}</p></header>${s.events ? `<table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>Who → whom</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${c.events
+  const log = `<section class="sec annex" id="log"><header class="ax-h"><span>ANNEX A</span><h2>Incident log</h2><p class="lead">Every incident of political violence and incitement in the period, in date order (${s.events}).${E ? " Editing: click any part of an incident to correct it (date as YYYY-MM-DD, county by its name; click the kind to change it); ✕ removes it, press again to keep it. The map and figures follow when you save." : ""}</p></header>${s.events ? fold(`${s.events} INCIDENTS`, `<table class="log"><thead><tr><th>Date</th><th>County</th><th>Kind</th><th>Who → whom</th><th>What happened</th><th>Sources</th>${E ? "<th></th>" : ""}</tr></thead><tbody>${c.events
     .map((e) => incidentRow(e, E, true))
-    .join("")}</tbody></table>` : `<p class="none">No incident was recorded in the period.</p>`}</section>`;
+    .join("")}</tbody></table>`, "foldlog") : `<p class="none">No incident was recorded in the period.</p>`}</section>`;
 
   const col = c.collection;
   const method = `<section class="sec annex"><header class="ax-h"><span>ANNEX B</span><h2>Definitions, levels and method</h2></header>
@@ -489,10 +492,16 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
 <p class="meth">${c.edited ? `Edited by the analyst on ${esc(longDay(c.edited.at.slice(0, 10)))}. ` : ""}Issued ${esc(longDay(today))}.</p>
 <p class="brand">Afrilens Consulting · Nairobi · afrilensconsulting.com</p></section>`;
 
-  const movable: Record<string, string> = { timeline: timelineSec, violence: violenceSec, risk: riskSec, hotspots: hotspotsSec, ...Object.fromEntries(writeupSecs.map((w) => [w.key, w.html])), developments: devSec, outlook: outlookSec };
-  const defaultOrder = ["timeline", "violence", "risk", "hotspots", ...writeupSecs.map((w) => w.key), "developments", "outlook"];
-  // The analyst's order; a section it does not name yet (a new one) goes after the section it follows by default.
-  const order = (c.sectionOrder ?? []).filter((k) => k in movable);
+  const movable: Record<string, string> = { timeline: timelineSec, violence: violenceSec, risk: riskSec, ...Object.fromEntries(writeupSecs.map((w) => [w.key, w.html])), developments: devSec, outlook: outlookSec };
+  // The house order (15 Dec 2026): the security assessment straight after the summary; the violence, with its
+  // hotspot counties; the risk observatory; the calendar's progress, then the timeline; the other write-ups
+  // (milestones, institutions, polls); key developments; the outlook.
+  const wsec = writeupSecs.filter((_, i) => /security/i.test(c.writeups[i].heading)).map((w) => w.key);
+  const wcal = writeupSecs.filter((_, i) => !wsec.includes(c.writeups[i].id) && /calendar|timetable/i.test(c.writeups[i].heading)).map((w) => w.key);
+  const wrest = writeupSecs.map((w) => w.key).filter((k) => !wsec.includes(k) && !wcal.includes(k));
+  const defaultOrder = [...wsec, "violence", "risk", ...wcal, "timeline", ...wrest, "developments", "outlook"];
+  // The analyst's order (one saved under this layout); a section it does not name goes after the one it follows by default.
+  const order = (c.layout === 2 ? c.sectionOrder ?? [] : []).filter((k) => k in movable);
   for (const [i, k] of defaultOrder.entries()) {
     if (order.includes(k)) continue;
     const before = defaultOrder.slice(0, i).reverse().find((x) => order.includes(x));
@@ -510,6 +519,13 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
 }
 
 const ELCSS = `
+.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--rule);margin-bottom:10px}.fold>summary::-webkit-details-marker{display:none}
+.fold>summary .fl{font-size:11px;font-weight:800;letter-spacing:.16em;color:var(--mute);text-transform:none}.fold>summary .fl{text-transform:uppercase}
+.fold .fbtn{margin-left:auto;font-size:11.5px;font-weight:700;color:var(--navy);border:1px solid var(--rule);border-radius:999px;padding:3px 12px;background:#fff;white-space:nowrap}.fold .fbtn:hover{background:var(--navy);color:#fff}
+.fold[open] .fs,.fold:not([open]) .fh{display:none}.fold:not([open])>summary{margin-bottom:0}
+.elhotw{margin:22px 0 26px}
+@media print{.fold .fbtn{display:none}}
+
 .elcount{display:flex;gap:26px;align-items:center;margin-top:14px;padding:14px 18px;background:var(--navy);color:#e6edf6;border-top:3px solid var(--gold)}
 .elcount>div:first-child{display:flex;align-items:baseline;gap:10px}.elcount>div:first-child b{font:800 44px/1 var(--serif);color:var(--gold)}.elcount>div:first-child span{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#9fb2c8}
 .elcount>div+div{display:flex;flex-direction:column;gap:2px;border-left:1px solid rgba(255,255,255,.15);padding-left:22px}.elcount .kick{color:var(--gold)}.elcount .nm{font:700 17px/1.3 var(--serif);color:#fff}.elcount>div+div>span:last-child{font-size:12px;color:#9fb2c8}
