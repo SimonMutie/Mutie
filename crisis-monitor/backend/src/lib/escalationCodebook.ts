@@ -123,7 +123,7 @@ export const INDICATORS: IndicatorDef[] = [
     label: "Mobilisation or reinforcement",
     tier: "posture",
     definition:
-      "Troop mobilisation, a military build-up, or reinforcements moved toward a front or contested area in a combat context. Routine peacekeeping rotations, training exercises, parades and disaster-relief deployments do NOT count.",
+      "Troop mobilisation, a military build-up, troops massed near a border, front or contested area, or reinforcements moved toward one, in a combat or pre-combat context. Routine peacekeeping rotations, training exercises, parades and disaster-relief deployments do NOT count; a deployment against local insecurity (ambushes, banditry, abductions, unrest) is emergency_measures.",
   },
   {
     id: "siege_or_blockade",
@@ -193,7 +193,7 @@ export const INDICATORS: IndicatorDef[] = [
     id: "emergency_measures",
     label: "Emergency security measures",
     tier: "contextual",
-    definition: "A state of emergency, curfew or border closure imposed in response to armed violence or a military threat.",
+    definition: "A state of emergency, curfew or border closure imposed in response to armed violence or a military threat; or a change in security posture in response to insecurity: forces deployed, redeployed or reinforced, a heavier or more visible military or police presence, patrols, escorts or checkpoints stepped up, troops or police put on alert, a joint or security operation launched in a named area or along a named road, because of attacks, ambushes, abductions, banditry, unrest or a threat (\"Western Equatoria deploys forces along the Maridi-Mundri-Juba road after ambushes\").",
   },
 ];
 
