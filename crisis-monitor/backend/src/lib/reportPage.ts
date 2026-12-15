@@ -1,5 +1,5 @@
 import { digestMap } from "./digestMap";
-import { attr, withEditing } from "./editMode";
+import { attr, withEditing, headingParts } from "./editMode";
 import { ACTOR_COLOR } from "./conflictPicture";
 import { PROVINCES } from "./conflictZones";
 import { attributionSvg, basemapSvg, mercatorFrame } from "./basemap";
@@ -739,8 +739,10 @@ export function reportHtml(c: ReportContent, opts: { tileBase?: string; editable
     levelIdx(now) < levelIdx(before) ? `<span class="mv up">▲ from ${esc(before)}</span>` : levelIdx(now) > levelIdx(before) ? `<span class="mv down">▼ from ${esc(before)}</span>` : `<span class="mv eq">■ unchanged</span>`;
   const arrow = (t: string) => (t === "up" ? `<b class="ar up" title="rising">▲</b>` : t === "down" ? `<b class="ar down" title="easing">▼</b>` : `<b class="ar eq" title="steady">▶</b>`);
   let sec = 0;
-  const opener = (id: string, kicker: string, title: string, lead = "") =>
-    `<header class="op" id="${id}"><span class="no">§§${(sec++, "")}</span><div><span class="kick">${esc(kicker)}</span><h2>${title}</h2>${lead ? `<p class="lead">${lead}</p>` : ""}</div></header>`;
+  const opener = (id: string, kicker: string, title: string, lead = "") => {
+    const h = headingParts(E, c.headings, id, esc(kicker), title, lead);
+    return `<header class="op" id="${id}"><span class="no">§§${(sec++, "")}</span><div>${h.kicker.show ? `<span class="kick"${h.kicker.at}>${h.kicker.html}</span>` : ""}<h2${h.title.at}>${h.title.html}</h2>${h.lead.show ? `<p class="lead"${h.lead.at}>${h.lead.html}</p>` : ""}</div></header>`;
+  };
   const targetOf = (t: string) => {
     if (t === "overview" || t === "stats" || t === "neighbours" || t === "outlook" || t === "regions" || t === "map") return `#${t}`;
     const art = /^article:(\d+)$/.exec(t);
@@ -946,9 +948,11 @@ ${calendar}
   // The movable sections, in the analyst's order (if set), each with its move handle when editing.
   const movable: Record<string, string> = { map: mapSec, overview: overviewSec, stats: statsSec, context: contextSec, regions: regionsSec, neighbours: neighboursSec, outlook: outlookSec };
   const order = [...(c.sectionOrder ?? []).filter((k) => k in movable), ...Object.keys(movable).filter((k) => !(c.sectionOrder ?? []).includes(k))];
+  // Sections the analyst deleted: left out, or shown greyed while editing so they can be restored.
+  const hidden = new Set(c.hiddenSections ?? []);
   const body = order
-    .filter((k) => movable[k])
-    .map((k) => movable[k].replace(/^<section class="([^"]*)"/, `<section class="$1"${A.move(`sec:${k}`)}`))
+    .filter((k) => movable[k] && (E || !hidden.has(k)))
+    .map((k) => movable[k].replace(/^<section class="([^"]*)"/, `<section class="$1${hidden.has(k) ? " edgone" : ""}"${A.move(`sec:${k}`)}`))
     .join("");
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Strategic ${Kind} Analysis — ${esc(c.countryName)} — ${esc(span(c.from, c.to))}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
