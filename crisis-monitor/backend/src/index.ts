@@ -61,6 +61,7 @@ import { periodicReportsRouter, publicPeriodicReportsRouter } from "./routes/per
 import { houseStyleRouter } from "./routes/houseStyle";
 import { electionReportsRouter, publicElectionReportsRouter } from "./routes/electionReports";
 import { refreshElectionIncidents } from "./lib/electionReport";
+import { riskStep } from "./lib/electionRiskStore";
 import { publicScenarioStudioRouter, scenarioStudioRouter } from "./routes/scenarioStudio";
 import { runDigestsIfDue } from "./lib/dailyDigest";
 import { runWaitingTasks } from "./lib/afrIntelTasks";
@@ -444,6 +445,14 @@ export default {
             .then(() =>
               W === KE_WATCH && new Date(controller.scheduledTime).getUTCMinutes() < 15
                 ? refreshElectionIncidents(env, { from: new Date(Date.now() - 89 * 86_400_000).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10), max: 90 }).then((r) => console.log(`[election-incidents] read ${r.read}, added ${r.added}, joined ${r.joined} of ${r.candidates} candidates`))
+                : null
+            )
+            // Kenya, every tick: the risk observatory reads the next batch of statements and developments into its
+            // quadrant (three months filled first), then writes the reading of a month whose points changed.
+            // Nothing to read and nothing changed: no AI call (lib/electionRiskStore.ts).
+            .then(() =>
+              W === KE_WATCH
+                ? riskStep(env, { max: 60 }).then((r) => (r.refresh.read || r.wrote) && console.log(`[election-risk] read ${r.refresh.read}, kept ${r.refresh.kept}, placed ${r.refresh.incidentsPlaced} incidents, ${r.refresh.remaining} unread${r.wrote ? `; wrote ${r.wrote}` : ""}`))
                 : null
             )
             .catch((err) => console.error(`[election-watch:${W.key}] collection failed`, err))
