@@ -1225,10 +1225,12 @@ export async function lastWriteups(env: Env, country = "KE"): Promise<string> {
   return (await env.DB.prepare("SELECT writeups FROM election_reports WHERE country_code = ? AND writeups IS NOT NULL AND writeups != '' ORDER BY created_at DESC LIMIT 1").bind(country).first<{ writeups: string }>())?.writeups ?? "";
 }
 
-export async function writeElectionReport(env: Env, opts: { days: number; writeups: string; by: string | null; topUp?: boolean }): Promise<ElectionRow> {
+export async function writeElectionReport(env: Env, opts: { days: number; writeups: string; by: string | null; topUp?: boolean; from?: string; to?: string }): Promise<ElectionRow> {
   await ensureElectionReportTables(env);
-  const to = new Date().toISOString().slice(0, 10);
-  const from = shift(to, -(opts.days - 1));
+  // Custom dates when given; otherwise the last N days to today.
+  const today = new Date().toISOString().slice(0, 10);
+  const to = opts.to && opts.to <= today ? opts.to : today;
+  const from = opts.from && opts.from <= to ? opts.from : shift(to, -(opts.days - 1));
   const id = newId();
   await env.DB.prepare("INSERT INTO election_reports (id, country_code, period_from, period_to, status, writeups, created_by, created_at) VALUES (?,?,?,?,'pending',?,?,?)").bind(id, "KE", from, to, opts.writeups, opts.by, new Date().toISOString()).run();
   try {
