@@ -27,7 +27,9 @@ export interface StyleExample {
 }
 export interface StyleGuide {
   guide: string;
-  prefs: { sectionOrder?: string[]; electionOrder?: string[]; electionRejected?: string[] };
+  prefs: { sectionOrder?: string[]; electionOrder?: string[];
+  /** The analyst's election section order under the layout of 15 December 2026. */
+  electionOrder2?: string[]; electionRejected?: string[] };
   updated_at: string | null;
   learned_from: { edits: number; articles: number };
 }
