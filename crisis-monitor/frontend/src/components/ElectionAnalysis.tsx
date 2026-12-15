@@ -47,6 +47,7 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
   const [editHtml, setEditHtml] = useState<string | null>(null);
   const [styleOpen, setStyleOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [hasRisk, setHasRisk] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const editFrame = useRef<HTMLIFrameElement>(null);
   const editing = editHtml !== null;
@@ -71,6 +72,7 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
       .electionReport(id)
       .then((r) => {
         setHtml(r.html);
+        setHasRisk(!!r.content?.riskMatrix);
         setTitle(r.title ?? "Election analysis");
         setShareUrl(r.share ? `${window.location.origin}${r.share}` : null);
         if (!r.html) setError(r.report.error ? `This analysis could not be written: ${r.report.error}` : "This analysis is still being written.");
@@ -221,7 +223,31 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
               Your assessments{wuWords ? ` (${wuWords.toLocaleString()} words)` : ""} {showWriteups ? "▴" : "▾"}
             </button>
             <button style={{ ...btn(true), fontWeight: 700 }} disabled={!!busy} onClick={() => void write()}>{busy === "write" ? "Writing…" : "Write the election analysis"}</button>
-            <button style={{ ...btn(adding), marginLeft: "auto" }} disabled={!html} onClick={() => setAdding(!adding)} title="Add an incident the collection missed: it joins this report's map, figures and log, and the spotlight's live map">＋ Add incident</button>
+            <button
+              style={{ ...btn(false), marginLeft: "auto" }}
+              disabled={!html || !!busy}
+              title="The Electoral Risk Observatory: the period's incidents, statements and developments placed on the strategic risk quadrant, month on month, with the eight-risk register, the convergence pathways and the strategic takeaway. It follows the violence map in the report."
+              onClick={async () => {
+                if (!id) return;
+                setBusy("risk");
+                setMsg(hasRisk ? "Reading the period again for the risk quadrant…" : "Building the risk quadrant: placing the incidents and developments, scoring the eight risks…");
+                try {
+                  const r = await api.electionRiskMatrix(id);
+                  const again = await api.electionReport(id);
+                  setHtml(again.html);
+                  setHasRisk(true);
+                  setMsg(`Risk quadrant ready: ${r.points} points placed. It follows the violence map.`);
+                } catch (e) {
+                  setMsg("");
+                  setError(e instanceof Error ? e.message : String(e));
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              {busy === "risk" ? "Building…" : hasRisk ? "↻ Refresh risk quadrant" : "＋ Add risk quadrant"}
+            </button>
+            <button style={btn(adding)} disabled={!html} onClick={() => setAdding(!adding)} title="Add an incident the collection missed: it joins this report's map, figures and log, and the spotlight's live map">＋ Add incident</button>
           </div>
         )}
         {isAdmin && adding && id && (
