@@ -1,4 +1,4 @@
-import { attr, withEditing } from "./editMode";
+import { attr, headingParts, withEditing } from "./editMode";
 import { riskSectionHtml, RISKCSS } from "./electionRiskPage";
 import { basemapSvg, mercatorFrame } from "./basemap";
 import { PROVINCES } from "./conflictZones";
@@ -379,8 +379,11 @@ export function electionHtml(content: ElectionContent, opts: { tileBase?: string
   const today = c.generatedAt.slice(0, 10);
   const toPoll = daysBetween(today, c.electionDay);
   let sec = 0;
-  const opener = (id: string, kicker: string, title: string, lead = "") =>
-    `<header class="op" id="${id}"><span class="no">§§${(sec++, "")}</span><div>${kicker ? `<span class="kick">${esc(kicker)}</span>` : ""}<h2>${title}</h2>${lead ? `<p class="lead">${lead}</p>` : ""}</div></header>`;
+  // Every section's kicker, title and lead can be rewritten on the page (headings.<id>.<part>).
+  const opener = (id: string, kicker: string, title: string, lead = "") => {
+    const h = headingParts(E, c.headings, id, kicker ? esc(kicker) : "", title, lead);
+    return `<header class="op" id="${id}"><span class="no">§§${(sec++, "")}</span><div>${h.kicker.show ? `<span class="kick"${h.kicker.at}>${h.kicker.html}</span>` : ""}<h2${h.title.at}>${h.title.html}</h2>${h.lead.show ? `<p class="lead"${h.lead.at}>${h.lead.html}</p>` : ""}</div></header>`;
+  };
   const lvChip = (l: ElLevel, path: string | null, big = false) => `<span class="lvl${big ? " big" : ""}" style="--l:${LV[l]}"${path ? A.cycle(path, l, [...EL_LEVELS], undefined, EL_LEVELS.map((x) => LV[x])) : ""}>${esc(l)}</span>`;
   // A part the reader can hide and show again (open to begin with).
   const fold = (label: string, inner: string, cls = "") => `<details class="fold${cls ? ` ${cls}` : ""}" open><summary><span class="fl">${label}</span><span class="fbtn"><span class="fh">Hide ▲</span><span class="fs">Show ▼</span></span></summary>${inner}</details>`;
@@ -507,9 +510,11 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
     const before = defaultOrder.slice(0, i).reverse().find((x) => order.includes(x));
     order.splice(before ? order.indexOf(before) + 1 : 0, 0, k);
   }
+  // Sections the analyst deleted: left out, or shown greyed while editing so they can be restored.
+  const hidden = new Set(c.hiddenSections ?? []);
   const body = order
-    .filter((k) => movable[k])
-    .map((k) => movable[k].replace(/^<section class="([^"]*)"/, `<section class="$1"${A.move(`sec:${k}`)}`))
+    .filter((k) => movable[k] && (E || !hidden.has(k)))
+    .map((k) => movable[k].replace(/^<section class="([^"]*)"/, `<section class="$1${hidden.has(k) ? " edgone" : ""}"${A.move(`sec:${k}`)}`))
     .join("");
   let n = 0;
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Election Analysis — ${esc(c.countryName)} ${esc(c.electionDay.slice(0, 4))} — ${esc(span(c.from, c.to))}</title>
