@@ -48,7 +48,7 @@ periodicReportsRouter.get("/:id", async (c) => {
 const runSchema = z.object({
   country: z.string().min(2).max(3),
   kind: z.enum(["week", "month"]),
-  period: z.union([z.literal("last"), z.literal("current"), z.string().regex(/^\d{4}-\d{2}-\d{2}$/)]).optional(),
+  period: z.union([z.literal("last"), z.literal("current"), z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.string().regex(/^\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2}$/)]).optional(),
 });
 /** Writes the report now: the last full week or month by default, or the current one so far. */
 periodicReportsRouter.post("/run", requireAdmin, async (c) => {
