@@ -23,6 +23,20 @@ vi.mock("../src/lib/llm", () => ({
         },
       };
     }
+    if (call.toolName === "place_electoral_developments") {
+      const items = [...call.user.matchAll(/^#(\d+) (\d{4}-\d{2}-\d{2}) \(([^)]*)\) ([^\n]*)$/gm)];
+      const incs = [...call.user.matchAll(/^E(\d+) (\d{4}-\d{2}-\d{2}) · ([^\n]*)$/gm)];
+      const pd = (t: string) => /IEBC|tender|technology/i.test(t) ? ["iebc", 6.9, 2.8, "development", "procurement"] : /warn|vows|threat/i.test(t) ? ["opposition", 5.4, 4.2, "statement", "political"] : /nomination|UDA/i.test(t) ? ["ruling", 4.6, 2.2, "development", "process"] : ["opposition", 2.4, 1.6, "development", "political"];
+      const pe = (t: string) => /abduct/i.test(t) ? ["violence", 5.6, 7.4] : /dead|killed/i.test(t) ? ["violence", 4.2, 7.8] : /protest/i.test(t) ? ["protest", 5.8, 6.1] : /arrest|ethnic|hate/i.test(t) ? ["ethnic", 3.6, 3.4] : ["violence", 3.2, 5.6];
+      return { provider: "t", model: "t", data: {
+        items: items.map((m) => { const [risk, x, y, kind, theme] = pd(m[4]); return { n: Number(m[1]), keep: !/cooperation pact/i.test(m[4]) || true, duplicate_of: "", kind, theme, title: m[4].split(" — ")[0].slice(0, 70), detail: m[4].slice(0, 160), risk, x, y, why: "Bears on confidence in the process.", confidence: "Medium", verified: !/vows/i.test(m[4]) }; }),
+        incidents: incs.map((m) => { const [risk, x, y] = pe(m[3]); return { n: Number(m[1]), risk, x, y, why: "Violence tied to political competition." }; }),
+      } };
+    }
+    if (call.toolName === "read_the_quadrant_month") {
+      const month = /^MONTH (\S+)/m.exec(call.user)?.[1] ?? "";
+      return { provider: "t", model: "t", data: { headline: `Coercion edges upward in ${month}`, paragraphs: [`In ${month} the points crowd the upper left.`, "It reads as a deteriorating, not merely noisy, election.", "Watch the tender ruling next month."] } };
+    }
     if (call.toolName === "build_electoral_risk_observatory") {
       const E = [...call.user.matchAll(/^E(\d+) (\d{4}-\d{2}-\d{2}) · ([^\n]*)$/gm)];
       const D = [...call.user.matchAll(/^D(\d+) (\d{4}-\d{2}-\d{2}) ([^\n]*)$/gm)];
@@ -75,6 +89,7 @@ vi.mock("../src/lib/llm", () => ({
 }));
 
 import * as R from "../src/lib/electionReport";
+import * as RS from "../src/lib/electionRiskStore";
 import { electionHtml, liveViolenceHtml } from "../src/lib/electionPage";
 import { ensureElectionWatchTables, KE_WATCH } from "../src/lib/electionWatch";
 import { EDIT_SCRIPT } from "../src/lib/editMode";
@@ -197,9 +212,13 @@ describe("election analysis", () => {
     expect(html).not.toContain("§§");
     // The risk observatory: every incident placed, the developments too, right after the violence map.
     expect(c.riskMatrix!.points.filter((p) => p.kind === "incident").length).toBe(c.events.length);
-    expect(c.riskMatrix!.points.some((p) => p.kind === "statement")).toBe(true);
+    expect(c.riskMatrix!.points.some((p) => p.kind === "statement" && p.theme === "political")).toBe(true);
+    expect(c.riskMatrix!.points.some((p) => p.theme === "procurement")).toBe(true);
+    // Placed by the AI and stored: the incidents keep their own details, only their place is the store's.
+    const placedInc = c.riskMatrix!.points.find((p) => p.theme === "incident" && /abduct/i.test(p.title))!;
+    expect(placedInc.y).toBe(7.4);
     expect(c.riskMatrix!.register.length).toBe(8);
-    for (const t of ["Where the electoral risk lies", "Convergence alert", "Systemic instability", "Month on month", "Convergence pathways", "Strategic takeaway", "Likelihood × impact"]) expect(html).toContain(t);
+    for (const t of ["Where the electoral risk lies", "Convergence alert", "Systemic instability", "Month by month", "Convergence pathways", "Strategic takeaway", "Likelihood × impact"]) expect(html).toContain(t);
     expect(html.indexOf('id="risk"')).toBeGreaterThan(html.indexOf('id="violence"'));
     expect(html.indexOf('id="risk"')).toBeLessThan(html.indexOf('id="hotspots"'));
     const lost = R.applyElectionEdits(c, { removed: [c.events[0].id] }, "t");
@@ -209,6 +228,39 @@ describe("election analysis", () => {
     expect(html).not.toContain("data-edit");
     const ed = electionHtml(c, { editable: true });
     for (const t of ['data-edit="riskMatrix.intro.0"', 'data-edit="riskMatrix.register.0.note"', 'data-edit="executiveSummary.0"', 'data-edit="writeups.0.articles.0.paragraphs.0"', 'data-cycle="risk"', 'data-move="sec:timeline"', 'data-move="art:v1"']) expect(ed).toContain(t);
+    // The quadrant is drawn from the store as it stands: corrections, removals and the monthly readings show at once.
+    const live0 = await R.withLiveRisk(env, c);
+    const proc = live0.riskMatrix!.points.find((p) => p.theme === "procurement")!;
+    const other = live0.riskMatrix!.points.find((p) => p.theme === "political")!;
+    const inc = live0.riskMatrix!.points.find((p) => p.theme === "incident")!;
+    expect(await RS.editRiskPoint(env, proc.id, "x", "8.5")).toBe(true);
+    expect(await RS.editRiskPoint(env, proc.id, "title", "IEBC tender halted by court")).toBe(true);
+    expect(await RS.editRiskPoint(env, proc.id, "risk", "neutrality")).toBe(true);
+    expect(await RS.editRiskPoint(env, inc.id, "y", "9.1")).toBe(true);
+    expect(await RS.editRiskPoint(env, inc.id, "title", "Not here")).toBe(false);
+    expect(await RS.removeRiskPoints(env, [other.id])).toBe(1);
+    expect(await RS.writeMonthReading(env, "2026-11")).not.toBeNull();
+    expect(await RS.editMonthReading(env, "2026-11", "headline", "November: coercion follows the rallies")).toBe(true);
+    const renamed = R.applyElectionEdits(c, { paths: { [`events.${inc.id.slice(4)}.title`]: "Renamed in the incident log" } }, "t");
+    const lv2 = await R.withLiveRisk(env, renamed);
+    const pts = lv2.riskMatrix!.points;
+    expect(pts.find((p) => p.id === proc.id)!.x).toBe(8.5);
+    expect(pts.find((p) => p.id === proc.id)!.title).toBe("IEBC tender halted by court");
+    expect(pts.find((p) => p.id === proc.id)!.risk).toBe("neutrality");
+    expect(pts.some((p) => p.id === other.id)).toBe(false);
+    expect(pts.find((p) => p.id === inc.id)!.y).toBe(9.1);
+    expect(pts.find((p) => p.id === inc.id)!.title).toBe("Renamed in the incident log");
+    expect(lv2.riskMatrix!.months!.find((m) => m.month === "2026-11")!.headline).toBe("November: coercion follows the rallies");
+    const liveHtml = electionHtml(lv2);
+    expect(liveHtml).toContain("November: coercion follows the rallies");
+    expect(liveHtml).toContain("The points on the quadrant");
+    const liveEd = electionHtml(lv2, { editable: true });
+    for (const t of [`data-edit="rp.${proc.id}.title"`, `data-remove="rp:${proc.id}"`, `data-edit="rp.${inc.id}.y"`, 'data-edit="rm.2026-11.headline"']) expect(liveEd).toContain(t);
+    expect(liveEd).not.toContain(`data-edit="rp.${inc.id}.title"`);
+    const st = await RS.riskStatus(env);
+    expect(st.months.length).toBeGreaterThan(0);
+    writeFileSync("/tmp/rep/election-live.html", liveHtml);
+    writeFileSync("/tmp/rep/election-live-edit.html", liveEd);
     writeFileSync("/tmp/rep/election.html", html);
     writeFileSync("/tmp/rep/election-edit.html", ed);
 
