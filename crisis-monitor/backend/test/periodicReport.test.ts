@@ -165,7 +165,7 @@ describe("weekly and monthly reports", () => {
     expect(hid.hiddenSections).toEqual(["regions"]);
     const hidHtml = reportHtml(hid);
     expect(hidHtml).toContain("<h2>The numbers</h2>");
-    expect(hidHtml).not.toContain('id="regions"');
+    expect(hidHtml).toMatch(/<section class="sechid sec"><details class="secfold"><summary><header class="op" id="regions">/);
     const hidEd = reportHtml(hid, { editable: true });
     expect(hidEd).toMatch(/<section class="sec edgone" data-move="sec:regions"/);
     expect(hidEd).toContain('data-edit="headings.map.title" data-orig=');
