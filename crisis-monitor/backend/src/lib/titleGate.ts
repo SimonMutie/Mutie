@@ -63,6 +63,31 @@ const STEMS: Record<string, string[]> = {
     "boundary dispute", "water dispute", "resource conflict", "revenge", "reprisal", "retaliat", "vendetta", "feud", "cycle of violence", "pogrom",
     "ethnic cleansing", "genocid", "hate speech", "xenophob",
   ],
+  // Security posture: forces deployed, reinforced, mobilised or made more visible (15 Dec 2026). A deployment along
+  // a road after ambushes, troops massed near a border, patrols stepped up before an election: each tells where the
+  // state expects trouble, so the headline is read. The coder decides what is kept.
+  posture: [
+    "deploy", "redeploy", "re-deploy", "reinforc", "re-inforc", "beef up", "beefs up", "beefed up", "beefing up", "step up security", "steps up security",
+    "stepped up security", "stepping up security", "steps up patrols", "stepped up patrols", "tighten security", "tightens security", "tightened security",
+    "security tightened", "heightened security", "heighten security", "increased security", "security presence", "military presence", "police presence",
+    "heavy presence", "heavy deployment", "boots on the ground", "troop surge", "surge of troops", "surge in troops", "mobilis", "mobiliz", "build-up",
+    "buildup", "build up of troops", "massing", "amass", "troop movement", "troops moving", "movement of troops", "reposition", "station troops",
+    "stationed", "garrison", "dispatch", "dispatches troops", "sends troops", "sent troops", "sends forces", "sent forces", "rushes troops", "rushed troops",
+    "additional troops", "additional forces", "additional officers", "more troops", "extra troops", "fresh troops", "security forces", "joint forces",
+    "joint operation", "security operation", "military operation", "patrol", "escort", "convoy", "on high alert", "high alert", "on alert", "on standby",
+    "standby", "combing", "sweep", "cordon", "militaris", "militariz", "securitis", "securitiz", "security beefed", "security boosted", "boost security",
+    "boosts security", "bolster security", "bolsters security", "bolstered security", "security measures", "security plan", "security arrangements",
+    // French
+    "déploi", "deploi", "redéploi", "renfort", "renforce", "présence militaire", "presence militaire", "présence sécuritaire", "dispositif sécuritaire",
+    "dispositif de sécurité", "sécurisation", "securisation", "patrouill", "mobilisation", "quadrillage", "ratissage", "convoi", "escorte", "en alerte",
+    "état d'alerte", "état d’alerte", "montée en puissance", "positionn",
+    // Portuguese
+    "destacament", "destacad", "reforço", "reforco", "reforça", "reforca", "patrulh", "presença militar", "mobilização", "mobilizacao", "escolta", "em alerta",
+    // Swahili
+    "doria", "kuimarisha usalama", "imarisha usalama", "ulinzi umeimarishwa", "usalama umeimarishwa", "wametumwa", "kutumwa", "kupelekwa", "wamepelekwa",
+    // Hausa and Somali
+    "an tura", "tura sojoji", "jami'an tsaro", "la geeyay", "la dhigay ciidamo", "ciidamo la geeyay", "xoojin", "ilaalin",
+  ],
   // Killing, death and harm.
   killing: [
     "kill", "dead$", "deadly", "death", "die$", "died$", "dies$", "dying$", "toll$", "fatal", "fatalit", "casualt", "massacr", "slaughter", "slay", "slain", "executed$", "execution", "executes$",
@@ -128,6 +153,7 @@ const NON_LATIN = [
   "مسيّرة", "صاروخ", "انفجار", "تفجير", "عبوة", "اختطاف", "خطف", "رهائن", "إرهاب", "ارهاب", "مليشيا", "ميليشيا", "متمرد", "مسلح", "الجنجويد", "الدعم السريع",
   "الجيش", "عسكري", "قوات", "أمن", "امن", "أمني", "توتر", "عنف", "احتجاج", "مظاهرات", "شغب", "قبلي", "قبلية", "طائفي", "نهب", "سرقة", "عصابة", "جريمة",
   "مجزرة", "إبادة", "نزوح", "نازحين", "لاجئين", "جرحى", "مصاب", "ضحايا", "جثث", "حصار", "هدنة", "انقلاب", "اعتقال", "اختفاء", "اغتصاب", "حريق", "إحراق",
+  "نشر قوات", "انتشار", "تعزيزات", "تعزيز", "حشود", "حشد", "دوريات", "دورية", "استنفار", "تأهب", "تأمين", "قوات إضافية", "تحركات عسكرية", "إعادة انتشار",
   // Amharic and Tigrinya (Ge'ez script)
   "ጦርነት", "ውጊያ", "ጥቃት", "ግጭት", "ተገደ", "ተገድ", "ግድያ", "ሞቱ", "ሞት", "ቆሰሉ", "ቁስለኛ", "ታጣቂ", "ሽፍታ", "ዘረፋ", "ወንጀል", "ጸጥታ", "ፀጥታ", "ሁከት", "ብጥብጥ",
   "ታገቱ", "እገታ", "ፍንዳታ", "ድሮን", "ሰራዊት", "ሠራዊት", "መከላከያ", "ተፈናቀ", "መፈናቀ", "ፋኖ", "ሸኔ", "ውግእ", "መጥቃዕቲ", "ተቐቲ", "ዕጥቀ",
