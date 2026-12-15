@@ -24,6 +24,7 @@ body.editing{padding-top:58px}
 .editing [data-edit]:empty:before{content:"Type here…";color:#9aa4b1;font-style:italic}
 .editing [data-edit]:empty{display:inline-block;min-width:14em}
 .editing [data-cycle]{cursor:pointer;outline:1px dashed rgba(201,162,39,.8);outline-offset:3px}.editing [data-cycle]:hover{outline-style:solid}
+.editing article.edgone>:not(.edmv){opacity:.35;filter:grayscale(1)}.editing article.edgone h3{text-decoration:line-through}.edmv .eddel{color:#b42318!important;width:auto!important;padding:0 8px!important}
 .editing [data-move]{position:relative;outline:1px dashed transparent;transition:outline-color .15s}.editing [data-move]:hover{outline-color:rgba(201,162,39,.6)}
 .edmv{position:absolute;top:8px;right:8px;z-index:20;display:flex;gap:4px}.edmv button{width:30px;height:28px;border-radius:6px;border:1px solid #c9a227;background:#0d1b2a;color:#f3d77a;font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)}.edmv button:hover{background:#c9a227;color:#0d1b2a}
 .edmv i{font:700 10px Inter,system-ui,sans-serif;letter-spacing:.12em;color:#8a6d00;background:#fff8e6;border:1px solid #e9d48a;border-radius:6px;padding:6px 8px;font-style:normal;text-transform:uppercase}
@@ -60,14 +61,17 @@ export const EDIT_SCRIPT = `
   document.querySelectorAll('[data-move]').forEach(function(el){
     var kind=el.dataset.move.split(':')[0];
     var h=document.createElement('div');h.className='edmv';
-    h.innerHTML='<i>Move '+(label[kind]||'')+'</i><button title="Move up">▲</button><button title="Move down">▼</button>';
+    h.innerHTML='<i>Move '+(label[kind]||'')+'</i><button title="Move up">▲</button><button title="Move down">▼</button>'+(kind==='art'?'<button class="eddel" title="Delete this article">✕ Delete</button>':'');
     var b=h.querySelectorAll('button');
+    // Articles can be deleted: struck through until saved, restored with a second click.
+    if(b[2])b[2].onclick=function(e){e.preventDefault();var on=!el.classList.contains('edgone');el.classList.toggle('edgone',on);b[2].textContent=on?'↺ Restore':'✕ Delete';b[2].title=on?'Keep this article':'Delete this article';var n=document.querySelectorAll('[data-move^="art:"].edgone').length;artCount.textContent=n?n+' article'+(n===1?'':'s')+' to delete':'';};
     function sib(dir){var s=dir<0?el.previousElementSibling:el.nextElementSibling;while(s&&!(s.dataset&&s.dataset.move&&s.dataset.move.split(':')[0]===kind))s=dir<0?s.previousElementSibling:s.nextElementSibling;return s;}
     b[0].onclick=function(e){e.preventDefault();var s=sib(-1);if(s){s.parentNode.insertBefore(el,s);flash();}};
     b[1].onclick=function(e){e.preventDefault();var s=sib(1);if(s){s.parentNode.insertBefore(el,s.nextSibling);flash();}};
     function flash(){el.classList.remove('edmoved');void el.offsetWidth;el.classList.add('edmoved');el.scrollIntoView({block:'nearest',behavior:'smooth'});}
     el.insertBefore(h,el.firstChild);
   });
+  var artCount=document.createElement('span');artCount.className='edcount';bar.insertBefore(artCount,bar.querySelector('button'));
   // Incidents the analyst removes: the dot fades, the log row is struck through; saved with the rest.
   var removed={};
   var count=document.createElement('span');count.className='edcount';
@@ -87,9 +91,10 @@ export const EDIT_SCRIPT = `
     var edits={},cycles={},order={};
     document.querySelectorAll('[data-edit]').forEach(function(el){edits[el.dataset.edit]=(el.innerText||'').replace(/\\u00a0/g,' ').trim();});
     document.querySelectorAll('[data-cycle]').forEach(function(el){cycles[el.dataset.cycle]=el.dataset.value;});
-    document.querySelectorAll('[data-move]').forEach(function(el){var m=el.dataset.move,k=m.split(':')[0],v=m.slice(k.length+1);(order[k]=order[k]||[]).push(v);});
+    var dropped=[];
+    document.querySelectorAll('[data-move]').forEach(function(el){var m=el.dataset.move,k=m.split(':')[0],v=m.slice(k.length+1);if(k==='art'&&el.classList.contains('edgone')){dropped.push(v);return;}(order[k]=order[k]||[]).push(v);});
     e.target.textContent='Saving…';e.target.disabled=true;
-    parent.postMessage({type:'lens-edit-save',edits:edits,cycles:cycles,order:order,removed:Object.keys(removed).filter(function(k){return removed[k];})},'*');
+    parent.postMessage({type:'lens-edit-save',edits:edits,cycles:cycles,order:order,dropped:dropped,removed:Object.keys(removed).filter(function(k){return removed[k];})},'*');
   });
   window.addEventListener('message',function(e){
     if(!e.data||e.data.type!=='lens-edit-failed')return;
