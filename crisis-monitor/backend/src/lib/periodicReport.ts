@@ -216,6 +216,13 @@ const monthEnd = (day: string) => shift(`${shift(`${day.slice(0, 7)}-28`, 4).sli
  * or month so far (to yesterday). An explicit end day picks the week or month that ends on or contains it.
  */
 export function reportPeriod(kind: ReportKind, which: "last" | "current" | string, now = Date.now()) {
+  // Custom dates ("2026-11-03..2026-11-20"): exactly that span, compared with the span of the same length before it.
+  const custom = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(which);
+  if (custom) {
+    const [f, t] = custom[1] <= custom[2] ? [custom[1], custom[2]] : [custom[2], custom[1]];
+    const len = daysBetween(f, t);
+    return { from: f, to: t, prevFrom: shift(f, -len), prevTo: shift(f, -1) };
+  }
   const today = eatDay(now);
   const yesterday = shift(today, -1);
   let from: string, to: string;
@@ -488,8 +495,9 @@ function keyIncidents(evs: Ev[], max: number): KeyIncident[] {
 function matrixPeriods(kind: ReportKind, from: string, to: string): { label: string; from: string; to: string }[] {
   const out: { label: string; from: string; to: string }[] = [];
   if (kind === "week") {
+    const len = Math.max(1, daysBetween(from, to));
     for (let i = 5; i >= 0; i--) {
-      const f = shift(from, -7 * i), t = shift(to, -7 * i);
+      const f = shift(from, -len * i), t = shift(to, -len * i);
       out.push({ label: new Date(`${f}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }), from: f, to: t });
     }
   } else {
@@ -507,12 +515,14 @@ function matrixPeriods(kind: ReportKind, from: string, to: string): { label: str
 
 /** The longer view's periods: the 12 weeks or 6 months to the report's end, the report's own last. */
 function trendPeriods(kind: ReportKind, from: string, to: string): { label: string; from: string; to: string }[] {
-  if (kind === "week")
+  if (kind === "week") {
+    const len = Math.max(1, daysBetween(from, to));
     return Array.from({ length: 12 }, (_, k) => {
       const i = 11 - k;
-      const f = shift(from, -7 * i), t = shift(to, -7 * i);
+      const f = shift(from, -len * i), t = shift(to, -len * i);
       return { label: new Date(`${f}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }), from: f, to: t };
     });
+  }
   const out: { label: string; from: string; to: string }[] = [];
   let f = from, t = to;
   for (let i = 0; i < 6; i++) {
