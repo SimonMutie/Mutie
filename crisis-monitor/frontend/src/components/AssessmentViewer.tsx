@@ -177,7 +177,7 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
       if (e.source !== editFrame.current?.contentWindow) return;
       const m = e.data as { type?: string } & Partial<AssessmentPageEdits>;
       if (m?.type === "lens-edit-cancel") setEditHtml(null);
-      else if (m?.type === "lens-edit-save") void save({ paths: m.paths ?? (m as { edits?: Record<string, string> }).edits ?? {}, cycles: m.cycles ?? {}, order: m.order ?? {}, dropped: m.dropped ?? [] });
+      else if (m?.type === "lens-edit-save") void save({ paths: m.paths ?? (m as { edits?: Record<string, string> }).edits ?? {}, cycles: m.cycles ?? {}, order: m.order ?? {}, dropped: m.dropped ?? [], hidden: m.hidden ?? [] });
     };
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
