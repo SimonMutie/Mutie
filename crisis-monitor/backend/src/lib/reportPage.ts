@@ -1,5 +1,5 @@
 import { digestMap } from "./digestMap";
-import { attr, withEditing, headingParts } from "./editMode";
+import { attr, collapsedSection, headingParts, SECFOLD_CSS, withEditing } from "./editMode";
 import { ACTOR_COLOR } from "./conflictPicture";
 import { PROVINCES } from "./conflictZones";
 import { attributionSvg, basemapSvg, mercatorFrame } from "./basemap";
@@ -951,12 +951,13 @@ ${calendar}
   // Sections the analyst deleted: left out, or shown greyed while editing so they can be restored.
   const hidden = new Set(c.hiddenSections ?? []);
   const body = order
-    .filter((k) => movable[k] && (E || !hidden.has(k)))
-    .map((k) => movable[k].replace(/^<section class="([^"]*)"/, `<section class="$1${hidden.has(k) ? " edgone" : ""}"${A.move(`sec:${k}`)}`))
+    .filter((k) => movable[k])
+    // Readers get a hidden section closed, its heading with a button to open it; while editing it shows greyed.
+    .map((k) => (!E && hidden.has(k) ? collapsedSection(movable[k]) : movable[k].replace(/^<section class="([^"]*)"/, `<section class="$1${hidden.has(k) ? " edgone" : ""}"${A.move(`sec:${k}`)}`)))
     .join("");
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Strategic ${Kind} Analysis — ${esc(c.countryName)} — ${esc(span(c.from, c.to))}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
-<style>${CSS}${CSS2}</style></head><body><main>${cover}${bluf}${body}${log}${defs}${closing}</main></body></html>`;
+<style>${CSS}${CSS2}${SECFOLD_CSS}</style></head><body><main>${cover}${bluf}${body}${log}${defs}${closing}</main></body></html>`;
   // Sections numbered in the order they appear.
   let n = 0;
   const numbered = page.replace(/§§/g, () => String(++n).padStart(2, "0"));
