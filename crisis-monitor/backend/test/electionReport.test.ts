@@ -231,7 +231,7 @@ describe("election analysis", () => {
     const sec2Html = electionHtml(sec2);
     expect(sec2Html).toContain("<h2>Risk picture</h2>");
     expect(sec2Html).toContain("<h2>Calendar</h2>");
-    expect(sec2Html).not.toContain('id="developments"');
+    expect(sec2Html).toMatch(/<section class="sechid sec ctx"><details class="secfold"><summary><header class="op" id="developments">/);
     expect(sec2Html).not.toContain("days to go");
     expect(electionHtml(sec2, { editable: true })).toMatch(/<section class="sec ctx edgone" data-move="sec:developments"/);
     expect(EDIT_SCRIPT).toContain("hidden:hidden");
