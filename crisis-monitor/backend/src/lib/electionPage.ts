@@ -1,4 +1,5 @@
 import { attr, withEditing } from "./editMode";
+import { riskSectionHtml, RISKCSS } from "./electionRiskPage";
 import { basemapSvg, mercatorFrame } from "./basemap";
 import { PROVINCES } from "./conflictZones";
 import { afrilensMark, coverPlateOf, CSS, CSS2, esc, f, GOLD, longDay, NAVY, ringPath, shortDay, span, wrapWords } from "./reportPage";
@@ -421,7 +422,7 @@ export function electionHtml(content: ElectionContent, opts: { tileBase?: string
 <div class="elcount"><div><b>${toPoll}</b><span>days to polling day</span></div>${next ? `<div><span class="kick">Next milestone · in ${daysBetween(today, next.date)} days</span><b class="nm">${esc(next.label)}</b><span>${esc(next.when)}</span></div>` : ""}</div></div>
 <div class="exrisk"><h4>RISK OF ELECTION VIOLENCE · NEXT 3 MONTHS</h4><div class="exlv">${lvChip(c.risk, "risk", true)}</div><p${A.edit("riskNote")}>${esc(c.riskNote)}</p></div>
 </div>
-<nav class="toc2"><span>In this report</span><a href="#timeline">Timeline</a><a href="#violence">Violence and incitement</a><a href="#hotspots">Hotspots</a>${c.writeups.map((w) => `<a href="#${w.id}">${esc(w.heading)}</a>`).join("")}${c.developments.length ? `<a href="#developments">Key developments</a>` : ""}<a href="#outlook">Outlook</a><a href="#log">Incident log</a></nav>
+<nav class="toc2"><span>In this report</span><a href="#timeline">Timeline</a><a href="#violence">Violence and incitement</a>${c.riskMatrix?.points ? `<a href="#risk">Risk observatory</a>` : ""}<a href="#hotspots">Hotspots</a>${c.writeups.map((w) => `<a href="#${w.id}">${esc(w.heading)}</a>`).join("")}${c.developments.length ? `<a href="#developments">Key developments</a>` : ""}<a href="#outlook">Outlook</a><a href="#log">Incident log</a></nav>
 </section>`;
 
   // Timeline.
@@ -441,6 +442,9 @@ ${a.figure ? `<div class="artfig">${figureHtml(a.figure)}</div>` : ""}</article>
 ${violencePanels(c, opts.tileBase, E)}
 ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p class="none">The analysis of the period's violence is to be written by the analyst.</p>`)}
 </section>`;
+
+  // The Electoral Risk Observatory.
+  const riskSec = c.riskMatrix?.points ? riskSectionHtml(c.riskMatrix, { editable: E, opener: opener("risk", "Electoral risk observatory", "Where the electoral risk lies") }) : "";
 
   // Hotspots.
   const hotspotsSec = c.hotspots.length
@@ -485,9 +489,15 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
 <p class="meth">${c.edited ? `Edited by the analyst on ${esc(longDay(c.edited.at.slice(0, 10)))}. ` : ""}Issued ${esc(longDay(today))}.</p>
 <p class="brand">Afrilens Consulting · Nairobi · afrilensconsulting.com</p></section>`;
 
-  const movable: Record<string, string> = { timeline: timelineSec, violence: violenceSec, hotspots: hotspotsSec, ...Object.fromEntries(writeupSecs.map((w) => [w.key, w.html])), developments: devSec, outlook: outlookSec };
-  const defaultOrder = ["timeline", "violence", "hotspots", ...writeupSecs.map((w) => w.key), "developments", "outlook"];
-  const order = [...(c.sectionOrder ?? []).filter((k) => k in movable), ...defaultOrder.filter((k) => !(c.sectionOrder ?? []).includes(k))];
+  const movable: Record<string, string> = { timeline: timelineSec, violence: violenceSec, risk: riskSec, hotspots: hotspotsSec, ...Object.fromEntries(writeupSecs.map((w) => [w.key, w.html])), developments: devSec, outlook: outlookSec };
+  const defaultOrder = ["timeline", "violence", "risk", "hotspots", ...writeupSecs.map((w) => w.key), "developments", "outlook"];
+  // The analyst's order; a section it does not name yet (a new one) goes after the section it follows by default.
+  const order = (c.sectionOrder ?? []).filter((k) => k in movable);
+  for (const [i, k] of defaultOrder.entries()) {
+    if (order.includes(k)) continue;
+    const before = defaultOrder.slice(0, i).reverse().find((x) => order.includes(x));
+    order.splice(before ? order.indexOf(before) + 1 : 0, 0, k);
+  }
   const body = order
     .filter((k) => movable[k])
     .map((k) => movable[k].replace(/^<section class="([^"]*)"/, `<section class="$1"${A.move(`sec:${k}`)}`))
@@ -495,7 +505,7 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
   let n = 0;
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Election Analysis — ${esc(c.countryName)} ${esc(c.electionDay.slice(0, 4))} — ${esc(span(c.from, c.to))}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
-<style>${CSS}${CSS2}${ELCSS}</style></head><body><main>${cover}${exec}${body}${log}${method}${closing}</main></body></html>`.replace(/§§/g, () => String(++n).padStart(2, "0"));
+<style>${CSS}${CSS2}${ELCSS}${RISKCSS}</style></head><body><main>${cover}${exec}${body}${log}${method}${closing}</main></body></html>`.replace(/§§/g, () => String(++n).padStart(2, "0"));
   return E ? withEditing(page) : page;
 }
 
