@@ -1,3 +1,4 @@
+import { applySectionEdits } from "./editMode";
 import type { Env } from "../bindings";
 import { newId } from "../ids";
 import { callStructured } from "./llm";
@@ -173,6 +174,10 @@ export interface ElectionContent {
   /** The Electoral Risk Observatory (lib/electionRisk.ts); absent in reports written before 15 December 2026. */
   riskMatrix?: RiskMatrix | null;
   sectionOrder?: string[];
+  /** Section headings rewritten by the analyst (kicker, title, lead by section id). */
+  headings?: Record<string, { kicker?: string; title?: string; lead?: string }>;
+  /** Sections the analyst deleted (left out of the page; restorable while editing). */
+  hiddenSections?: string[];
   edited?: { by: string; at: string } | null;
 }
 
@@ -1244,7 +1249,7 @@ export const EL_SECTIONS = ["timeline", "violence", "risk", "hotspots", "writeup
  * What the analyst typed, changed and moved on the page: a text at a path is set only where the content already
  * holds a text (or a list of texts); emptied paragraphs and bullets go.
  */
-export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<string, string>; cycles?: Record<string, string>; order?: { sec?: string[]; art?: string[] }; removed?: string[]; dropped?: string[] }, by: string): ElectionContent {
+export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<string, string>; cycles?: Record<string, string>; order?: { sec?: string[]; art?: string[] }; removed?: string[]; dropped?: string[]; hidden?: string[] }, by: string): ElectionContent {
   let out = structuredClone(normaliseElection(c)) as ElectionContent;
   // Incidents the analyst removed: gone from the map, the figures, the hotspots and the log.
   if (e.removed?.length) {
@@ -1298,6 +1303,8 @@ export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<strin
     s.intro = keep(s.intro);
     for (const a of s.articles) a.paragraphs = keep(a.paragraphs);
   }
+  // Section headings rewritten and sections deleted on the page.
+  out = applySectionEdits(out, e, (id) => EL_SECTIONS.includes(id) || id === "hotspots" || /^w\d+$/.test(id) || out.writeups.some((w) => w.id === id));
   // Articles the analyst deleted on the page.
   if (e.dropped?.length) {
     const gone = new Set(e.dropped);
