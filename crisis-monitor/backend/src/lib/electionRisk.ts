@@ -68,6 +68,11 @@ export interface RiskPoint {
   confidence: (typeof CONFIDENCE)[number];
   verified: boolean;
   source: string;
+  /** What it is: an incident, or a political, institutional or government statement, a process step, a deadline, procurement, contestation (lib/electionRiskStore.ts). */
+  theme?: string;
+  url?: string;
+  /** Corrected by the analyst. */
+  edited?: boolean;
 }
 export interface RiskEntry {
   risk: RiskId;
@@ -103,6 +108,8 @@ export interface RiskMatrix {
   pathways: RiskPathway[];
   takeaway: string[];
   changes: RiskChange[];
+  /** Each month's written reading of the quadrant, filled in when the page is drawn (lib/electionRiskStore.ts). */
+  months?: { month: string; headline: string; paragraphs: string[]; edited: boolean }[];
 }
 
 export const scoreOf = (e: { likelihood: number; impact: number }) => e.likelihood * e.impact;
@@ -126,8 +133,9 @@ const clamp = (v: number) => Math.max(0.3, Math.min(9.7, Math.round(v * 10) / 10
 export function defaultPoint(e: ElEvent): RiskPoint {
   const d = DEFAULT_PLACE[e.category] ?? DEFAULT_PLACE.political_violence;
   return {
-    id: `p-${e.id}`,
+    id: `inc-${e.id}`,
     ref: `e:${e.id}`,
+    theme: "incident",
     day: e.day,
     kind: "incident",
     title: e.title,
@@ -142,27 +150,10 @@ export function defaultPoint(e: ElEvent): RiskPoint {
   };
 }
 
-const POINT = {
-  type: "object",
-  properties: {
-    ref: { type: "string", description: "the line it comes from: E<n> for an incident, D<n> for a development" },
-    kind: { type: "string", enum: [...KINDS], description: "incident (something that physically happened), statement (what someone said: speeches, threats, claims, official positions), development (a decision, ruling, filing, appointment, defection, deal, process step)" },
-    title: { type: "string", description: "at most 12 words" },
-    detail: { type: "string", description: "what happened, 25 to 45 words, from the material only" },
-    risk: { type: "string", enum: RISK_IDS, description: "the one of the eight risks it bears on most" },
-    x: { type: "number", description: "political and institutional destabilisation, 0 to 10: 0-2 ordinary contestation; 3-4 sharp but managed; 5-6 trust in an institution or the process is being eroded; 7-8 serious legitimacy or coordination breakdown; 9-10 institutional collapse" },
-    y: { type: "number", description: "security escalation, 0 to 10: 0-2 no physical threat; 3-4 isolated, contained incident or threat; 5-6 violence or coercion with injuries or repeat attacks; 7-8 deadly, organised or spreading violence; 9-10 sustained, dispersed, politically consequential violence" },
-    why: { type: "string", description: "why it sits there, at most 25 words" },
-    confidence: { type: "string", enum: [...CONFIDENCE], description: "from source quality and corroboration" },
-    verified: { type: "boolean", description: "independently corroborated (two or more credible sources, or official confirmation); false for allegations, single-source claims, abductions not yet confirmed, alleged sponsorship or state involvement" },
-  },
-  required: ["ref", "kind", "title", "detail", "risk", "x", "y", "why", "confidence", "verified"],
-};
 const SCHEMA = {
   type: "object",
   properties: {
     intro: { type: "array", items: { type: "string" }, description: "2 paragraphs, 70 to 110 words each, introducing the page to a senior reader: what the quadrant measures and why it separates a noisy election from a deteriorating one; then where this period's points concentrate and which way the picture moved" },
-    points: { type: "array", items: POINT, description: "EVERY incident line (E) and the 15 to 30 most consequential developments and statements (D) of the period, each placed on the two axes. Spread judgements honestly: most noise belongs in quadrant 1" },
     quadrants: { type: "array", items: { type: "object", properties: { id: { type: "string", enum: QUADRANTS.map((q) => q.id) }, now: { type: "string", description: "what this period's points in that environment show, at most 35 words; say so plainly if it is empty" } }, required: ["id", "now"] }, description: "exactly the four quadrants" },
     register: {
       type: "array",
@@ -201,7 +192,7 @@ const SCHEMA = {
     takeaway: { type: "array", items: { type: "string" }, description: "the strategic takeaway, 2 or 3 paragraphs of 90 to 140 words answering: what has materially changed in the risk environment (not how many events); which institutions are gaining or losing credibility; where competition is becoming coercion; which areas are newly exposed; whether risks are converging" },
     changes: { type: "array", items: { type: "object", properties: { title: { type: "string", description: "at most 10 words" }, implication: { type: "string", description: "what it means, 25 to 45 words" }, watch: { type: "string", description: "the indicator to watch next, at most 25 words" } }, required: ["title", "implication", "watch"] }, description: "the three most consequential changes of the period" },
   },
-  required: ["intro", "points", "quadrants", "register", "drivers", "triggers", "pathways", "takeaway", "changes"],
+  required: ["intro", "quadrants", "register", "drivers", "triggers", "pathways", "takeaway", "changes"],
 };
 
 const THRESHOLDS = `THRESHOLDS (Green / Amber / Red):
@@ -217,7 +208,6 @@ RISK SCORE = likelihood x impact (1-4 Low, 5-9 Moderate, 10-15 High, 16-25 Criti
 
 interface Written {
   intro: string[];
-  points: { ref: string; kind: string; title: string; detail: string; risk: string; x: number; y: number; why: string; confidence: string; verified: boolean }[];
   quadrants: { id: string; now: string }[];
   register: { risk: string; likelihood: number; impact: number; trajectory: string; velocity: string; confidence: string; status: string; note: string }[];
   drivers: string[];
@@ -246,11 +236,11 @@ export interface PriorMatrix {
  */
 export async function composeRiskMatrix(
   env: Env,
-  o: { from: string; to: string; events: ElEvent[]; material: string[]; writeups: string; house: string; prior: PriorMatrix | null; style: string; label: (c: ElCategory) => string }
+  o: { from: string; to: string; points: RiskPoint[]; writeups: string; house: string; prior: PriorMatrix | null; style: string }
 ): Promise<RiskMatrix> {
-  const { events, material, prior } = o;
-  const eLines = events.map((e, i) => `E${i + 1} ${e.day} · ${e.county ?? "county not stated"} · ${o.label(e.category)} · ${e.actor} → ${e.target}${e.deaths ? ` · ${e.deaths} dead` : ""}${e.injured ? ` · ${e.injured} injured` : ""} · ${e.sources.length} source(s) · ${e.title}: ${e.summary.slice(0, 220)}`);
-  const dLines = material.slice(0, 140).map((m, i) => `D${i + 1} ${m}`);
+  const { points, prior } = o;
+  const months = monthSummary(points);
+  const pLines = points.map((p) => `${p.day} · ${quadrantOf(p.x, p.y).toUpperCase()} (${p.x.toFixed(1)}, ${p.y.toFixed(1)}) · ${p.theme ?? p.kind} · ${RISK_BY_ID[p.risk]?.short ?? p.risk} · ${p.verified ? "verified" : "unverified"} · ${p.title}: ${p.detail.slice(0, 200)}`);
   const prev = prior
     ? `PREVIOUS ASSESSMENT (${prior.at.slice(0, 10)}): ${prior.matrix.register.map((r) => `${RISK_BY_ID[r.risk]?.short ?? r.risk} L${r.likelihood}xI${r.impact} ${r.trajectory}`).join("; ")}. Pathways: ${prior.matrix.pathways.map((p) => `${p.id} ${p.status}`).join(", ")}.`
     : "PREVIOUS ASSESSMENT: none (this is the baseline).";
@@ -258,60 +248,24 @@ export async function composeRiskMatrix(
     `PERIOD ${o.from} to ${o.to}; polling day 10 August 2027.\n\nTHE EIGHT RISKS\n${RISKS.map((r) => `${r.id}: ${r.label}. Monitor: ${r.monitor}`).join("\n")}\n\n` +
     `THE FOUR ENVIRONMENTS (x: political and institutional destabilisation; y: security escalation; split at 5)\n${QUADRANTS.map((q) => `${q.id} ${q.name} (${q.title}): ${q.looks}`).join("\n")}\n\n` +
     `CONVERGENCE PATHWAYS\n${PATHWAYS.map((p) => `${p.id} ${p.name}: ${p.chain.join(" → ")}`).join("\n")}\n\n${THRESHOLDS}\n\n${prev}\n\n` +
-    `INCIDENTS (curated; place every one)\n${eLines.join("\n") || "(none)"}\n\nDEVELOPMENTS AND STATEMENTS (the period's election coverage; place the 15 to 30 that matter most)\n${dLines.join("\n") || "(none)"}\n\n` +
+    `MONTH BY MONTH: ${months.map((s) => `${s.month}: ${s.n} points, centre (${s.x.toFixed(1)}, ${s.y.toFixed(1)}), ${QUADRANTS.map((q) => `${q.id} ${s.by[q.id]}`).join(" ")}`).join("; ")}\n\n` +
+    `THE POINTS ON THE QUADRANT (incidents of political violence and incitement, and the statements and developments from open sources, as placed and corrected by the analyst)\n${pLines.join("\n") || "(none)"}\n\n` +
     `THE ANALYST'S WRITE-UPS (their judgement; align with it)\n${o.writeups.slice(0, 9000) || "(none)"}`;
   const w = (
     await callStructured<Written>(env, {
       role: "analyst",
       feature: "reports",
       toolName: "build_electoral_risk_observatory",
-      toolDescription: "Place the period's incidents and developments on the electoral risk quadrant and score the eight risks",
-      maxTokens: 14000,
+      toolDescription: "Read the electoral risk quadrant and score the eight risks",
+      maxTokens: 9000,
       schema: SCHEMA,
       system:
         `You run Afrilens Consulting's Kenya 2027 Electoral Risk Observatory. Your task is to detect when the nature of the electoral risk is changing, not to describe events. ` +
-        `A high volume of rallies, criticism or rhetoric is not evidence of instability: place it low. Concern arises when contestation undermines institutional confidence, normalises coercion or weakens peaceful dispute resolution. ` +
-        `Do not treat an allegation as a confirmed incident: record confidence and verification honestly, above all for abductions, political sponsorship of gangs and state involvement. Never invent a fact, a name or a figure. ${o.style}${o.house}`,
+        `A high volume of rallies, criticism or rhetoric is not evidence of instability. Concern arises when contestation undermines institutional confidence, normalises coercion or weakens peaceful dispute resolution. ` +
+        `Do not treat an allegation as a confirmed incident. Never invent a fact, a name or a figure. ${o.style}${o.house}`,
       user,
     }).catch(() => null)
   )?.data;
-
-  const byRef = new Map<string, RiskPoint>();
-  for (const p of list<Written["points"][number]>(w?.points)) {
-    if (!p || typeof p !== "object") continue;
-    const m = /^([ED])(\d+)$/i.exec(String(p.ref ?? "").trim());
-    if (!m) continue;
-    const n = Number(m[2]) - 1;
-    const isE = m[1].toUpperCase() === "E";
-    const ev = isE ? events[n] : null;
-    const line = isE ? null : material[n];
-    if (!ev && !line) continue;
-    const ref = ev ? `e:${ev.id}` : `d:${n + 1}`;
-    if (byRef.has(ref)) continue;
-    const x = Number(p.x), y = Number(p.y);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    const day = ev ? ev.day : /^\d{4}-\d{2}-\d{2}/.exec(line ?? "")?.[0] ?? o.to;
-    byRef.set(ref, {
-      id: `p-${ev ? ev.id : `d${n + 1}-${hash(line ?? "").toString(36)}`}`,
-      ref,
-      day,
-      kind: ev ? "incident" : pick(p.kind, KINDS, "development") === "incident" ? "development" : pick(p.kind, KINDS, "development"),
-      title: clean(p.title, 140) || (ev ? ev.title : ""),
-      detail: clean(p.detail, 400) || (ev ? ev.summary : ""),
-      risk: pick(p.risk, RISK_IDS, ev ? DEFAULT_PLACE[ev.category]?.risk ?? "violence" : "iebc"),
-      x: clamp(x + jitter(ref, 3) * 0.3),
-      y: clamp(y + jitter(ref, 4) * 0.3),
-      why: clean(p.why, 200),
-      confidence: pick(p.confidence, CONFIDENCE, "Medium"),
-      verified: !!p.verified,
-      source: ev ? ev.sources[0]?.outlet ?? "" : /\(([^()]+)\)\s*$/.exec(line ?? "")?.[1] ?? "",
-    });
-  }
-  // Every incident is on the quadrant, placed by rule where the AI did not.
-  for (const e of events) if (!byRef.has(`e:${e.id}`)) byRef.set(`e:${e.id}`, defaultPoint(e));
-  // The months before the period, from the previous report.
-  const earlier = (prior?.matrix.points ?? []).filter((p) => p.day < o.from && p.day >= shiftMonths(o.from, -3) && !byRef.has(p.ref));
-  const points = [...earlier, ...byRef.values()].sort((a, b) => a.day.localeCompare(b.day));
 
   const reg = new Map(list<Written["register"][number]>(w?.register).filter((r) => r && RISK_IDS.includes(r.risk as RiskId)).map((r) => [r.risk as RiskId, r]));
   const register: RiskEntry[] = RISKS.map((r) => {
