@@ -60,6 +60,7 @@ interface PointRow {
   url: string;
   status: string;
   edited: number;
+  approved?: number;
 }
 
 const ready = new WeakSet<object>();
@@ -73,6 +74,8 @@ export async function ensureRiskStore(env: Env): Promise<void> {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS election_risk_seen (item_id TEXT PRIMARY KEY, decided_at TEXT NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS election_risk_months (month TEXT PRIMARY KEY, headline TEXT NOT NULL DEFAULT '', paragraphs TEXT NOT NULL DEFAULT '[]', stale INTEGER NOT NULL DEFAULT 1, edited INTEGER NOT NULL DEFAULT 0, written_at TEXT)"),
   ]);
+  // Statements and developments wait for the analyst's approval before they are published (15 Dec 2026).
+  await env.DB.prepare("ALTER TABLE election_risk_points ADD COLUMN approved INTEGER NOT NULL DEFAULT 0").run().catch(() => undefined);
   ready.add(env.DB);
 }
 
@@ -109,11 +112,12 @@ function rowToPoint(r: PointRow): RiskPoint {
     source: r.source,
     url: r.url,
     edited: !!r.edited,
+    pending: !r.approved,
   };
 }
 
 /** The quadrant's points for a span: the incidents as they now stand, where they sit; the developments kept. */
-export async function resolvePoints(env: Env, from: string, to: string, events?: ElEvent[]): Promise<RiskPoint[]> {
+export async function resolvePoints(env: Env, from: string, to: string, events?: ElEvent[], opts: { pending?: boolean } = {}): Promise<RiskPoint[]> {
   await ensureRiskStore(env);
   const evs = events ?? (await storedIncidents(env, from, to));
   const rows = (await env.DB.prepare("SELECT * FROM election_risk_points WHERE status = 'kept' AND (ref LIKE 'e:%' OR (day >= ? AND day <= ?))").bind(from, to).all<PointRow>()).results ?? [];
@@ -123,9 +127,11 @@ export async function resolvePoints(env: Env, from: string, to: string, events?:
     .map((e): RiskPoint => {
       const base = defaultPoint(e);
       const p = placed.get(e.id);
-      return { ...base, id: `inc-${e.id}`, theme: "incident", ...(p ? { risk: pick(p.risk as RiskId, RISK_IDS, base.risk), x: p.x, y: p.y, why: p.why || base.why, edited: !!p.edited } : {}) };
+      const pt: RiskPoint = { ...base, id: `inc-${e.id}`, theme: "incident", ...(p ? { risk: pick(p.risk as RiskId, RISK_IDS, base.risk), x: p.x, y: p.y, why: p.why || base.why, edited: !!p.edited } : {}) };
+      // The approved incidents of the violence map sit in security deterioration (localised coercion and violence).
+      return { ...pt, x: Math.min(pt.x, 4.8), y: Math.max(pt.y, 5.2) };
     });
-  const developments = rows.filter((r) => !r.ref.startsWith("e:") && r.day >= from && r.day <= to).map(rowToPoint);
+  const developments = rows.filter((r) => !r.ref.startsWith("e:") && r.day >= from && r.day <= to && (opts.pending || r.approved)).map(rowToPoint);
   return [...incidents, ...developments].sort((a, b) => a.day.localeCompare(b.day));
 }
 
@@ -215,7 +221,7 @@ const PLACE_SCHEMA = {
     },
     incidents: {
       type: "array",
-      description: "one entry for every E line: where the incident sits",
+      description: "one entry for every E line: where the incident sits. Incidents of political violence belong to security deterioration: x 0 to 4.9 (higher where it strains institutions), y 5 to 10 (higher for deadly, organised or spreading violence)",
       items: { type: "object", properties: { n: { type: "integer" }, risk: { type: "string", enum: RISK_IDS }, x: { type: "number" }, y: { type: "number" }, why: { type: "string", description: "at most 25 words" } }, required: ["n", "risk", "x", "y"] },
     },
   },
@@ -309,7 +315,7 @@ async function markStale(env: Env, months: string[]) {
 
 // ── Editing ─────────────────────────────────────────────────────────────
 
-export const POINT_FIELDS = ["title", "detail", "day", "kind", "theme", "risk", "x", "y", "why", "confidence", "verified", "source"];
+export const POINT_FIELDS = ["title", "detail", "day", "kind", "theme", "risk", "x", "y", "why", "confidence", "verified", "source", "approved"];
 
 /**
  * One field of a point as the analyst corrected it. A development's every field can change; an incident's details
@@ -337,10 +343,13 @@ export async function editRiskPoint(env: Env, id: string, field: string, raw: st
     case "x": case "y": { const n = Number(v.replace(",", ".")); if (!Number.isFinite(n)) return false; [col, val] = [field, clamp(n)]; break; }
     case "confidence": { const c = CONFIDENCE.find((x) => x.toLowerCase() === v.toLowerCase()); if (!c) return false; [col, val] = ["confidence", c]; break; }
     case "verified": [col, val] = ["verified", /^(yes|true|verified|1)$/i.test(v) ? 1 : 0]; break;
+    case "approved": [col, val] = ["approved", /^(yes|true|approved|1)$/i.test(v) ? 1 : 0]; break;
     default: return false;
   }
   if (id.startsWith("inc-")) {
     if (!["risk", "x", "y", "why"].includes(col)) return false;
+    if (col === "x") val = Math.min(Number(val), 4.8);
+    if (col === "y") val = Math.max(Number(val), 5.2);
     const eid = id.slice(4);
     const e = (await env.DB.prepare("SELECT data FROM election_incidents WHERE id = ?").bind(eid).first<{ data: string }>().catch(() => null))?.data;
     const ev = e ? (JSON.parse(e) as ElEvent) : null;
@@ -356,9 +365,20 @@ export async function editRiskPoint(env: Env, id: string, field: string, raw: st
   }
   const before = await env.DB.prepare("SELECT day FROM election_risk_points WHERE id = ?").bind(id).first<{ day: string }>();
   if (!before) return false;
-  await env.DB.prepare(`UPDATE election_risk_points SET ${col} = ?, edited = 1, updated_at = ? WHERE id = ?`).bind(val, now(), id).run();
+  // A correction is the analyst's review: the point is approved with it (unless the edit is the approval itself).
+  await env.DB.prepare(`UPDATE election_risk_points SET ${col} = ?, ${col === "approved" ? "" : "approved = 1, "}edited = 1, updated_at = ? WHERE id = ?`).bind(val, now(), id).run();
   await markStale(env, [before.day.slice(0, 7), ...(col === "day" ? [String(val).slice(0, 7)] : [])]);
   return true;
+}
+
+/** Approves every statement and development still waiting, in a span. */
+export async function approveAll(env: Env, from: string, to: string): Promise<number> {
+  await ensureRiskStore(env);
+  const rows = (await env.DB.prepare("SELECT id, day FROM election_risk_points WHERE status = 'kept' AND approved = 0 AND ref NOT LIKE 'e:%' AND day >= ? AND day <= ?").bind(from, to).all<{ id: string; day: string }>()).results ?? [];
+  if (!rows.length) return 0;
+  await env.DB.prepare("UPDATE election_risk_points SET approved = 1, updated_at = ? WHERE status = 'kept' AND approved = 0 AND ref NOT LIKE 'e:%' AND day >= ? AND day <= ?").bind(now(), from, to).run();
+  await markStale(env, [...new Set(rows.map((r) => r.day.slice(0, 7)))]);
+  return rows.length;
 }
 
 /** Developments the analyst removed: off the quadrant for good (their coverage is not read again). */
@@ -380,7 +400,7 @@ export async function addRiskPoint(env: Env, p: { day: string; kind: string; the
   await ensureRiskStore(env);
   const id = newId();
   await env.DB.prepare(
-    "INSERT INTO election_risk_points (id, ref, kind, theme, day, title, detail, risk, x, y, why, confidence, verified, source, url, status, edited, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'Added by the analyst.','High',?,?,?,'kept',1,?,?)"
+    "INSERT INTO election_risk_points (id, ref, kind, theme, day, title, detail, risk, x, y, why, confidence, verified, source, url, status, edited, approved, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'Added by the analyst.','High',?,?,?,'kept',1,1,?,?)"
   )
     .bind(id, `m:${id}`, pick(p.kind, ["statement", "development"] as const, "development"), pick(p.theme, THEMES, "process"), p.day, clean(p.title, 160), clean(p.detail, 800), pick(p.risk as RiskId, RISK_IDS, "iebc"), clamp(p.x), clamp(p.y), p.verified === false ? 0 : 1, clean(p.source, 120), clean(p.url, 500), now(), now())
     .run();
@@ -485,6 +505,8 @@ export interface RiskStatus {
   to: string;
   months: { month: string; points: number; incidents: number; developments: number; read: boolean; stale: boolean }[];
   unread: number;
+  /** Statements and developments waiting for the analyst's approval. */
+  pending: number;
 }
 
 /** The last three calendar months (the current one included). */
@@ -493,7 +515,7 @@ export const observatorySpan = (today = now().slice(0, 10)) => ({ from: monthSta
 export async function riskStatus(env: Env): Promise<RiskStatus> {
   await ensureRiskStore(env);
   const { from, to } = observatorySpan();
-  const pts = await resolvePoints(env, from, to);
+  const pts = await resolvePoints(env, from, to, undefined, { pending: true });
   const ms = monthSummary(pts).map((s) => s.month);
   const all = [...new Set([...ms, from.slice(0, 7), monthStart(to, 1).slice(0, 7), to.slice(0, 7)])].sort();
   const readings = await env.DB.prepare(`SELECT month, stale, written_at FROM election_risk_months`).all<{ month: string; stale: number; written_at: string | null }>();
@@ -507,6 +529,7 @@ export async function riskStatus(env: Env): Promise<RiskStatus> {
       return { month: m, points: p.length, incidents: p.filter((x) => x.theme === "incident").length, developments: p.filter((x) => x.theme !== "incident").length, read: !!r?.written_at, stale: !r?.written_at || !!r?.stale };
     }),
     unread: c.remaining + c.list.length,
+    pending: pts.filter((p) => p.pending).length,
   };
 }
 
