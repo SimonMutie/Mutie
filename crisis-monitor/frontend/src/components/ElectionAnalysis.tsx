@@ -42,6 +42,9 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [days, setDays] = useState<number>(60);
+  // Custom dates (days = 0): any span.
+  const [cFrom, setCFrom] = useState("");
+  const [cTo, setCTo] = useState("");
   const [writeups, setWriteups] = useState("");
   const [showWriteups, setShowWriteups] = useState(false);
   const [editHtml, setEditHtml] = useState<string | null>(null);
@@ -91,7 +94,8 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
     setMsg("");
     setShowWriteups(false);
     try {
-      const r = await api.electionRun({ days, writeups });
+      if (!days && (!cFrom || !cTo)) throw new Error("Choose the first and last day of the custom period.");
+      const r = await api.electionRun(days ? { days, writeups } : { days: 60, writeups, from: cFrom, to: cTo });
       await loadList();
       setId(r.report.id);
       setMsg("Written");
@@ -214,11 +218,19 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
             <span style={{ color: "#e6e9ef", fontWeight: 600 }}>Kenya · 2027 General Election</span>
             <span style={{ display: "inline-flex" }}>
               {PERIODS.map((d, i) => (
-                <button key={d} style={{ ...btn(days === d), borderRadius: i === 0 ? "6px 0 0 6px" : i === PERIODS.length - 1 ? "0 6px 6px 0" : 0 }} onClick={() => setDays(d)}>
+                <button key={d} style={{ ...btn(days === d), borderRadius: i === 0 ? "6px 0 0 6px" : 0 }} onClick={() => setDays(d)}>
                   Last {d === 30 ? "month" : `${d / 30} months`}
                 </button>
               ))}
+              <button style={{ ...btn(days === 0), borderRadius: "0 6px 6px 0" }} onClick={() => setDays(0)}>Custom dates</button>
             </span>
+            {days === 0 && (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+                <input type="date" value={cFrom} max={cTo || undefined} onChange={(e) => setCFrom(e.target.value)} style={dateInput} aria-label="First day" />
+                <span>to</span>
+                <input type="date" value={cTo} min={cFrom || undefined} onChange={(e) => setCTo(e.target.value)} style={dateInput} aria-label="Last day" />
+              </span>
+            )}
             <button style={btn(showWriteups || wuWords > 0)} onClick={() => setShowWriteups(!showWriteups)} title="Your own assessments, published in the report word for word, with infographics drawn from their figures">
               Your assessments{wuWords ? ` (${wuWords.toLocaleString()} words)` : ""} {showWriteups ? "▴" : "▾"}
             </button>
@@ -312,3 +324,5 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
     document.body
   );
 }
+
+const dateInput: React.CSSProperties = { background: "#0f172a", color: "#e6e9ef", border: "1px solid rgba(255,255,255,0.18)", borderRadius: 6, padding: "4px 6px", fontSize: 12, colorScheme: "dark" };
