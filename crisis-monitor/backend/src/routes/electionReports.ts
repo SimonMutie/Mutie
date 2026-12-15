@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
-import { addRiskMatrix, kpiNotes, setKpiNote, syncReports } from "../lib/electionReport";
+import { addRiskMatrix, kpiNotes, setKpiNote, syncReports, withLiveRisk } from "../lib/electionReport";
+import { addRiskPoint, editMonthReading, editRiskPoint, removeRiskPoints, riskStatus, riskStep } from "../lib/electionRiskStore";
 import { addIncident, editIncidentField, EL_CATEGORIES, ensureIncidentStore, lastRefresh, refreshElectionIncidents, removeIncidents, seedStoreFromReports, storedIncidents, updateStoredIncidents, withIncident, type ElEvent } from "../lib/electionReport";
 import { applyElectionEdits, electionTexts, normaliseElection, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
 import { electionHtml, liveViolenceHtml } from "../lib/electionPage";
@@ -18,7 +19,12 @@ electionReportsRouter.use("*", requireAuth);
 
 async function page(env: Env, content: ElectionContent, apiOrigin: string, editable = false) {
   const tileBase = (await maptilerKey(env).catch(() => null)) ? `${apiOrigin}/api/basemap/tile` : undefined;
-  return electionHtml(content, { tileBase, editable });
+  // The risk quadrant is drawn from the store as it stands: incidents as corrected, developments as edited.
+  const live = await withLiveRisk(env, content).catch((err) => {
+    console.error("[election-risk] live points failed", err);
+    return content;
+  });
+  return electionHtml(live, { tileBase, editable });
 }
 const titleOf = (c: ElectionContent) => `Election Analysis — ${c.countryName} ${c.electionDay.slice(0, 4)}`;
 const activeShare = (env: Env, id: string) => env.DB.prepare("SELECT token FROM election_report_shares WHERE report_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1").bind(id).first<{ token: string }>();
@@ -194,8 +200,13 @@ electionReportsRouter.put("/:id", requireAdmin, async (c) => {
   if (!row?.content) return c.json({ error: "Report not found" }, 404);
   const p = editSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? "Invalid edits" }, 400);
+  // The quadrant's points and monthly readings live in their own store: rp.<id>.<field>, rm.<month>.<part>, and
+  // removals marked rp:<id>. The rest is the report's.
+  const risk = await applyRiskEdits(c.env, p.data);
+  p.data.removed = p.data.removed?.filter((x) => !x.startsWith("rp:"));
   const before = JSON.parse(row.content) as ElectionContent;
   const next = applyElectionEdits(before, p.data, c.get("userId"));
+  void risk;
   await c.env.DB.prepare("UPDATE election_reports SET content = ?, edited_at = ?, edited_by = ? WHERE id = ?").bind(JSON.stringify(next), new Date().toISOString(), c.get("userId"), row.id).run();
   // Removed from the report: removed from the store too, so the spotlight and later reports leave them out; and the
   // incidents corrected in it are corrected in the store.
@@ -223,6 +234,45 @@ electionReportsRouter.put("/:id", requireAdmin, async (c) => {
     await teach().catch(() => undefined);
   }
   return c.json({ ok: true, content: next, html: await page(c.env, next, new URL(c.req.url).origin) });
+});
+
+/** Edits to the quadrant's store carried in a page's save; they hold for every report and the next. */
+async function applyRiskEdits(env: Env, d: { paths?: Record<string, string>; cycles?: Record<string, string>; removed?: string[] }): Promise<number> {
+  let n = 0;
+  for (const [path, v] of [...Object.entries(d.paths ?? {}), ...Object.entries(d.cycles ?? {})]) {
+    const k = path.split(".");
+    if (k[0] === "rp" && k.length === 3 && (await editRiskPoint(env, k[1], k[2], v))) n++;
+    if (k[0] === "rm" && k.length === 3 && (await editMonthReading(env, k[1], k[2], v))) n++;
+  }
+  const gone = (d.removed ?? []).filter((x) => x.startsWith("rp:")).map((x) => x.slice(3));
+  if (gone.length) n += await removeRiskPoints(env, gone);
+  for (const k of Object.keys(d.paths ?? {})) if (/^r[pm]\./.test(k)) delete d.paths![k];
+  for (const k of Object.keys(d.cycles ?? {})) if (/^r[pm]\./.test(k)) delete d.cycles![k];
+  return n;
+}
+
+/** The observatory's collection: one step (a batch of coverage read and placed, or a month's reading written). */
+electionReportsRouter.post("/risk/step", requireAdmin, async (c) => {
+  const r = await riskStep(c.env, { max: 60 });
+  return c.json(r);
+});
+electionReportsRouter.get("/risk/status", requireAdmin, async (c) => c.json(await riskStatus(c.env)));
+const addPointSchema = z.object({
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  kind: z.enum(["statement", "development"]),
+  theme: z.string().max(20),
+  title: z.string().min(3).max(160),
+  detail: z.string().max(800).default(""),
+  risk: z.string().max(20),
+  x: z.number().min(0).max(10),
+  y: z.number().min(0).max(10),
+  source: z.string().max(120).optional(),
+  url: z.string().max(500).optional(),
+});
+electionReportsRouter.post("/risk/points", requireAdmin, async (c) => {
+  const p = addPointSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? "Invalid development" }, 400);
+  return c.json({ id: await addRiskPoint(c.env, p.data) });
 });
 
 electionReportsRouter.post("/:id/share", requireAdmin, async (c) => {
