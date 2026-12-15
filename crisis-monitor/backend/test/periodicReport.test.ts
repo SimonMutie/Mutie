@@ -159,6 +159,16 @@ describe("weekly and monthly reports", () => {
     const r0 = saved.regions.find((r) => r.name === c.regions[0].name)!;
     expect(r0.note).toBe("First.\n\nSecond.");
     // An article deleted on the page is gone; the rest keep their order.
+    // A section's heading rewritten, and a section deleted: gone from the page, back greyed while editing.
+    const hid = P.applyEdits(c, { paths: { "headings.stats.title": "The numbers", "headings.stats.lead": "", "headings.bogus.title": "x" }, hidden: ["regions"] }, "a");
+    expect(hid.headings).toEqual({ stats: { title: "The numbers", lead: "" } });
+    expect(hid.hiddenSections).toEqual(["regions"]);
+    const hidHtml = reportHtml(hid);
+    expect(hidHtml).toContain("<h2>The numbers</h2>");
+    expect(hidHtml).not.toContain('id="regions"');
+    const hidEd = reportHtml(hid, { editable: true });
+    expect(hidEd).toMatch(/<section class="sec edgone" data-move="sec:regions"/);
+    expect(hidEd).toContain('data-edit="headings.map.title" data-orig=');
     const dropped = P.applyEdits(c, { dropped: [c.articles[0].id] }, "a");
     expect(dropped.articles.map((a) => a.id)).toEqual(c.articles.slice(1).map((a) => a.id));
     expect(r0.level).toBe("Low");
