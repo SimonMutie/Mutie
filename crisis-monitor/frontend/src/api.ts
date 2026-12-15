@@ -3096,7 +3096,7 @@ export const api = {
   electionReports: () => req<{ reports: ElectionReportSummary[]; writeups: string }>("/api/election-reports"),
   electionReport: (id: string) => req<{ report: ElectionReportSummary; title: string | null; html: string | null; share: string | null; content?: { riskMatrix?: unknown } | null }>(`/api/election-reports/${id}`),
   electionRiskStep: () =>
-    req<{ refresh: { read: number; kept: number; incidentsPlaced: number; remaining: number }; wrote: string | null; status: { from: string; to: string; unread: number; months: { month: string; points: number; incidents: number; developments: number; read: boolean; stale: boolean }[] } }>("/api/election-reports/risk/step", { method: "POST" }),
+    req<{ refresh: { read: number; kept: number; incidentsPlaced: number; remaining: number }; wrote: string | null; status: { from: string; to: string; unread: number; pending: number; months: { month: string; points: number; incidents: number; developments: number; read: boolean; stale: boolean }[] } }>("/api/election-reports/risk/step", { method: "POST" }),
   electionRiskMatrix: (id: string) => req<{ ok: boolean; points: number }>(`/api/election-reports/${id}/risk-matrix`, { method: "POST" }),
   electionForEditing: (id: string) => req<{ editHtml: string | null }>(`/api/election-reports/${id}?edit=1`),
   electionRun: (body: { days: number; writeups: string }) => req<{ report: { id: string; status: string } }>("/api/election-reports/run", { method: "POST", body: JSON.stringify(body) }),
