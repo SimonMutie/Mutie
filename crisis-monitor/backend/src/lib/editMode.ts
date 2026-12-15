@@ -25,6 +25,26 @@ export function headingParts(on: boolean, h: Headings | undefined, id: string, k
   return { kicker: part("kicker", kicker), title: part("title", title), lead: part("lead", lead) };
 }
 
+/**
+ * A section the analyst hid, as readers get it: its heading, with a button to open it; closed to begin with,
+ * in the published page and in the PDF (where only the heading prints).
+ */
+export function collapsedSection(html: string): string {
+  const open = html.indexOf(">") + 1;
+  const end = html.indexOf("</header>");
+  if (!html.startsWith("<section") || end < 0) return html;
+  const tag = html.slice(0, open).replace(/class="/, 'class="sechid ');
+  const header = html.slice(open, end + 9);
+  const rest = html.slice(end + 9).replace(/<\/section>\s*$/, "");
+  return `${tag}<details class="secfold"><summary>${header}<span class="secshow"><span class="fs">Show this section ▼</span><span class="fh">Hide ▲</span></span></summary>${rest}</details></section>`;
+}
+
+export const SECFOLD_CSS = `.secfold>summary{list-style:none;cursor:pointer;position:relative}.secfold>summary::-webkit-details-marker{display:none}
+.secshow{display:inline-flex;margin:4px 0 0;font:700 12px/1 var(--sans,Inter,sans-serif);color:var(--navy,#0f2342);border:1px solid var(--rule,#dfe3ea);border-radius:999px;padding:7px 14px;background:#fff}
+.secfold>summary:hover .secshow{background:var(--navy,#0f2342);color:#fff}.secfold[open] .fs,.secfold:not([open]) .fh{display:none}
+.sechid .secfold:not([open])>summary .op{opacity:.75;margin-bottom:0}
+@media print{.secshow{display:none}.sechid .secfold:not([open])>summary:after{content:"Collapsed in this edition; open it in the online version.";display:block;font:italic 12px/1.4 var(--sans,Inter,sans-serif);color:#64748b;margin-top:4px}}`;
+
 /** Applies the heading parts and the deleted sections of a page save to a report's content (both kinds of report). */
 export function applySectionEdits<T extends { headings?: Headings; hiddenSections?: string[] }>(c: T, e: { paths?: Record<string, string>; hidden?: string[] }, known: (id: string) => boolean): T {
   const out = { ...c };
@@ -99,16 +119,18 @@ export const EDIT_SCRIPT = `
     // Articles can be deleted: struck through until saved, restored with a second click.
     // Articles and sections can be deleted: greyed until saved, restored with a second click. A section deleted
     // earlier comes back greyed, so it can be restored.
-    if(b[2])b[2].onclick=function(e){e.preventDefault();var on=!el.classList.contains('edgone');el.classList.toggle('edgone',on);b[2].textContent=on?'↺ Restore':'✕ Delete';b[2].title=on?'Keep this '+label[kind]:'Delete this '+label[kind];var a=document.querySelectorAll('[data-move^="art:"].edgone').length,sct=document.querySelectorAll('[data-move^="sec:"].edgone').length;artCount.textContent=[a?a+' article'+(a===1?'':'s'):'',sct?sct+' section'+(sct===1?'':'s'):''].filter(Boolean).join(' and ')+(a||sct?' deleted':'');};
+    if(b[2])b[2].onclick=function(e){e.preventDefault();var on=!el.classList.contains('edgone');el.classList.toggle('edgone',on);b[2].textContent=on?'↺ Restore':'✕ Delete';b[2].title=on?'Keep this '+label[kind]:'Delete this '+label[kind];var a=document.querySelectorAll('[data-move^="art:"].edgone').length,sct=document.querySelectorAll('[data-move^="sec:"].edgone').length;renum();artCount.textContent=[a?a+' article'+(a===1?'':'s'):'',sct?sct+' section'+(sct===1?'':'s'):''].filter(Boolean).join(' and ')+(a||sct?' deleted':'');};
     function sib(dir){var s=dir<0?el.previousElementSibling:el.nextElementSibling;while(s&&!(s.dataset&&s.dataset.move&&s.dataset.move.split(':')[0]===kind))s=dir<0?s.previousElementSibling:s.nextElementSibling;return s;}
-    b[0].onclick=function(e){e.preventDefault();var s=sib(-1);if(s){s.parentNode.insertBefore(el,s);flash();}};
-    b[1].onclick=function(e){e.preventDefault();var s=sib(1);if(s){s.parentNode.insertBefore(el,s.nextSibling);flash();}};
+    b[0].onclick=function(e){e.preventDefault();var s=sib(-1);if(s){s.parentNode.insertBefore(el,s);flash();renum();}};
+    b[1].onclick=function(e){e.preventDefault();var s=sib(1);if(s){s.parentNode.insertBefore(el,s.nextSibling);flash();renum();}};
     function flash(){el.classList.remove('edmoved');void el.offsetWidth;el.classList.add('edmoved');el.scrollIntoView({block:'nearest',behavior:'smooth'});}
     el.insertBefore(h,el.firstChild);
   });
   var artCount=document.createElement('span');artCount.className='edcount';bar.insertBefore(artCount,bar.querySelector('button'));
   // Points dragged on a chart (the risk quadrant): the new place is written into the point x and y fields, or kept
   // for the save when the page has none. The svg data-frame gives the plot edges (left, right, top, bottom).
+  // Section numbers follow the order on the page as it is edited; a deleted section loses its number.
+  function renum(){var n=0;document.querySelectorAll('.op .no').forEach(function(no){if(!/^\\d+$/.test(no.dataset.n||no.textContent.trim()))return;no.dataset.n=no.dataset.n||no.textContent.trim();var gone=no.closest('.edgone');no.textContent=gone?'—':String(++n).padStart(2,'0');});}
   var drags={};
   document.querySelectorAll('svg [data-drag]').forEach(function(g){
     var svg=g.ownerSVGElement;var fr=(svg&&svg.dataset.frame||'').split(',').map(Number);if(fr.length<4)return;
