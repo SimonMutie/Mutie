@@ -1240,7 +1240,7 @@ export const EL_SECTIONS = ["timeline", "violence", "risk", "hotspots", "writeup
  * What the analyst typed, changed and moved on the page: a text at a path is set only where the content already
  * holds a text (or a list of texts); emptied paragraphs and bullets go.
  */
-export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<string, string>; cycles?: Record<string, string>; order?: { sec?: string[]; art?: string[] }; removed?: string[] }, by: string): ElectionContent {
+export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<string, string>; cycles?: Record<string, string>; order?: { sec?: string[]; art?: string[] }; removed?: string[]; dropped?: string[] }, by: string): ElectionContent {
   let out = structuredClone(normaliseElection(c)) as ElectionContent;
   // Incidents the analyst removed: gone from the map, the figures, the hotspots and the log.
   if (e.removed?.length) {
@@ -1293,6 +1293,13 @@ export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<strin
   for (const s of out.writeups) {
     s.intro = keep(s.intro);
     for (const a of s.articles) a.paragraphs = keep(a.paragraphs);
+  }
+  // Articles the analyst deleted on the page.
+  if (e.dropped?.length) {
+    const gone = new Set(e.dropped);
+    out.violence = out.violence.filter((a) => !gone.has(a.id));
+    out.developments = out.developments.filter((a) => !gone.has(a.id));
+    for (const w of out.writeups) w.articles = w.articles.filter((a) => !gone.has(a.id));
   }
   const o = e.order ?? {};
   if (o.sec?.length) out.sectionOrder = o.sec.filter((k) => EL_SECTIONS.includes(k) || /^w\d+$/.test(k));
