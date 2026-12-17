@@ -3,4 +3,4 @@
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
-  Permissions-Policy: geolocation=(self)
+  Permissions-Policy: geolocation=(self), microphone=(self), camera=(self)
