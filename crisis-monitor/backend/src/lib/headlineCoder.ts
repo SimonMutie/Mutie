@@ -1,4 +1,5 @@
-import { countryName, locateText, regionNamedIn, type TextLocation } from "./africaGeo";
+import { countryName, locateText, namedLocations, regionNamedIn, type TextLocation } from "./africaGeo";
+import { GLOBAL_CODES } from "./globalCoverage";
 import { splitDateline } from "./dateline";
 import { matchNonStateArmedGroups, matchStateMilitaries } from "./escalationKeywords";
 import type { IndicatorId } from "./escalationCodebook";
@@ -121,8 +122,7 @@ function clauseAt(sentence: string, at: number): string {
 /** Countries and territories outside Africa and the Middle East where the reported event would
  *  actually be. A headline that names one is not coded here even if an
  *  African place is also mentioned ("Kenyan killed in Ukraine strike"). */
-const ELSEWHERE_RX =
-  /\b(ukraine|pakistan|india|kashmir|afghanistan|myanmar|bangladesh|taiwan|north korea|philippines|haiti|colombia|venezuela|mexico|ecuador|texas|california|florida|new york|kosovo|armenia|azerbaijan)\b/i;
+const US_STATE_RX = /\b(texas|california|florida|new york)\b/i;
 /** Something that has not happened: a warning, a threat, a fear, a plan, a drill. */
 const HYPOTHETICAL_RX =
   /\b(warn(?:s|ed|ing)? (?:of|that|against)|threat(?:en)?(?:s|ed|ing)? (?:to|of)|fears? (?:of|that|grow)|risk of|could|might|plans? to|vows? to|pledges? to|ready to|set to|prepar(?:es|ing) (?:to|for)|drills?|military exercises?|training exercise|simulat\w+|menace de|risque de|pourrait)\b/i;
@@ -459,7 +459,9 @@ export function codeHeadline(item: HeadlineItem, now = new Date()): RawCoding {
   if (LEGAL_RX.test(title)) return reject("legal_or_court", "Headline is about legal proceedings.");
   if (REACTION_RX.test(title)) return reject("diplomatic_or_political_only", "Headline is a reaction to, or a statement about, an event — not a report of the event.");
   if (IMPACT_RX.test(title)) return reject("humanitarian_only", "Headline is about the consequences of fighting, not a new armed event.");
-  if (ELSEWHERE_RX.test(title)) return reject("outside_africa", "Headline names a place outside Africa and the Middle East.");
+  // Since the platform went global (Dec 2026), a place elsewhere is coded too; only a US state is still turned away
+  // here, as its incidents are read from the outlets, not guessed from a headline.
+  if (US_STATE_RX.test(title)) return reject("outside_africa", "Headline names a US state; left for a full reading.");
 
   // The headline's own sentences, then the summary's.
   const summarySentences = splitSentences(title && text.startsWith(title) ? text.slice(title.length).replace(/^[\s.]+/, "") : text);
@@ -513,6 +515,13 @@ export function codeHeadline(item: HeadlineItem, now = new Date()): RawCoding {
       : reject("threat_or_warning_only", "No explicit, completed armed event is stated in the headline or summary.");
   }
 
+  // A headline that names places on two continents ("Kenyan killed in Ukraine, family in Kisumu says") cannot be
+  // placed from the headline: the full reading decides where it happened.
+  const named = namedLocations(text);
+  if (named.some((l) => GLOBAL_CODES.has(l.countryCode)) && named.some((l) => !GLOBAL_CODES.has(l.countryCode))) {
+    return reject("unverified", "Names places in Africa or the Middle East and elsewhere; left for a full reading.");
+  }
+
   // Where: the place named with the event itself, then the headline, then anywhere in the text.
   const eventSentences = [...new Set(found.map((f) => f.sentence))];
   const usable = (loc: TextLocation | null) => (loc && loc.precision !== "country" ? loc : null);
@@ -521,7 +530,7 @@ export function codeHeadline(item: HeadlineItem, now = new Date()): RawCoding {
     const countryOnly = locateText(text);
     return countryOnly
       ? reject("unverified", `Names ${countryName(countryOnly.countryCode)} but no town or region; left for a full reading.`)
-      : reject("outside_africa", "Names no place in Africa or the Middle East.");
+      : reject("outside_africa", "Names no place the platform can locate.");
   }
 
   const toll = deathToll([...eventSentences, ...sentences.filter((s) => !eventSentences.includes(s))]);
