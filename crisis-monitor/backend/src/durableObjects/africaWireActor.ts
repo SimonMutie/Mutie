@@ -1,6 +1,7 @@
 import { searchX } from "../lib/xSearch";
 import type { Env } from "../bindings";
-import { AFRICA_SOURCES, PAN_AFRICAN, INSTITUTION } from "../data/africaSources";
+import { PAN_AFRICAN, INSTITUTION } from "../data/africaSources";
+import { wireSource, isWireIndex, WIRE_SOURCE_TOTAL, isGlobalSourceCountry } from "../data/wireSources";
 import { AFRICA_CENTROIDS } from "../lib/africaGeo";
 import { discoverFeed } from "../lib/feedDiscovery";
 import { extractArticleLinks, extractSectionLinks } from "../lib/pageLinks";
@@ -182,7 +183,7 @@ export class AfricaWireActor implements DurableObject {
 
     if (url.pathname === "/process-source") {
       const index = Number(url.searchParams.get("index"));
-      if (!Number.isInteger(index) || index < 0 || index >= AFRICA_SOURCES.length) {
+      if (!isWireIndex(index)) {
         return Response.json({ error: "invalid index" }, { status: 400 });
       }
       await this.processSource(index);
@@ -204,7 +205,7 @@ export class AfricaWireActor implements DurableObject {
         else if (s.status === "no_feed") noFeed++;
         else error++;
       }
-      return Response.json({ total: AFRICA_SOURCES.length, ok, no_feed: noFeed, error, pending: Math.max(0, AFRICA_SOURCES.length - sourceEntries.size) });
+      return Response.json({ total: WIRE_SOURCE_TOTAL, ok, no_feed: noFeed, error, pending: Math.max(0, WIRE_SOURCE_TOTAL - sourceEntries.size) });
     }
 
     if (url.pathname === "/escalation-candidates") {
@@ -303,7 +304,9 @@ export class AfricaWireActor implements DurableObject {
       }
     }
     if (unjudged.length && (this.env.HEADLINE_TRIAGE ?? "true") !== "false") {
-      const newest = unjudged.sort((a, b) => Date.parse(b.item.published) - Date.parse(a.item.published)).slice(0, TRIAGE_PER_CALL);
+      // Africa and the Middle East first, then the rest of the world; newest first within each.
+      const g = (u: { item: WireItem }) => (isGlobalSourceCountry(u.item.country) ? 1 : 0);
+      const newest = unjudged.sort((a, b) => g(a) - g(b) || Date.parse(b.item.published) - Date.parse(a.item.published)).slice(0, TRIAGE_PER_CALL);
       const { yes, judged } = await triageHeadlines(this.env, newest).catch(() => ({ yes: new Set<string>(), judged: new Set<string>() }));
       const now = Date.now();
       for (const id of judged) triage[id] = { y: yes.has(id), at: now };
@@ -317,12 +320,14 @@ export class AfricaWireActor implements DurableObject {
       for (const [id, v] of Object.entries(triage)) if (now - v.at > 60 * 86_400_000) delete triage[id];
       await this.state.storage.put("headline-triage", triage);
     }
-    out.sort((a, b) => b.priority - a.priority || Date.parse(b.published) - Date.parse(a.published));
-    return out.slice(0, 1500);
+    // Africa and the Middle East first, then the rest of the world (lib/globalCoverage.ts).
+    const gl = (c: EscalationCandidate) => (isGlobalSourceCountry(c.sourceCountry) ? 1 : 0);
+    out.sort((a, b) => gl(a) - gl(b) || b.priority - a.priority || Date.parse(b.published) - Date.parse(a.published));
+    return out.slice(0, 2500);
   }
 
   private async processSource(index: number): Promise<void> {
-    const source = AFRICA_SOURCES[index];
+    const source = wireSource(index);
     if (!source) return;
     const key = `source:${index}`;
     const existing = await this.state.storage.get<SourceState>(key);
@@ -570,7 +575,7 @@ export class AfricaWireActor implements DurableObject {
 
     return {
       alerts,
-      sourceHealth: { total: AFRICA_SOURCES.length, ok, no_feed: noFeed, error, pending: AFRICA_SOURCES.length - sourceEntries.size },
+      sourceHealth: { total: WIRE_SOURCE_TOTAL, ok, no_feed: noFeed, error, pending: WIRE_SOURCE_TOTAL - sourceEntries.size },
       fetchedAt: new Date().toISOString(),
     };
   }
