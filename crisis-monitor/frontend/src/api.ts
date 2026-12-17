@@ -2321,6 +2321,8 @@ export function setShareViewToken(t: string | null): void {
   shareViewToken = t;
 }
 
+export interface IncidentMediaItem { id: string | number; kind: "photo" | "video" | "audio"; mime: string; name: string; size: number; caption?: string | null; created_at?: string; from_field?: boolean }
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   // A published page shows what its owner published, whoever opens it (signed in or not).
@@ -2747,6 +2749,25 @@ export const api = {
     if (!res.ok) throw new Error("The picture could not be loaded.");
     return URL.createObjectURL(await res.blob());
   },
+  /** Photos, videos and voice notes on an incident or a review row. */
+  incidentMedia: (q: { incident?: string; staging?: string; election?: string }) =>
+    req<{ media: IncidentMediaItem[]; limits: Record<string, number> }>(`/api/incident-media?${new URLSearchParams(q as Record<string, string>)}`),
+  /** Upload one file to an incident (incident id), a review row (staging id) or the incident a manual entry just made (batch id). */
+  uploadIncidentMedia: async (q: { incident?: string; staging?: string; batch?: string; election?: string }, file: Blob, name: string): Promise<IncidentMediaItem> => {
+    const res = await fetch(`${API_URL}/api/incident-media?${new URLSearchParams({ ...(q as Record<string, string>), name })}`, {
+      method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream", ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) },
+    });
+    const data = (await res.json().catch(() => ({}))) as { media?: IncidentMediaItem; error?: string };
+    if (!res.ok || !data.media) throw new Error(data.error || `Upload failed (${res.status})`);
+    return data.media;
+  },
+  deleteIncidentMedia: (id: string) => req<{ ok: true }>(`/api/incident-media/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** A file as a local address the page can play or show (it needs the sign-in, which <img>/<video> cannot send). */
+  authedObjectUrl: async (path: string): Promise<string> => {
+    const res = await fetch(`${API_URL}${path}`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
+    if (!res.ok) throw new Error("The file could not be loaded.");
+    return URL.createObjectURL(await res.blob());
+  },
   publicPoiImageUrl: (token: string, img: string) => `${API_URL}/api/public/poi/${token}/images/${img}`,
   poiIncidents: (id: string, opts: { days?: number | null; rings?: number[] } = {}) =>
     req<PoiIncidents>(`/api/pois/${id}/incidents?${new URLSearchParams({ ...(opts.days ? { days: String(opts.days) } : {}), ...(opts.rings?.length ? { rings: opts.rings.join(",") } : {}) })}`),
@@ -3101,7 +3122,7 @@ export const api = {
   electionLiveShare: (days: number) => req<{ path: string }>("/api/election-reports/live/share", { method: "POST", body: JSON.stringify({ days }) }),
   electionLiveUnshare: () => req<{ ok: boolean }>("/api/election-reports/live/share", { method: "DELETE" }),
   electionLiveEdit: (changes: { removed?: string[]; paths?: Record<string, string>; cycles?: Record<string, string> }) => req<{ ok: boolean; removed: number; edited: number }>("/api/election-reports/live/edit", { method: "POST", body: JSON.stringify(changes) }),
-  electionAddIncident: (x: { reportId?: string; day: string; category: string; county: string; place?: string; title: string; summary: string; deaths?: number; injured?: number; sourceUrl?: string }) => req<{ ok: boolean; inReport?: boolean; html?: string }>("/api/election-reports/incidents", { method: "POST", body: JSON.stringify(x) }),
+  electionAddIncident: (x: { reportId?: string; day: string; category: string; county: string; place?: string; title: string; summary: string; deaths?: number; injured?: number; sourceUrl?: string }) => req<{ ok: boolean; inReport?: boolean; html?: string; incident?: { id: string } }>("/api/election-reports/incidents", { method: "POST", body: JSON.stringify(x) }),
   electionReports: () => req<{ reports: ElectionReportSummary[]; writeups: string }>("/api/election-reports"),
   electionReport: (id: string) => req<{ report: ElectionReportSummary; title: string | null; html: string | null; share: string | null; content?: { riskMatrix?: unknown } | null }>(`/api/election-reports/${id}`),
   electionRiskStep: () =>
