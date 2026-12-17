@@ -129,6 +129,15 @@ export const EDIT_SCRIPT = `
   var artCount=document.createElement('span');artCount.className='edcount';bar.insertBefore(artCount,bar.querySelector('button'));
   // Points dragged on a chart (the risk quadrant): the new place is written into the point x and y fields, or kept
   // for the save when the page has none. The svg data-frame gives the plot edges (left, right, top, bottom).
+  // Figures set into text: place them left, right or full width; drag the corner to resize. Sent with the save.
+  document.querySelectorAll('[data-fig]').forEach(function(f){
+    var t=document.createElement('div');t.className='edfig';
+    t.innerHTML='<button data-p="left" title="Text wraps on the right">◧</button><button data-p="full" title="Full width">▭</button><button data-p="right" title="Text wraps on the left">◨</button><i>drag the corner to resize</i>';
+    f.insertBefore(t,f.firstChild);
+    function mark(){t.querySelectorAll('button').forEach(function(b){b.classList.toggle('on',b.dataset.p===f.dataset.place);});}
+    t.querySelectorAll('button').forEach(function(b){b.onclick=function(e){e.preventDefault();f.dataset.place=b.dataset.p;if(b.dataset.p==='full')f.style.width='';mark();};});
+    mark();
+  });
   // Section numbers follow the order on the page as it is edited; a deleted section loses its number.
   function renum(){var n=0;document.querySelectorAll('.op .no').forEach(function(no){if(!/^\\d+$/.test(no.dataset.n||no.textContent.trim()))return;no.dataset.n=no.dataset.n||no.textContent.trim();var gone=no.closest('.edgone');no.textContent=gone?'—':String(++n).padStart(2,'0');});}
   var drags={};
@@ -170,10 +179,11 @@ export const EDIT_SCRIPT = `
     document.querySelectorAll('[data-edit]').forEach(function(el){var v=(el.innerText||'').replace(/\\u00a0/g,' ').trim();if(el.dataset.orig!=null&&v===el.dataset.orig.replace(/\\s+/g,' ').trim())return;edits[el.dataset.edit]=v;});
     Object.keys(drags).forEach(function(k){edits[k]=drags[k];});
     document.querySelectorAll('[data-cycle]').forEach(function(el){cycles[el.dataset.cycle]=el.dataset.value;});
-    var dropped=[],hidden=[];
+    var dropped=[],hidden=[],figs={};
+    document.querySelectorAll('[data-fig]').forEach(function(f){var p=f.parentElement&&f.parentElement.clientWidth||1;figs[f.dataset.fig]={place:f.dataset.place||'right',width:f.dataset.place==='full'?100:Math.round(f.offsetWidth/p*100)};});
     document.querySelectorAll('[data-move]').forEach(function(el){var m=el.dataset.move,k=m.split(':')[0],v=m.slice(k.length+1);if(k==='art'&&el.classList.contains('edgone')){dropped.push(v);return;}if(k==='sec'&&el.classList.contains('edgone'))hidden.push(v);(order[k]=order[k]||[]).push(v);});
     e.target.textContent='Saving…';e.target.disabled=true;
-    parent.postMessage({type:'lens-edit-save',edits:edits,cycles:cycles,order:order,dropped:dropped,hidden:hidden,removed:Object.keys(removed).filter(function(k){return removed[k];})},'*');
+    parent.postMessage({type:'lens-edit-save',edits:edits,cycles:cycles,order:order,dropped:dropped,hidden:hidden,figs:figs,removed:Object.keys(removed).filter(function(k){return removed[k];})},'*');
   });
   window.addEventListener('message',function(e){
     if(!e.data||e.data.type!=='lens-edit-failed')return;
