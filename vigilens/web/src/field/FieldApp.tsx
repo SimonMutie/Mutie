@@ -5,7 +5,8 @@ import { NativeLoRa, isNative } from './native';
 import { hold, sharePhoneMesh, startPhoneMesh, uploadHeld } from './relay';
 import { enablePushAlerts, pushState, startAlarm, unlockAudio } from './alerts';
 import { getFix, lastFix, onFix, primeLocation, startTracking, stopTracking, type Fix } from './location';
-import { IncidentForm, tacticLabel, type Report, type IncidentDraft } from './IncidentForm';
+import { IncidentForm, tacticLabel, type Report, type IncidentDraft, type Attachment } from './IncidentForm';
+import { queueMedia, uploadMedia, waitingByReport } from './mediaQueue';
 import { api, ApiError, store, hhmm, ago } from '../api';
 import { HqAlert, splitPlace, type HqMessage } from './HqAlert';
 
@@ -69,6 +70,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
   const [tab, setTab] = useState<'status' | 'report' | 'board'>(() => store.get('tab', 'status'));
   const [reports, setReports] = useState<Report[]>(() => store.get('reports', []));
   const repRef = useRef(reports);
+  const sendMediaRef = useRef<(() => Promise<void>) | null>(null);
   const [reporting, setReporting] = useState(false);
   const [board, setBoard] = useState<BoardNote[]>(() => store.get('board', []));
   const [seenBoard, setSeenBoard] = useState<number>(() => store.get('seenBoard', 0));
@@ -150,7 +152,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
   }, [device.token, saveOut, saveBoard, saveReports]);
 
   const sync = useCallback(async () => {
-    await flush();
+    if (await flush()) void sendMediaRef.current?.();
     try {
       const after = store.get('lastAlert', 0);
       const boardAfter = store.get('boardAfter', 0);
@@ -248,7 +250,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
     if (!ok && !radioRef.current?.connected) setToast('No internet. Your note is saved and will post when a route opens — or tap it to send another way.');
   }
 
-  async function sendReport(d: IncidentDraft) {
+  async function sendReport(d: IncidentDraft, files: Attachment[] = []) {
     setReporting(true);
     try {
       const fix = d.useLocation ? await getFix(15000) : null;
@@ -257,19 +259,38 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
       const occurredAt = Date.now() - d.minutesAgo * 60000;
       const packet = await encodeIncident({ deviceId: device.deviceId, seq, occurredAt, lat: fix?.lat ?? null, lon: fix?.lon ?? null, tactic: d.tactic, actor: d.actor, killed: d.killed, injured: d.injured, kidnapped: d.kidnapped, details: d.details }, device.secret);
       const toll = [d.killed ? `${d.killed} killed` : '', d.injured ? `${d.injured} injured` : '', d.kidnapped ? `${d.kidnapped} kidnapped` : ''].filter(Boolean).join(', ');
-      const rep: Report = { seq, occurredAt, packet, summary: tacticLabel(d.tactic) + (toll ? ` · ${toll}` : ''), state: 'phone', via: '', attempts: [] };
+      const rep: Report = { seq, occurredAt, packet, summary: tacticLabel(d.tactic) + (toll ? ` · ${toll}` : ''), state: 'phone', via: '', attempts: [], media: files.length || undefined };
+      if (files.length) {
+        await queueMedia(seq, occurredAt, files.map((f) => ({ name: f.name, blob: f.blob })));
+        files.forEach((f) => URL.revokeObjectURL(f.url));
+      }
       saveReports([rep, ...repRef.current].slice(0, 100));
       sharePhoneMesh([packet]);
       if (radioRef.current?.connected) {
         try { await radioRef.current.send(packet); saveReports(repRef.current.map((x) => (x.seq === seq ? { ...x, state: 'mesh' } : x))); } catch { /* ignore */ }
       }
       const ok = await flush();
+      if (files.length) void sendMedia();
       navigator.vibrate?.(120);
       if (ok) setToast(`Report received by HQ${fix || !d.useLocation ? '' : ' (no GPS fix — HQ will rely on the place you named)'}.`);
       else if (!radioRef.current?.connected) setSheet({ text: packet, noun: 'report', onAttempt: (h) => reportAttempt(rep, h) });
       else setToast('No internet: report sent over the mesh radio.');
     } finally { setReporting(false); }
   }
+
+  const [waiting, setWaiting] = useState<Map<string, number>>(new Map());
+  const mediaBusy = useRef(false);
+  async function sendMedia() {
+    if (mediaBusy.current) return;
+    mediaBusy.current = true;
+    try {
+      const r = await uploadMedia(device.token);
+      setWaiting(await waitingByReport());
+      if (r.sent) setToast(`${r.sent} file${r.sent === 1 ? '' : 's'} sent to HQ${r.left ? `, ${r.left} still waiting` : ''}.`);
+    } finally { mediaBusy.current = false; }
+  }
+  sendMediaRef.current = sendMedia;
+  useEffect(() => { void waitingByReport().then(setWaiting); }, []);
 
   function reportAttempt(r: Report, how: string) {
     saveReports(repRef.current.map((x) => (x.seq === r.seq && !x.attempts.includes(how) ? { ...x, attempts: [...x.attempts, how] } : x)));
@@ -447,7 +468,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
       </nav>
 
       {tab === 'report' ? (
-        <IncidentForm onSend={sendReport} busy={reporting} reports={reports} onSendAnother={(r) => setSheet({ text: r.packet, noun: 'report', onAttempt: (h) => reportAttempt(r, h) })} />
+        <IncidentForm onSend={sendReport} busy={reporting} reports={reports} waiting={waiting} onSendAnother={(r) => setSheet({ text: r.packet, noun: 'report', onAttempt: (h) => reportAttempt(r, h) })} />
       ) : tab === 'board' ? (
         <BoardView
           notes={board} draft={draft} setDraft={setDraft} onPost={postNote} ready={!!orgKey && !!orgId}
