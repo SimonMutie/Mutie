@@ -15,6 +15,8 @@ export interface MapReport {
   id: number; occurred_at: number; lat: number; lon: number; tactic_code: string; killed: number | null; injured: number | null; kidnapped: number | null;
   details: string; reporter: string; coded: { tactic: string; operation: string; sector: string; sectorCode: string } | null;
 }
+export interface EscLevel { level: number; afterMin: number; title: string; who: string; phones: string; actions: string; forHelp: boolean }
+export interface AlarmView { kind: string; startedAt: number; level: number; title: string; ackedAt: number | null; next: { level: number; title: string; at: number } | null }
 export interface DutyOverview {
   serverTime: number; org: DutyOrg; staff: DutyStaff[]; events: DutyEvent[];
   /** Positions sent in the last 12 hours by people in SOS or asking for help, oldest first. */
@@ -22,6 +24,8 @@ export interface DutyOverview {
   /** Field incident reports of the last 48 hours with a position. */
   reports?: MapReport[];
   rollcall: { id: number; startedAt: number; replied: number[]; total: number } | null;
+  /** The SOS escalation matrix and where each open alarm stands on it, keyed by staff id. */
+  escalation?: { matrix: EscLevel[]; alarms: Record<string, AlarmView> };
   config: { smsNumber: string; ingestEmail: string; smsLive: boolean; satLive: boolean };
 }
 export interface DutyIncident {
