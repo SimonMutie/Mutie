@@ -54,6 +54,11 @@ check(ir.data.results?.[0]?.ok && ir.data.results[0].type === 'sos', 'SOS via Ir
 let ov = await call('GET', `/api/ops/overview?org=${org}`, { token: T });
 let h = ov.data.staff.find((s: { name: string }) => s.name === 'Halima Noor');
 check(h.status === 'sos' && h.channel === 'Satellite', `dashboard shows SOS via ${h.channel}`);
+check(ov.data.escalation?.alarms?.[h.id]?.level === 1 && ov.data.escalation.alarms[h.id].next?.level === 2, 'SOS opens the escalation matrix at level 1 with level 2 next');
+const em = await call('GET', `/api/ops/escalation?org=${org}`, { token: T });
+check(em.data.levels?.length === 4 && em.data.custom === false, 'default four-level escalation matrix');
+const put = await call('PUT', '/api/ops/escalation', { token: T, json: { org, levels: [{ title: 'Duty officer', afterMin: 5 }, { title: 'Country director', afterMin: 0, phones: '0711000003' }, { title: '' }] } });
+check(put.data.levels?.length === 2 && put.data.levels[0].afterMin === 0 && put.data.levels[1].afterMin === 1 && put.data.levels[1].phones === '+254711000003', 'matrix saved, cleaned and renumbered');
 
 const g = await call('POST', '/api/ingest/gateway', { token: GW, json: { gateway: 'dadaab', packets: [p2, p1] } });
 check(g.data.results.length === 2 && g.data.results.every((x: { duplicate: boolean }) => x.duplicate), 'mesh gateway relay deduplicated');
