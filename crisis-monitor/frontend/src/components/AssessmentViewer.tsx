@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ProductSwitch, TypePicker } from "./DigestViewer";
 import StyleLibrary from "./StyleLibrary";
+import AddSectionPanel from "./AddSectionPanel";
 import { api, ApiError, type AssessmentContent, type AssessmentPageEdits, type AssessmentSummary } from "../api";
 
 /**
@@ -40,6 +41,7 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
   const [msg, setMsg] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [addSec, setAddSec] = useState(false);
   // Editing on the page itself: the editing copy of the report, shown in place of the published one.
   const [editHtml, setEditHtml] = useState<string | null>(null);
   const editing = editHtml !== null;
@@ -181,7 +183,7 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
       if (e.source !== editFrame.current?.contentWindow) return;
       const m = e.data as { type?: string } & Partial<AssessmentPageEdits>;
       if (m?.type === "lens-edit-cancel") setEditHtml(null);
-      else if (m?.type === "lens-edit-save") void save({ paths: m.paths ?? (m as { edits?: Record<string, string> }).edits ?? {}, cycles: m.cycles ?? {}, order: m.order ?? {}, dropped: m.dropped ?? [], hidden: m.hidden ?? [] });
+      else if (m?.type === "lens-edit-save") void save({ paths: m.paths ?? (m as { edits?: Record<string, string> }).edits ?? {}, cycles: m.cycles ?? {}, order: m.order ?? {}, dropped: m.dropped ?? [], hidden: m.hidden ?? [], figs: m.figs ?? {} });
     };
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
@@ -205,6 +207,7 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
             {msg && <span style={{ fontSize: 12, color: "#9fb2c8", maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{msg}</span>}
 {isAdmin && <button style={btn(styleOpen)} onClick={() => setStyleOpen(true)} title="What the platform has learned about how you write: your rewrites and the articles you admire. Add articles here.">House style</button>}
             {isAdmin && <button style={btn(editing)} disabled={!content || busy === "edit"} onClick={() => setEditing(!editing)} title="Edit on the report itself: click any text and type, click a level or confidence chip to change it, ▲▼ to move sections, articles and regions">{busy === "edit" ? "Opening…" : editing ? "Stop editing" : "✎ Edit"}</button>}
+            {isAdmin && <button style={btn(addSec)} disabled={!content || editing} onClick={() => setAddSec(!addSec)} title="Add a section written from your prompt: a topic analysed, an infographic, or both. It goes before the outlook; move, edit, hide or rewrite it like any other. Later reports write it again for their period.">＋ Add section</button>}
             <button style={btn(true)} disabled={!html || editing} onClick={pdf} title="Save the report as a PDF in its own design: in the print window choose “Save as PDF” (A4; turn on “Background graphics” if your browser asks)">PDF (as designed)</button>
             {isAdmin && (
               <button style={btn(!!shareUrl)} disabled={!html || busy === "share"} onClick={() => void share()} title="Publish a link anyone can open, no account needed, with every animation, map and hover card">
@@ -216,6 +219,17 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
             <button style={btn()} onClick={onClose} aria-label="Close">✕</button>
           </span>
         </div>
+        {isAdmin && addSec && id && (
+          <AddSectionPanel
+            onClose={() => setAddSec(false)}
+            onAdd={async (prompt, mode) => {
+              const r = await api.assessmentAddSection(id, { prompt, mode });
+              await open(id);
+              setMsg(`Added “${r.section}”: move, edit or rewrite it in ✎ Edit.`);
+              return r.section;
+            }}
+          />
+        )}
         {isAdmin && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", flexWrap: "wrap", color: "#c9d1dd", fontSize: 12.5, background: "#111827" }}>
             <span style={{ fontSize: 11, letterSpacing: "0.12em", fontWeight: 700, color: "#8b93a3" }}>WRITE NOW</span>
