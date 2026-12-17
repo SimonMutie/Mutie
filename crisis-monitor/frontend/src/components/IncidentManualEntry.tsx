@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type IncidentItem, type IncidentRow } from "../api";
 import CodebookClassification from "./CodebookClassification";
+import IncidentMedia, { MediaPicker, PendingList, type PendingFile } from "./IncidentMedia";
 
 interface Props {
   onSaved: () => void;
@@ -103,6 +104,8 @@ export default function IncidentManualEntry({ onSaved, existingIncident, onCance
   const [stage, setStage] = useState<Stage>("idle");
   const [error, setError] = useState<string | null>(null);
   const [savedCount, setSavedCount] = useState(0);
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const [fileNote, setFileNote] = useState("");
 
   function setField<K extends keyof IncidentRow>(key: K, value: IncidentRow[K]) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -167,6 +170,14 @@ export default function IncidentManualEntry({ onSaved, existingIncident, onCance
       // exact same bulk endpoint and validation — one incident, one-row array.
       const result = await api.uploadIncidentsBulk([{ ...form, raw: form as Record<string, unknown> }], "Manual entry");
       setSavedCount((c) => c + result.inserted);
+      // Photos, video and voice notes go up once the incident exists, against the entry just made.
+      const failed: string[] = [];
+      for (const f of files) {
+        try { await api.uploadIncidentMedia({ batch: result.batch_id }, f.blob, f.name); } catch (e) { failed.push(`${f.name}: ${(e as Error).message}`); }
+        URL.revokeObjectURL(f.url);
+      }
+      setFileNote(files.length ? (failed.length ? `Incident saved, but ${failed.length} file(s) did not upload: ${failed.join("; ")}` : `Incident saved with ${files.length} file${files.length === 1 ? "" : "s"}.`) : "");
+      setFiles([]);
       setForm(EMPTY_FORM);
       setStage("idle");
       onSaved();
@@ -230,6 +241,19 @@ export default function IncidentManualEntry({ onSaved, existingIncident, onCance
         {totalCasualties > 0 && (
           <div style={{ fontSize: 12, color: "var(--critical)", marginTop: 8 }}>{totalCasualties} total casualties in this incident</div>
         )}
+      </Section>
+
+      <Section title="Photos, video and voice notes">
+        {isEdit && existingIncident ? (
+          <IncidentMedia incident={existingIncident.id} canEdit title="Files on this incident" />
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Attach what you have: pictures of the scene, a video, or a voice note describing what happened. They are saved with the incident.</div>
+            <PendingList files={files} onRemove={(i) => setFiles((x) => { URL.revokeObjectURL(x[i].url); return x.filter((_, k) => k !== i); })} />
+            <MediaPicker onFiles={(f, errs) => { setFiles((x) => [...x, ...f].slice(0, 20)); setFileNote(errs.join(" · ")); }} />
+          </div>
+        )}
+        {fileNote && <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 6 }}>{fileNote}</div>}
       </Section>
 
       {error && (
