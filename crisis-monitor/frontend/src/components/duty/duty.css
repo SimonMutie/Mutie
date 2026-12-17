@@ -115,3 +115,24 @@
 .duty-place{display:flex;flex-direction:column;gap:6px}
 .duty-place-map{height:clamp(200px,32vh,320px);border-radius:8px;overflow:hidden;border:1px solid var(--border,#ccc);cursor:crosshair}
 .duty-place input{flex:1;min-width:120px}
+/* SOS escalation matrix */
+.esc-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}.esc-head p{max-width:820px;margin:4px 0 0}
+.esc-ladder{display:flex;flex-direction:column;gap:10px}
+.esc-level{display:flex;gap:0;border:1px solid var(--border-soft);border-radius:10px;overflow:hidden;background:var(--panel)}
+.esc-badge{flex:0 0 108px;background:var(--t);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:10px 6px;text-align:center}
+.esc-badge b{font:700 26px/1 var(--font-display)}.esc-badge span,.esc-min{font-size:12px;opacity:.95}
+.esc-min{display:flex;align-items:center;gap:4px;color:#fff}.esc-min input{width:62px!important;min-height:28px!important;padding:2px 6px!important}
+.esc-body{flex:1;padding:10px 14px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.esc-title{margin:0!important;font-size:15px!important;color:var(--text-primary)!important}.esc-title span{font-weight:400;color:var(--text-muted)}
+.esc-actions{margin:0;padding-left:18px;font-size:13px;display:grid;gap:2px}
+.esc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+.esc-body label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--text-muted)}
+.esc-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.esc-body .esc-check{flex-direction:row;align-items:center;gap:6px}
+.esc-line{color:var(--critical)!important;font-weight:600}
+.esc-mini{border:1px solid var(--border-soft);border-radius:8px;padding:8px 10px;background:var(--panel-raised)}
+.esc-mini ol{list-style:none;margin:6px 0;padding:0;display:grid;gap:4px}
+.esc-mini li{display:flex;gap:6px;align-items:baseline;font-size:13px;color:var(--text-faint)}
+.esc-mini li small{margin-left:auto;font-size:11.5px}
+.esc-mini li.done{color:var(--text-muted)}.esc-mini li.now{color:var(--critical);font-weight:600}.esc-mini li.ack{color:var(--positive);font-weight:600}
+@media (max-width:640px){.esc-level{flex-direction:column}.esc-badge{flex-direction:row;gap:10px;flex-basis:auto}}
