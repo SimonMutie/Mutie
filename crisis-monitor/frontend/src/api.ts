@@ -2691,6 +2691,15 @@ export const api = {
   addControlOverlay: (o: Omit<ControlOverlay, "id" | "updatedAt"> & { image: string }) => req<{ overlay: ControlOverlay }>("/api/control-maps/overlays", { method: "POST", body: JSON.stringify(o) }),
   updateControlOverlay: (id: string, o: Partial<Omit<ControlOverlay, "id" | "updatedAt">>) => req<{ overlay: ControlOverlay }>(`/api/control-maps/overlays/${id}`, { method: "PATCH", body: JSON.stringify(o) }),
   deleteControlOverlay: (id: string) => req<{ ok: boolean }>(`/api/control-maps/overlays/${id}`, { method: "DELETE" }),
+  /** A report printed as a real PDF by the server (signed in), as a file to save. */
+  reportPdf: async (path: string): Promise<Blob> => {
+    const res = await fetch(`${API_URL}${path}`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
+    if (!res.ok) {
+      const j = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(j?.error ?? `The PDF returned ${res.status}`);
+    }
+    return res.blob();
+  },
   /** An overlay's image as a local address the map can show (the image needs the sign-in, which an <img> cannot send). */
   controlOverlayImage: async (id: string): Promise<string> => {
     const res = await fetch(`${API_URL}/api/control-maps/overlays/${id}/image`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
