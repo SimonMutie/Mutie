@@ -6,6 +6,7 @@ import { addReportSection, applyEdits, ensureReportTables, getReport, learnedRep
 import { learn, recordRewrites, rewritesOf, setPrefs } from "../lib/houseStyle";
 import { reportHtml } from "../lib/reportPage";
 import { maptilerKey } from "../lib/basemap";
+import { renderPdf, pdfName } from "../lib/pdfRender";
 import { AFRICA_GEO_COUNTRIES } from "../lib/africaGeo";
 
 /**
@@ -87,6 +88,20 @@ const editSchema = z.object({
   indicators: z.array(z.string().max(800)).max(12).optional(),
   overall: level.optional(),
 });
+/** The report as a real PDF, printed by a browser; hidden sections print closed. */
+periodicReportsRouter.get("/:id/pdf", async (c) => {
+  const row = await getReport(c.env, c.req.param("id") ?? "");
+  if (!row?.content) return c.json({ error: "Report not found" }, 404);
+  const content = JSON.parse(row.content) as ReportContent;
+  const name = `${content.countryName} ${content.kind === "week" ? "weekly" : "monthly"} security assessment ${content.from} to ${content.to}`;
+  const pdf = await renderPdf(c.env, await page(c.env, content, new URL(c.req.url).origin), { title: name }).catch((err) => {
+    console.error("[pdf] report", err);
+    return null;
+  });
+  if (!pdf) return c.json({ error: "The PDF could not be printed just now; use PDF (print) meanwhile." }, 503);
+  return new Response(pdf, { headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${pdfName(`Afrilens ${name}`)}"`, "Cache-Control": "no-store" } });
+});
+
 const addSectionSchema = z.object({ prompt: z.string().min(8).max(4000), mode: z.enum(["analysis", "infographic", "both"]).default("analysis") });
 /** Adds a section written from the analyst's prompt (a topic analysed, an infographic), before the outlook. */
 periodicReportsRouter.post("/:id/sections", requireAdmin, async (c) => {
