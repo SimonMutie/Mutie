@@ -9,6 +9,7 @@ import {
 import { ingestText, ingestSms, downlink, CHANNEL_LABEL, type Channel, type IngestResult } from './ingest';
 import { orgBoardKey, postFromHq, alertAsNote } from './board';
 import { sendSms, sendSat } from './notify';
+import { saveMedia, mediaResponse, publicMedia, deleteMedia, MEDIA_LIMITS, type MediaRow } from './media';
 import { getMatrix, cleanMatrix, saveMatrix, ackAlarm, closeAlarm, escalate, alarmViews, DEFAULT_MATRIX } from './escalation';
 
 interface User { id: string; org_id: number | null; name: string; role: 'admin' | 'officer'; readOnly: boolean }
@@ -428,8 +429,41 @@ route('GET', '/api/ops/incidents', async (req, env, _p, url) => {
   const rows = (await env.DB.prepare(
     `SELECT f.id, f.occurred_at, f.received_at, f.lat, f.lon, f.tactic_code, f.actor, f.killed, f.injured, f.kidnapped, f.details, f.channels, COALESCE(s.name, 'Removed staff member') AS reporter, COALESCE(s.base, '') AS base
        FROM field_incidents f LEFT JOIN staff s ON s.id=f.staff_id WHERE f.org_id=? ORDER BY f.occurred_at DESC LIMIT 200`,
-  ).bind(orgId).all<{ tactic_code: string }>()).results;
-  return json(env, { incidents: rows.map((r) => ({ ...r, coded: describeTactic(r.tactic_code) })) });
+  ).bind(orgId).all<{ id: number; tactic_code: string }>()).results;
+  const media = await mediaByIncident(env, rows.map((r) => r.id));
+  return json(env, { incidents: rows.map((r) => ({ ...r, coded: describeTactic(r.tactic_code), media: media.get(r.id) || [] })) });
+});
+
+async function mediaByIncident(env: Env, ids: number[]) {
+  const out = new Map<number, ReturnType<typeof publicMedia>[]>();
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    if (!part.length) continue;
+    const rows = (await env.DB.prepare(`SELECT id, kind, mime, name, size, created_at, incident_id FROM field_media WHERE incident_id IN (${part.map(() => '?').join(',')}) ORDER BY id`)
+      .bind(...part).all<MediaRow>()).results;
+    for (const m of rows) out.set(m.incident_id!, [...(out.get(m.incident_id!) || []), publicMedia(m)]);
+  }
+  return out;
+}
+
+// A photo, video or voice note from a field report, for the console (the organisation's own logins only).
+route('GET', '/api/ops/media/:id', async (req, env, p, url) => {
+  const u = await requireUser(req, env);
+  const orgId = orgFor(u, url.searchParams.get('org'));
+  const m = await env.DB.prepare('SELECT * FROM field_media WHERE id=? AND org_id=?').bind(Number(p.id), orgId).first<MediaRow>();
+  if (!m) throw new HttpError(404, 'Not found');
+  return mediaResponse(env, m, cors(env));
+});
+
+route('DELETE', '/api/ops/media/:id', async (req, env, p, url) => {
+  const u = await requireUser(req, env);
+  requireManager(u);
+  const orgId = orgFor(u, url.searchParams.get('org'));
+  const m = await env.DB.prepare('SELECT * FROM field_media WHERE id=? AND org_id=?').bind(Number(p.id), orgId).first<MediaRow>();
+  if (!m) throw new HttpError(404, 'Not found');
+  await deleteMedia(env, m.id);
+  await logEvent(env, orgId, m.staff_id, 'system', `${u.name} deleted a ${m.kind} from a field report`);
+  return json(env, { ok: true });
 });
 
 // ───────────────────────────── The Lens's own collection (server to server) ─────────────────────────────
@@ -452,6 +486,23 @@ route('GET', '/api/lens/incidents', async (req, env, _p, url) => {
        FROM field_incidents f LEFT JOIN staff s ON s.id=f.staff_id JOIN orgs o ON o.id=f.org_id WHERE f.id>? ORDER BY f.id LIMIT 100`,
   ).bind(after).all<{ tactic_code: string }>()).results;
   return json(env, { incidents: rows.map((r) => ({ ...r, coded: describeTactic(r.tactic_code) })) });
+});
+
+// Media linked to field reports since a cursor (linked time, then id), for the Lens's incident review.
+route('GET', '/api/lens/media', async (req, env, _p, url) => {
+  requireLens(req, env);
+  const since = Number(url.searchParams.get('since')) || 0, after = Number(url.searchParams.get('after')) || 0;
+  const rows = (await env.DB.prepare(
+    'SELECT id, kind, mime, name, size, created_at, incident_id, linked_at FROM field_media WHERE incident_id IS NOT NULL AND (linked_at>? OR (linked_at=? AND id>?)) ORDER BY linked_at, id LIMIT 200',
+  ).bind(since, since, after).all<MediaRow>()).results;
+  return json(env, { media: rows.map((m) => ({ ...publicMedia(m), incidentId: m.incident_id, linkedAt: m.linked_at })) });
+});
+
+route('GET', '/api/lens/media/:id', async (req, env, p) => {
+  requireLens(req, env);
+  const m = await env.DB.prepare('SELECT * FROM field_media WHERE id=?').bind(Number(p.id)).first<MediaRow>();
+  if (!m) throw new HttpError(404, 'Not found');
+  return mediaResponse(env, m, {});
 });
 
 // Urgent events (SOS, help requests, missed check-ins, field reports) since a cursor, for the Lens's notification bell.
@@ -496,6 +547,19 @@ route('POST', '/api/device/messages', async (req, env) => {
   const packets = (b.packets || []).slice(0, 50).map((x) => str(x, 300));
   const results = await ingestText(env, packets.join(' '), 'internet', { authDeviceId: s.device_id! });
   return json(env, { results, server: s.id });
+});
+
+// A photo, video or voice note for one of this phone's reports, sent when it has internet. The raw file is the body;
+// the report is named by its sequence number and time (?seq=&at=), the file by ?name=.
+route('POST', '/api/device/media', async (req, env, _p, url) => {
+  const s = await requireDevice(req, env);
+  const seq = Number(url.searchParams.get('seq')), at = Number(url.searchParams.get('at'));
+  if (!Number.isInteger(seq) || !Number.isFinite(at) || at <= 0) throw new HttpError(400, 'Which report is this for?');
+  const len = Number(req.headers.get('Content-Length') || 0);
+  if (len > MEDIA_LIMITS.video) throw new HttpError(413, 'File too large');
+  const r = await saveMedia(env, s, seq, at, req.headers.get('Content-Type') || '', str(url.searchParams.get('name'), 120) || 'attachment', await req.arrayBuffer());
+  if (!r.duplicate) await logEvent(env, s.org_id, s.id, 'system', `${s.name} attached a file to a field report (${Math.round(len / 1024) || '?'} KB)`);
+  return json(env, { ok: true, ...r });
 });
 
 // Turn on alerts that reach the phone even when Vigilens is closed (Web Push).
