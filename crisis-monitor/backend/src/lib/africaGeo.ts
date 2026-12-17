@@ -22,12 +22,17 @@
 
 import shapesJson from "../data/africaShapes.json";
 import placesJson from "../data/africaPlaces.json";
+import globalShapesJson from "../data/globalShapes.json";
+import globalPlacesJson from "../data/globalPlaces.json";
 import { CONFLICT_GAZETTEER, type GazetteerPlace } from "./conflictGazetteer";
+import { GLOBAL_COUNTRIES, GLOBAL_CODES } from "./globalCoverage";
 
 type Ring = [number, number][]; // [lon, lat]
-const SHAPES = shapesJson as unknown as Record<string, Ring[]>;
-/** [name, ISO2, lat, lon, population] — GeoNames cities1000, Africa only. */
-const GEONAMES_PLACES = placesJson as unknown as [string, string, number, number, number][];
+/** Borders: Africa and the Middle East, then the rest of the world (lib/globalCoverage.ts, Dec 2026). */
+const SHAPES = { ...(globalShapesJson as unknown as Record<string, Ring[]>), ...(shapesJson as unknown as Record<string, Ring[]>) };
+/** [name, ISO2, lat, lon, population] — GeoNames cities1000: Africa and the Middle East, then the rest of the world
+ *  (denser where the conflict is: see scripts/buildGlobalGeo.mjs). */
+const GEONAMES_PLACES = [...(placesJson as unknown as [string, string, number, number, number][]), ...(globalPlacesJson as unknown as [string, string, number, number, number][])];
 
 export interface CountryInfo {
   name: string;
@@ -120,6 +125,16 @@ export const AFRICA_GEO_COUNTRIES: Record<string, CountryInfo> = {
 /** The Middle East codes in AFRICA_GEO_COUNTRIES — everything there that is not African. */
 export const MIDDLE_EAST_CODES = new Set(["SY", "IQ", "IR", "IL", "PS", "LB", "JO", "YE", "SA", "OM", "AE", "KW", "QA", "BH", "TR"]);
 
+/** Names of global countries that are also everyday words or other places ("New Jersey", the US state of Georgia):
+ *  kept off the text-mention lists so a story is never placed there on that word alone. */
+const AMBIGUOUS_GLOBAL_NAMES = new Set(["jersey", "guernsey", "georgia", "man", "isle of man", "chile", "panama", "china", "turkey", "jordan", "victoria"]);
+
+// The rest of the world (lib/globalCoverage.ts): every country outside Africa and the Middle East, added after them so
+// an African or Middle East name always keeps its own country.
+for (const [code, g] of Object.entries(GLOBAL_COUNTRIES)) {
+  if (!AFRICA_GEO_COUNTRIES[code]) AFRICA_GEO_COUNTRIES[code] = { name: g.name, aliases: g.aliases };
+}
+
 /** Approximate geographic centroids — the last-resort marker position, used
  *  only when reporting names no place more specific than the country, and
  *  always labelled as country-level in the output. */
@@ -136,6 +151,7 @@ export const AFRICA_CENTROIDS: Record<string, [number, number]> = {
   UG: [1.4, 32.3], ZM: [-13.1, 27.8], ZW: [-19.0, 29.8], EH: [24.6, -13.0],
   SY: [35.0, 38.5], IQ: [33.0, 43.7], IR: [32.4, 53.7], IL: [31.5, 34.9], PS: [31.9, 35.2], LB: [33.9, 35.9], JO: [31.2, 36.5],
   YE: [15.6, 47.6], SA: [24.0, 45.0], OM: [21.0, 57.0], AE: [24.3, 54.3], KW: [29.3, 47.6], QA: [25.3, 51.2], BH: [26.0, 50.55], TR: [39.0, 35.2],
+  ...Object.fromEntries(Object.entries(GLOBAL_COUNTRIES).map(([code, g]) => [code, g.latlng] as [string, [number, number]])),
 };
 
 /** Lowercase, strip diacritics/apostrophes/punctuation, collapse whitespace.
@@ -168,10 +184,11 @@ export function looseKey(s: string): string {
 
 const COUNTRY_NAME_TO_CODE: Map<string, string> = (() => {
   const m = new Map<string, string>();
+  const set = (k: string, code: string) => { if (k && !m.has(k)) m.set(k, code); };
   for (const [code, info] of Object.entries(AFRICA_GEO_COUNTRIES)) {
-    m.set(normalizeName(info.name), code);
-    m.set(code.toLowerCase(), code);
-    for (const a of info.aliases) m.set(normalizeName(a), code);
+    set(normalizeName(info.name), code);
+    set(code.toLowerCase(), code);
+    for (const a of info.aliases) set(normalizeName(a), code);
   }
   return m;
 })();
@@ -522,10 +539,10 @@ export function localityKey(countryCode: string, loc: ResolvedLocation, admin1: 
  *  relevance check, never an attribution. */
 const AFRICA_MENTION_TERMS: Set<string> = (() => {
   const terms = new Set<string>(["africa", "african", "africaine", "afrique", "sahel", "maghreb", "middle east", "red sea", "gulf of aden", "strait of hormuz", "persian gulf", "levant", "bab el mandeb", "houthi", "houthis", "hezbollah", "hamas"]);
-  for (const info of Object.values(AFRICA_GEO_COUNTRIES)) {
+  for (const [code, info] of Object.entries(AFRICA_GEO_COUNTRIES)) {
     for (const n of [info.name, ...info.aliases]) {
       const k = normalizeName(n).replace(/[()]/g, "").trim();
-      if (k.length >= 4) terms.add(k);
+      if (k.length >= 4 && !(GLOBAL_CODES.has(code) && AMBIGUOUS_GLOBAL_NAMES.has(k))) terms.add(k);
     }
   }
   for (const p of CONFLICT_GAZETTEER as GazetteerPlace[]) {
@@ -535,9 +552,10 @@ const AFRICA_MENTION_TERMS: Set<string> = (() => {
   return terms;
 })();
 const AFRICA_MENTION_MAX_WORDS = 6;
+const GLOBAL_DEMONYMS = new Set(Object.values(GLOBAL_COUNTRIES).map((g) => normalizeName(g.demonym)).filter((d) => d.length >= 5 && !/ /.test(d) && d !== "georgian"));
 
 export function mentionsAfrica(text: string): boolean {
-  const words = normalizeName(text.replace(/['’‘ʼ]s\b/g, "")).replace(/[()]/g, " ").replace(/\bpapua new guinea\b/g, " ").split(" ").filter(Boolean);
+  const words = normalizeName(text.replace(/['’‘ʼ]s\b/g, "")).replace(/[()]/g, " ").split(" ").filter(Boolean);
   for (let i = 0; i < words.length; i++) {
     let phrase = "";
     for (let j = i; j < Math.min(words.length, i + AFRICA_MENTION_MAX_WORDS); j++) {
@@ -546,6 +564,8 @@ export function mentionsAfrica(text: string): boolean {
     }
     // Demonyms: "Sudanese", "Ethiopian", "Malian", "Somali", "Congolese"...
     if (/^(?:sudanese|ethiopian|eritrean|somali|kenyan|ugandan|rwandan|burundian|tanzanian|congolese|malian|nigerien|nigerian|burkinabe|chadian|cameroonian|libyan|egyptian|tunisian|algerian|moroccan|mozambican|ivorian|ghanaian|senegalese|guinean|zimbabwean|zambian|angolan|malawian|togolese|beninese|mauritanian|gambian|liberian|namibian|malagasy|sahrawi|tigrayan|darfuri|syrian|iraqi|iranian|israeli|palestinian|lebanese|jordanian|yemeni|saudi|omani|emirati|kuwaiti|qatari|bahraini|turkish)s?$/.test(words[i])) return true;
+    // The rest of the world's people ("Ukrainian", "Haitian", "Burmese").
+    if (GLOBAL_DEMONYMS.has(words[i]) || GLOBAL_DEMONYMS.has(words[i].replace(/s$/, ""))) return true;
   }
   return false;
 }
@@ -604,7 +624,12 @@ const MENTION_INDEX: Map<string, MentionEntry[]> = (() => {
     const c = AFRICA_CENTROIDS[code];
     if (!c) continue;
     const e: MentionEntry = { label: info.name, lat: c[0], lon: c[1], kind: "country", countryCode: code };
-    for (const n of [info.name, ...info.aliases]) if (normalizeName(n) !== "car") add(n, e);
+    // A name already taken by an African or Middle East country stays theirs; ambiguous global names are left out.
+    for (const n of [info.name, ...info.aliases]) {
+      const k = normalizeName(n);
+      if (k === "car" || (GLOBAL_CODES.has(code) && (AMBIGUOUS_GLOBAL_NAMES.has(k) || m.get(k.replace(/[()]/g, "").trim())?.some((x) => x.kind === "country")))) continue;
+      add(n, e);
+    }
   }
   // Wire copy says plain "Congo" for the DRC and "Congo Republic" /
   // "Congo-Brazzaville" (both listed aliases, matched first) for its neighbour.
@@ -621,8 +646,12 @@ const MENTION_MAX_WORDS = 6;
  *  earliest mention wins. Returns null when the text names nowhere in
  *  Africa — the caller must not substitute a guess. */
 export function locateText(text: string | null | undefined): TextLocation | null {
-  const all = namedLocations(text);
+  let all = namedLocations(text);
   if (all.length === 0) return null;
+  // A text that names somewhere in Africa or the Middle East is placed there, before anywhere else it names
+  // ("France pulls troops out of Chad" is about Chad).
+  const home = all.filter((l) => !GLOBAL_CODES.has(l.countryCode));
+  if (home.length) all = home;
   const rank = { place: 2, region: 1, country: 0 } as const;
   // A town beats a region beats a country; among equals the earliest mention wins (the list is in text order).
   return all.reduce((best, l) => (rank[l.precision] > rank[best.precision] ? l : best));
@@ -633,7 +662,7 @@ export function locateText(text: string | null | undefined): TextLocation | null
 export function namedLocations(text: string | null | undefined): TextLocation[] {
   if (!text) return [];
   // "Ethiopia's" must read as "Ethiopia", not as the unknown word "ethiopias".
-  const words = normalizeName(text.replace(/['’‘ʼ]s\b/g, "")).replace(/[()]/g, " ").replace(/\bpapua new guinea\b/g, " ").split(" ").filter(Boolean);
+  const words = normalizeName(text.replace(/['’‘ʼ]s\b/g, "")).replace(/[()]/g, " ").split(" ").filter(Boolean);
   if (words.length === 0) return [];
   const used = new Array<boolean>(words.length).fill(false);
   const found: { at: number; entries: MentionEntry[]; name: string }[] = [];
