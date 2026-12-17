@@ -1,5 +1,6 @@
 import { digestMap } from "./digestMap";
 import { attr, collapsedSection, headingParts, SECFOLD_CSS, withEditing } from "./editMode";
+import { CUSTOM_CSS, customSectionHtml } from "./customSections";
 import { ACTOR_COLOR } from "./conflictPicture";
 import { PROVINCES } from "./conflictZones";
 import { attributionSvg, basemapSvg, mercatorFrame } from "./basemap";
@@ -946,8 +947,16 @@ ${calendar}
 <p class="brand">Afrilens Consulting · Nairobi · afrilensconsulting.com</p></section>`;
 
   // The movable sections, in the analyst's order (if set), each with its move handle when editing.
-  const movable: Record<string, string> = { map: mapSec, overview: overviewSec, stats: statsSec, context: contextSec, regions: regionsSec, neighbours: neighboursSec, outlook: outlookSec };
-  const order = [...(c.sectionOrder ?? []).filter((k) => k in movable), ...Object.keys(movable).filter((k) => !(c.sectionOrder ?? []).includes(k))];
+  // Sections the analyst added from a prompt go before the outlook unless placed.
+  const customSecs = (c.customSections ?? []).map((cs, i) => [cs.id, customSectionHtml(cs, i, { editable: E, opener, layout: c.figLayout })] as const);
+  const movable: Record<string, string> = { map: mapSec, overview: overviewSec, stats: statsSec, context: contextSec, regions: regionsSec, neighbours: neighboursSec, ...Object.fromEntries(customSecs), outlook: outlookSec };
+  const defaultOrder = Object.keys(movable);
+  const order = (c.sectionOrder ?? []).filter((k) => k in movable);
+  for (const [i, k] of defaultOrder.entries()) {
+    if (order.includes(k)) continue;
+    const before = defaultOrder.slice(0, i).reverse().find((x) => order.includes(x));
+    order.splice(before ? order.indexOf(before) + 1 : 0, 0, k);
+  }
   // Sections the analyst deleted: left out, or shown greyed while editing so they can be restored.
   const hidden = new Set(c.hiddenSections ?? []);
   const body = order
@@ -957,7 +966,7 @@ ${calendar}
     .join("");
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Strategic ${Kind} Analysis — ${esc(c.countryName)} — ${esc(span(c.from, c.to))}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
-<style>${CSS}${CSS2}${SECFOLD_CSS}</style></head><body><main>${cover}${bluf}${body}${log}${defs}${closing}</main></body></html>`;
+<style>${CSS}${CSS2}${SECFOLD_CSS}${CUSTOM_CSS}</style></head><body><main>${cover}${bluf}${body}${log}${defs}${closing}</main></body></html>`;
   // Sections numbered in the order they appear.
   let n = 0;
   const numbered = page.replace(/§§/g, () => String(++n).padStart(2, "0"));
