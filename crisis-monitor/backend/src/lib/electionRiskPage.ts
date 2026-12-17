@@ -17,8 +17,9 @@ import {
 
 /** The Electoral Risk Observatory page of the election report (lib/electionRisk.ts). CSS-only interaction: no script. */
 
-const W = 1000, H = 730;
-const X0 = 86, X1 = 972, Y0 = 34, Y1 = 646;
+// The plot leaves a band above and below for the quadrants' names and shares, so no point ever covers them.
+const W = 1000, H = 850;
+const X0 = 86, X1 = 972, Y0 = 96, Y1 = 704;
 const X = (v: number) => X0 + (v / 10) * (X1 - X0);
 const Y = (v: number) => Y1 - (v / 10) * (Y1 - Y0);
 const monthName = (m: string, long = false) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString("en-GB", { month: long ? "long" : "short", year: long ? "numeric" : undefined, timeZone: "UTC" });
@@ -78,26 +79,26 @@ export function quadrantSvg(m: RiskMatrix, editable = false): string {
   o.push(`<line x1="${f(xm)}" x2="${f(xm)}" y1="${Y0}" y2="${Y1}" stroke="#fff" stroke-opacity=".28" stroke-dasharray="5 5"/><line x1="${X0}" x2="${X1}" y1="${f(ym)}" y2="${f(ym)}" stroke="#fff" stroke-opacity=".28" stroke-dasharray="5 5"/>`);
   o.push(`<line x1="${X0}" y1="${Y1}" x2="${X1}" y2="${Y0}" stroke="url(#rqdiag)" stroke-width="2"/><text transform="translate(${f(X(8.25))} ${f(Y(8.25) + 18)}) rotate(-34.6)" font-size="9.5" font-weight="700" letter-spacing="2" fill="#fff" fill-opacity=".35" text-anchor="middle">CONVERGENCE</text>`);
   o.push(`<rect x="${X0}" y="${Y0}" width="${X1 - X0}" height="${Y1 - Y0}" fill="none" stroke="#fff" stroke-opacity=".18"/>`);
-  // The environments' names, in their outer corners.
+  // The environments' names and their share of the latest month, in the bands above and below the plot.
   for (const q of QUADRANTS) {
     const right = q.id === "q2" || q.id === "q4", top = q.id === "q3" || q.id === "q4";
-    const tx = right ? X1 - 16 : X0 + 16, anchor = right ? "end" : "start";
-    const ty = top ? Y0 + 28 : Y1 - 38;
+    const tx = right ? X1 : X0, anchor = right ? "end" : "start";
+    const ky = top ? 30 : Y1 + 26, ny = top ? 70 : Y1 + 64;
     const n = m.points.filter((p) => p.day.startsWith(last) && quadrantOf(p.x, p.y) === q.id).length;
     const all = m.points.filter((p) => p.day.startsWith(last)).length;
     const pct = all ? Math.round((n / all) * 100) : 0;
-    // The quadrant's share of the latest month's points, large, above the name at the bottom, below it at the top.
-    const py = top ? ty + 66 : ty - 20;
+    const pctW = String(pct).length * 22 + 34, nameW = q.name.length * 11.6;
+    const pctX = right ? X1 - nameW - 18 : X0, nameX = right ? X1 : X0 + pctW + 16;
     o.push(
-      `<text x="${tx}" y="${ty}" text-anchor="${anchor}" font-size="10" font-weight="800" letter-spacing="2.2" fill="${QTINT[q.id]}" fill-opacity=".95">QUADRANT ${q.n} · ${n} IN ${esc(monthName(last).toUpperCase())}</text>` +
-        `<text x="${tx}" y="${ty + 24}" text-anchor="${anchor}" font-family="Source Serif 4,Georgia,serif" font-size="22" font-weight="700" fill="#fff" fill-opacity=".9">${esc(q.name)}</text>` +
-        `<text x="${tx}" y="${py}" text-anchor="${anchor}" font-family="Source Serif 4,Georgia,serif" font-size="34" font-weight="800" fill="${QTINT[q.id]}" fill-opacity="${pct ? 1 : 0.55}">${pct}%<tspan font-family="Inter,system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#9fb2c8" dx="8">of ${esc(monthName(last))} points</tspan></text>`
+      `<text x="${tx}" y="${ky}" text-anchor="${anchor}" font-size="10" font-weight="800" letter-spacing="2.2" fill="${QTINT[q.id]}">QUADRANT ${q.n} · ${n} OF ${all} POINTS IN ${esc(monthName(last).toUpperCase())}</text>` +
+        `<text x="${f(pctX)}" y="${ny}" text-anchor="${right ? "end" : "start"}" font-family="Source Serif 4,Georgia,serif" font-size="36" font-weight="800" fill="${QTINT[q.id]}" fill-opacity="${pct ? 1 : 0.55}">${pct}%</text>` +
+        `<text x="${f(nameX)}" y="${ny - 4}" text-anchor="${anchor}" font-family="Source Serif 4,Georgia,serif" font-size="22" font-weight="700" fill="#fff">${esc(q.name)}</text>`
     );
   }
   // Axis titles.
   o.push(
-    `<text x="${f((X0 + X1) / 2)}" y="${H - 34}" text-anchor="middle" font-size="11" font-weight="800" letter-spacing="2.4" fill="#f3d77a">POLITICAL AND INSTITUTIONAL DESTABILISATION →</text>` +
-      `<text x="${X0}" y="${H - 52}" font-size="10" fill="#9fb2c8">Manageable contestation</text><text x="${X1}" y="${H - 52}" text-anchor="end" font-size="10" fill="#9fb2c8">Breakdown of trust, coordination or legitimacy</text>` +
+    `<text x="${f((X0 + X1) / 2)}" y="${H - 18}" text-anchor="middle" font-size="11" font-weight="800" letter-spacing="2.4" fill="#f3d77a">POLITICAL AND INSTITUTIONAL DESTABILISATION →</text>` +
+      `<text x="${X0}" y="${H - 44}" font-size="10" fill="#9fb2c8">Manageable contestation</text><text x="${X1}" y="${H - 44}" text-anchor="end" font-size="10" fill="#9fb2c8">Breakdown of trust, coordination or legitimacy</text>` +
       `<text transform="translate(30 ${f((Y0 + Y1) / 2)}) rotate(-90)" text-anchor="middle" font-size="11" font-weight="800" letter-spacing="2.4" fill="#f3d77a">SECURITY ESCALATION →</text>` +
       `<text transform="translate(52 ${Y1}) rotate(-90)" font-size="10" fill="#9fb2c8">Contained incidents</text><text transform="translate(52 ${Y0}) rotate(-90)" text-anchor="end" font-size="10" fill="#9fb2c8">Sustained, dispersed violence</text>`
   );
@@ -121,9 +122,15 @@ export function quadrantSvg(m: RiskMatrix, editable = false): string {
   // The points: the latest month in full, the earlier months smaller and fainter.
   const css: string[] = [];
   const cards: string[] = [];
+  const taken = new Map<string, number>();
   m.points.forEach((p, i) => {
     const pid = `rq${i}`;
-    const x = X(p.x), y = Y(p.y);
+    // Points that would land on one another are spread in a small spiral, so each stays visible and hoverable.
+    const key = `${Math.round(X(p.x) / 9)}:${Math.round(Y(p.y) / 9)}`;
+    const k = (taken.get(key) ?? 0);
+    taken.set(key, k + 1);
+    const ang = k * 2.4, rad = k ? 6 + 3.2 * Math.sqrt(k) : 0;
+    const x = Math.max(X0 + 6, Math.min(X1 - 6, X(p.x) + rad * Math.cos(ang))), y = Math.max(Y0 + 6, Math.min(Y1 - 6, Y(p.y) + rad * Math.sin(ang)));
     const risk = RISK_BY_ID[p.risk] ?? RISKS[3];
     const cur = p.day.startsWith(last);
     // While editing, a statement or development can be dragged to a new place; one awaiting approval wears a gold ring.
