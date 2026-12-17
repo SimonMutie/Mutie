@@ -51,6 +51,10 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
   const [styleOpen, setStyleOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [hasRisk, setHasRisk] = useState(false);
+  // A section written from the analyst's prompt.
+  const [addSec, setAddSec] = useState(false);
+  const [secPrompt, setSecPrompt] = useState("");
+  const [secMode, setSecMode] = useState<"analysis" | "infographic" | "both">("analysis");
   const frame = useRef<HTMLIFrameElement>(null);
   const editFrame = useRef<HTMLIFrameElement>(null);
   const editing = editHtml !== null;
@@ -138,7 +142,7 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
       if (e.source !== editFrame.current?.contentWindow) return;
       const m = e.data as { type?: string; edits?: Record<string, string>; removed?: string[] } & Partial<AssessmentPageEdits>;
       if (m?.type === "lens-edit-cancel") setEditHtml(null);
-      else if (m?.type === "lens-edit-save") void save({ paths: m.edits ?? m.paths ?? {}, cycles: m.cycles ?? {}, order: m.order ?? {}, removed: m.removed ?? [], dropped: m.dropped ?? [], hidden: m.hidden ?? [] });
+      else if (m?.type === "lens-edit-save") void save({ paths: m.edits ?? m.paths ?? {}, cycles: m.cycles ?? {}, order: m.order ?? {}, removed: m.removed ?? [], dropped: m.dropped ?? [], hidden: m.hidden ?? [], figs: m.figs ?? {} });
     };
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
@@ -235,8 +239,11 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
               Your assessments{wuWords ? ` (${wuWords.toLocaleString()} words)` : ""} {showWriteups ? "▴" : "▾"}
             </button>
             <button style={{ ...btn(true), fontWeight: 700 }} disabled={!!busy} onClick={() => void write()}>{busy === "write" ? "Writing…" : "Write the election analysis"}</button>
+            <button style={{ ...btn(addSec), marginLeft: "auto" }} disabled={!html || !!busy || editing} onClick={() => setAddSec(!addSec)} title="Add a section written from your prompt: a topic analysed, an infographic, or both. It goes before the outlook; move, edit, hide or rewrite it like any other. Later reports write it again for their period.">
+              ＋ Add section
+            </button>
             <button
-              style={{ ...btn(false), marginLeft: "auto" }}
+              style={btn(false)}
               disabled={!html || !!busy}
               title="The Electoral Risk Observatory: the period's incidents, statements and developments placed on the strategic risk quadrant, month on month, with the eight-risk register, the convergence pathways and the strategic takeaway. It follows the violence map in the report."
               onClick={async () => {
@@ -300,6 +307,41 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
               }}
               onCancel={() => setAdding(false)}
             />
+          </div>
+        )}
+        {isAdmin && addSec && id && (
+          <div style={{ padding: "10px 14px", borderBottom: "1px solid rgba(255,255,255,0.1)", background: "#0b1220", display: "flex", flexDirection: "column", gap: 8 }}>
+            <span style={{ fontSize: 11, letterSpacing: "0.12em", fontWeight: 700, color: "#8b93a3" }}>ADD A SECTION · WHAT SHOULD IT COVER?</span>
+            <textarea value={secPrompt} onChange={(e) => setSecPrompt(e.target.value)} rows={3} placeholder="e.g. An analysis of how the IEBC technology tender dispute could affect the credibility of the election; or: an infographic of the incidents by county and kind" style={{ width: "100%", background: "#0f172a", color: "#e6e9ef", border: "1px solid rgba(255,255,255,0.18)", borderRadius: 6, padding: 8, fontSize: 13, fontFamily: "inherit" }} />
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              {(["analysis", "infographic", "both"] as const).map((m) => (
+                <button key={m} style={btn(secMode === m)} onClick={() => setSecMode(m)}>{m === "analysis" ? "Written analysis" : m === "infographic" ? "Infographic" : "Analysis with infographic"}</button>
+              ))}
+              <button
+                style={{ ...btn(true), fontWeight: 700, marginLeft: "auto" }}
+                disabled={secPrompt.trim().length < 8 || !!busy}
+                onClick={async () => {
+                  setBusy("section");
+                  setError(null);
+                  setMsg("Writing the section from the report's material…");
+                  try {
+                    const r = await api.electionAddSection(id, { prompt: secPrompt.trim(), mode: secMode });
+                    const again = await api.electionReport(id);
+                    setHtml(again.html);
+                    setMsg(`Added “${r.section}” before the outlook: move, edit or rewrite it in ✎ Edit.`);
+                    setSecPrompt("");
+                    setAddSec(false);
+                  } catch (e) {
+                    setMsg("");
+                    setError(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    setBusy(null);
+                  }
+                }}
+              >
+                {busy === "section" ? "Writing…" : "Write and add the section"}
+              </button>
+            </div>
           </div>
         )}
         {isAdmin && showWriteups && (
