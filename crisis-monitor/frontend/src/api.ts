@@ -3097,6 +3097,7 @@ export const api = {
   electionReport: (id: string) => req<{ report: ElectionReportSummary; title: string | null; html: string | null; share: string | null; content?: { riskMatrix?: unknown } | null }>(`/api/election-reports/${id}`),
   electionRiskStep: () =>
     req<{ refresh: { read: number; kept: number; incidentsPlaced: number; remaining: number }; wrote: string | null; status: { from: string; to: string; unread: number; pending: number; months: { month: string; points: number; incidents: number; developments: number; read: boolean; stale: boolean }[] } }>("/api/election-reports/risk/step", { method: "POST" }),
+  electionAddSection: (id: string, body: { prompt: string; mode: "analysis" | "infographic" | "both" }) => req<{ ok: boolean; section: string }>(`/api/election-reports/${id}/sections`, { method: "POST", body: JSON.stringify(body) }),
   electionRiskMatrix: (id: string) => req<{ ok: boolean; points: number }>(`/api/election-reports/${id}/risk-matrix`, { method: "POST" }),
   electionForEditing: (id: string) => req<{ editHtml: string | null }>(`/api/election-reports/${id}?edit=1`),
   electionRun: (body: { days: number; writeups: string; from?: string; to?: string }) => req<{ report: { id: string; status: string } }>("/api/election-reports/run", { method: "POST", body: JSON.stringify(body) }),
@@ -3397,6 +3398,8 @@ export interface AssessmentPageEdits {
   dropped?: string[];
   /** Sections deleted on the page (the full list), by key. */
   hidden?: string[];
+  /** Where each figure sits in its text and how wide it is, by figure id. */
+  figs?: Record<string, { place: string; width: number }>;
 }
 export interface AssessmentEdits {
   title?: string;
