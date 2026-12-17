@@ -20,7 +20,7 @@ import { Hono } from "hono";
 import { backfillOccurredAt } from "./lib/incidentDaySql";
 import { cors } from "hono/cors";
 import type { Env } from "./bindings";
-import { AFRICA_SOURCES } from "./data/africaSources";
+import { wireIndicesForTick } from "./data/wireSources";
 import { authRouter } from "./routes/auth";
 import { queriesRouter } from "./routes/queries";
 import { eventsRouter } from "./routes/events";
@@ -235,9 +235,10 @@ app.notFound((c) => c.json({ error: "not found" }, 404));
  *  the queue's own pacing (wrangler.toml's max_batch_size/
  *  max_batch_timeout) and per-message retries govern actual throughput
  *  and failure handling from here, not this function. */
-async function enqueueAfricaWireCrawl(env: Env): Promise<void> {
+async function enqueueAfricaWireCrawl(env: Env, scheduledTime: number): Promise<void> {
   const SENDBATCH_LIMIT = 100;
-  const messages = AFRICA_SOURCES.map((_, index) => ({ body: { index } }));
+  // Every African and Middle East source each tick; a third of the rest of the world's (data/wireSources.ts).
+  const messages = wireIndicesForTick(Math.floor(scheduledTime / 300_000)).map((index) => ({ body: { index } }));
   for (let i = 0; i < messages.length; i += SENDBATCH_LIMIT) {
     await env.AFRICA_WIRE_QUEUE.sendBatch(messages.slice(i, i + SENDBATCH_LIMIT));
   }
@@ -469,7 +470,7 @@ export default {
     // max_batch_size/max_batch_timeout) is what actually paces the fan-out,
     // so every source gets a fresh attempt each 5-minute tick instead of
     // cycling through the list via a persisted cursor over many ticks.
-    ctx.waitUntil(enqueueAfricaWireCrawl(env).catch((err) => console.error("[africa-wire] enqueue failed", err)));
+    ctx.waitUntil(enqueueAfricaWireCrawl(env, controller.scheduledTime).catch((err) => console.error("[africa-wire] enqueue failed", err)));
 
     if ((env.GDELT_ENABLED ?? "false") !== "true") return;
 
