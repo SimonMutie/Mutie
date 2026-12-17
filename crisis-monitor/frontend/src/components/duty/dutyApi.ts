@@ -32,6 +32,8 @@ export interface DutyIncident {
   id: number; occurred_at: number; received_at: number; lat: number | null; lon: number | null; tactic_code: string; actor: string;
   killed: number | null; injured: number | null; kidnapped: number | null; details: string; channels: string; reporter: string; base: string;
   coded: { tactic: string; operation: string; sector: string; sectorCode: string } | null;
+  /** Photos, videos and voice notes the reporter attached. */
+  media?: { id: number; kind: "photo" | "video" | "audio"; mime: string; name: string; size: number; createdAt: number }[];
 }
 export interface Exposure {
   escalation: { id: string; country: string; place: string | null; lat: number; lon: number; level: string; headline: string | null; lastEventDate: string | null };
