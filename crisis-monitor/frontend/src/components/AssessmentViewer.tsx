@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ProductSwitch, TypePicker } from "./DigestViewer";
 import StyleLibrary from "./StyleLibrary";
 import AddSectionPanel from "./AddSectionPanel";
+import { reportDocx } from "../report/htmlToDocx";
 import { api, ApiError, type AssessmentContent, type AssessmentPageEdits, type AssessmentSummary } from "../api";
 
 /**
@@ -208,7 +209,47 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
 {isAdmin && <button style={btn(styleOpen)} onClick={() => setStyleOpen(true)} title="What the platform has learned about how you write: your rewrites and the articles you admire. Add articles here.">House style</button>}
             {isAdmin && <button style={btn(editing)} disabled={!content || busy === "edit"} onClick={() => setEditing(!editing)} title="Edit on the report itself: click any text and type, click a level or confidence chip to change it, ▲▼ to move sections, articles and regions">{busy === "edit" ? "Opening…" : editing ? "Stop editing" : "✎ Edit"}</button>}
             {isAdmin && <button style={btn(addSec)} disabled={!content || editing} onClick={() => setAddSec(!addSec)} title="Add a section written from your prompt: a topic analysed, an infographic, or both. It goes before the outlook; move, edit, hide or rewrite it like any other. Later reports write it again for their period.">＋ Add section</button>}
-            <button style={btn(true)} disabled={!html || editing} onClick={pdf} title="Save the report as a PDF in its own design: in the print window choose “Save as PDF” (A4; turn on “Background graphics” if your browser asks)">PDF (as designed)</button>
+            <button
+              style={btn(true)}
+              disabled={!html || editing || busy === "pdf"}
+              title="Download the report as a PDF, printed as designed (A4, maps and charts, page numbers); hidden sections come closed"
+              onClick={async () => {
+                if (!id) return;
+                setBusy("pdf");
+                setMsg("Printing the PDF…");
+                try {
+                  saveBlob(await api.reportPdf(`/api/periodic-reports/${id}/pdf`), `${toFileName(`Afrilens ${title}`)}.pdf`);
+                  setMsg("PDF downloaded");
+                } catch (e) {
+                  setMsg(`${e instanceof Error ? e.message : String(e)} Opening the print window instead.`);
+                  pdf();
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              {busy === "pdf" ? "Printing…" : "PDF"}
+            </button>
+            <button
+              style={btn()}
+              disabled={!html || editing || busy === "word"}
+              title="Download the report as a Word document: headings, text, tables, and the charts as pictures"
+              onClick={async () => {
+                if (!html) return;
+                setBusy("word");
+                try {
+                  saveBlob(await reportDocx(html, title), `${toFileName(`Afrilens ${title}`)}.docx`);
+                  setMsg("Word document downloaded");
+                } catch (e) {
+                  setMsg(e instanceof Error ? e.message : String(e));
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              {busy === "word" ? "Preparing…" : "Word"}
+            </button>
+            <button style={btn()} disabled={!html || editing} onClick={pdf} title="Print, or save as PDF from the print window">Print</button>
             {isAdmin && (
               <button style={btn(!!shareUrl)} disabled={!html || busy === "share"} onClick={() => void share()} title="Publish a link anyone can open, no account needed, with every animation, map and hover card">
                 {busy === "share" ? "Publishing…" : shareUrl ? "Copy share link" : "Share link"}
@@ -274,3 +315,16 @@ export default function AssessmentViewer({ isAdmin, onClose, onSwitch, initialKi
 }
 
 const dateInput: React.CSSProperties = { background: "#0f172a", color: "#e6e9ef", border: "1px solid rgba(255,255,255,0.18)", borderRadius: 6, padding: "4px 6px", fontSize: 12, colorScheme: "dark" };
+
+/** Saves a file the browser holds. */
+function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+const toFileName = (s: string) => s.replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 90) || "report";
