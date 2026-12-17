@@ -1,0 +1,20 @@
+/* Photos, videos and voice notes on incident reports */
+.im{display:flex;flex-direction:column;gap:8px;border:1px solid var(--border-soft);border-radius:10px;padding:10px 12px;background:var(--panel)}
+.im-head{font-size:13px;color:var(--text-muted)}.im-head b{color:var(--text-primary)}.im-busy{color:var(--signal)}
+.im-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+.im-item{position:relative;display:flex;flex-direction:column;gap:4px;border:1px solid var(--border-soft);border-radius:8px;padding:6px;background:var(--panel-raised);min-width:0}
+.im-item img,.im-item video{width:100%;height:120px;object-fit:cover;border-radius:6px;background:#000}
+.im-item audio{width:100%;height:36px}
+.im-ph,.im-play{height:120px;display:grid;place-items:center;border-radius:6px;background:var(--panel);color:var(--text-muted);font-size:12.5px;border:1px dashed var(--border)}
+.im-play{cursor:pointer;font:inherit;font-size:13px;color:var(--text-primary)}
+.im-item:has(audio) .im-play{height:44px}
+.im-meta{font-size:11.5px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.im-dl{font-size:11.5px;color:var(--info)}
+.im-x{position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;cursor:pointer;font-size:12px;line-height:24px;padding:0}
+.im-picker{display:flex;flex-wrap:wrap;gap:6px}
+.im-picker button{font:inherit;font-size:12.5px;min-height:32px;padding:0 10px;border-radius:6px;border:1px solid var(--border);background:var(--panel);color:var(--text-primary);cursor:pointer}
+.im-picker button:disabled{opacity:.55;cursor:default}
+.im-picker .im-rec{background:var(--critical);border-color:var(--critical);color:#fff}
+.im-err{color:var(--critical);font-size:12.5px;margin:0}
+.im-zoom{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.88);display:grid;place-items:center;cursor:zoom-out}
+.im-zoom img{max-width:94vw;max-height:94vh;width:auto;height:auto;object-fit:contain;border-radius:0}
