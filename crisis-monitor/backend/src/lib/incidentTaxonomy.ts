@@ -1,3 +1,4 @@
+import { globalSearches, type GlobalSearch, type StreamSpec } from "./globalCoverage";
 /**
  * The Africa-wide security incident taxonomy (Afrilens master collection library, December 2026): fourteen primary
  * categories (the armed ones by who did it: Non-State Armed Group, State Security Forces, Criminal; each maps onto
@@ -986,6 +987,15 @@ export function taxonomyStreams(): StreamSearch[] {
   return out;
 }
 
+/** The standing news searches for the rest of the world (lib/globalCoverage.ts), built from the same stream groups. */
+export function globalTaxonomyStreams(): GlobalSearch[] {
+  const termsOf = (g: { codes: TaxonomyCode[]; extra?: typeof TERRORISM_SEARCH }, lang: "en" | "fr" | "pt" | "ar" | "es" | "sw") =>
+    [...g.codes.map((code) => TAXONOMY_BY_CODE[code].search[lang]), g.extra?.[lang]].filter(Boolean).join(" OR ") || undefined;
+  const spec = (g: { id: string; codes: TaxonomyCode[]; extra?: typeof TERRORISM_SEARCH }): StreamSpec => ({
+    id: g.id, en: termsOf(g, "en") ?? "", local: { fr: termsOf(g, "fr"), es: termsOf(g, "es"), pt: termsOf(g, "pt"), ar: termsOf(g, "ar") },
+  });
+  return globalSearches(STREAM_GROUPS.map(spec), PAIRED_GROUPS.map(spec), EARLY_STREAM);
+}
 
 /* ── Region-by-region searches ─────────────────────────────────────────────────────────────────────────────── */
 
