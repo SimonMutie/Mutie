@@ -2,6 +2,8 @@ import type { Env } from "../bindings";
 import { all, first, run, nowIso } from "../db";
 import { newId } from "../ids";
 import { AFRICA_SOURCES, PAN_AFRICAN, INSTITUTION, GLOBAL_AFRICA_DESK } from "../data/africaSources";
+import { GLOBAL_SOURCES } from "../data/globalSources";
+import { GLOBAL_CODES, coverageRegion } from "./globalCoverage";
 import { SOURCE_NAMES, STATE_MEDIA } from "../data/sourceNames";
 import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
 import { EXPANSION, EXPANSION_VERSION, RERATED } from "../data/registerExpansion";
@@ -76,7 +78,7 @@ put("Middle East", "SY IQ IR IL PS LB JO YE SA OM AE KW QA BH TR");
 // Sudan and South Sudan are read as part of the Horn in this platform's coverage.
 put("East Africa", "SD SS");
 
-export const regionOf = (code: string): string => REGION_OF[code] ?? (code === "PAN" ? "Pan-African" : code === "INST" ? "Institutions" : code === "DATA" ? "Data providers" : "International");
+export const regionOf = (code: string): string => REGION_OF[code] ?? (GLOBAL_CODES.has(code) ? coverageRegion(code) : code === "PAN" ? "Pan-African" : code === "INST" ? "Institutions" : code === "DATA" ? "Data providers" : "International");
 
 /** Home countries of non-African outlets and think tanks (grouped under "International"). */
 const FOREIGN: Record<string, string> = {
@@ -211,6 +213,14 @@ export function defaultEntries(): Seed[] {
       role: "pulled",
       notes: kind === "state_media" ? "State-owned or state-run; read with that in mind." : null,
     });
+  }
+  // The rest of the world's outlets and monitors (data/globalSources.ts); its news searches are not outlets.
+  for (const s of GLOBAL_SOURCES) {
+    if (/bing\.com\/news/.test(s.url)) continue;
+    const code = s.country === "WORLD" ? "INT" : s.country;
+    const host = hostOf(s.url);
+    const kind: SourceKind = code === "INT" ? (/(reuters|apnews)/.test(host) ? "wire" : "international") : STATE_MEDIA.has(host) ? "state_media" : "local_media";
+    out.push({ name: nameFor(s.url), url: s.url, country: code, region: regionOf(code), kind, role: "pulled", notes: null });
   }
   out.push(...WIRE_FEED_SEEDS, ...DATA_SEEDS, ...REFERENCE_SEEDS, ...expansionSeeds());
   // One entry per link.
