@@ -1,5 +1,6 @@
 import { attr, collapsedSection, headingParts, SECFOLD_CSS, withEditing } from "./editMode";
 import { riskSectionHtml, RISKCSS } from "./electionRiskPage";
+import { CUSTOM_CSS, customSectionHtml, floated } from "./customSections";
 import { basemapSvg, mercatorFrame } from "./basemap";
 import { PROVINCES } from "./conflictZones";
 import { afrilensMark, coverPlateOf, CSS, CSS2, esc, f, GOLD, longDay, NAVY, ringPath, shortDay, span, wrapWords } from "./reportPage";
@@ -468,8 +469,9 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
     const intro = w.intro.length ? `<div class="wuin">${w.intro.map((p, k) => `<p${A.edit(`writeups.${wi}.intro.${k}`)}>${esc(p)}</p>`).join("")}</div>` : "";
     const arts = w.articles
       .map((a, ai) => {
-        const figs = a.figures.map(figureHtml).join("");
-        return `<article class="wu rv${figs ? " hasfig" : ""}" id="${esc(a.id)}"${A.move(`art:${a.id}`)}><h3${A.edit(`writeups.${wi}.articles.${ai}.title`)}>${esc(a.title)}</h3><div class="wub"><div class="wut">${a.paragraphs.map((p, k) => `<p${k === 0 ? ' class="dc"' : ""}${A.edit(`writeups.${wi}.articles.${ai}.paragraphs.${k}`)}>${esc(p)}</p>`).join("")}</div>${figs ? `<div class="wuf">${figs}</div>` : ""}</div></article>`;
+        // The infographics sit in the text, which wraps around them (placed and sized by the analyst while editing).
+        const figs = a.figures.map((f, k) => floated(`${a.id}-f${k}`, figureHtml(f), c.figLayout)).join("");
+        return `<article class="wu rv${figs ? " hasflt" : ""}" id="${esc(a.id)}"${A.move(`art:${a.id}`)}><h3${A.edit(`writeups.${wi}.articles.${ai}.title`)}>${esc(a.title)}</h3><div class="wub">${figs}<div class="wut">${a.paragraphs.map((p, k) => `<p${k === 0 ? ' class="dc"' : ""}${A.edit(`writeups.${wi}.articles.${ai}.paragraphs.${k}`)}>${esc(p)}</p>`).join("")}</div></div></article>`;
       })
       .join("");
     return { key: w.id, html: `<section class="sec wusec">${opener(w.id, "Analyst assessment", esc(w.heading))}${intro}${arts}</section>` };
@@ -495,14 +497,16 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
 <p class="meth">${c.edited ? `Edited by the analyst on ${esc(longDay(c.edited.at.slice(0, 10)))}. ` : ""}Issued ${esc(longDay(today))}.</p>
 <p class="brand">Afrilens Consulting · Nairobi · afrilensconsulting.com</p></section>`;
 
-  const movable: Record<string, string> = { timeline: timelineSec, violence: violenceSec, risk: riskSec, ...Object.fromEntries(writeupSecs.map((w) => [w.key, w.html])), developments: devSec, outlook: outlookSec };
+  // Sections the analyst added from a prompt.
+  const customSecs = (c.customSections ?? []).map((cs, i) => ({ key: cs.id, html: customSectionHtml(cs, i, { editable: E, opener, layout: c.figLayout }) }));
+  const movable: Record<string, string> = { timeline: timelineSec, violence: violenceSec, risk: riskSec, ...Object.fromEntries(writeupSecs.map((w) => [w.key, w.html])), developments: devSec, outlook: outlookSec, ...Object.fromEntries(customSecs.map((w) => [w.key, w.html])) };
   // The house order (15 Dec 2026): the security assessment straight after the summary; the violence, with its
   // hotspot counties; the risk observatory; the calendar's progress, then the timeline; the other write-ups
   // (milestones, institutions, polls); key developments; the outlook.
   const wsec = writeupSecs.filter((_, i) => /security/i.test(c.writeups[i].heading)).map((w) => w.key);
   const wcal = writeupSecs.filter((_, i) => !wsec.includes(c.writeups[i].id) && /calendar|timetable/i.test(c.writeups[i].heading)).map((w) => w.key);
   const wrest = writeupSecs.map((w) => w.key).filter((k) => !wsec.includes(k) && !wcal.includes(k));
-  const defaultOrder = [...wsec, "violence", "risk", ...wcal, "timeline", ...wrest, "developments", "outlook"];
+  const defaultOrder = [...wsec, "violence", "risk", ...wcal, "timeline", ...wrest, "developments", ...customSecs.map((w) => w.key), "outlook"];
   // The analyst's order (one saved under this layout); a section it does not name goes after the one it follows by default.
   const order = (c.layout === 2 ? c.sectionOrder ?? [] : []).filter((k) => k in movable);
   for (const [i, k] of defaultOrder.entries()) {
@@ -520,7 +524,7 @@ ${c.violence.map((a, i) => art(a, i, "violence")).join("") || (E ? "" : `<p clas
   let n = 0;
   const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Election Analysis — ${esc(c.countryName)} ${esc(c.electionDay.slice(0, 4))} — ${esc(span(c.from, c.to))}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
-<style>${CSS}${CSS2}${ELCSS}${RISKCSS}${SECFOLD_CSS}</style></head><body><main>${cover}${exec}${body}${log}${method}${closing}</main></body></html>`.replace(/§§/g, () => String(++n).padStart(2, "0"));
+<style>${CSS}${CSS2}${ELCSS}${RISKCSS}${SECFOLD_CSS}${CUSTOM_CSS}</style></head><body><main>${cover}${exec}${body}${log}${method}${closing}</main></body></html>`.replace(/§§/g, () => String(++n).padStart(2, "0"));
   return E ? withEditing(page) : page;
 }
 
@@ -545,7 +549,7 @@ const ELCSS = `
 .elvd{display:grid;grid-template-columns:150px 1fr;gap:14px;align-items:center}.eldonut{width:150px;height:150px}.elvd ul,.elshare ul{list-style:none;margin:0;padding:0;font-size:12.5px;color:var(--ink2)}.elvd li,.elshare li{display:flex;gap:8px;align-items:baseline;margin:6px 0}.elvd li i,.elshare li i{width:10px;height:10px;border-radius:2px;flex:none;transform:translateY(1px)}
 .elhot{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}.hot{display:grid;grid-template-columns:200px 1fr;background:var(--paper);border:1px solid var(--rule);border-top:3px solid var(--navy);overflow:hidden}.hmap{background:#0d1b2a}.elmini{display:block;width:100%;height:100%;min-height:170px}.htx{padding:14px 16px}.hhd{display:flex;gap:10px;align-items:center;justify-content:space-between}.hhd h3{margin:0;font:700 20px var(--serif)}.hst{font-size:11px;letter-spacing:.06em;color:var(--mute);text-transform:uppercase;font-weight:700}.hhl{display:block;font:700 14px/1.35 var(--serif);margin:8px 0 4px;color:var(--navy)}.htx p{font-size:13px;line-height:1.55;margin:6px 0 0}
 .wusec .wuin p{font:400 17px/1.6 var(--serif);color:var(--ink2);max-width:880px}
-.wu{padding:24px 0 26px;border-top:2px solid var(--ink)}.wu h3{font:700 24px/1.25 var(--serif);margin:0 0 14px;max-width:900px}.wub{display:block}.wu.hasfig .wub{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:32px;align-items:start}.wut p{font:400 16px/1.68 var(--serif);margin:0 0 14px;text-align:justify;hyphens:auto}.wu:not(.hasfig) .wut{columns:2;column-gap:36px}.wu:not(.hasfig) .wut p{break-inside:avoid-column}.wuf{position:sticky;top:14px;display:flex;flex-direction:column;gap:14px}
+.wu{padding:24px 0 26px;border-top:2px solid var(--ink)}.wu h3{font:700 24px/1.25 var(--serif);margin:0 0 14px;max-width:900px}.wub{display:block}.wu.hasfig .wub{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:32px;align-items:start}.wut p{font:400 16px/1.68 var(--serif);margin:0 0 14px;text-align:justify;hyphens:auto}.wu:not(.hasflt) .wut{columns:2;column-gap:36px}.wu:not(.hasflt) .wut p{break-inside:avoid-column}.wuf{position:sticky;top:14px;display:flex;flex-direction:column;gap:14px}
 .artfig{grid-column:1/-1;margin-top:14px}
 .elfig{margin:0;background:#fff;border:1px solid var(--rule);border-top:3px solid var(--gold);padding:14px 16px;box-shadow:0 6px 20px rgba(13,27,42,.06)}.elfig figcaption{display:flex;flex-direction:column;gap:2px;margin-bottom:12px}.elfig figcaption b{font:700 14px/1.3 var(--serif);color:var(--navy)}.elfig figcaption span{font-size:10.5px;color:var(--mute);letter-spacing:.04em}
 .elkey{display:flex;gap:14px;font-size:10.5px;color:var(--mute);margin:-4px 0 10px}.elkey i{display:inline-block;width:14px;height:8px;border-radius:2px;margin-right:5px}.kb0{background:#cfd7e1}.kb1{background:var(--navy)}
@@ -556,7 +560,7 @@ const ELCSS = `
 .eldefs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px}.eldefs div{display:flex;gap:8px;align-items:center;font-size:12.5px}.eldefs i{width:12px;height:12px;border-radius:3px}
 .mute{color:var(--mute);font-size:11px}
 .edtoll{display:block;margin-top:4px;font-size:11.5px;color:var(--mute)}.edtoll b{color:#b42318}
-@media screen and (max-width:900px){.elgrid,.elrow,.elhot,.tlnext,.wu.hasfig .wub{grid-template-columns:1fr}.hot{grid-template-columns:1fr}.wu:not(.hasfig) .wut{columns:1}.eldefs{grid-template-columns:1fr 1fr}}
+@media screen and (max-width:900px){.elgrid,.elrow,.elhot,.tlnext,.wu.hasfig .wub{grid-template-columns:1fr}.hot{grid-template-columns:1fr}.wu:not(.hasflt) .wut{columns:1}.eldefs{grid-template-columns:1fr 1fr}}
 @media print{.elgrid{grid-template-columns:1.2fr 1fr}.elrow{grid-template-columns:1.5fr 1fr 1fr}.hot,.wu .elfig,.tln,.panel{break-inside:avoid}.wuf{position:static}}
 `;
 
