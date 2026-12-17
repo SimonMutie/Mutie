@@ -228,7 +228,7 @@ describe("election analysis", () => {
     const placedInc = c.riskMatrix!.points.find((p) => p.theme === "incident" && /abduct/i.test(p.title))!;
     expect(placedInc.y).toBe(7.4);
     expect(c.riskMatrix!.register.length).toBe(8);
-    for (const t of ["Where the electoral risk lies", "Convergence alert", "Systemic instability", "of Dec points", "Convergence pathways", "Strategic takeaway", "Likelihood × impact"]) expect(html).toContain(t);
+    for (const t of ["Where the electoral risk lies", "Convergence alert", "Systemic instability", "Contained contestation", "POINTS IN DEC", "Convergence pathways", "Strategic takeaway", "Likelihood × impact"]) expect(html).toContain(t);
     // The house order: violence (its hotspot counties under the dashboard), the observatory, the calendar's progress,
     // the timeline, the other write-ups, key developments, the outlook, the incident log.
     const at = (t: string) => html.indexOf(t);
