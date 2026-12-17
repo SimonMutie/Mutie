@@ -76,6 +76,8 @@ export async function ensureRiskStore(env: Env): Promise<void> {
   ]);
   // Statements and developments wait for the analyst's approval before they are published (15 Dec 2026).
   await env.DB.prepare("ALTER TABLE election_risk_points ADD COLUMN approved INTEGER NOT NULL DEFAULT 0").run().catch(() => undefined);
+  // Read under the refined selection of 17 Dec 2026 (points kept before then are screened again once).
+  await env.DB.prepare("ALTER TABLE election_risk_points ADD COLUMN screened INTEGER NOT NULL DEFAULT 0").run().catch(() => undefined);
   ready.add(env.DB);
 }
 
@@ -137,9 +139,30 @@ export async function resolvePoints(env: Env, from: string, to: string, events?:
 
 // ── Reading the open sources ────────────────────────────────────────────
 
-/** Coverage worth reading for the quadrant: statements, positions, processes, procurement, contestation. */
-const RELEVANT =
-  /\b(iebc|tender|procure\w*|kiems|technology|register|registration|deadline|gazett\w*|timetable|boundar\w*|commissioners?|court|petition\w*|judiciary|ruling|ncic|ipoa|police|nps|coalition\w*|defect\w*|succession|nominations?|primar\w*|part(?:y|ies)|opposition|uda|odm|dcp|wiper|jubilee|says?|said|warns?|vows?|threat\w*|demands?|accus\w*|claims?|rigg\w*|fraud|disinformation|fake|statement|declar\w*|launch\w*|bill|laws?|act|parliament|senate|budget|fund\w*|audit\w*|protests?|demonstrat\w*|mass action|boycott\w*|walk ?out|reject\w*|impeach\w*|referendum|cabinet|president|ruto|gachagua|kalonzo|sifuna|matiang'?i|raila|oburu|karua|maraga|iebc)\b/i;
+/**
+ * What makes a story a signal for one of the eight risks (17 Dec 2026): each risk has its own vocabulary of the
+ * events that move it, so a story is read only when it names one. Routine campaigning, endorsements, project
+ * launches, opinion and entertainment are noise and are left out unless they carry two distinct signals.
+ */
+export const SIGNALS: Record<RiskId, RegExp> = {
+  iebc: /\b(iebc|electoral (?:commission|body|agency)|commissioners?|(?:election|electoral|technology|kiems) (?:tender|procurement|contract|vendor|provider)|tenders?\b[^.]{0,40}\b(?:iebc|election|kiems|technology)|kiems|biometric|results transmission|forms? 34[ab]?|voter (?:register|registration|roll|list)|register audit|mass voter registration|boundar(?:y|ies) (?:review|delimitation)|delimitation|ballot (?:papers?|printing)|election (?:timetable|calendar|budget|funding)|by-elections?|gazett\w* (?:notice|the date)|elections act|electoral (?:laws?|amendment|reforms?))\b/i,
+  opposition: /\b(united opposition|opposition (?:coalition|alliance|leaders|unity|talks|candidate|split|rift|summit)|unity talks|joint (?:ticket|candidate|flagbearer)|single (?:candidate|flagbearer)|flagbearer|running mate|presidential (?:bid|ticket|candidate)|(?:defect\w*|decamp\w*|ditch\w*|quits?|walks? out of)\b[^.]{0,40}\b(?:party|coalition|alliance|odm|uda|dcp|wiper|jubilee|azimio)|(?:rift|split|fallout|wrangles?|infighting)\b[^.]{0,40}\b(?:opposition|odm|dcp|wiper|jubilee|azimio|coalition)|kalonzo|gachagua|matiang'?i|karua|sifuna|azimio)\b/i,
+  ruling: /\b(uda|kenya kwanza|broad[- ]based (?:government|arrangement)|ruling (?:coalition|party|alliance)|succession|(?:nomination|primaries|party election)s? (?:rules?|dispute|row|wrangles?|chaos|results|petitions?)|direct tickets?|(?:rift|split|fallout|purge|infighting|wrangles?)\b[^.]{0,40}\b(?:uda|kenya kwanza|government|cabinet)|impeach\w*|deputy president|cabinet reshuffle)\b/i,
+  violence: /\b(goons|hired (?:youths?|gangs?)|gangs?\b[^.]{0,30}\b(?:political|rally|politician|aspirant)|(?:attack\w*|disrupt\w*|storm\w*|stoned|ambush\w*)\b[^.]{0,40}\b(?:rally|rallies|convoy|motorcade|meeting|campaign|aspirant|mp|mca|senator|governor|supporters)|abduct\w*|enforced disappearance|missing (?:activist|aide|youth|blogger|critic)|political (?:violence|killing|attack)|(?:shot|hacked|killed|murdered|lynched)\b[^.]{0,40}\b(?:supporter|aide|aspirant|politician|activist)|clashes?\b[^.]{0,40}\b(?:supporters|rival|political))\b/i,
+  protest: /\b(protests?|protesters|demonstrat\w*|mass action|maandamano|picket\w*|riots?|rioters|tear ?gas|teargassed|police dispers\w*|street (?:battles?|running battles)|running battles|counter-protest|boycott\w*|sit-?in|march (?:on|to)|occupy)\b/i,
+  ethnic: /\b(tribal|ethnic|tribalism|community (?:tensions?|clash\w*|violence)|inter-?communal|outsiders|madoadoa|hate speech|ncic|incit\w*|derogatory|(?:land|boundary|grazing) (?:dispute|clash\w*|conflict)|evict\w*|chased away|our (?:people|community)|ethnic (?:profiling|mobilisation|balkanisation)|tribal (?:kingpins?|arithmetic))\b/i,
+  information: /\b(disinformation|misinformation|fake (?:news|poll|video|letter|document|results|account)|deepfakes?|doctored|manipulated (?:video|image)|propaganda|bloggers? (?:arrested|charged|abducted)|rigg\w*|stolen election|(?:hack\w*|breach\w*)\b[^.]{0,30}\b(?:iebc|server|portal|system|results)|cyber ?attacks?|smear campaign|bot (?:network|accounts)|coordinated (?:campaign|inauthentic))\b/i,
+  neutrality: /\b(police (?:brutality|bias|partisan\w*|excesses|killings?|crackdown|harassment)|ipoa|dci|odpp|(?:arrest\w*|charged|detained|summoned)\b[^.]{0,50}\b(?:mp|mca|senator|governor|politician|aspirant|activist|blogger|opposition|incitement|hate speech)|court (?:orders?|ruling|bars|halts|quashes|suspends|stops|blocks)|(?:high|supreme) court|judiciary|chief justice|selective (?:enforcement|prosecution)|state (?:resources|machinery)|partisan (?:police|officers|civil servants)|inspector[- ]general|election security|security (?:plan|deployment|roadmap) (?:for|ahead of) (?:the )?(?:election|polls)|national police service|nis\b|withdrawn security|security withdrawn)\b/i,
+};
+const NOISE =
+  /\b(opinion|op-ed|commentary|editorial|column(?:ist)?|letters? to the editor|explainer|quiz|horoscope|obituar\w*|burial|funeral|fundraiser|harambee|church service|thanksgiving|prayer (?:meeting|rally)|empowerment|bursar(?:y|ies)|(?:launch\w*|commission\w*|flag\w* off|inspect\w*)\b[^.]{0,30}\b(?:project|road|market|hospital|school|water|stadium|housing)|development tour|courtesy call|endorse\w*|popularity|sport|football|athletics|premier league|celebrity|music|entertainment|stock market|shares|interest rates?|recipe|weather)\b/i;
+
+/** The risks a story speaks to; none means it is not read for the quadrant. */
+export function signalsOf(text: string): RiskId[] {
+  const hits = RISKS.map((r) => r.id).filter((id) => SIGNALS[id].test(text));
+  if (NOISE.test(text) && hits.length < 2) return [];
+  return hits;
+}
 
 interface Cand {
   id: string;
@@ -149,6 +172,8 @@ interface Cand {
   domain: string;
   url: string;
   lead: boolean;
+  /** The risks its words signal. */
+  sig: RiskId[];
 }
 
 async function candidates(env: Env, from: string, to: string, max: number): Promise<{ list: Cand[]; skipped: string[]; remaining: number }> {
@@ -173,11 +198,12 @@ async function candidates(env: Env, from: string, to: string, max: number): Prom
     const text = `${r.title} ${r.summary ?? ""}`;
     const w = wordSet(r.title);
     // Not about the electoral contest, or the same story as one already in the batch: decided without a reading.
-    if (!RELEVANT.test(text) || kept.some((k) => overlap(k.w, w) > 0.6)) {
+    const sig = signalsOf(text);
+    if (!sig.length || kept.some((k) => overlap(k.w, w) > 0.6)) {
       skipped.push(r.id);
       continue;
     }
-    kept.push({ id: r.id, day: r.published_at.slice(0, 10), title: r.title, summary: (r.summary ?? "").slice(0, 260), domain: r.domain ?? "", url: r.url, lead: leadUrls.has(r.url), w });
+    kept.push({ id: r.id, day: r.published_at.slice(0, 10), title: r.title, summary: (r.summary ?? "").slice(0, 260), domain: r.domain ?? "", url: r.url, lead: leadUrls.has(r.url), w, sig });
   }
   // Leads (polls, declarations, the IEBC, the courts) first, then spread over the months so a backfill fills each.
   const byMonth = new Map<string, typeof kept>();
@@ -189,9 +215,10 @@ async function candidates(env: Env, from: string, to: string, max: number): Prom
 }
 
 const PLACE_RULES =
-  `x, political and institutional destabilisation, 0 to 10: 0-2 ordinary contestation (rallies, rhetoric, routine process steps on time); 3-4 sharp but managed (disputes channelled through institutions); 5-6 trust in an institution or in the process is being eroded (unresolved litigation, credible rigging claims, partisan conduct alleged, deadlines at risk); 7-8 serious legitimacy or coordination breakdown; 9-10 institutional collapse. ` +
-  `y, security escalation, 0 to 10: 0-2 no physical threat; 3-4 threats, incitement or an isolated contained incident; 5-6 violence or coercion with injuries or repeated attacks; 7-8 deadly, organised or spreading violence; 9-10 sustained, dispersed, politically consequential violence. ` +
-  `A statement is placed by what it does to the environment: a call to mass action raises x and some y; a threat of violence raises y; an institution answering a dispute transparently lowers x. Most routine politics belongs low on both.`;
+  `x, political and institutional destabilisation, 0 to 10, one decimal (avoid whole numbers): 0-2 ordinary contestation (rallies and rhetoric within the rules, routine process steps on time, coalition talks); 3-4 sharp but channelled through institutions (a petition filed, a deadline under pressure, a public row, a defection); 5-6 trust in an institution or the process is eroding (unresolved procurement litigation, credible rigging or bias claims, partisan conduct by officials, deadlines missed, calls for mass action or boycott); 7-8 serious legitimacy or coordination breakdown (an institution's decisions openly rejected, a court order defied, a coalition collapsing into rival mobilisation); 9-10 institutional collapse. ` +
+  `y, security escalation, 0 to 10, one decimal: 0-2 no physical threat; 3-4 threats, incitement, hate speech or an isolated contained incident; 5-6 violence or coercion with injuries, or repeated attacks; 7-8 deadly, organised or spreading violence; 9-10 sustained, dispersed, politically consequential violence. ` +
+  `The four environments: contained contestation (x<5, y<5): politics noisy but within the rules; contested process (x>=5, y<5): the credibility of the IEBC, the courts or the process eroding, without violence; security deterioration (x<5, y>=5): coercion and violence while institutions hold; systemic instability (x>=5, y>=5): violence tied to a legitimacy dispute. ` +
+  `A statement is placed by what it does: a call to mass action or a boycott raises x and some y; a threat or incitement raises y; an institution answering a dispute transparently lowers x. Place each on its own facts: do not round to the same spot.`;
 
 const PLACE_SCHEMA = {
   type: "object",
@@ -203,7 +230,12 @@ const PLACE_SCHEMA = {
         type: "object",
         properties: {
           n: { type: "integer" },
-          keep: { type: "boolean", description: "true only for a statement, position, decision, process step, deadline, procurement or technology development, court action or act of contestation that bears on Kenya's 2027 electoral risk. False for opinion and analysis pieces, profiles, routine party events with no consequence, foreign news, sport, and anything already covered by another line or a stored point" },
+          keep: {
+            type: "boolean",
+            description:
+              "true ONLY for one of: (a) a decision, ruling, filing, appointment, deadline met or missed, or official act by the IEBC, the courts, Parliament, the executive, the police, NCIC, IPOA or the Registrar of Political Parties that bears on the electoral process or on political violence; (b) a statement that threatens, incites, rejects an institution or a result, alleges rigging or bias, or calls for mass action or a boycott; (c) a realignment: a defection, split, coalition deal or collapse, a primaries or nomination dispute; (d) protest, mobilisation or counter-mobilisation over politics; (e) a disinformation or cyber incident about the election. " +
+              "FALSE for: routine rallies, tours and church visits; endorsements, popularity claims and predictions of victory; project launches and empowerment events; generic campaign rhetoric; opinion, analysis, explainers and profiles; anything outside Kenya; and a development already covered by another line or a stored point. When in doubt, false",
+          },
           duplicate_of: { type: "string", description: "#n of an earlier line or the S code of a stored point reporting the same development; empty if none" },
           kind: { type: "string", enum: ["statement", "development"], description: "statement: what someone said or claimed; development: something decided, filed, ruled, launched, missed or done" },
           theme: { type: "string", enum: THEMES.filter((t) => t !== "incident"), description: "political (politicians and parties), institutional (IEBC, NCIC, IPOA, judiciary, police as institutions), government (executive positions and actions), process (registration, nominations, timetable, laws), deadline (a statutory or announced deadline met, missed or at risk), procurement (tenders, technology, KIEMS), contestation (court petitions, mass action, boycotts, walkouts, rejection of decisions)" },
@@ -257,7 +289,7 @@ export async function refreshRiskPoints(env: Env, opts: { from: string; to: stri
   const user =
     `THE EIGHT RISKS\n${RISKS.map((r) => `${r.id}: ${r.label}`).join("\n")}\n\nPLACEMENT\n${PLACE_RULES}\n\n` +
     `STORED POINTS (for duplicates)\n${stored.map((s) => `S${s.id} ${s.day} ${s.title}`).join("\n") || "(none)"}\n\n` +
-    `COVERAGE TO READ\n${c.list.map((x, i) => `#${i + 1} ${x.day} (${x.domain}) ${x.title}${x.summary ? ` — ${x.summary}` : ""}`).join("\n") || "(none)"}\n\n` +
+    `COVERAGE TO READ\n${c.list.map((x, i) => `#${i + 1} ${x.day} (${x.domain}) [signals: ${x.sig.join(", ")}] ${x.title}${x.summary ? ` — ${x.summary}` : ""}`).join("\n") || "(none)"}\n\n` +
     `INCIDENTS TO PLACE (curated political violence and incitement)\n${unplaced.map((e, i) => `E${i + 1} ${e.day} · ${e.county ?? ""} · ${e.category} · ${e.deaths ? `${e.deaths} dead · ` : ""}${e.title}: ${e.summary.slice(0, 200)}`).join("\n") || "(none)"}`;
   const out = (
     await callStructured<{ items: unknown; incidents: unknown }>(env, {
@@ -284,7 +316,7 @@ export async function refreshRiskPoints(env: Env, opts: { from: string; to: stri
     if (!x || !x.keep || clean(x.duplicate_of) || !Number.isFinite(px) || !Number.isFinite(py) || !clean(x.title)) continue;
     const id = newId();
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO election_risk_points (id, ref, kind, theme, day, title, detail, risk, x, y, why, confidence, verified, source, url, status, edited, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'kept',0,?,?)"
+      "INSERT OR IGNORE INTO election_risk_points (id, ref, kind, theme, day, title, detail, risk, x, y, why, confidence, verified, source, url, status, edited, screened, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'kept',0,1,?,?)"
     )
       .bind(id, `n:${cand.id}`, pick(x.kind, ["statement", "development"] as const, "development"), pick(x.theme, THEMES, "process"), cand.day, clean(x.title, 140), clean(x.detail, 500) || cand.summary, pick(x.risk as RiskId, RISK_IDS, "iebc"), clamp(px), clamp(py), clean(x.why, 220), pick(x.confidence, CONFIDENCE, "Medium"), x.verified ? 1 : 0, cand.domain, cand.url, now(), now())
       .run();
@@ -311,6 +343,61 @@ export async function refreshRiskPoints(env: Env, opts: { from: string; to: stri
 
 async function markStale(env: Env, months: string[]) {
   for (const m of months) await env.DB.prepare("INSERT INTO election_risk_months (month, stale) VALUES (?, 1) ON CONFLICT(month) DO UPDATE SET stale = 1").bind(m).run();
+}
+
+/**
+ * Screens again, under the refined selection, the statements and developments kept before it that the analyst has
+ * not approved or edited: those without a signal are removed, the rest are judged again (keep or drop) and placed
+ * afresh. A batch per call; returns how many are left.
+ */
+export async function rescreenPending(env: Env, max = 60): Promise<{ removed: number; kept: number; left: number }> {
+  await ensureRiskStore(env);
+  const rows = (await env.DB.prepare("SELECT * FROM election_risk_points WHERE status = 'kept' AND approved = 0 AND edited = 0 AND screened = 0 AND ref NOT LIKE 'e:%' ORDER BY day DESC LIMIT ?").bind(max).all<PointRow>()).results ?? [];
+  if (!rows.length) return { removed: 0, kept: 0, left: 0 };
+  let removed = 0, kept = 0;
+  const drop = async (id: string) => {
+    await env.DB.prepare("UPDATE election_risk_points SET status = 'removed', screened = 1, updated_at = ? WHERE id = ?").bind(now(), id).run();
+    removed++;
+  };
+  const withSig = [];
+  for (const r of rows) {
+    const sig = signalsOf(`${r.title} ${r.detail}`);
+    if (!sig.length) await drop(r.id);
+    else withSig.push({ r, sig });
+  }
+  if (withSig.length) {
+    const out = (
+      await callStructured<{ items: unknown }>(env, {
+        role: "coder",
+        feature: "reports",
+        toolName: "place_electoral_developments",
+        toolDescription: "Judge again which developments bear on Kenya's electoral risk and place them on the risk quadrant",
+        maxTokens: 9000,
+        schema: { type: "object", properties: { items: PLACE_SCHEMA.properties.items }, required: ["items"] },
+        system:
+          "You keep Afrilens Consulting's Kenya 2027 Electoral Risk Observatory and are screening its points again under stricter rules: keep only what changes the electoral risk environment, and place it precisely. " +
+          "A high volume of rallies and rhetoric is not instability. Never invent a fact.",
+        user: `THE EIGHT RISKS\n${RISKS.map((r) => `${r.id}: ${r.label}`).join("\n")}\n\nPLACEMENT\n${PLACE_RULES}\n\nPOINTS TO SCREEN\n${withSig.map(({ r, sig }, i) => `#${i + 1} ${r.day} (${r.source}) [signals: ${sig.join(", ")}] ${r.title} — ${r.detail}`).join("\n")}`,
+      }).catch(() => null)
+    )?.data;
+    if (!out) return { removed, kept, left: rows.length - removed };
+    const byN = new Map(list<Record<string, unknown>>(out.items).filter((x) => x && typeof x === "object").map((x) => [Number(x.n), x]));
+    for (const [i, { r }] of withSig.entries()) {
+      const x = byN.get(i + 1);
+      const px = Number(x?.x), py = Number(x?.y);
+      if (!x || !x.keep || clean(x.duplicate_of) || !Number.isFinite(px) || !Number.isFinite(py)) {
+        await drop(r.id);
+        continue;
+      }
+      await env.DB.prepare("UPDATE election_risk_points SET x = ?, y = ?, risk = ?, theme = ?, kind = ?, why = ?, screened = 1, updated_at = ? WHERE id = ?")
+        .bind(clamp(px), clamp(py), pick(x.risk as RiskId, RISK_IDS, r.risk as RiskId), pick(x.theme, THEMES, r.theme as Theme), pick(x.kind, ["statement", "development"] as const, r.kind as "statement"), clean(x.why, 220) || r.why, now(), r.id)
+        .run();
+      kept++;
+    }
+  }
+  await markStale(env, [...new Set(rows.map((r) => r.day.slice(0, 7)))]);
+  const left = (await env.DB.prepare("SELECT COUNT(*) AS n FROM election_risk_points WHERE status = 'kept' AND approved = 0 AND edited = 0 AND screened = 0 AND ref NOT LIKE 'e:%'").first<{ n: number }>())?.n ?? 0;
+  return { removed, kept, left };
 }
 
 // ── Editing ─────────────────────────────────────────────────────────────
@@ -528,7 +615,8 @@ export async function riskStatus(env: Env): Promise<RiskStatus> {
       const p = pts.filter((x) => x.day.startsWith(m));
       return { month: m, points: p.length, incidents: p.filter((x) => x.theme === "incident").length, developments: p.filter((x) => x.theme !== "incident").length, read: !!r?.written_at, stale: !r?.written_at || !!r?.stale };
     }),
-    unread: c.remaining + c.list.length,
+    // Coverage not yet read, and points still to be screened again under the refined selection.
+    unread: c.remaining + c.list.length + ((await env.DB.prepare("SELECT COUNT(*) AS n FROM election_risk_points WHERE status = 'kept' AND approved = 0 AND edited = 0 AND screened = 0 AND ref NOT LIKE 'e:%'").first<{ n: number }>())?.n ?? 0),
     pending: pts.filter((p) => p.pending).length,
   };
 }
@@ -542,7 +630,10 @@ export async function riskStep(env: Env, opts: { max?: number; style?: string; f
   await ensureRiskStore(env);
   const { from, to } = observatorySpan();
   await recollectOnce(env, KE_WATCH, "risk_recollect_2026_12_15", 24 * 80, 3).catch(() => null);
-  const refresh = await refreshRiskPoints(env, { from, to, max: opts.max ?? 60 });
+  // Points kept before the refined selection are screened again first (a batch a step, until none is left).
+  const re = await rescreenPending(env, opts.max ?? 60).catch(() => ({ removed: 0, kept: 0, left: 0 }));
+  if (re.removed || re.kept) console.log(`[election-risk] screened again: ${re.kept} kept, ${re.removed} removed, ${re.left} left`);
+  const refresh = re.left ? { read: 0, kept: 0, incidentsPlaced: 0, remaining: 1 } : await refreshRiskPoints(env, { from, to, max: opts.max ?? 60 });
   let wrote: string | null = null;
   // Monthly readings are no longer written (15 Dec 2026): the page's introduction carries the interpretation.
   if (opts.force && refresh.remaining === 0) {
