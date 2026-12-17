@@ -9,6 +9,7 @@ import {
 import { ingestText, ingestSms, downlink, CHANNEL_LABEL, type Channel, type IngestResult } from './ingest';
 import { orgBoardKey, postFromHq, alertAsNote } from './board';
 import { sendSms, sendSat } from './notify';
+import { getMatrix, cleanMatrix, saveMatrix, ackAlarm, closeAlarm, escalate, alarmViews, DEFAULT_MATRIX } from './escalation';
 
 interface User { id: string; org_id: number | null; name: string; role: 'admin' | 'officer'; readOnly: boolean }
 
@@ -149,8 +150,9 @@ route('GET', '/api/ops/overview', async (req, env, _p, url) => {
     `SELECT f.id, f.occurred_at, f.lat, f.lon, f.tactic_code, f.killed, f.injured, f.kidnapped, f.details, COALESCE(s.name, 'Removed staff member') AS reporter
        FROM field_incidents f LEFT JOIN staff s ON s.id=f.staff_id WHERE f.org_id=? AND f.lat IS NOT NULL AND f.occurred_at>? ORDER BY f.occurred_at DESC LIMIT 200`,
   ).bind(orgId, t - 48 * 3600e3).all<{ tactic_code: string }>()).results.map((r) => ({ ...r, coded: describeTactic(r.tactic_code) }));
+  const esc = await alarmViews(env, orgId);
   return json(env, {
-    serverTime: t, org, rollcall, events, trails, reports,
+    serverTime: t, org, rollcall, events, trails, reports, escalation: esc,
     staff: staff.map((s) => publicStaff(s, t)),
     config: { smsNumber: env.SMS_NUMBER || '', ingestEmail: env.INGEST_EMAIL || '', smsLive: !!env.AT_API_KEY, satLive: !!env.ROCKBLOCK_PASS },
   });
@@ -240,6 +242,7 @@ route('POST', '/api/ops/staff/:id/ack', async (req, env, p) => {
   const t = now();
   const msg = str(b.message, 300) || `HQ has your ${s.last_status === 'sos' ? 'SOS' : 'request'}. Help is being coordinated. Stay where you are if it is safe.`;
   await env.DB.prepare('UPDATE staff SET sos_acked_at=? WHERE id=?').bind(t, s.id).run();
+  const esc = await ackAlarm(env, s.id);
   const a = await env.DB.prepare("INSERT INTO alerts (org_id, kind, staff_id, body, created_by, created_at) VALUES (?, 'ack', ?, ?, ?, ?) RETURNING id")
     .bind(s.org_id, s.id, msg, u.id, t).first<{ id: number }>();
   const paths = await downlink(env, s, `Vigilens HQ ${hhmm(t)}: ${msg}`);
@@ -248,7 +251,7 @@ route('POST', '/api/ops/staff/:id/ack', async (req, env, p) => {
     await env.DB.prepare('INSERT INTO deliveries (alert_id, staff_id, channel, status, detail, updated_at) VALUES (?,?,?,?,?,?)')
       .bind(a!.id, s.id, d.startsWith('SMS') ? 'sms' : 'sat', d.includes('error') || d.includes('no ') ? 'failed' : 'sent', d, t).run();
   }
-  await logEvent(env, s.org_id, s.id, 'ack', `${u.name} acknowledged ${s.name}. ${paths.length ? 'Sent by ' + paths.join('; ') : 'In-app only (no phone or satellite device on file)'}`);
+  await logEvent(env, s.org_id, s.id, 'ack', `${u.name} acknowledged ${s.name}${esc ? ` at escalation level ${esc.level}, ${esc.minutes} min after the alarm` : ''}. ${paths.length ? 'Sent by ' + paths.join('; ') : 'In-app only (no phone or satellite device on file)'}`);
   return json(env, { ok: true, paths });
 });
 
@@ -257,6 +260,7 @@ route('POST', '/api/ops/staff/:id/resolve', async (req, env, p) => {
   const b = await body(req);
   const s = await staffInOrg(env, Number(p.id), orgFor(u, b.org));
   await env.DB.prepare("UPDATE staff SET last_status='ok', sos_acked_at=NULL, last_sent_at=? WHERE id=?").bind(now(), s.id).run();
+  await closeAlarm(env, s.id);
   await logEvent(env, s.org_id, s.id, 'resolve', `${u.name} resolved ${s.name}'s incident${str(b.note) ? ': ' + str(b.note, 300) : ''}`);
   return json(env, { ok: true });
 });
@@ -599,6 +603,26 @@ route('GET', '/api/ingest/gateway/outbox', async (req, env, _p, url) => {
   return json(env, { alerts: r.results, board: b.results });
 });
 
+// ───────────────────────────── escalation matrix ─────────────────────────────
+route('GET', '/api/ops/escalation', async (req, env, _p, url) => {
+  const u = await requireUser(req, env);
+  const orgId = orgFor(u, url.searchParams.get('org'));
+  const custom = await env.DB.prepare('SELECT 1 FROM escalation_matrix WHERE org_id=? LIMIT 1').bind(orgId).first();
+  return json(env, { levels: await getMatrix(env, orgId), custom: !!custom, defaults: DEFAULT_MATRIX });
+});
+
+route('PUT', '/api/ops/escalation', async (req, env) => {
+  const u = await requireUser(req, env);
+  requireManager(u);
+  const b = await body(req);
+  const orgId = orgFor(u, b.org);
+  let levels;
+  try { levels = cleanMatrix(b.levels); } catch (e) { throw new HttpError(400, (e as Error).message); }
+  await saveMatrix(env, orgId, levels);
+  await logEvent(env, orgId, null, 'system', `${u.name} updated the SOS escalation matrix (${levels.length} levels: ${levels.map((l) => `L${l.level} ${l.title} +${l.afterMin} min`).join(', ')})`);
+  return json(env, { levels });
+});
+
 route('GET', '/api/health', async (_req, env) => json(env, { ok: true, time: now() }));
 
 // ───────────────────────────── scheduled escalation ─────────────────────────────
@@ -620,17 +644,9 @@ async function sweep(env: Env) {
     const phones = (o?.duty_phones || '').split(',').filter(Boolean);
     if (phones.length) await sendSms(env, phones, `VIGILENS: missed check-in — ${list.map((s) => `${s.name} (${s.base || '?'}, last ${hhmm(s.last_sent_at!)})`).join('; ')}`);
   }
-  // Unacknowledged SOS after 10 minutes: remind the duty officers once.
-  const sos = (await env.DB.prepare(
-    "SELECT s.* FROM staff s WHERE s.last_status='sos' AND s.sos_acked_at IS NULL AND s.last_contact_at < ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.staff_id=s.id AND e.kind='sos-reminder' AND e.created_at > s.last_contact_at)",
-  ).bind(t - 10 * 60000).all<StaffRow>()).results;
-  for (const s of sos) {
-    const o = await env.DB.prepare('SELECT duty_phones FROM orgs WHERE id=?').bind(s.org_id).first<{ duty_phones: string }>();
-    const phones = (o?.duty_phones || '').split(',').filter(Boolean);
-    const r = await sendSms(env, phones, `VIGILENS: SOS from ${s.name} still NOT acknowledged after 10 min. Open the ops console.`);
-    await logEvent(env, s.org_id, s.id, 'sos-reminder', `SOS unacknowledged for 10 min; duty officers reminded (${r.detail})`);
-  }
-  await env.DB.prepare('DELETE FROM sessions WHERE expires_at<?').bind(t).run();
+  // Unacknowledged SOS and help requests climb the organisation's escalation matrix.
+  await escalate(env);
+  await env.DB.prepare('DELETE FROM sessions WHERE expires_at<?').bind(t).run().catch(() => undefined);
 }
 
 // ───────────────────────────── entry points ─────────────────────────────
