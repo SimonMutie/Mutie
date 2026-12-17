@@ -3,6 +3,7 @@ import { all, first, run, nowIso } from "../db";
 import { newId } from "../ids";
 import { ensureStagingTable } from "../incidentStaging";
 import { notify } from "./notifications";
+import { addRemoteMedia } from "./incidentMedia";
 
 /**
  * The link between The Lens and Vigilens, the duty of care service (repo folder `vigilens/`, its own Worker and its
@@ -109,6 +110,25 @@ async function collectIncidents(env: Env): Promise<number> {
   return incidents.length;
 }
 
+/** Photos, videos and voice notes on field reports: listed against the report's review row (the files stay in Vigilens). */
+async function collectMedia(env: Env): Promise<number> {
+  const [since, after] = ((await getState(env, "vigilens_media_cursor")) || "0:0").split(":").map(Number);
+  const res = await vigilensFetch(env, `/api/lens/media?since=${since}&after=${after}`);
+  if (!res.ok) throw new Error(`Vigilens answered ${res.status}`);
+  const { media } = (await res.json()) as { media: { id: number; kind: string; mime: string; name: string; size: number; incidentId: number; linkedAt: number }[] };
+  if (!media.length) return 0;
+  let n = 0;
+  for (const m of media) {
+    const stg = await first<{ id: string }>(env.DB, `SELECT id FROM incident_staging WHERE dedupe_key = ?`, [`vigilens|${m.incidentId}`]);
+    if (!stg) continue;
+    await addRemoteMedia(env, `stg:${stg.id}`, `vg:${m.id}`, m);
+    n++;
+  }
+  const last = media[media.length - 1];
+  await setState(env, "vigilens_media_cursor", `${last.linkedAt}:${last.id}`);
+  return n;
+}
+
 interface UrgentEvent { id: number; kind: string; detail: string; created_at: number; lens_client_id: string | null; org: string }
 const TITLE: Record<string, string> = {
   sos: "SOS — Duty of Care", help: "Help requested — Duty of Care", missed: "Missed check-in — Duty of Care",
@@ -148,6 +168,11 @@ export async function syncDutyOfCare(env: Env): Promise<void> {
     if (n) console.log(`[duty-of-care] staged ${n} field reports for review`);
   } catch (err) {
     console.error("[duty-of-care] field report collection failed", err);
+  }
+  try {
+    await collectMedia(env);
+  } catch (err) {
+    console.error("[duty-of-care] field report media collection failed", err);
   }
   try {
     await collectUrgent(env);
