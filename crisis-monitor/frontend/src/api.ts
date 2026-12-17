@@ -3106,6 +3106,7 @@ export const api = {
   unshareElection: (id: string) => req<{ ok: boolean }>(`/api/election-reports/${id}/share`, { method: "DELETE" }),
   /** The copy of the report drawn for editing on the page itself (admins). */
   assessmentForEditing: (id: string) => req<{ editHtml: string | null }>(`/api/periodic-reports/${id}?edit=1`),
+  assessmentAddSection: (id: string, body: { prompt: string; mode: "analysis" | "infographic" | "both" }) => req<{ ok: boolean; section: string }>(`/api/periodic-reports/${id}/sections`, { method: "POST", body: JSON.stringify(body) }),
   assessmentEdit: (id: string, edits: AssessmentEdits | AssessmentPageEdits) => req<{ ok: boolean; content: AssessmentContent; html: string }>(`/api/periodic-reports/${id}`, { method: "PUT", body: JSON.stringify(edits) }),
   shareAssessment: (id: string) => req<{ path: string }>(`/api/periodic-reports/${id}/share`, { method: "POST" }),
   unshareAssessment: (id: string) => req<{ ok: boolean }>(`/api/periodic-reports/${id}/share`, { method: "DELETE" }),
