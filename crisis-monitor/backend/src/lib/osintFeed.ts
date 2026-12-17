@@ -33,10 +33,13 @@ interface Feed {
   name: string;
   lean: string;
   bloc: Bloc;
-  /** An Africa-focused Telegram channel whose posts also go to the escalation pipeline as single-source claims. */
+  /** A regional channel (Africa-focused; since Dec 2026 also one focused on a country elsewhere, see `region`) whose
+   *  posts are stored, read a few channels at a time, and go to the escalation pipeline as single-source claims. */
   africa?: boolean;
+  /** For a regional channel outside Africa, the country it reports (lib/globalCoverage.ts). */
+  region?: string;
   /** Language of the posts, when not English. English posts are keyword-filtered before coding; others are not. */
-  lang?: "fr" | "pt" | "ar" | "am" | "ti" | "so" | "om" | "ru" | "sw" | "rn";
+  lang?: "fr" | "pt" | "ar" | "am" | "ti" | "so" | "om" | "ru" | "sw" | "rn" | "uk" | "es";
   /** True when a public preview of the channel was seen in search results on the day it was added. */
   seen?: boolean;
 }
@@ -110,6 +113,19 @@ const TELEGRAM_CHANNELS: Feed[] = [
   { handle: "SeraaTripoli", name: "Seraa Tripoli", lean: "Libya, Arabic; operator not established", bloc: "regional", africa: true, lang: "ar", seen: true },
   { handle: "AL24newschannel", name: "AL24 News", lean: "Algerian state-owned channel", bloc: "regional", africa: true, lang: "ar" },
   { handle: "MorNewsAr", name: "MorNewsAr", lean: "Morocco, Arabic; operator not established", bloc: "regional", africa: true, lang: "ar" },
+  // The rest of the world (18 Dec 2026, global coverage): channels that report one country's war first. Official
+  // channels of a party to a war are labelled as such; their posts are claims, never confirmation. A handle that
+  // turns out dead shows "no posts found" in the channel check and contributes nothing.
+  { handle: "kpszsu", name: "Air Force of Ukraine", lean: "Ukrainian Air Force command, a party to the war; air raid and strike reports, Ukrainian", bloc: "western", africa: true, region: "UA", lang: "uk" },
+  { handle: "DeepStateUA", name: "DeepState", lean: "Ukrainian front-line mapping project, Ukrainian", bloc: "western", africa: true, region: "UA", lang: "uk" },
+  { handle: "UkraineNow", name: "Ukraine NOW", lean: "Ukrainian government-linked news channel, English", bloc: "western", africa: true, region: "UA" },
+  { handle: "suspilnenews", name: "Suspilne News", lean: "Ukraine's public broadcaster, Ukrainian", bloc: "western", africa: true, region: "UA", lang: "uk" },
+  { handle: "ukrpravda_news", name: "Ukrainska Pravda", lean: "Ukrainian independent newsroom, Ukrainian", bloc: "western", africa: true, region: "UA", lang: "uk" },
+  { handle: "mod_russia", name: "Russian Ministry of Defence", lean: "Russian MoD, a party to the war; claims, Russian", bloc: "russian", africa: true, region: "RU", lang: "ru" },
+  { handle: "astrapress", name: "ASTRA", lean: "Independent Russian investigative outlet, Russian", bloc: "independent", africa: true, region: "RU", lang: "ru" },
+  { handle: "bazabazon", name: "Baza", lean: "Russian outlet close to the security services; incident scoops, Russian", bloc: "russian", africa: true, region: "RU", lang: "ru" },
+  { handle: "meduzalive", name: "Meduza", lean: "Independent Russian newsroom in exile, Russian", bloc: "independent", africa: true, region: "RU", lang: "ru" },
+  { handle: "nexta_live", name: "NEXTA Live", lean: "Belarusian opposition-run news channel, Russian", bloc: "western", africa: true, region: "BY", lang: "ru" },
   // Removed after the first live reading on 2026-11-16: KSUcountrywide, sahelintel2, sfaxalaan24 and AfricaWars had
   // not posted for about three years or more; sputnik_afrique and shahidalsudan showed no public preview.
   // Found by search on 2026-11-16. Each of these had a public preview page (t.me/s/<handle>) or an official link
