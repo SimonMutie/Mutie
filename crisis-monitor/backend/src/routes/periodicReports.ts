@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
-import { applyEdits, ensureReportTables, getReport, listReports, textsOf, writeReport, type ReportContent, type ReportEdits } from "../lib/periodicReport";
+import { addReportSection, applyEdits, ensureReportTables, getReport, learnedReportStructure, listReports, rewriteReportSections, textsOf, writeReport, type ReportContent, type ReportEdits } from "../lib/periodicReport";
 import { learn, recordRewrites, rewritesOf, setPrefs } from "../lib/houseStyle";
 import { reportHtml } from "../lib/reportPage";
 import { maptilerKey } from "../lib/basemap";
@@ -71,12 +71,13 @@ const editSchema = z.object({
   summary: z.array(z.object({ text: z.string().max(1500), target: z.string().max(160) })).max(14).optional(),
   overview: z.array(z.string().max(8000)).max(8).optional(),
   executiveSummary: z.array(z.string().max(8000)).max(5).optional(),
-  sectionOrder: z.array(z.string().max(20)).max(12).optional(),
+  sectionOrder: z.array(z.string().max(20)).max(30).optional(),
   paths: z.record(z.string().max(60), z.string().max(8000)).optional(),
   cycles: z.record(z.string().max(60), z.string().max(20)).optional(),
-  order: z.object({ sec: z.array(z.string().max(20)).max(12).optional(), art: z.array(z.string().max(40)).max(12).optional(), reg: z.array(z.string().max(120)).max(40).optional() }).optional(),
+  order: z.object({ sec: z.array(z.string().max(20)).max(30).optional(), art: z.array(z.string().max(40)).max(12).optional(), reg: z.array(z.string().max(120)).max(40).optional() }).optional(),
   dropped: z.array(z.string().max(40)).max(80).optional(),
   hidden: z.array(z.string().max(40)).max(40).optional(),
+  figs: z.record(z.string().max(80), z.object({ place: z.string().max(10), width: z.number() })).optional(),
   regionOrder: z.array(z.string().max(120)).max(40).optional(),
   neighbours: z.object({ title: z.string().max(300), paragraphs: z.array(z.string().max(8000)).max(5), reflections: z.array(z.string().max(2000)).max(5) }).nullable().optional(),
   domains: z.array(z.object({ domain: z.string().max(40), level: z.enum(["Severe", "Significant", "Moderate", "Negligible"]), trend: z.enum(["up", "steady", "down"]), note: z.string().max(1000) })).max(8).optional(),
@@ -86,6 +87,23 @@ const editSchema = z.object({
   indicators: z.array(z.string().max(800)).max(12).optional(),
   overall: level.optional(),
 });
+const addSectionSchema = z.object({ prompt: z.string().min(8).max(4000), mode: z.enum(["analysis", "infographic", "both"]).default("analysis") });
+/** Adds a section written from the analyst's prompt (a topic analysed, an infographic), before the outlook. */
+periodicReportsRouter.post("/:id/sections", requireAdmin, async (c) => {
+  const row = await getReport(c.env, c.req.param("id") ?? "");
+  if (!row?.content) return c.json({ error: "Report not found" }, 404);
+  const p = addSectionSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return c.json({ error: "Write what the section should cover (at least a few words)." }, 400);
+  try {
+    const next = await addReportSection(c.env, JSON.parse(row.content) as ReportContent, p.data.prompt, p.data.mode);
+    await c.env.DB.prepare("UPDATE periodic_reports SET content = ? WHERE id = ?").bind(JSON.stringify(next), row.id).run();
+    await setPrefs(c.env, learnedReportStructure(next)).catch(() => undefined);
+    return c.json({ ok: true, section: next.customSections!.at(-1)!.title });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+  }
+});
+
 /** The analyst's edits to the written parts; the figures, maps and incidents stay as measured. */
 periodicReportsRouter.put("/:id", requireAdmin, async (c) => {
   const row = await getReport(c.env, c.req.param("id") ?? "");
@@ -93,13 +111,18 @@ periodicReportsRouter.put("/:id", requireAdmin, async (c) => {
   const p = editSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? "Invalid edits" }, 400);
   const before = JSON.parse(row.content) as ReportContent;
-  const next = applyEdits(before, p.data as ReportEdits, c.get("userId"));
+  let next = applyEdits(before, p.data as ReportEdits, c.get("userId"));
+  // Prompted sections marked "rewrite from the prompt on save" are written again.
+  const rewrite = Object.entries(p.data.cycles ?? {}).filter(([k, v]) => /^customSections\.\d+\.rewrite$/.test(k) && v === "Yes").map(([k]) => Number(k.split(".")[1]));
+  if (rewrite.length) next = await rewriteReportSections(c.env, next, rewrite);
   const now = new Date().toISOString();
   await c.env.DB.prepare("UPDATE periodic_reports SET content = ?, edited_at = ?, edited_by = ? WHERE id = ?").bind(JSON.stringify(next), now, c.get("userId"), row.id).run();
   // The platform learns from the analyst's rewrites, and keeps the section order they chose for the next reports.
   const teach = async () => {
     const n = await recordRewrites(c.env, "analysis", `${next.countryName} ${next.kind === "week" ? "weekly" : "monthly"} ${next.from}`, rewritesOf(textsOf(before), textsOf(next)), c.get("userId"));
-    if (next.sectionOrder?.length && JSON.stringify(next.sectionOrder) !== JSON.stringify(before.sectionOrder)) await setPrefs(c.env, { sectionOrder: next.sectionOrder });
+    if (next.sectionOrder?.length && JSON.stringify(next.sectionOrder) !== JSON.stringify(before.sectionOrder)) await setPrefs(c.env, { sectionOrder: next.sectionOrder.filter((k) => !(next.customSections ?? []).some((cs) => cs.id === k)) });
+    // The structure for the next report: prompted sections, hidden sections, rewritten headings.
+    await setPrefs(c.env, learnedReportStructure(next));
     if (n) await learn(c.env);
   };
   try {
