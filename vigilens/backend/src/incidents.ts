@@ -3,6 +3,7 @@ import codebook from '../../shared/codebook.json';
 import { Env, StaffRow, now, logEvent, hhmm, normPhone } from './lib';
 import { sendSms } from './notify';
 import type { Channel } from './ingest';
+import { linkMedia } from './media';
 
 /**
  * Field incident reports: something a staff member saw, coded in The Lens's codebook on the phone and sent by any
@@ -44,6 +45,8 @@ export async function ingestIncident(env: Env, packet: string, channel: Channel,
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
   ).bind(staff.org_id, staff.id, inc.seq, inc.occurredAt, t, inc.lat, inc.lon, inc.tactic, inc.actor, inc.killed, inc.injured, inc.kidnapped, inc.details, channel, packet)
     .first<{ id: number }>();
+  // Photos, videos or voice notes the phone uploaded before the report itself got through.
+  await linkMedia(env, staff.id, inc.seq, inc.occurredAt, row!.id);
   // A report is also a sign of life, and its GPS fix is the reporter's latest known position.
   await env.DB.prepare('UPDATE staff SET last_contact_at=?, last_lat=COALESCE(?, last_lat), last_lon=COALESCE(?, last_lon) WHERE id=?')
     .bind(t, inc.lat, inc.lon, staff.id).run();
