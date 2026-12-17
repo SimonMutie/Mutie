@@ -81,6 +81,8 @@ export interface Env {
    *  relationship or API key — see the OSINT collection-scaling research
    *  report's "no new paid vendor" framing for why that mattered here. */
   AI: Ai;
+  /** Cloudflare Browser Rendering (wrangler.toml [browser]): the reports' PDFs, drawn by a real browser. */
+  BROWSER?: Fetcher;
   /** Producer binding for the "africa-wire-crawl" queue (created via the
    *  Cloudflare dashboard — see wrangler.toml), used by index.ts's
    *  scheduled() to fan the ~260-source Africa Wire crawl out across many
