@@ -4,6 +4,7 @@ import StagingScriptPanel from "./StagingScriptPanel";
 import { api, type IncidentRow, type ReviewExtras, type ReviewJob, type StagedIncident, type StagingBatch, type StagingStatus } from "../api";
 import ReviewCollectPanel from "./ReviewCollectPanel";
 import SheetGrid, { type SheetColumn, type SheetEdit } from "./SheetGrid";
+import IncidentMedia from "./IncidentMedia";
 
 type Row = IncidentRow & ReviewExtras;
 type Getter = (r: Row, it: StagedIncident) => string | number | null | undefined;
@@ -118,6 +119,7 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
   const [items, setItems] = useState<StagedIncident[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [mediaFor, setMediaFor] = useState<{ id: string; title: string } | null>(null);
   const [filter, setFilter] = useState<StagingStatus | "all">("all");
   const [country, setCountry] = useState<string>("all");
   /** A country collection being reviewed, instead of a day's batch. */
@@ -320,9 +322,11 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
           before: SOURCES_BEFORE,
           cell: (it) => {
             const list = it.row._sources?.length ? it.row._sources : it.source_url ? [{ url: it.source_url, name: it.source_domain ?? "link", grade: "", kind: "news" }] : [];
-            if (!list.length) return "—";
+            const files = <button title="Photos, video and voice notes" style={{ ...btn, padding: "1px 6px", marginRight: 4 }} onClick={() => setMediaFor({ id: it.id, title: [it.row.date, it.row.country, it.row.tactic || it.row.operation].filter(Boolean).join(" · ") })}>📎</button>;
+            if (!list.length) return <>{files}{it.source_domain === "Vigilens field report" ? "Field report" : "—"}</>;
             return (
               <span title={it.row.reliability ?? ""}>
+                {files}
                 {list.map((s, i) => (
                   <span key={s.url}>
                     {i > 0 && " · "}
@@ -337,6 +341,15 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
         }}
       />
       <StagingScriptPanel />
+      {mediaFor && (
+        <div role="dialog" aria-label="Files on this report" onClick={() => setMediaFor(null)} style={{ position: "fixed", inset: 0, zIndex: 9000, background: "rgba(0,0,0,.45)", display: "grid", placeItems: "center", padding: 16 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: "min(760px, 96vw)", maxHeight: "88vh", overflow: "auto", background: "var(--panel, #fff)", borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}><b style={{ flex: 1 }}>{mediaFor.title || "Report"}</b><button style={btn} onClick={() => setMediaFor(null)}>Close</button></div>
+            <IncidentMedia staging={mediaFor.id} canEdit title="Photos, video and voice notes on this report" />
+            <span style={{ fontSize: 12, color: "#666" }}>Files stay with the incident when it is pushed to the database.</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
