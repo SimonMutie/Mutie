@@ -1,3 +1,4 @@
+import { GLOBAL_LATIN_STEMS, GLOBAL_SCRIPT_WORDS } from "./globalCoverage";
 import { candidatePriority, isCandidateText } from "./escalationKeywords";
 import { aiSettingsNow } from "./aiSettings";
 import { gateWords, stemsRegExp } from "./incidentKeywords";
@@ -164,8 +165,11 @@ const NON_LATIN = [
   "ህልቂት", "ተኣሲሩ", "ተኣሲሮም", "ወራሪ", "ተሃሪሙ", "ዕግርግር", "ሓይልታት", "ምክልኻል", "ተወጊኡ", "ተወጊኦም", "ዝተቐትሉ", "ተጨፍጭ", "ጭፍጨፋ", "ተኮሰ",
 ];
 
+// The rest of the world's languages (lib/globalCoverage.ts): Cyrillic, Persian, Urdu, Hindi, Bengali, Thai, Chinese.
+NON_LATIN.push(...GLOBAL_SCRIPT_WORDS);
+
 const escape = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[ -]/g, "[\\s-]*").replace(/['’]/g, "['’]?");
-const ALL = [...new Set(Object.values(STEMS).flat().map((s) => s.toLowerCase()))].sort((a, b) => b.length - a.length);
+const ALL = [...new Set([...Object.values(STEMS).flat(), ...GLOBAL_LATIN_STEMS].map((s) => s.toLowerCase()))].sort((a, b) => b.length - a.length);
 /** A stem at the start of a word, the rest of the word free ("kill" → killed, killings); a word ending in "$" is
  *  matched only whole, where its stem would catch unrelated words ("rob" → Robert, "die" → diesel, "mort" →
  *  mortgage). */
@@ -196,7 +200,7 @@ function extraWords(): RegExp | null {
 export function titleIsRelevant(title: string | null | undefined): boolean {
   const t = (title ?? "").trim();
   if (!t) return false;
-  return STEM_RE.test(t) || LIBRARY_RE.test(t) || NON_LATIN.some((w) => t.includes(w)) || isCandidateText(t) || candidatePriority(t) > 0 || taxonomyGate(t) || !!extraWords()?.test(t);
+  return STEM_RE.test(t) || LIBRARY_RE.test(t) || NON_LATIN.some((w) => t.includes(w) || t.toLowerCase().includes(w)) || isCandidateText(t) || candidatePriority(t) > 0 || taxonomyGate(t) || !!extraWords()?.test(t);
 }
 
 /** What an item is judged by: its headline and the start of its text (a feed's summary, or a post's opening).
