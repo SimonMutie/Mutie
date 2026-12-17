@@ -29,7 +29,14 @@ export interface StyleGuide {
   guide: string;
   prefs: { sectionOrder?: string[]; electionOrder?: string[];
   /** The analyst's election section order under the layout of 15 December 2026. */
-  electionOrder2?: string[]; electionRejected?: string[] };
+  electionOrder2?: string[]; electionRejected?: string[];
+  /**
+   * The structure learned from the analyst's last edited report, for the next one (16 Dec 2026): the sections they
+   * added from a prompt (written again for the new period), the sections they hid, the headings they rewrote; for the
+   * election analysis and for the weekly and monthly reports.
+   */
+  electionCustom?: { prompt: string; mode: string }[]; electionHidden?: string[]; electionHeadings?: Record<string, { kicker?: string; title?: string; lead?: string }>;
+  reportCustom?: { prompt: string; mode: string }[]; reportHidden?: string[]; reportHeadings?: Record<string, { kicker?: string; title?: string; lead?: string }> };
   updated_at: string | null;
   learned_from: { edits: number; articles: number };
 }
