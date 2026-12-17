@@ -1,0 +1,5 @@
+{
+  "_comment": "Global coverage beyond Africa and the Middle East (lib/globalCoverage.ts). Tier 1: active armed conflict or severe organised violence, collected in full; tier 2: elevated risk, collected in grouped searches; every other country: watched with a few broad searches. Read by scripts/buildGlobalGeo.mjs (place density) and by the collection.",
+  "tier1": ["UA", "RU", "MM", "AF", "PK", "IN", "BD", "HT", "MX", "CO", "EC", "VE", "PH", "PG"],
+  "tier2": ["BY", "MD", "GE", "AM", "AZ", "RS", "XK", "BA", "KZ", "KG", "TJ", "UZ", "TM", "NP", "LK", "TH", "ID", "KH", "CN", "KP", "TW", "BR", "PE", "BO", "GT", "HN", "SV", "NI", "JM", "TT", "CL", "AR", "CU", "DO", "PY", "SB", "MK", "GR", "CY"]
+}
