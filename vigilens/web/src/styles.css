@@ -195,3 +195,12 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
 .f-hq .leaflet-container{font:inherit}
 @media (prefers-reduced-motion:reduce){.f-hq-band,.f-hq-where.danger{animation:none}}
 .f-hq-map.drawn{height:auto;aspect-ratio:320/220}
+/* Report attachments */
+.f-attach{display:flex;flex-direction:column;gap:8px}
+.f-attach-btns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.f-attach-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.f-attach-list li{display:flex;align-items:center;gap:10px;background:#20262b;border:1px solid #333a41;border-radius:10px;padding:6px 10px}
+.f-attach-list img{width:44px;height:44px;object-fit:cover;border-radius:6px;flex:none}
+.f-attach-ic{width:44px;height:44px;display:grid;place-items:center;font-size:24px;flex:none}
+.f-attach-list .f-small{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.f-rec{background:#7a1c17!important;border-color:#d1352b!important;color:#fff!important}
