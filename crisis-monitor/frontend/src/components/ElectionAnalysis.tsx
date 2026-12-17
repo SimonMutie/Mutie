@@ -344,7 +344,7 @@ export default function ElectionAnalysis({ isAdmin, onClose, onSwitch }: { isAdm
               onAdd={async (x) => {
                 const r = await api.electionAddIncident({ ...x, reportId: id });
                 if (r.html) setHtml(r.html);
-                return r.inReport ? "Added: this report's map, figures and log now include it, and so does the spotlight." : "Added to the spotlight's live map; its date is outside this report's period.";
+                return { id: r.incident?.id, message: r.inReport ? "Added: this report's map, figures and log now include it, and so does the spotlight." : "Added to the spotlight's live map; its date is outside this report's period." };
               }}
               onCancel={() => setAdding(false)}
             />
