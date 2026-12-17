@@ -3,6 +3,7 @@ import { Env, StaffRow, now, logEvent, hhmm, normPhone } from './lib';
 import { sendSms, sendSat } from './notify';
 import { ingestNotes, type NoteResult } from './board';
 import { ingestIncidents, type IncidentResult } from './incidents';
+import { startAlarm, closeAlarm } from './escalation';
 
 export type Channel = 'internet' | 'sms' | 'sat' | 'mesh' | 'email' | 'sms-plain' | 'voice' | 'p2p';
 export const CHANNEL_LABEL: Record<Channel, string> = {
@@ -16,11 +17,6 @@ export interface IngestResult {
   type?: MsgType;
   staffId?: number;
   error?: string;
-}
-
-async function orgDutyPhones(env: Env, orgId: number): Promise<string[]> {
-  const o = await env.DB.prepare('SELECT duty_phones FROM orgs WHERE id=?').bind(orgId).first<{ duty_phones: string }>();
-  return (o?.duty_phones || '').split(',').map((s) => normPhone(s.trim())).filter(Boolean);
 }
 
 /** Apply a decoded status to the database. Shared by packet and plain-keyword paths. */
@@ -69,12 +65,12 @@ async function applyStatus(
   await logEvent(env, staff.org_id, staff.id, newer && (st.type === 'sos' || st.type === 'help') ? st.type : st.type === 'ping' ? 'ping' : 'status',
     `${staff.name}: ${TYPE_LABEL[st.type]} via ${CHANNEL_LABEL[channel]}${where}${late}${newer ? '' : ' — older than current status, logged only'}`);
 
-  // Alert the duty officers by SMS for anything urgent — they may be on the road or the ops room may be offline.
+  // Anything urgent starts the escalation matrix: level 1 (the duty officers) is told by SMS at once — they may be on
+  // the road or the ops room may be offline — and the sweep climbs the ladder until someone acknowledges.
   if (newer && (st.type === 'sos' || st.type === 'help')) {
-    const duty = await orgDutyPhones(env, staff.org_id);
-    const loc = st.lat != null ? ` Loc ${st.lat.toFixed(4)},${st.lon!.toFixed(4)}` : ' No GPS fix.';
-    const r = await sendSms(env, duty, `VIGILENS ${st.type === 'sos' ? 'SOS' : 'HELP'}: ${staff.name} (${staff.base || 'no base'}) at ${hhmm(st.sentAt)} via ${CHANNEL_LABEL[channel]}.${loc}`);
-    await logEvent(env, staff.org_id, staff.id, 'system', `Duty officers notified by SMS: ${r.detail}`);
+    await startAlarm(env, { ...staff, last_lat: st.lat ?? staff.last_lat, last_lon: st.lon ?? staff.last_lon }, st.type);
+  } else if (newer && st.type === 'cancel') {
+    await closeAlarm(env, staff.id);
   }
   return { ok: true, seq: st.seq, type: st.type, staffId: staff.id };
 }
