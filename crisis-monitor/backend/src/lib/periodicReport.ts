@@ -1,4 +1,5 @@
 import { applySectionEdits } from "./editMode";
+import { cleanFigs, writeCustomSection, type CustomMode, type CustomSection, type FigLayout } from "./customSections";
 import type { Env } from "../bindings";
 import { newId } from "../ids";
 import { callStructured } from "./llm";
@@ -180,6 +181,10 @@ export interface ReportContent {
   log?: { day: string; region: string | null; place: string; category: string; tactic: string; deaths: number; details: string; url: string | null }[];
   /** The analyst's order of the movable sections (map, overview, stats, context, regions, neighbours, outlook). */
   sectionOrder?: string[];
+  /** Sections the analyst added from a prompt (lib/customSections.ts). */
+  customSections?: CustomSection[];
+  /** Where each figure sits in its text and how wide it is. */
+  figLayout?: FigLayout;
   /** Section headings rewritten by the analyst (kicker, title, lead by section id). */
   headings?: Record<string, { kicker?: string; title?: string; lead?: string }>;
   /** Sections the analyst deleted (left out of the page; restorable while editing). */
@@ -978,7 +983,7 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
   while (articles.length < 2)
     articles.push({ id: `a${articles.length + 1}`, kicker: "Analyst to write", title: "Strategic context to be written by the analyst", paragraphs: ["", "", ""], reflections: ["", "", ""], confidence: "Moderate", regions: [] });
 
-  return {
+  const content: ReportContent = {
     version: 1,
     kind,
     country: code,
@@ -1029,6 +1034,21 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
     edited: null,
     generatedAt: new Date().toISOString(),
   };
+  // The structure learned from the last edited report: hidden sections, rewritten headings, prompted sections
+  // written again for this period.
+  content.hiddenSections = guide?.prefs.reportHidden;
+  content.headings = guide?.prefs.reportHeadings;
+  const learned = guide?.prefs.reportCustom ?? [];
+  if (learned.length) {
+    const material = reportMaterial(content);
+    const secs: CustomSection[] = [];
+    for (const l of learned.slice(0, 6)) {
+      const cs = await writeCustomSection(env, { prompt: l.prompt, mode: (["analysis", "infographic", "both"].includes(l.mode) ? l.mode : "analysis") as CustomMode, material, house, style: STYLE, product: product(content) }).catch(() => null);
+      if (cs) secs.push(cs);
+    }
+    content.customSections = secs;
+  }
+  return content;
 }
 
 const chunk = <T,>(list: T[], n: number) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
@@ -1065,6 +1085,8 @@ export interface ReportEdits {
   dropped?: string[];
   /** Sections deleted on the page, by key (the full list at the time of saving). */
   hidden?: string[];
+  /** Figure places and widths, by figure id. */
+  figs?: Record<string, { place: string; width: number }>;
 }
 
 const SECTION_KEYS = ["map", "overview", "stats", "context", "regions", "neighbours", "outlook"];
@@ -1137,7 +1159,25 @@ function applyPageEdits(c: ReportContent, e: ReportEdits): ReportContent {
     return [...items].sort((a, b) => (pos.get(key(a)) ?? 999) - (pos.get(key(b)) ?? 999));
   };
   if (o.sec?.length) out.sectionOrder = o.sec.filter((k) => SECTION_KEYS.includes(k));
-  Object.assign(out, applySectionEdits(out, e, (id) => SECTION_KEYS.includes(id)));
+  Object.assign(out, applySectionEdits(out, e, (id) => SECTION_KEYS.includes(id) || (out.customSections ?? []).some((cs) => cs.id === id)));
+  // Prompted sections: their text and prompt (paths), their kind (cycle); figure places and widths.
+  if (out.customSections) {
+    out.customSections = out.customSections.map((cs) => ({ ...cs, paragraphs: [...cs.paragraphs] }));
+    for (const [path, raw] of Object.entries(e.paths ?? {})) {
+      const m = /^customSections\.(\d+)\.(prompt|paragraphs)(?:\.(\d+))?$/.exec(path);
+      const cs = m ? out.customSections[Number(m[1])] : undefined;
+      if (!cs) continue;
+      if (m![2] === "prompt") cs.prompt = String(raw).trim().slice(0, 4000);
+      else cs.paragraphs[Number(m![3])] = String(raw).trim().slice(0, 6000);
+    }
+    for (const [path, v] of Object.entries(e.cycles ?? {})) {
+      const m = /^customSections\.(\d+)\.mode$/.exec(path);
+      const cs = m ? out.customSections[Number(m[1])] : undefined;
+      if (cs && ["analysis", "infographic", "both"].includes(v)) cs.mode = v as CustomMode;
+    }
+    for (const cs of out.customSections) cs.paragraphs = cs.paragraphs.filter((p) => p && p.trim());
+  }
+  if (e.figs) out.figLayout = { ...(out.figLayout ?? {}), ...cleanFigs(e.figs) };
   if (e.dropped?.length) out.articles = out.articles.filter((a) => !e.dropped!.includes(a.id));
   out.articles = byOrder(out.articles, (a) => a.id, o.art);
   out.regions = byOrder(out.regions, (r) => r.name, o.reg);
@@ -1145,7 +1185,7 @@ function applyPageEdits(c: ReportContent, e: ReportEdits): ReportContent {
 }
 
 export function applyEdits(c: ReportContent, e: ReportEdits, by: string): ReportContent {
-  const out: ReportContent = e.paths || e.cycles || e.order || e.dropped || e.hidden ? applyPageEdits(c, e) : { ...c };
+  const out: ReportContent = e.paths || e.cycles || e.order || e.dropped || e.hidden || e.figs ? applyPageEdits(c, e) : { ...c };
   const t = (s: unknown, max = 6000) => (typeof s === "string" ? s.trim().slice(0, max) : "");
   if (e.title !== undefined) out.title = t(e.title, 200) || c.title;
   if (e.bluf !== undefined) out.bluf = t(e.bluf);
@@ -1204,4 +1244,52 @@ export function textsOf(c: ReportContent): Record<string, string> {
   (c.domains ?? []).forEach((d) => (out[`${d.domain} outlook`] = d.note));
   c.indicators.forEach((x, i) => (out[`indicator ${i + 1}`] = x));
   return out;
+}
+
+// ── Sections from the analyst's prompt ──────────────────────────────────
+
+/** Everything a prompted section can draw on: the report's own analysis, figures and incidents. */
+export function reportMaterial(c: ReportContent): string {
+  const st = c.stats as unknown as Record<string, unknown>;
+  return [
+    `${c.countryName} ${c.kind === "week" ? "weekly" : "monthly"} security assessment, ${c.from} to ${c.to}. Overall risk: ${c.overall}.`,
+    `HEADLINE: ${c.title}`,
+    `SUMMARY\n${(c.executiveSummary ?? []).join("\n")}`,
+    `KEY JUDGEMENTS\n${(c.keyJudgements ?? []).map((k) => `${k.text} (${k.confidence})`).join("\n")}`,
+    `ANALYSIS\n${c.articles.map((a) => `${a.title}: ${a.paragraphs.join(" ")}`).join("\n")}`,
+    `REGIONS\n${c.regions.map((r) => `${r.name} (${r.level}): ${r.headline}. ${r.note}`).join("\n")}`,
+    `FIGURES\n${JSON.stringify(st).slice(0, 8000)}`,
+    `INCIDENTS\n${c.incidents.map((i) => JSON.stringify(i).slice(0, 400)).join("\n")}`,
+    `OUTLOOK: ${c.outlook}`,
+  ].join("\n\n");
+}
+
+const product = (c: ReportContent) => `${c.countryName} ${c.kind === "week" ? "Weekly" : "Monthly"} Security Assessment`;
+
+export async function addReportSection(env: Env, c: ReportContent, prompt: string, mode: CustomMode): Promise<ReportContent> {
+  const house = await houseStyle(env, "analysis");
+  const cs = await writeCustomSection(env, { prompt, mode, material: reportMaterial(c), house, style: STYLE, product: product(c) });
+  return { ...c, customSections: [...(c.customSections ?? []), cs] };
+}
+
+export async function rewriteReportSections(env: Env, c: ReportContent, idx: number[]): Promise<ReportContent> {
+  if (!idx.length || !c.customSections?.length) return c;
+  const house = await houseStyle(env, "analysis");
+  const next = [...c.customSections];
+  for (const i of idx) {
+    const cs = next[i];
+    if (!cs?.prompt.trim()) continue;
+    next[i] = await writeCustomSection(env, { prompt: cs.prompt, mode: cs.mode, material: reportMaterial(c), house, style: STYLE, product: product(c), id: cs.id }).catch(() => cs);
+  }
+  return { ...c, customSections: next };
+}
+
+/** The structure of an edited report, for the next one. */
+export function learnedReportStructure(c: ReportContent) {
+  const hidden = new Set(c.hiddenSections ?? []);
+  return {
+    reportCustom: (c.customSections ?? []).filter((cs) => !hidden.has(cs.id) && cs.prompt.trim()).map((cs) => ({ prompt: cs.prompt, mode: cs.mode })),
+    reportHidden: [...hidden].filter((k) => SECTION_KEYS.includes(k)),
+    reportHeadings: Object.fromEntries(Object.entries(c.headings ?? {}).filter(([k]) => SECTION_KEYS.includes(k))),
+  };
 }
