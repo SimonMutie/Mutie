@@ -147,7 +147,7 @@ const FIXTURES: Fixture[] = recent<Fixture[]>([
     },
   },
   {
-    // GDELT geocoded this Ukraine story onto Africa. Must be rejected outright.
+    // GDELT geocoded this Ukraine story onto Africa. Since coverage went global it is coded — in Ukraine, not Africa.
     url: "https://gulf-news.example/ukraine-kharkiv-shelling",
     title: "Russian shelling hits Kharkiv as Istanbul talks stall",
     sourceCountry: "GDELT",
@@ -268,14 +268,14 @@ describe("escalation pipeline, end to end", () => {
     const status = await getPipelineStatus(env);
     expect(status.provider.provider).toBe("anthropic");
     const counts = Object.fromEntries(status.last24h.map((s) => [s.status, s.count]));
-    expect(counts.coded).toBe(4);
-    expect(counts.rejected).toBe(3);
+    expect(counts.coded).toBe(5);
+    expect(counts.rejected).toBe(2);
   });
 
   it("flags only incidents that are in the right country and at the right place", async () => {
     const incidents = await getFlaggedIncidents(env);
     const byCountry = incidents.map((i) => `${i.countryCode}:${i.locationLabel}`).sort();
-    expect(byCountry).toEqual(["ET:Mekelle, Tigray", "SO:Las Anod, Sool"]);
+    expect(byCountry).toEqual(["ET:Mekelle, Tigray", "SO:Las Anod, Sool", "UA:Kharkiv"]);
     for (const i of incidents) {
       // Every marker is inside the country it is attributed to.
       expect(isInOrNearCountry(i.countryCode, i.lat, i.lon), `${i.locationLabel}`).toBe(true);
@@ -338,7 +338,7 @@ describe("escalation pipeline, end to end", () => {
   it("records why each rejected article was rejected", async () => {
     const audit = await getAuditLog(env, { status: "rejected" });
     const reason = (frag: string) => audit.find((a) => a.url.includes(frag))?.rejectionReason;
-    expect(reason("ukraine-kharkiv")).toBe("outside_africa");
+    expect(reason("ukraine-kharkiv")).toBeUndefined();
     expect(reason("ghana-parliament")).toBe("not_security_related");
     expect(reason("security-outlook")).toBe("unverified");
   });
@@ -347,7 +347,7 @@ describe("escalation pipeline, end to end", () => {
     const alerts = db.prepare("SELECT * FROM alerts").all() as { id: string; title: string; geo_label: string; geo_lat: number; geo_lng: number; resolved_at: string | null; metric_snapshot: string; description: string }[];
     expect(alerts.find((a) => a.id === "legacy")!.resolved_at).not.toBeNull();
     const open = alerts.filter((a) => !a.resolved_at);
-    expect(open.map((a) => a.geo_label).sort()).toEqual(["Las Anod, Sool, Somalia", "Mekelle, Tigray, Ethiopia"]);
+    expect(open.map((a) => a.geo_label).sort()).toEqual(["Kharkiv, Ukraine", "Las Anod, Sool, Somalia", "Mekelle, Tigray, Ethiopia"]);
     for (const a of open) {
       const snap = JSON.parse(a.metric_snapshot) as { incidentId: string; criteriaMet: string[] };
       expect(snap.incidentId).toBeTruthy();
@@ -395,12 +395,12 @@ describe("escalation pipeline, end to end", () => {
     modelDown = false;
     await runEscalationPipeline(env);
     const after = db.prepare("SELECT status, COUNT(*) AS n FROM escalation_articles GROUP BY status").all() as { status: string; n: number }[];
-    expect(Object.fromEntries(after.map((r) => [r.status, r.n]))).toEqual({ coded: 4, rejected: 3 });
+    expect(Object.fromEntries(after.map((r) => [r.status, r.n]))).toEqual({ coded: 5, rejected: 2 });
     // Every first-pass coding has been replaced by a full reading.
     expect((db.prepare("SELECT COUNT(*) AS n FROM escalation_articles WHERE model = 'headline-rules'").get() as { n: number }).n).toBe(0);
     expect((db.prepare("SELECT COUNT(*) AS n FROM escalation_reports r JOIN escalation_articles a ON a.id = r.article_id WHERE a.text_basis = 'headline'").get() as { n: number }).n).toBe(0);
     const flagged = await getFlaggedIncidents(env);
-    expect(flagged.map((i) => i.countryCode).sort()).toEqual(["ET", "SO"]);
+    expect(flagged.map((i) => i.countryCode).sort()).toEqual(["ET", "SO", "UA"]);
     expect(flagged.every((i) => !i.preliminary && i.analystWritten)).toBe(true);
   });
 
@@ -416,8 +416,8 @@ describe("escalation pipeline, end to end", () => {
     await runEscalationPipeline(noKeyEnv);
     const status = await getPipelineStatus(noKeyEnv);
     expect(status.provider.provider).toBe("workers-ai");
-    expect(Object.fromEntries(status.last24h.map((s) => [s.status, s.count]))).toEqual({ coded: 4, rejected: 3 });
-    expect((await getFlaggedIncidents(noKeyEnv)).map((i) => `${i.countryCode}:${i.locationLabel}`).sort()).toEqual(["ET:Mekelle, Tigray", "SO:Las Anod, Sool"]);
+    expect(Object.fromEntries(status.last24h.map((s) => [s.status, s.count]))).toEqual({ coded: 5, rejected: 2 });
+    expect((await getFlaggedIncidents(noKeyEnv)).map((i) => `${i.countryCode}:${i.locationLabel}`).sort()).toEqual(["ET:Mekelle, Tigray", "SO:Las Anod, Sool", "UA:Kharkiv"]);
     expect(workersAiJsonModeCalls).toBeGreaterThan(0);
   });
 
