@@ -15,6 +15,7 @@ import { learnedTaxonomy, refreshLearnedTaxonomy } from "../lib/afrilensTaxonomy
 import { incidentInsertStatement, SIMPLE_INCIDENT_FIELDS } from "./incidents";
 import { advanceReview, cancelJob, fillPendingRows, getReviewSettings, isReviewCountry, listJobs, queueCountries, readsToday, reviewCountryName, saveReviewSettings } from "../lib/reviewCollector";
 import { AFRICA_GEO_COUNTRIES, MIDDLE_EAST_CODES } from "../lib/africaGeo";
+import { GLOBAL_CODES, coverageRegion } from "../lib/globalCoverage";
 
 export const incidentStagingRouter = new Hono<{ Bindings: Env; Variables: AuthedVariables }>();
 incidentStagingRouter.use("*", requireAuth, requireAdmin);
@@ -207,7 +208,9 @@ const CORE_FIELDS = new Set<string>([...SIMPLE_INCIDENT_FIELDS, "date", "time"])
 // ── Country-by-country collection (lib/reviewCollector.ts) ───────────────
 
 const reviewCountries = () =>
-  [...Object.keys(AFRICA_GEO_COUNTRIES), ...MIDDLE_EAST_CODES].map((code) => ({ code, name: reviewCountryName(code), region: MIDDLE_EAST_CODES.has(code) ? "Middle East" : "Africa" })).sort((a, b) => a.name.localeCompare(b.name));
+  [...new Set([...Object.keys(AFRICA_GEO_COUNTRIES), ...MIDDLE_EAST_CODES])]
+    .map((code) => ({ code, name: reviewCountryName(code), region: MIDDLE_EAST_CODES.has(code) ? "Middle East" : GLOBAL_CODES.has(code) ? coverageRegion(code) : "Africa" }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
 /** The collection queue, the daily settings and how much of today's reading allowance is used. */
 incidentStagingRouter.get("/review/jobs", async (c) => {
