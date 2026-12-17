@@ -23,6 +23,14 @@ vi.mock("../src/lib/llm", () => ({
         },
       };
     }
+    if (call.toolName === "write_report_section") {
+      const infographic = /an infographic \(figures first/.test(call.system);
+      return { provider: "t", model: "t", data: {
+        kicker: "Analyst request", title: infographic ? "Incidents by county" : "The tender dispute and credibility", lead: "What the material shows.",
+        paragraphs: ["The tender dispute has become a test of the commission's credibility.", "Opposition leaders tie it to the mass action threat."],
+        figures: [{ kind: "bars", title: "Incidents by county", unit: "incidents", source: "The Lens", items: [{ label: "Nairobi", value: 3 }, { label: "Kisumu", value: 2 }] }],
+      } };
+    }
     if (call.toolName === "place_electoral_developments") {
       const items = [...call.user.matchAll(/^#(\d+) (\d{4}-\d{2}-\d{2}) \(([^)]*)\) ([^\n]*)$/gm)];
       const incs = [...call.user.matchAll(/^E(\d+) (\d{4}-\d{2}-\d{2}) · ([^\n]*)$/gm)];
@@ -235,6 +243,27 @@ describe("election analysis", () => {
     expect(sec2Html).not.toContain("days to go");
     expect(electionHtml(sec2, { editable: true })).toMatch(/<section class="sec ctx edgone" data-move="sec:developments"/);
     expect(EDIT_SCRIPT).toContain("hidden:hidden");
+    // A section added from a prompt: written from the report, before the outlook, its figure set into the text.
+    const withCs = await R.addCustomSection(env, c, "An analysis of the IEBC tender dispute", "both");
+    const cs = withCs.customSections![0];
+    expect(cs.title).toBe("The tender dispute and credibility");
+    const csHtml = electionHtml(withCs);
+    expect(csHtml.indexOf(`id="${cs.id}"`)).toBeGreaterThan(csHtml.indexOf('id="developments"'));
+    expect(csHtml.indexOf(`id="${cs.id}"`)).toBeLessThan(csHtml.indexOf('id="outlook"'));
+    expect(csHtml).toContain(`data-fig="${cs.id}-f0" data-place="right"`);
+    const csEd = electionHtml(withCs, { editable: true });
+    for (const t of ['data-edit="customSections.0.prompt"', 'data-cycle="customSections.0.rewrite"', 'data-edit="customSections.0.paragraphs.0"']) expect(csEd).toContain(t);
+    const placed = R.applyElectionEdits(withCs, { figs: { [`${cs.id}-f0`]: { place: "left", width: 35 } }, cycles: { "customSections.0.mode": "infographic" } }, "t");
+    expect(placed.figLayout![`${cs.id}-f0`]).toEqual({ place: "left", width: 35 });
+    expect(placed.customSections![0].mode).toBe("infographic");
+    expect(electionHtml(placed)).toContain(`data-fig="${cs.id}-f0" data-place="left" style="--fw:35%"`);
+    const learned = R.learnedStructure({ ...placed, hiddenSections: ["timeline"], headings: { risk: { title: "Risk picture" } } });
+    expect(learned).toEqual({ electionCustom: [{ prompt: "An analysis of the IEBC tender dispute", mode: "infographic" }], electionHidden: ["timeline"], electionHeadings: { risk: { title: "Risk picture" } } });
+    const rewritten = await R.rewriteCustomSections(env, { ...placed, customSections: [{ ...placed.customSections![0], prompt: "An infographic of incidents by county" }] }, [0]);
+    expect(rewritten.customSections![0].title).toBe("Incidents by county");
+    expect(rewritten.customSections![0].id).toBe(cs.id);
+    writeFileSync("/tmp/rep/election-cs.html", csHtml);
+    writeFileSync("/tmp/rep/election-cs-edit.html", csEd);
     const firstArt = c.writeups[0]?.articles[0] ?? c.violence[0];
     const noArt = R.applyElectionEdits(c, { dropped: [firstArt.id] }, "t");
     expect(JSON.stringify(noArt)).not.toContain(`"id":"${firstArt.id}"`);
