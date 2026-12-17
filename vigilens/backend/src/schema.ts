@@ -56,6 +56,14 @@ const STATEMENTS = [
     details TEXT NOT NULL DEFAULT '', channels TEXT NOT NULL, packet TEXT NOT NULL, UNIQUE (staff_id, seq, occurred_at))`,
   `CREATE INDEX IF NOT EXISTS field_incidents_org ON field_incidents(org_id, id)`,
   `CREATE TABLE IF NOT EXISTS push_vapid (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_key TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  // SOS escalation matrix: per organisation, the ladder of who is told after how long without an acknowledgement.
+  `CREATE TABLE IF NOT EXISTS escalation_matrix (
+    org_id INTEGER NOT NULL, level INTEGER NOT NULL, after_min INTEGER NOT NULL, title TEXT NOT NULL, who TEXT NOT NULL DEFAULT '',
+    phones TEXT NOT NULL DEFAULT '', actions TEXT NOT NULL DEFAULT '', for_help INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (org_id, level))`,
+  // One open alarm (SOS or help) per person: when it started and how far up the ladder it has gone.
+  `CREATE TABLE IF NOT EXISTS alarm_state (
+    staff_id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, kind TEXT NOT NULL, started_at INTEGER NOT NULL, level INTEGER NOT NULL DEFAULT 1,
+    notified_at INTEGER, acked_at INTEGER)`,
   `CREATE TABLE IF NOT EXISTS push_subs (staff_id INTEGER PRIMARY KEY, sub TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
 ];
 
