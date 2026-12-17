@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { COUNTIES } from "../data/kenyaElection";
+import { api } from "../api";
+import { MediaPicker, PendingList, type PendingFile } from "./IncidentMedia";
 
 /**
  * Adds an incident the collection missed (backend POST /api/election-reports/incidents): into the curated store, so
@@ -24,7 +26,8 @@ export interface NewIncident {
   sourceUrl: string;
 }
 
-export default function ElectionIncidentForm({ onAdd, onCancel, dark = false }: { onAdd: (x: NewIncident) => Promise<string | void>; onCancel: () => void; dark?: boolean }) {
+export default function ElectionIncidentForm({ onAdd, onCancel, dark = false }: { onAdd: (x: NewIncident) => Promise<string | void | { message: string; id?: string }>; onCancel: () => void; dark?: boolean }) {
+  const [files, setFiles] = useState<PendingFile[]>([]);
   const [f, setF] = useState<NewIncident>({ day: new Date().toISOString().slice(0, 10), category: "abduction", county: "Nairobi", place: "", title: "", summary: "", deaths: 0, injured: 0, sourceUrl: "" });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -39,7 +42,12 @@ export default function ElectionIncidentForm({ onAdd, onCancel, dark = false }: 
     setMsg("");
     try {
       const r = await onAdd({ ...f, title: f.title.trim(), summary: f.summary.trim(), sourceUrl: f.sourceUrl.trim() });
-      setMsg(r || "Added. The map and figures now include it.");
+      const text = typeof r === "object" && r ? r.message : r;
+      const id = typeof r === "object" && r ? r.id : undefined;
+      let failed = 0;
+      if (id) for (const x of files) { try { await api.uploadIncidentMedia({ election: id }, x.blob, x.name); } catch { failed++; } URL.revokeObjectURL(x.url); }
+      setMsg((text || "Added. The map and figures now include it.") + (files.length && id ? (failed ? ` ${failed} file(s) did not upload.` : ` ${files.length} file(s) attached.`) : ""));
+      setFiles([]);
       setF({ ...f, place: "", title: "", summary: "", deaths: 0, injured: 0, sourceUrl: "" });
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
@@ -57,6 +65,11 @@ export default function ElectionIncidentForm({ onAdd, onCancel, dark = false }: 
       <label style={{ ...label, gridColumn: "span 4" }}>What happened<textarea value={f.summary} onChange={set("summary")} rows={2} placeholder="Who, what, where, by whom; facts as reported" style={{ ...field, resize: "vertical" }} /></label>
       <label style={label}>Killed<input type="number" min={0} value={f.deaths} onChange={set("deaths")} style={field} /></label>
       <label style={label}>Injured<input type="number" min={0} value={f.injured} onChange={set("injured")} style={field} /></label>
+      <div style={{ gridColumn: "1 / -1", display: "flex", flexDirection: "column", gap: 6 }}>
+        <span style={label}>Photos, video or a voice note (optional)</span>
+        <PendingList files={files} onRemove={(i) => setFiles((x) => { URL.revokeObjectURL(x[i].url); return x.filter((_, k) => k !== i); })} />
+        <MediaPicker onFiles={(fs, errs) => { setFiles((x) => [...x, ...fs].slice(0, 10)); if (errs.length) setMsg(errs.join(" · ")); }} />
+      </div>
       <div style={{ gridColumn: "1 / -1", display: "flex", gap: 10, alignItems: "center" }}>
         <button type="button" disabled={busy} onClick={() => void submit()} style={{ background: dark ? "rgba(212,175,55,0.16)" : "var(--text-primary)", color: dark ? "#f3d77a" : "var(--base)", border: dark ? "1px solid rgba(212,175,55,0.6)" : "none", borderRadius: 6, padding: "7px 14px", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>{busy ? "Adding…" : "Add incident"}</button>
         <button type="button" onClick={onCancel} style={{ background: "none", border: "none", color: dark ? "#9fb2c8" : "var(--text-muted)", cursor: "pointer", fontSize: 13, fontFamily: "inherit" }}>Close</button>
