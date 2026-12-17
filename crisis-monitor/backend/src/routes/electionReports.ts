@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
-import { addRiskMatrix, kpiNotes, setKpiNote, syncReports, withLiveRisk } from "../lib/electionReport";
+import { addCustomSection, addRiskMatrix, EL_SECTIONS, kpiNotes, learnedStructure, rewriteCustomSections, setKpiNote, syncReports, withLiveRisk } from "../lib/electionReport";
 import { addRiskPoint, approveAll, editMonthReading, editRiskPoint, removeRiskPoints, riskStatus, riskStep } from "../lib/electionRiskStore";
 import { addIncident, editIncidentField, EL_CATEGORIES, ensureIncidentStore, lastRefresh, refreshElectionIncidents, removeIncidents, seedStoreFromReports, storedIncidents, updateStoredIncidents, withIncident, type ElEvent } from "../lib/electionReport";
 import { applyElectionEdits, electionTexts, normaliseElection, ensureElectionReportTables, getElectionReport, lastWriteups, listElectionReports, writeElectionReport, type ElectionContent } from "../lib/electionReport";
@@ -179,6 +179,23 @@ electionReportsRouter.post("/run", requireAdmin, async (c) => {
   return c.json({ report: { id: row.id, status: row.status } });
 });
 
+const addSectionSchema = z.object({ prompt: z.string().min(8).max(4000), mode: z.enum(["analysis", "infographic", "both"]).default("analysis") });
+/** Adds a section written from the analyst's prompt (a topic analysed, an infographic), before the outlook. */
+electionReportsRouter.post("/:id/sections", requireAdmin, async (c) => {
+  const row = await getElectionReport(c.env, c.req.param("id") ?? "");
+  if (!row?.content) return c.json({ error: "Report not found" }, 404);
+  const p = addSectionSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return c.json({ error: "Write what the section should cover (at least a few words)." }, 400);
+  try {
+    const next = await addCustomSection(c.env, normaliseElection(JSON.parse(row.content) as ElectionContent), p.data.prompt, p.data.mode);
+    await c.env.DB.prepare("UPDATE election_reports SET content = ? WHERE id = ?").bind(JSON.stringify(next), row.id).run();
+    await setPrefs(c.env, learnedStructure(next)).catch(() => undefined);
+    return c.json({ ok: true, section: next.customSections!.at(-1)!.title });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 502);
+  }
+});
+
 /** Builds the Electoral Risk Observatory for a report (one written before it existed, or again for a fresh reading). */
 electionReportsRouter.post("/:id/risk-matrix", requireAdmin, async (c) => {
   const row = await getElectionReport(c.env, c.req.param("id") ?? "");
@@ -195,6 +212,7 @@ const editSchema = z.object({
   order: z.object({ sec: z.array(z.string().max(20)).max(30).optional(), art: z.array(z.string().max(40)).max(80).optional() }).optional(),
   dropped: z.array(z.string().max(40)).max(80).optional(),
   hidden: z.array(z.string().max(40)).max(40).optional(),
+  figs: z.record(z.string().max(80), z.object({ place: z.string().max(10), width: z.number() })).optional(),
   removed: z.array(z.string().max(40)).max(500).optional(),
 });
 electionReportsRouter.put("/:id", requireAdmin, async (c) => {
@@ -207,8 +225,11 @@ electionReportsRouter.put("/:id", requireAdmin, async (c) => {
   const risk = await applyRiskEdits(c.env, p.data);
   p.data.removed = p.data.removed?.filter((x) => !x.startsWith("rp:"));
   const before = JSON.parse(row.content) as ElectionContent;
-  const next = applyElectionEdits(before, p.data, c.get("userId"));
+  let next = applyElectionEdits(before, p.data, c.get("userId"));
   void risk;
+  // Prompted sections marked "rewrite from the prompt on save" are written again (from the edited prompt).
+  const rewrite = Object.entries(p.data.cycles ?? {}).filter(([k, v]) => /^customSections\.\d+\.rewrite$/.test(k) && v === "Yes").map(([k]) => Number(k.split(".")[1]));
+  if (rewrite.length) next = await rewriteCustomSections(c.env, next, rewrite);
   await c.env.DB.prepare("UPDATE election_reports SET content = ?, edited_at = ?, edited_by = ? WHERE id = ?").bind(JSON.stringify(next), new Date().toISOString(), c.get("userId"), row.id).run();
   // Removed from the report: removed from the store too, so the spotlight and later reports leave them out; and the
   // incidents corrected in it are corrected in the store.
@@ -221,7 +242,10 @@ electionReportsRouter.put("/:id", requireAdmin, async (c) => {
   // The platform learns from the analyst's rewrites, and keeps the section order for the next analysis.
   const teach = async () => {
     const n = await recordRewrites(c.env, "election", `Election analysis ${next.to}`, rewritesOf(electionTexts(before), electionTexts(next)), c.get("userId"));
-    if (next.sectionOrder?.length && JSON.stringify(next.sectionOrder) !== JSON.stringify(before.sectionOrder)) await setPrefs(c.env, { electionOrder2: next.sectionOrder.filter((k) => !/^w\d+$/.test(k)) });
+    // The order with the standard sections only: prompted sections and write-ups are placed by their own rules.
+    if (next.sectionOrder?.length && JSON.stringify(next.sectionOrder) !== JSON.stringify(before.sectionOrder)) await setPrefs(c.env, { electionOrder2: next.sectionOrder.filter((k) => EL_SECTIONS.includes(k)) });
+    // The structure for the next report: the prompted sections, the hidden sections, the rewritten headings.
+    await setPrefs(c.env, learnedStructure(next));
     // The incidents removed teach the curation what to leave out next time (the latest 60).
     const gone = before.events.filter((e) => p.data.removed?.includes(e.id)).map((e) => `${e.title} — ${e.summary}`.slice(0, 220));
     if (gone.length) {
