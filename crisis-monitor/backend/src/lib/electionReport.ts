@@ -1,4 +1,5 @@
 import { applySectionEdits } from "./editMode";
+import { cleanFigs, writeCustomSection, type CustomMode, type CustomSection, type FigLayout } from "./customSections";
 import type { Env } from "../bindings";
 import { newId } from "../ids";
 import { callStructured } from "./llm";
@@ -174,6 +175,10 @@ export interface ElectionContent {
   /** The Electoral Risk Observatory (lib/electionRisk.ts); absent in reports written before 15 December 2026. */
   riskMatrix?: RiskMatrix | null;
   sectionOrder?: string[];
+  /** Sections the analyst added from a prompt (lib/customSections.ts). */
+  customSections?: CustomSection[];
+  /** Where each figure sits in its text and how wide it is, as the analyst set it. */
+  figLayout?: FigLayout;
   /** Section headings rewritten by the analyst (kicker, title, lead by section id). */
   headings?: Record<string, { kicker?: string; title?: string; lead?: string }>;
   /** Sections the analyst deleted (left out of the page; restorable while editing). */
@@ -1103,7 +1108,7 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
     return { code: h.code, county: h.name, level: h.level, headline: clean(n?.headline).slice(0, 160), note: clean(n?.note) };
   });
   const level = (EL_LEVELS as readonly string[]).includes(w?.risk ?? "") ? (w!.risk as ElLevel) : stats.violent >= 25 || stats.deaths >= 10 ? "High" : stats.events ? "Elevated" : "Moderate";
-  return {
+  const content: ElectionContent = {
     version: 1,
     country: "KE",
     countryName: "Kenya",
@@ -1130,8 +1135,22 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
     riskMatrix,
     sectionOrder: guide?.prefs.electionOrder2,
     layout: guide?.prefs.electionOrder2 ? 2 : undefined,
+    hiddenSections: guide?.prefs.electionHidden,
+    headings: guide?.prefs.electionHeadings,
     edited: null,
   };
+  // The sections the analyst added from prompts to the last report are written again for this period.
+  const learned = guide?.prefs.electionCustom ?? [];
+  if (learned.length) {
+    const material = await electionMaterial(env, content).catch(() => "");
+    const secs: CustomSection[] = [];
+    for (const l of learned.slice(0, 6)) {
+      const cs = await writeCustomSection(env, { prompt: l.prompt, mode: (["analysis", "infographic", "both"].includes(l.mode) ? l.mode : "analysis") as CustomMode, material, house, style: STYLE, product: "Kenya 2027 election analysis" }).catch(() => null);
+      if (cs) secs.push(cs);
+    }
+    content.customSections = secs;
+  }
+  return content;
 }
 
 /**
@@ -1143,6 +1162,57 @@ export async function observatoryPoints(env: Env, from: string, to: string, even
   await refreshRiskPoints(env, { from: start, to, max: 60 }).catch((err) => console.error("[election-risk] refresh failed", err));
   const earlier = start < from ? await storedIncidents(env, start, shift(from, -1)) : [];
   return resolvePoints(env, start, to, [...earlier, ...events]);
+}
+
+/** Everything a prompted section can draw on: the report itself and the period's coverage. */
+export async function electionMaterial(env: Env, c: ElectionContent): Promise<string> {
+  const coverage = await developmentsMaterial(env, c.from, c.to).catch(() => [] as string[]);
+  const lines = [
+    `KENYA 2027 GENERAL ELECTION ANALYSIS, ${c.from} to ${c.to}. Polling day ${c.electionDay}.`,
+    `HEADLINE: ${c.title}`,
+    `EXECUTIVE SUMMARY\n${c.executiveSummary.join("\n")}`,
+    `INCIDENTS OF POLITICAL VIOLENCE AND INCITEMENT (${c.events.length}; ${c.stats.deaths} dead, ${c.stats.injured} injured)\n${c.events.map((e) => `${e.day} · ${e.county ?? "county not stated"} · ${EL_STYLE[e.category]?.label ?? e.category} · ${e.actor} → ${e.target}${e.deaths ? ` · ${e.deaths} dead` : ""}${e.injured ? ` · ${e.injured} injured` : ""} · ${e.title}: ${e.summary}`).join("\n")}`,
+    `HOTSPOT COUNTIES: ${c.hotspots.map((x) => `${x.county} (${x.level}): ${x.headline}`).join("; ")}`,
+    `KEY DEVELOPMENTS (analysis)\n${c.developments.map((a) => `${a.title}: ${a.paragraphs.join(" ")}`).join("\n")}`,
+    `VIOLENCE ANALYSIS\n${c.violence.map((a) => `${a.title}: ${a.paragraphs.join(" ")}`).join("\n")}`,
+    `THE ANALYST'S WRITE-UPS\n${c.writeups.map((w) => `== ${w.heading}\n${w.intro.join("\n")}\n${w.articles.map((a) => `-- ${a.title}\n${a.paragraphs.join("\n")}`).join("\n")}`).join("\n")}`,
+    `ELECTORAL CALENDAR\n${c.timeline.map((m) => `${m.when}: ${m.label} (${m.phase}) ${m.detail}`).join("\n")}`,
+    c.riskMatrix ? `RISK REGISTER\n${c.riskMatrix.register.map((r) => `${r.risk}: L${r.likelihood} x I${r.impact}, ${r.trajectory}: ${r.note}`).join("\n")}` : "",
+    `OUTLOOK: ${c.outlook}`,
+    `THE PERIOD'S ELECTION COVERAGE\n${coverage.join("\n")}`,
+  ];
+  return lines.filter(Boolean).join("\n\n");
+}
+
+/** Adds a section written from the analyst's prompt (before the outlook; it can be moved like any other). */
+export async function addCustomSection(env: Env, c: ElectionContent, prompt: string, mode: CustomMode): Promise<ElectionContent> {
+  const [material, house] = await Promise.all([electionMaterial(env, c), houseStyle(env, "election")]);
+  const cs = await writeCustomSection(env, { prompt, mode, material, house, style: STYLE, product: "Kenya 2027 election analysis" });
+  return { ...c, customSections: [...(c.customSections ?? []), cs] };
+}
+
+/** Rewrites the prompted sections at these positions from their (possibly edited) prompts. */
+export async function rewriteCustomSections(env: Env, c: ElectionContent, idx: number[]): Promise<ElectionContent> {
+  if (!idx.length || !c.customSections?.length) return c;
+  const [material, house] = await Promise.all([electionMaterial(env, c), houseStyle(env, "election")]);
+  const next = [...c.customSections];
+  for (const i of idx) {
+    const cs = next[i];
+    if (!cs?.prompt.trim()) continue;
+    next[i] = await writeCustomSection(env, { prompt: cs.prompt, mode: cs.mode, material, house, style: STYLE, product: "Kenya 2027 election analysis", id: cs.id }).catch(() => cs);
+  }
+  return { ...c, customSections: next };
+}
+
+/** The structure of an edited report, kept for the next one: its prompted sections, hidden sections and headings. */
+export function learnedStructure(c: ElectionContent) {
+  const standard = (k: string) => EL_SECTIONS.includes(k);
+  const hidden = new Set(c.hiddenSections ?? []);
+  return {
+    electionCustom: (c.customSections ?? []).filter((cs) => !hidden.has(cs.id) && cs.prompt.trim()).map((cs) => ({ prompt: cs.prompt, mode: cs.mode })),
+    electionHidden: [...hidden].filter(standard),
+    electionHeadings: Object.fromEntries(Object.entries(c.headings ?? {}).filter(([k]) => standard(k))),
+  };
 }
 
 /** A report with its risk quadrant drawn from the store as it stands, and each month's reading. */
@@ -1251,7 +1321,7 @@ export const EL_SECTIONS = ["timeline", "violence", "risk", "hotspots", "writeup
  * What the analyst typed, changed and moved on the page: a text at a path is set only where the content already
  * holds a text (or a list of texts); emptied paragraphs and bullets go.
  */
-export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<string, string>; cycles?: Record<string, string>; order?: { sec?: string[]; art?: string[] }; removed?: string[]; dropped?: string[]; hidden?: string[] }, by: string): ElectionContent {
+export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<string, string>; cycles?: Record<string, string>; order?: { sec?: string[]; art?: string[] }; removed?: string[]; dropped?: string[]; hidden?: string[]; figs?: Record<string, { place: string; width: number }> }, by: string): ElectionContent {
   let out = structuredClone(normaliseElection(c)) as ElectionContent;
   // Incidents the analyst removed: gone from the map, the figures, the hotspots and the log.
   if (e.removed?.length) {
@@ -1260,7 +1330,7 @@ export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<strin
     if (out.riskMatrix) out.riskMatrix = withoutIncidents(out.riskMatrix, e.removed);
     out = recount(out);
   }
-  const isText = new Set(["title", "executiveSummary", "riskNote", "outlook", "indicators", "violence", "developments", "hotspots", "writeups", "timeline", "riskMatrix"]);
+  const isText = new Set(["title", "executiveSummary", "riskNote", "outlook", "indicators", "violence", "developments", "hotspots", "writeups", "timeline", "riskMatrix", "customSections"]);
   // Incidents corrected on the page: events.<id>.<field>.
   let touched = false;
   for (const [path, raw] of [...Object.entries(e.paths ?? {}), ...Object.entries(e.cycles ?? {})]) {
@@ -1306,7 +1376,16 @@ export function applyElectionEdits(c: ElectionContent, e: { paths?: Record<strin
     for (const a of s.articles) a.paragraphs = keep(a.paragraphs);
   }
   // Section headings rewritten and sections deleted on the page.
-  out = applySectionEdits(out, e, (id) => EL_SECTIONS.includes(id) || id === "hotspots" || /^w\d+$/.test(id) || out.writeups.some((w) => w.id === id));
+  out = applySectionEdits(out, e, (id) => EL_SECTIONS.includes(id) || id === "hotspots" || /^w\d+$/.test(id) || out.writeups.some((w) => w.id === id) || (out.customSections ?? []).some((cs) => cs.id === id));
+  // A prompted section's kind (analysis, infographic, both); rewriting it from its prompt is the route's (it needs the AI).
+  for (const [path, v] of Object.entries(e.cycles ?? {})) {
+    const m = /^customSections\.(\d+)\.mode$/.exec(path);
+    const cs = m ? out.customSections?.[Number(m[1])] : undefined;
+    if (cs && ["analysis", "infographic", "both"].includes(v)) cs.mode = v as CustomSection["mode"];
+  }
+  if (out.customSections) for (const cs of out.customSections) cs.paragraphs = cs.paragraphs.filter((p) => p.trim());
+  // Where each figure sits and how wide it is.
+  if (e.figs) out.figLayout = { ...(out.figLayout ?? {}), ...cleanFigs(e.figs) };
   // Articles the analyst deleted on the page.
   if (e.dropped?.length) {
     const gone = new Set(e.dropped);
