@@ -131,7 +131,7 @@ export default function ReviewCollectPanel({ onNewRows, onView, viewing }: { onN
       ))}
       <select value="" onChange={(e) => e.target.value && set([...value, e.target.value])} style={{ padding: 4 }}>
         <option value="">{placeholder}</option>
-        {["Africa", "Middle East"].map((region) => (
+        {["Africa", "Middle East", ...[...new Set((queue?.countries ?? []).map((c) => c.region))].filter((r) => r !== "Africa" && r !== "Middle East").sort()].map((region) => (
           <optgroup key={region} label={region}>
             {queue?.countries.filter((c) => c.region === region && !value.includes(c.code)).map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
           </optgroup>
