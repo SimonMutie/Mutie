@@ -7,6 +7,7 @@ import {
 } from "./dutyApi";
 import "./duty.css";
 import PlacePicker, { type AlertPlace } from "./PlacePicker";
+import { EscalationTab, AlarmLadder, alarmLine } from "./EscalationMatrix";
 
 /**
  * Duty of Care: the duty officers' console for Vigilens, the field app that keeps check-ins, SOS, a team board and
@@ -15,8 +16,8 @@ import PlacePicker, { type AlertPlace } from "./PlacePicker";
  * organisation (Lens admins can switch between organisations).
  */
 
-type Tab = "live" | "exposure" | "reports" | "board" | "staff" | "alerts" | "settings";
-const TABS: [Tab, string][] = [["live", "Live"], ["exposure", "Near escalations"], ["reports", "Field reports"], ["board", "Team board"], ["staff", "Staff"], ["alerts", "Alerts sent"], ["settings", "Settings"]];
+type Tab = "live" | "exposure" | "reports" | "board" | "staff" | "alerts" | "escalation" | "settings";
+const TABS: [Tab, string][] = [["live", "Live"], ["exposure", "Near escalations"], ["reports", "Field reports"], ["board", "Team board"], ["staff", "Staff"], ["alerts", "Alerts sent"], ["escalation", "Escalation matrix"], ["settings", "Settings"]];
 
 export default function DutyOfCareView({ user }: { user: AuthUser }) {
   const [connected, setConnected] = useState<boolean | null>(null);
@@ -85,6 +86,7 @@ export default function DutyOfCareView({ user }: { user: AuthUser }) {
               : tab === "board" ? <BoardTab org={ov.org} readOnly={readOnly} canManage={canManage} />
                 : tab === "staff" ? <StaffTab ov={ov} refresh={refresh} canManage={canManage} />
                   : tab === "alerts" ? <AlertsTab orgId={ov.org.id} />
+                    : tab === "escalation" ? <EscalationTab orgId={ov.org.id} canManage={canManage} />
                     : <SettingsTab ov={ov} isAdmin={user.role === "admin"} onChange={() => { void refresh(); void loadOrgs(); }} />
       )}
     </div>
@@ -134,7 +136,7 @@ function Live({ ov, selected, setSelected, refresh, readOnly }: { ov: DutyOvervi
         <div className="duty-mapcard"><DutyMap staff={ov.staff} selected={selected} onSelect={onSelect} basemap={basemap} trails={ov.trails} reports={ov.reports} /></div>
       </section>
       <aside className="duty-side">
-        {sel && <Detail s={sel} orgId={ov.org.id} onClose={() => setSelected(null)} onChange={refresh} readOnly={readOnly} />}
+        {sel && <Detail s={sel} ov={ov} orgId={ov.org.id} onClose={() => setSelected(null)} onChange={refresh} readOnly={readOnly} />}
         <div className="duty-card">
           <h3>People</h3>
           {!sorted.length && <p className="duty-muted">No one added yet. Add staff under Staff, then give each their enrollment code.</p>}
@@ -143,7 +145,7 @@ function Live({ ov, selected, setSelected, refresh, readOnly }: { ov: DutyOvervi
               <li key={s.id} className={s.id === selected ? "sel" : ""}>
                 <button className="duty-person" onClick={() => setSelected(s.id)}>
                   <i style={{ background: STATUS_COLOR[s.status] }} />
-                  <span><b>{s.name}</b><small>{s.base || "—"} · {STATUS_LABEL[s.status]} · {ago(s.lastSentAt, ov.serverTime)}</small></span>
+                  <span><b>{s.name}</b><small>{s.base || "—"} · {STATUS_LABEL[s.status]} · {ago(s.lastSentAt, ov.serverTime)}</small>{(s.status === "sos" || s.status === "help") && ov.escalation?.alarms[s.id] && <small className="esc-line">{alarmLine(ov.escalation.alarms[s.id], ov.serverTime)}</small>}</span>
                 </button>
                 {!readOnly && (s.status === "sos" || s.status === "help") && !s.sosAckedAt && <AckButton s={s} orgId={ov.org.id} onDone={refresh} />}
               </li>
@@ -168,7 +170,7 @@ function AckButton({ s, orgId, onDone }: { s: DutyStaff; orgId: number; onDone: 
   return <button className="duty-btn danger sm" disabled={busy} onClick={async () => { setBusy(true); try { await duty(`/ops/staff/${s.id}/ack`, { org: orgId }); onDone(); } finally { setBusy(false); } }}>{busy ? "…" : "Acknowledge"}</button>;
 }
 
-function Detail({ s, orgId, onClose, onChange, readOnly }: { s: DutyStaff; orgId: number; onClose: () => void; onChange: () => void; readOnly: boolean }) {
+function Detail({ s, ov, orgId, onClose, onChange, readOnly }: { s: DutyStaff; ov: DutyOverview; orgId: number; onClose: () => void; onChange: () => void; readOnly: boolean }) {
   const [trail, setTrail] = useState<{ seq: number; type: string; sent_at: number; received_at: number; channels: string }[]>([]);
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState("");
@@ -186,6 +188,7 @@ function Detail({ s, orgId, onClose, onChange, readOnly }: { s: DutyStaff; orgId
         <dt>Reach by</dt><dd>{[s.phone && `SMS ${s.phone}`, s.satImei && "satellite", s.kit.includes("mesh") && "mesh"].filter(Boolean).join(" · ") || "app only"}</dd>
         <dt>Check-ins</dt><dd>every {s.interval / 60} h</dd>
       </dl>
+      {alarm && <AlarmLadder a={ov.escalation?.alarms[s.id]} ov={ov} />}
       {alarm && !readOnly && (
         <div className="duty-actions">
           {!s.sosAckedAt ? (
@@ -558,7 +561,7 @@ function SettingsTab({ ov, isAdmin, onChange }: { ov: DutyOverview; isAdmin: boo
           <label>Duty officer phones<input value={phones} onChange={(e) => setPhones(e.target.value)} placeholder="+254712345678, +254733000000" /></label>
           <button className="duty-btn primary">Save</button>
         </form>
-        <p className="duty-small">These numbers get an SMS for every SOS and help request, every missed check-in, serious field reports, and a reminder if an SOS is not acknowledged within 10 minutes. The same events also appear in the Lens notification bell.</p>
+        <p className="duty-small">These numbers get an SMS for every SOS and help request (level 1 of the escalation matrix), every missed check-in and serious field reports. Unacknowledged alarms then climb the escalation matrix. The same events also appear in the Lens notification bell.</p>
         {msg && <p className="duty-small">{msg}</p>}
       </section>
       <section className="duty-card">
