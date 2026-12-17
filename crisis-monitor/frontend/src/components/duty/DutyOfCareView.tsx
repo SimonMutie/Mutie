@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthUser } from "../../api";
 import DutyMap, { BasemapPicker, useDutyBasemap } from "./DutyMap";
 import {
@@ -8,6 +8,7 @@ import {
 import "./duty.css";
 import PlacePicker, { type AlertPlace } from "./PlacePicker";
 import { EscalationTab, AlarmLadder, alarmLine } from "./EscalationMatrix";
+import { MediaGallery } from "../IncidentMedia";
 
 /**
  * Duty of Care: the duty officers' console for Vigilens, the field app that keeps check-ins, SOS, a team board and
@@ -337,26 +338,33 @@ function ExposureTab({ ov, readOnly }: { ov: DutyOverview; readOnly: boolean }) 
 
 function ReportsTab({ orgId }: { orgId: number }) {
   const [list, setList] = useState<DutyIncident[]>([]);
+  const [open, setOpen] = useState<number | null>(null);
   const load = useCallback(() => duty<{ incidents: DutyIncident[] }>(`/ops/incidents?org=${orgId}`).then((r) => setList(r.incidents)).catch(() => undefined), [orgId]);
   useEffect(() => { void load(); const i = window.setInterval(load, 20_000); return () => window.clearInterval(i); }, [load]);
   return (
     <div className="duty-pad">
       <section className="duty-card">
         <h3>Field incident reports</h3>
-        <p className="duty-small">Reported by staff from the field, coded in the Afrilens codebook on their phone, and sent by whatever route was open. Every report also goes to the incident review queue under Trends &amp; Patterns, where an analyst checks it before it joins the incident database.</p>
+        <p className="duty-small">Photos, video and voice notes follow their report over the internet when the phone has a connection. Reported by staff from the field, coded in the Afrilens codebook on their phone, and sent by whatever route was open. Every report also goes to the incident review queue under Trends &amp; Patterns, where an analyst checks it before it joins the incident database.</p>
         <div className="duty-scroll">
           <table className="duty-table">
             <thead><tr><th>When</th><th>Incident</th><th>Toll</th><th>Reported by</th><th>Where</th><th>Arrived by</th></tr></thead>
             <tbody>
               {list.map((r) => (
-                <tr key={r.id}>
+                <Fragment key={r.id}>
+                <tr>
                   <td className="n">{dayTime(r.occurred_at)}</td>
-                  <td><b>{r.coded ? `${r.coded.operation} — ${r.coded.tactic}` : r.tactic_code || "Uncoded"}</b><br /><span className="duty-small">{r.coded?.sector}{r.actor ? ` · ${r.actor}` : ""}</span><br />{r.details}</td>
+                  <td><b>{r.coded ? `${r.coded.operation} — ${r.coded.tactic}` : r.tactic_code || "Uncoded"}</b><br /><span className="duty-small">{r.coded?.sector}{r.actor ? ` · ${r.actor}` : ""}</span><br />{r.details}
+                    {!!r.media?.length && <><br /><button className="duty-link" onClick={() => setOpen(open === r.id ? null : r.id)}>{open === r.id ? "Hide" : "📎"} {r.media.length} {r.media.length === 1 ? "file" : "files"} ({r.media.map((m) => m.kind === "audio" ? "voice note" : m.kind).join(", ")})</button></>}</td>
                   <td className="n">{[r.killed ? `${r.killed} killed` : "", r.injured ? `${r.injured} injured` : "", r.kidnapped ? `${r.kidnapped} kidnapped` : ""].filter(Boolean).join(", ") || "—"}</td>
                   <td>{r.reporter}<br /><span className="duty-small">{r.base}</span></td>
                   <td>{r.lat != null ? <a href={`https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lon}#map=14/${r.lat}/${r.lon}`} target="_blank" rel="noreferrer">{r.lat.toFixed(4)}, {r.lon!.toFixed(4)}</a> : "No GPS"}</td>
                   <td className="duty-small">{r.channels.split(",").map((c) => CHANNEL_NAME[c] || c).join(", ")}{r.received_at - r.occurred_at > 30 * 60000 ? ` · ${Math.round((r.received_at - r.occurred_at) / 60000)} min after` : ""}</td>
                 </tr>
+                {open === r.id && !!r.media?.length && (
+                  <tr><td colSpan={6}><MediaGallery items={r.media} src={(id) => `/api/duty-of-care/ops/media/${id}?org=${orgId}`} /></td></tr>
+                )}
+                </Fragment>
               ))}
               {!list.length && <tr><td colSpan={6}>No field reports yet.</td></tr>}
             </tbody>
