@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
+import { renderPdf, pdfName } from "../lib/pdfRender";
 import { addCustomSection, addRiskMatrix, EL_SECTIONS, kpiNotes, learnedStructure, rewriteCustomSections, setKpiNote, syncReports, withLiveRisk } from "../lib/electionReport";
 import { addRiskPoint, approveAll, editMonthReading, editRiskPoint, removeRiskPoints, riskStatus, riskStep } from "../lib/electionRiskStore";
 import { addIncident, editIncidentField, EL_CATEGORIES, ensureIncidentStore, lastRefresh, refreshElectionIncidents, removeIncidents, seedStoreFromReports, storedIncidents, updateStoredIncidents, withIncident, type ElEvent } from "../lib/electionReport";
@@ -177,6 +178,19 @@ electionReportsRouter.post("/run", requireAdmin, async (c) => {
   const row = await writeElectionReport(c.env, { days: p.data.days ?? 60, writeups: p.data.writeups ?? "", by: c.get("userId"), topUp: p.data.topUp, from: p.data.from, to: p.data.to });
   if (!row.content) return c.json({ error: `The election analysis could not be written: ${row.error ?? "no reason was recorded"}.`, report: { id: row.id, status: row.status } }, 502);
   return c.json({ report: { id: row.id, status: row.status } });
+});
+
+/** The report as a real PDF, printed by a browser; hidden sections print closed. */
+electionReportsRouter.get("/:id/pdf", async (c) => {
+  const row = await getElectionReport(c.env, c.req.param("id") ?? "");
+  if (!row?.content) return c.json({ error: "Report not found" }, 404);
+  const content = normaliseElection(JSON.parse(row.content) as ElectionContent);
+  const pdf = await renderPdf(c.env, await page(c.env, content, new URL(c.req.url).origin), { title: `Kenya 2027 election analysis · ${content.from} to ${content.to}` }).catch((err) => {
+    console.error("[pdf] election", err);
+    return null;
+  });
+  if (!pdf) return c.json({ error: "The PDF could not be printed just now; use PDF (print) meanwhile." }, 503);
+  return new Response(pdf, { headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${pdfName(`Afrilens Kenya 2027 election analysis ${content.to}`)}"`, "Cache-Control": "no-store" } });
 });
 
 const addSectionSchema = z.object({ prompt: z.string().min(8).max(4000), mode: z.enum(["analysis", "infographic", "both"]).default("analysis") });
