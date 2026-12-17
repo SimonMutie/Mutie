@@ -56,11 +56,11 @@ describe("verifyCoding", () => {
     expect(out.reports[0].fatalities).toBeNull();
   });
 
-  it("rejects events outside Africa and the Middle East", () => {
+  it("codes events in the rest of the world since coverage went global", () => {
     const text = "Russian drones struck apartment blocks in Kharkiv on Thursday, Ukrainian officials said, as talks in Istanbul stalled.";
     const out = verifyCoding(coding(event({ country: "Ukraine", country_iso2: "UA", place: "Kharkiv", indicators: [{ id: "heavy_weapons", quote: "Russian drones struck apartment blocks in Kharkiv" }] })), article(text), NOW);
-    expect(out.reports).toHaveLength(0);
-    expect(out.rejectionReason).toBe("outside_africa");
+    expect(out.reports).toHaveLength(1);
+    expect(out.reports[0].countryCode).toBe("UA");
   });
 
   it("accepts a Middle East event (the Taiz case)", () => {
