@@ -1,5 +1,6 @@
 import type { Env } from "../bindings";
 import { AFRICA_CENTROIDS, MIDDLE_EAST_CODES, namedLocations } from "./africaGeo";
+import { GLOBAL_CODES } from "./globalCoverage";
 import { discoverFeed } from "./feedDiscovery";
 import { SOURCE_KIND_LABEL, SOURCES, type DomainId, type Source, type SourceKind } from "./strategicSources";
 import { HUMANITARIAN_RULES } from "./humanitarianBoolean";
@@ -385,7 +386,8 @@ export function africaOf(text: string): Where {
   const places: string[] = [];
   let elsewhere = ELSEWHERE.test(t);
   for (const l of namedLocations(text)) {
-    if (MIDDLE_EAST_CODES.has(l.countryCode)) {
+    // Strategic analysis is about Africa: the Middle East and the rest of the world count as elsewhere.
+    if (MIDDLE_EAST_CODES.has(l.countryCode) || GLOBAL_CODES.has(l.countryCode)) {
       elsewhere = true;
       continue;
     }
