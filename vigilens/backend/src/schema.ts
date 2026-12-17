@@ -64,6 +64,15 @@ const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS alarm_state (
     staff_id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, kind TEXT NOT NULL, started_at INTEGER NOT NULL, level INTEGER NOT NULL DEFAULT 1,
     notified_at INTEGER, acked_at INTEGER)`,
+  // Photos, videos and voice notes for field reports, uploaded by the phone when it has internet (see media.ts).
+  `CREATE TABLE IF NOT EXISTS field_media (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, staff_id INTEGER NOT NULL, seq INTEGER NOT NULL, occurred_at INTEGER NOT NULL,
+    kind TEXT NOT NULL, mime TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL, created_at INTEGER NOT NULL,
+    incident_id INTEGER, linked_at INTEGER)`,
+  `CREATE INDEX IF NOT EXISTS field_media_report ON field_media(staff_id, seq, occurred_at)`,
+  `CREATE INDEX IF NOT EXISTS field_media_incident ON field_media(incident_id)`,
+  `CREATE INDEX IF NOT EXISTS field_media_linked ON field_media(linked_at, id)`,
+  `CREATE TABLE IF NOT EXISTS field_media_chunks (media_id INTEGER NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (media_id, n))`,
   `CREATE TABLE IF NOT EXISTS push_subs (staff_id INTEGER PRIMARY KEY, sub TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
 ];
 
