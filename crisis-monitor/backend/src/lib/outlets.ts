@@ -1,4 +1,5 @@
 import { AFRICA_SOURCES, PAN_AFRICAN, GLOBAL_AFRICA_DESK, INSTITUTION } from "../data/africaSources";
+import { GLOBAL_SOURCES } from "../data/globalSources";
 import { AFRICA_CENTROIDS, countryName, resolveCountryCode } from "./africaGeo";
 
 /**
@@ -27,6 +28,12 @@ const LISTED = new Map<string, OutletBase>();
 for (const s of AFRICA_SOURCES) {
   const base: OutletBase = s.country === PAN_AFRICAN ? { kind: "panafrican" } : s.country === GLOBAL_AFRICA_DESK || s.country === INSTITUTION ? { kind: "international" } : { kind: "country", code: s.country };
   LISTED.set(host(s.url), base);
+}
+
+// The rest of the world's outlets (data/globalSources.ts), credited to their country.
+for (const s of GLOBAL_SOURCES) {
+  if (/bing\.com\/news/.test(s.url) || LISTED.has(host(s.url))) continue;
+  LISTED.set(host(s.url), s.country === "WORLD" ? { kind: "international" } : { kind: "country", code: s.country });
 }
 
 const INTERNATIONAL = [
