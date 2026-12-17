@@ -7,6 +7,8 @@ vi.mock("../src/lib/llm", () => ({
   callStructured: vi.fn(async (_env: unknown, call: { toolName: string; user: string; system: string }) => {
     llm.calls.push(call);
     if (llm.fail) return null;
+    if (call.toolName === "write_report_section")
+      return { provider: "t", model: "t", data: { kicker: "Analyst request", title: "Aid access under pressure", lead: "What the period shows.", paragraphs: ["Fighting near the capital closed two corridors."], figures: [{ kind: "stat", title: "Corridors", unit: "routes", source: "The Lens", items: [{ label: "Closed", value: 2 }] }] } };
     if (call.toolName === "write_region_notes") {
       const names = [...call.user.matchAll(/^== ([^:]+):/gm)].map((m) => m[1]);
       return { provider: "test", model: "t", data: { regions: names.map((n) => ({ region: n, headline: `${n}: attacks on the move`, note: `Militants struck along the main roads of ${n}, shifting from fixed positions to mobile ambushes.`, outlook: "Further attacks are likely." })) } };
@@ -169,6 +171,19 @@ describe("weekly and monthly reports", () => {
     const hidEd = reportHtml(hid, { editable: true });
     expect(hidEd).toMatch(/<section class="sec edgone" data-move="sec:regions"/);
     expect(hidEd).toContain('data-edit="headings.map.title" data-orig=');
+    // A section from the analyst's prompt: before the outlook, editable, its figure set into the text; learned.
+    const withCs = await P.addReportSection(env, c, "Aid access around the capital", "both");
+    const cs = withCs.customSections![0];
+    const csHtml = reportHtml(withCs);
+    expect(csHtml).toContain("Aid access under pressure");
+    expect(csHtml.indexOf(`id="${cs.id}"`)).toBeLessThan(csHtml.indexOf('id="outlook"'));
+    expect(csHtml).toContain(`data-fig="${cs.id}-f0"`);
+    expect(reportHtml(withCs, { editable: true })).toContain('data-edit="customSections.0.prompt"');
+    const csEd = P.applyEdits(withCs, { paths: { "customSections.0.paragraphs.0": "Rewritten." }, figs: { [`${cs.id}-f0`]: { place: "full", width: 100 } } }, "a");
+    expect(csEd.customSections![0].paragraphs[0]).toBe("Rewritten.");
+    expect(csEd.figLayout![`${cs.id}-f0`].place).toBe("full");
+    expect(P.learnedReportStructure({ ...csEd, hiddenSections: ["regions", cs.id] })).toEqual({ reportCustom: [], reportHidden: ["regions"], reportHeadings: {} });
+    expect(P.learnedReportStructure(csEd).reportCustom).toEqual([{ prompt: "Aid access around the capital", mode: "both" }]);
     // Custom dates: exactly that span, compared with the span of the same length before it.
     expect(P.reportPeriod("month", "2026-11-03..2026-11-20")).toEqual({ from: "2026-11-03", to: "2026-11-20", prevFrom: "2026-10-16", prevTo: "2026-11-02" });
     expect(P.reportPeriod("week", "2026-12-10..2026-12-01")).toEqual({ from: "2026-12-01", to: "2026-12-10", prevFrom: "2026-11-21", prevTo: "2026-11-30" });
