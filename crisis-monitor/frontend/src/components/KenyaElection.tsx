@@ -354,9 +354,9 @@ function ViolenceLive({ isAdmin }: { isAdmin: boolean }) {
           <div style={{ padding: "14px", borderBottom: "1px solid var(--border-soft)" }}>
             <ElectionIncidentForm
               onAdd={async (x) => {
-                await api.electionAddIncident(x);
+                const r = await api.electionAddIncident(x);
                 await load();
-                return "Added to the live map and to every report written after.";
+                return { id: r.incident?.id, message: "Added to the live map and to every report written after." };
               }}
               onCancel={() => setAdding(false)}
             />
