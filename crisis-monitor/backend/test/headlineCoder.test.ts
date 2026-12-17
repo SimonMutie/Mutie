@@ -207,8 +207,8 @@ describe("what the headline tier leaves alone", () => {
     expect(rejected("Striker's late attack kills off Enyimba in Kano league clash")).toBe("not_security_related");
   });
 
-  it("events outside Africa that mention an African country", () => {
-    expect(rejected("Kenyan killed in drone strike in Ukraine, family in Kisumu says")).toBe("outside_africa");
+  it("events that name places on two continents are left for a full reading; a headline that names nowhere is turned away", () => {
+    expect(rejected("Kenyan killed in drone strike in Ukraine, family in Kisumu says")).toBe("unverified");
     expect(rejected("Drone strike kills 10 in the capital, officials say")).toBe("outside_africa");
   });
 
