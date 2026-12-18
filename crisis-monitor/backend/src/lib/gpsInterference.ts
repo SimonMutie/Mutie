@@ -1,5 +1,5 @@
 /**
- * GPS interference over Africa and the Red Sea, read from aircraft broadcasts.
+ * GPS interference over Africa, the Middle East and the rest of the world's conflict theatres, read from aircraft broadcasts.
  *
  * Aircraft with ADS-B transponders broadcast how sure they are of their own position (NACp, from satellite
  * navigation). When several aircraft in the same area report poor accuracy, the satellite signal there is being
@@ -7,7 +7,7 @@
  * with poor accuracy can be a faulty receiver, so an area needs several aircraft before it is shown.
  *
  * Source: adsb.lol, a community ADS-B network whose data is open (ODbL, attribution required), read every five
- * minutes by the aircraft collector (lib/aircraftCollector.ts) over Africa and the Middle East. Each aircraft is
+ * minutes by the aircraft collector (lib/aircraftCollector.ts) over the areas in lib/aviationFeeds.ts. Each aircraft is
  * recorded once per square and day. A square is 0.5 degrees (about 55 km) on a side.
  */
 const CELL = 0.5;
