@@ -174,8 +174,8 @@ details[open] > summary::before {
   isolation: isolate;
 }
 
-/* Phones: decorative map status strips step aside so the map controls stay readable. */
-@media (max-width: 760px) {
+/* Phones, foldables and portrait tablets: decorative map status strips step aside so the map controls stay readable. */
+@media (max-width: 1000px) {
   .hud-hide-phone { display: none !important; }
 }
 
