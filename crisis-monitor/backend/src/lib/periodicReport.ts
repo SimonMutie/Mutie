@@ -3,6 +3,7 @@ import { cleanFigs, writeCustomSection, type CustomMode, type CustomSection, typ
 import type { Env } from "../bindings";
 import { newId } from "../ids";
 import { callStructured } from "./llm";
+import { longWriteTimeout } from "./aiTimeouts";
 import { wordSet, overlap } from "./duplicateCheck";
 import { houseStyle, getGuide } from "./houseStyle";
 import { conflictRows, rowCategory, actorGroup, ACTOR_COLOR, type Row, type PictureEscalation, type ActorGroup } from "./conflictPicture";
@@ -938,6 +939,7 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
       toolName: "write_assessment",
       toolDescription: `Write the ${countryName} ${periodLabel}ly security assessment`,
       maxTokens: 14000,
+      timeoutMs: longWriteTimeout(14000),
       schema: ASSESS_SCHEMA,
       system:
         `You write the ${countryName} ${kind === "week" ? "Weekly" : "Monthly"} Security Assessment for Afrilens Consulting, read by security managers, humanitarian leaders, diplomats and investors. ${STYLE} ` +
@@ -954,6 +956,7 @@ export async function composeReport(env: Env, code: string, kind: ReportKind, fr
           toolName: "write_region_notes",
           toolDescription: "Write a note on each region's period",
           maxTokens: 5000,
+          timeoutMs: longWriteTimeout(5000),
           schema: REGION_SCHEMA,
           system: `You write the "regions at a glance" section of the ${countryName} ${periodLabel}ly security assessment. ${STYLE} For each region listed, explain what drove its level and its change, with local nuance.${house}`,
           user:
