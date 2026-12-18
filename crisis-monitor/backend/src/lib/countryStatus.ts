@@ -6,7 +6,8 @@ import { getHybridEvents, hybridKind, type HybridKind } from "./hybridWarfare";
 import { dataStatus, getAssessments, type CountryAssessment } from "./countryAssessment";
 
 /**
- * Country conflict status: the Afrilens editorial rating of each country in Africa and the Middle East, with a
+ * Country conflict status: the Afrilens editorial rating of each country (Africa and the Middle East first; the rest
+ * of the world since Dec 2026), with a
  * trend for countries in active conflict taken from the Lens's own escalation incidents.
  *
  *  - status: "active" (armed conflict under way), "risk-high" / "risk-low" (at risk of armed conflict breaking out
@@ -69,6 +70,42 @@ export const DEFAULT_COUNTRY_STATUS: Record<string, { status: CountryStatus; not
   SA: { status: "risk-low", note: "Houthi missile and drone risk." },
   JO: { status: "risk-low" },
   TR: { status: "risk-low", note: "PKK disarmament process; operations in Syria and Iraq." },
+  // The rest of the world (lib/globalCoverage.ts, Dec 2026): active armed conflict or severe organised violence
+  UA: { status: "active", note: "Russia's full-scale war: front lines in the east and south; missile and drone strikes nationwide." },
+  RU: { status: "active", note: "War on Ukraine; Ukrainian drone strikes and cross-border attacks in western regions; North Caucasus militancy." },
+  MM: { status: "active", note: "Civil war: resistance forces and ethnic armies against the junta; junta airstrikes." },
+  HT: { status: "active", note: "Gang coalitions control most of Port-au-Prince and are spreading; mass displacement." },
+  PK: { status: "active", note: "TTP insurgency in Khyber Pakhtunkhwa; Baloch insurgency; sectarian violence in Kurram." },
+  CO: { status: "active", note: "ELN, FARC dissident factions and the Clan del Golfo; Catatumbo and Cauca violence." },
+  MX: { status: "active", note: "Cartel wars, disappearances and attacks on security forces, worst in Sinaloa, Michoacán and Guerrero." },
+  EC: { status: "active", note: "Gang war declared an internal armed conflict; prison massacres; Guayaquil violence." },
+  // Elevated risk
+  AF: { status: "risk-high", note: "IS-Khorasan attacks; armed resistance to the Taliban; border clashes with Pakistan." },
+  IN: { status: "risk-high", note: "Ethnic violence in Manipur; militancy in Jammu and Kashmir; Maoist insurgency." },
+  BD: { status: "risk-high", note: "Political violence and mob attacks; Chittagong Hill Tracts; Rohingya camps." },
+  VE: { status: "risk-high", note: "Repression and political crisis; armed groups on the Colombian border." },
+  PH: { status: "risk-high", note: "Islamist militants and the NPA in Mindanao; clan violence." },
+  PG: { status: "risk-high", note: "Tribal warfare in the Highlands (Enga, Hela); urban crime." },
+  AZ: { status: "risk-low", note: "Armenia–Azerbaijan peace process; border incidents." },
+  AM: { status: "risk-low", note: "Border tension with Azerbaijan; political unrest." },
+  GE: { status: "risk-low", note: "Political crisis and protests." },
+  HN: { status: "risk-low", note: "Gang violence; state of exception." },
+  GT: { status: "risk-low", note: "Gang violence and drug trafficking." },
+  BR: { status: "risk-low", note: "Police and gang violence in Rio de Janeiro and the north-east." },
+  PE: { status: "risk-low", note: "Political crisis; crime wave in Lima; VRAEM armed remnants." },
+  BO: { status: "risk-low", note: "Political crisis, road blockades and unrest." },
+  NI: { status: "risk-low", note: "Repression of the opposition and the church." },
+  CU: { status: "risk-low", note: "Economic collapse, blackouts and protests." },
+  TH: { status: "risk-low", note: "Deep-south insurgency; Cambodia border tension." },
+  KH: { status: "risk-low", note: "Thailand border tension." },
+  ID: { status: "risk-low", note: "Papua insurgency; protest waves." },
+  BY: { status: "risk-low", note: "Repression; Russian forces and the Ukraine border." },
+  MD: { status: "risk-low", note: "Transnistria and Russian hybrid pressure." },
+  RS: { status: "risk-low", note: "Mass protests; Kosovo tension." },
+  XK: { status: "risk-low", note: "Serb-majority north tensions." },
+  KP: { status: "risk-low", note: "Missile tests; troops sent to Russia." },
+  TW: { status: "risk-low", note: "Chinese military pressure." },
+  NP: { status: "risk-low", note: "Political unrest after the 2025 youth protests." },
 };
 
 export interface CountryStatusRow {
