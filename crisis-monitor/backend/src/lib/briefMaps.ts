@@ -1,5 +1,5 @@
 import { PROVINCES, type Province } from "./conflictZones";
-import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
+import { HOME_CODES, AFRICA_GEO_COUNTRIES } from "./africaGeo";
 import { wrap, type DigestMap, type MapSpot } from "./digestMap";
 import { attributionSvg, basemapSvg, mercatorFrame, tilesFor } from "./basemap";
 
@@ -28,7 +28,7 @@ const REACH_KM: Record<string, number> = { local: 35, subnational: 110, national
 const f = (n: number) => n.toFixed(1);
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
-const africa = new Set(Object.keys(AFRICA_GEO_COUNTRIES));
+const africa = new Set(HOME_CODES);
 /** Wraps every title in full (never cut short) at the largest font size that lets the whole list fit the space. */
 export function fitList(titles: string[], width: number, space: number, extraPerItem: number, sizes = [11.8, 11, 10.4, 9.8, 9.2, 8.6]) {
   for (const fs of sizes) {
@@ -222,7 +222,7 @@ export function regionalMap(opts: { scope: string; scopeName: string; dayLabel: 
   if (!opts.pins.length) return null;
   const continent = opts.scope === "AFR";
   const countries = continent
-    ? [...new Set([...opts.pins.map((p) => p.country), ...Object.keys(AFRICA_GEO_COUNTRIES)])]
+    ? [...new Set([...opts.pins.map((p) => p.country), ...HOME_CODES])]
     : [...new Set([opts.scope, ...opts.neighbours, ...opts.pins.map((p) => p.country)])];
   const c = canvas(countries.filter((x) => PROVINCES.some((p) => p.country === x)), "rgmap", continent ? 0.04 : 0.06, opts.basemap);
   if (!c) return null;
@@ -379,13 +379,13 @@ export function warningMap(opts: { scope: string; scopeName: string; dayLabel: s
   const zones = opts.zones.filter((z) => z.lat != null && z.lon != null);
   if (!zones.length) return null;
   const continent = opts.scope === "AFR";
-  const countries = continent ? Object.keys(AFRICA_GEO_COUNTRIES) : [...new Set([opts.scope, ...zones.map((z) => z.country ?? opts.scope)])];
+  const countries = continent ? HOME_CODES : [...new Set([opts.scope, ...zones.map((z) => z.country ?? opts.scope)])];
   const c = canvas(countries, "ewmap", continent ? 0.04 : 0.1, opts.basemap);
   if (!c) return null;
   const o: string[] = [c.open(`${opts.scopeName}: early warning`)];
   o.push(`<g clip-path="url(#ewmapClip)">`);
   c.shadeOpen(o);
-  const focus = new Set(continent ? Object.keys(AFRICA_GEO_COUNTRIES) : [opts.scope]);
+  const focus = new Set(continent ? HOME_CODES : [opts.scope]);
   for (const p of c.visible.filter((q) => !focus.has(q.country))) {
     const d = c.pathOf(p);
     if (d) o.push(`<path d="${d}" fill="#112036" stroke="#1a3150" stroke-width="0.6" fill-rule="evenodd"/>`);
