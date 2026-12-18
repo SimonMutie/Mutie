@@ -3,6 +3,7 @@ import { cleanFigs, writeCustomSection, type CustomMode, type CustomSection, typ
 import type { Env } from "../bindings";
 import { newId } from "../ids";
 import { callStructured } from "./llm";
+import { longWriteTimeout } from "./aiTimeouts";
 import { conflictRows, type Row } from "./conflictPicture";
 import { codeReport, collectElectionItems, COUNTY_LIST, ensureElectionWatchTables, findCounty, isCrimeKidnap, KE_WATCH, runArchiveJob } from "./electionWatch";
 import { wordSet, overlap } from "./duplicateCheck";
@@ -559,6 +560,7 @@ async function curate(env: Env, cands: Candidate[], from: string, to: string, op
       toolName: "curate_election_incidents",
       toolDescription: "Keep and code the incidents of political violence and incitement",
       maxTokens: 9000,
+      timeoutMs: longWriteTimeout(9000),
       schema: CURATE_SCHEMA,
       system:
         `You curate the incident dataset of an election-monitoring report on Kenya's 2027 General Election, for ${from} to ${to}. Keep a candidate ONLY if it is a real, politically motivated INCIDENT in Kenya in that period of one of these five kinds, and nothing more:\n` +
@@ -1085,6 +1087,7 @@ export async function composeElection(env: Env, opts: { country?: string; from: 
       toolName: "write_election_analysis",
       toolDescription: "Write the election analysis",
       maxTokens: 14000,
+      timeoutMs: longWriteTimeout(14000),
       schema: WRITE_SCHEMA,
       system: `You write Afrilens Consulting's Election Analysis on Kenya's 10 August 2027 General Election, for security managers, diplomats, investors and humanitarian leaders. ${STYLE}${house}`,
       user,
