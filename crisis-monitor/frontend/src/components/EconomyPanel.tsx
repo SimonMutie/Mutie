@@ -42,10 +42,11 @@ function tone(key: string, v: unknown): string {
   return TEXT;
 }
 
-/** Economy tool for Live Intel: World Bank figures for Africa and the Middle East, one row per country. */
+/** Economy tool for Live Intel: World Bank figures for every country (Africa and the Middle East first), one row per country. */
 export function EconomyPanel({ data, loading, error }: { data: EconomicIndicators | null; loading: boolean; error: string | null }) {
   const [view, setView] = useState("overview");
-  const [region, setRegion] = useState<"All" | "Africa" | "Middle East">("All");
+  const [region, setRegion] = useState<string>("All");
+  const regions = useMemo(() => ["All", "Africa", "Middle East", ...[...new Set((data?.countries ?? []).map((c) => String((c as { region?: unknown }).region ?? "")))].filter((r) => r && r !== "Africa" && r !== "Middle East").sort()], [data]);
   const [q, setQ] = useState("");
   const [sortKey, setSortKey] = useState("gdpUsd");
   const [desc, setDesc] = useState(true);
@@ -100,7 +101,7 @@ export function EconomyPanel({ data, loading, error }: { data: EconomicIndicator
             ))}
           </div>
           <div style={{ display: "flex", gap: 4 }}>
-            {(["All", "Africa", "Middle East"] as const).map((r) => (
+            {regions.map((r) => (
               <button key={r} style={btn(region === r)} onClick={() => setRegion(r)}>{r}</button>
             ))}
           </div>
