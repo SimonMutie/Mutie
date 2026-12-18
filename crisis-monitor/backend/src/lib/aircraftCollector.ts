@@ -3,7 +3,7 @@ import { fetchAdsbLolAircraft, type AircraftPosition } from "./aviationFeeds";
 import { readingsFrom, recordGpsReadings } from "./gpsInterference";
 
 /**
- * Collects aircraft over Africa and the Middle East every five minutes (from the cron), so the map reads a stored
+ * Collects aircraft over Africa, the Middle East and the world's conflict theatres every five minutes (from the cron), so the map reads a stored
  * picture instantly instead of asking 42 upstream areas on every view, and so flights can be traced afterwards.
  *
  *  - The latest picture is kept as one row (a compact list), replaced on each collection.
