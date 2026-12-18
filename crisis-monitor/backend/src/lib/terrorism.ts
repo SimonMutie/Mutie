@@ -21,6 +21,15 @@ const GROUPS: { name: string; rx: RegExp }[] = [
   { name: "Ansaru", rx: /\bansaru\b/i },
   { name: "Ansar al-Islam", rx: /\bansar(?:ul)? al[\s-]?islam\b/i },
   { name: "Lakurawa", rx: /\blakurawa\b/i },
+  // The rest of the world (Dec 2026): groups on the same UN list, or recognised affiliates of IS and al-Qaeda.
+  { name: "IS Khorasan (ISKP)", rx: /\b(?:iskp|is[\s-]?k|isis[\s-]?k|islamic state[\s-]?khorasan|islamic state'?s? khorasan|wilayat khorasan)\b/i },
+  { name: "Tehrik-e-Taliban Pakistan (TTP)", rx: /\b(?:ttp|tehr[ei]e?k[\s-]?e?[\s-]?taliban(?: pakistan)?|pakistani taliban)\b/i },
+  { name: "Lashkar-e-Tayyiba", rx: /\b(?:[Ll]ashkar[\s-]?e[\s-]?[Tt]a[iy]y?[ie]?ba|LeT|[Tt]he Resistance Front|TRF)\b/ },
+  { name: "Jaish-e-Mohammed", rx: /\b(?:[Jj]aish[\s-]?e[\s-]?[Mm]oh?amm?ed|JeM)\b/ },
+  { name: "Abu Sayyaf", rx: /\babu sayyaf\b/i },
+  { name: "Dawlah Islamiyah / IS East Asia", rx: /\b(?:dawlah islamiyah|islamic state east asia|is[\s-]?east asia|maute)\b/i },
+  { name: "Jemaah Islamiyah", rx: /\bjemaah islamiyah\b/i },
+  { name: "Caucasus Emirate", rx: /\b(?:caucasus emirate|imarat kavkaz)\b/i },
 ];
 
 export const TERROR_INDICATORS = new Set(["major_terror_attack", "terrorist_attack"]);
