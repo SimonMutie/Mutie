@@ -23,6 +23,7 @@ import { flushLessonUses, lessonsForArticle, taughtPlace, taughtSourceRating } f
 import { isFreshEvent } from "./lib/freshness";
 import { defaultAdvice } from "./lib/incidentAdvice";
 import { restrictedCountries, restrictionFor, type RestrictionReport } from "./lib/commsRestrictions";
+import { GLOBAL_CODES } from "./lib/globalCoverage";
 import { countryAt, countryName, distanceKm, knownPlaceWithin, isInOrNearCountry, locateText, lookupKnownPlace, looseKey, mentionsAfrica, namedLocations, normalizeName, resolveCountryCode, type GeoPrecision } from "./lib/africaGeo";
 import { ACTIVE_WINDOW_HOURS, RESTRICTED_WINDOW_HOURS, decideLevel, INDICATOR_BY_ID, MASS_CASUALTY_THRESHOLD, NOTABLE_FATALITY_THRESHOLD, SEVERE_WINDOW_HOURS, type Confidence, type EscalationLevel, type IndicatorId, type Trajectory } from "./lib/escalationCodebook";
 import { CODER_BUDGET_SHARE, describeProvider, getLastModelError } from "./lib/llm";
@@ -458,31 +459,36 @@ async function gatherTelegram(env: Env): Promise<Candidate[]> {
   }
 }
 
-/** The article URLs behind GDELT's conflict-coded events whose reported
- *  location is in Africa. GDELT's event code and coordinates are used ONLY
+/** The article URLs behind GDELT's conflict-coded events: Africa and the
+ *  Middle East first, then the rest of the world. GDELT's event code and coordinates are used ONLY
  *  to pick these URLs for reading — the article itself decides everything
  *  else, including where the event really was. */
 async function gatherGdelt(env: Env): Promise<Candidate[]> {
   try {
     const since = toGdeltTimestamp(new Date(Date.now() - GDELT_CANDIDATE_WINDOW_HOURS * 3600_000));
-    const rows = await all<{ source_url: string; mentions: number | null; date_added: string; lat: number; lon: number; place_name: string }>(
-      env.DB,
-      `SELECT source_url, MAX(num_mentions) AS mentions, MAX(date_added) AS date_added, MIN(lat) AS lat, MIN(lon) AS lon, MIN(place_name) AS place_name
-       FROM gdelt_bulk_events
-       WHERE date_added >= ? AND source_url LIKE 'http%'
-         AND (event_code LIKE '15%' OR event_code LIKE '18%' OR event_code LIKE '19%' OR event_code LIKE '20%')
-         AND ((lat BETWEEN -36 AND 38 AND lon BETWEEN -19 AND 53) OR (lat BETWEEN 12 AND 42 AND lon BETWEEN 25 AND 64))
-       GROUP BY source_url ORDER BY mentions DESC LIMIT 4000`,
-      [since]
-    );
-    // The boxes above also take in parts of Europe, the Caucasus and South Asia, so the rows are cut to Africa and
-    // the Middle East here, and only then to the reading budget; otherwise those events would crowd out the rest.
-    // The reading budget is then shared out country by country, most-mentioned first within each, so that the
-    // heavily reported wars (Sudan, Gaza) cannot fill all 600 places and leave none for Ethiopia or Mozambique.
-    const located = rows
+    const AFRICA_ME_BOX = `((lat BETWEEN -36 AND 38 AND lon BETWEEN -19 AND 53) OR (lat BETWEEN 12 AND 42 AND lon BETWEEN 25 AND 64))`;
+    const query = (where: string, limit: number) =>
+      all<{ source_url: string; mentions: number | null; date_added: string; lat: number; lon: number; place_name: string }>(
+        env.DB,
+        `SELECT source_url, MAX(num_mentions) AS mentions, MAX(date_added) AS date_added, MIN(lat) AS lat, MIN(lon) AS lon, MIN(place_name) AS place_name
+         FROM gdelt_bulk_events
+         WHERE date_added >= ? AND source_url LIKE 'http%'
+           AND (event_code LIKE '15%' OR event_code LIKE '18%' OR event_code LIKE '19%' OR event_code LIKE '20%')
+           AND ${where}
+         GROUP BY source_url ORDER BY mentions DESC LIMIT ${limit}`,
+        [since]
+      );
+    // Africa and the Middle East first, with the larger share; the rest of the world after (lib/globalCoverage.ts).
+    const [home, world] = await Promise.all([query(AFRICA_ME_BOX, 4000), query(`NOT ${AFRICA_ME_BOX}`, 2500).catch(() => [])]);
+    // The boxes take in parts of Europe, the Caucasus and South Asia, so each row is placed in its country here. The
+    // reading budget is shared out country by country, most-mentioned first within each, so that the heavily reported
+    // wars (Sudan, Gaza, Ukraine) cannot fill every place and leave none for Ethiopia or Mozambique.
+    const place = (rows: typeof home) => rows
       .map((r) => ({ r, country: countryAt(r.lat, r.lon) ?? resolveCountryCode((r.place_name ?? "").split(",").pop()?.trim()) }))
       .filter((x): x is { r: (typeof rows)[number]; country: string } => x.country !== null);
-    return interleaveByKey(located, (x) => x.country, 600)
+    const homeLocated = place(home).filter((x) => !GLOBAL_CODES.has(x.country));
+    const worldLocated = place([...world, ...home]).filter((x) => GLOBAL_CODES.has(x.country));
+    return [...interleaveByKey(homeLocated, (x) => x.country, 600), ...interleaveByKey(worldLocated, (x) => x.country, 300)]
       .map(({ r }) => ({
         id: hashId(canonicalUrl(r.source_url)),
         url: r.source_url,
