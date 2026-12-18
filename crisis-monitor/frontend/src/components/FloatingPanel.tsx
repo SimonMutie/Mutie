@@ -19,11 +19,15 @@ interface Saved {
   corner?: Corner;
 }
 const KEY = (id: string) => `lens-panel:${id}`;
+/** On a phone, a folded Z Fold or a portrait tablet a panel starts folded into the dock, so the map can be seen;
+ *  once the person opens or folds it, that choice is kept. */
+const narrowScreen = () => typeof window !== "undefined" && window.innerWidth < 900;
 const load = (id: string): Saved => {
   try {
-    return JSON.parse(localStorage.getItem(KEY(id)) ?? "{}") as Saved;
+    const raw = localStorage.getItem(KEY(id));
+    return raw ? (JSON.parse(raw) as Saved) : narrowScreen() ? { folded: true } : {};
   } catch {
-    return {};
+    return narrowScreen() ? { folded: true } : {};
   }
 };
 const save = (id: string, s: Saved) => {
