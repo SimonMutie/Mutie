@@ -133,14 +133,15 @@ function toBase64(buf: ArrayBuffer): string {
   return btoa(s);
 }
 
-/** Tiles the Lens will serve: its own style, its own zooms, Africa and the Middle East only (not an open proxy). */
+/** Tiles the Lens will serve: its own style, its own zooms, the inhabited world (not an open proxy). Was Africa and the
+ *  Middle East only until coverage went global (Dec 2026). */
 export function servable(style: string, z: number, x: number, y: number): boolean {
   if (!BASEMAP_STYLES.includes(style) || !Number.isInteger(z) || z < 0 || z > 12) return false;
   const n = 2 ** z;
   if (!(x >= 0 && x < n && y >= 0 && y < n)) return false;
   const w = (x / n) * 360 - 180, e = ((x + 1) / n) * 360 - 180;
   const north = unmercY(180 - (y / n) * 360), south = unmercY(180 - ((y + 1) / n) * 360);
-  return e > -30 && w < 75 && north > -45 && south < 45;
+  return north > -60 && south < 75;
 }
 
 /** One tile as JPEG bytes: kept in D1, or fetched from MapTiler and kept. */
