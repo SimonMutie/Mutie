@@ -7,7 +7,8 @@ describe("conflict provinces", () => {
     expect(provinceAt(13.4967, 39.4753)).toMatchObject({ country: "ET", name: "Tigray" }); // Mekelle
     expect(provinceAt(-1.68, 29.22)).toMatchObject({ country: "CD" }); // Goma
     expect(provinceAt(9.9, 32.7)).toMatchObject({ country: "SS", name: "Upper Nile" });
-    expect(provinceAt(49.99, 36.23)).toBeNull(); // Kharkiv
+    expect(provinceAt(49.99, 36.23)).toMatchObject({ country: "UA" }); // Kharkiv, since coverage went global
+    expect(provinceAt(0, -30)).toBeNull(); // the Atlantic
   });
   it("shades nothing when nothing is flagged", () => {
     expect(conflictProvinces([])).toHaveLength(0);
@@ -26,8 +27,9 @@ describe("conflict provinces", () => {
     expect(z.find((p) => p.id === "SS:Upper Nile")).toMatchObject({ incidents: 2, level: "critical" });
     expect(z.find((p) => p.id === "ET:Tigray")).toMatchObject({ incidents: 1, level: "critical" });
   });
-  it("ignores a point outside Africa and the Middle East", () => {
-    expect(conflictProvinces([{ lat: 49.99, lon: 36.23, level: "critical" }])).toHaveLength(0);
+  it("shades provinces anywhere since coverage went global, and nothing at sea", () => {
+    expect(conflictProvinces([{ lat: 49.99, lon: 36.23, level: "critical" }]).map((p) => p.country)).toEqual(["UA"]);
+    expect(conflictProvinces([{ lat: 0, lon: -30, level: "critical" }])).toHaveLength(0);
   });
 });
 
