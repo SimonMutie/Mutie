@@ -1,3 +1,4 @@
+import { GLOBAL_COUNTRIES, coverageRegion } from "../lib/globalCoverage";
 import { Hono } from "hono";
 import { requireAuth, type AuthedVariables } from "../middleware";
 import type { Env } from "../bindings";
@@ -496,9 +497,10 @@ async function inBatches<T>(tasks: (() => Promise<T>)[], size: number): Promise<
 globalStatusRouter.get("/economic-indicators", async (c) => {
   // "v=2" keys a fresh cache entry, so the empty table cached by the earlier version is not served.
   return cachedJson(
-    new Request(`${c.req.url}${c.req.url.includes("?") ? "&" : "?"}v=3`, { method: "GET" }),
+    new Request(`${c.req.url}${c.req.url.includes("?") ? "&" : "?"}v=4`, { method: "GET" }),
     async () => {
-      const names: Record<string, string> = { ...AFRICA_COUNTRIES, ...MIDDLE_EAST_COUNTRIES };
+      // Africa and the Middle East, and since Dec 2026 the rest of the world (lib/globalCoverage.ts).
+      const names: Record<string, string> = { ...Object.fromEntries(Object.entries(GLOBAL_COUNTRIES).map(([k, g]) => [k, g.name])), ...AFRICA_COUNTRIES, ...MIDDLE_EAST_COUNTRIES };
       const codes = Object.keys(names);
       // One call per indicator; one failing leaves its column empty rather than failing the table.
       const settled = await inBatches(WB_INDICATORS.map((ind) => () => fetchWorldBankIndicator(ind.id, codes)), 4);
@@ -508,7 +510,7 @@ globalStatusRouter.get("/economic-indicators", async (c) => {
       settled.forEach((r, i) => { if (r.status === "rejected") console.error("[economy]", WB_INDICATORS[i].id, r.reason instanceof Error ? r.reason.message : r.reason); });
 
       const countries = codes.map((code) => {
-        const entry: Record<string, unknown> = { code, name: names[code], region: code in MIDDLE_EAST_COUNTRIES ? "Middle East" : "Africa" };
+        const entry: Record<string, unknown> = { code, name: names[code], region: code in MIDDLE_EAST_COUNTRIES ? "Middle East" : code in AFRICA_COUNTRIES ? "Africa" : coverageRegion(code) };
         WB_INDICATORS.forEach((ind, i) => {
           const r = settled[i];
           const hit = r.status === "fulfilled" ? r.value.get(code) : undefined;
