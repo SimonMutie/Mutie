@@ -2659,7 +2659,7 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
           <Map3DDetailPanel feature={map3DSelectedFeature} onClose={() => setMap3DSelectedFeature(null)} />
         )}
         {viewerIsAdmin() && enabled["conflict-escalation"] && mapMode === "3d" && (
-          <div style={{ position: "absolute", bottom: 46, left: "50%", transform: "translateX(-50%)", zIndex: 1100, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+          <div className="lens-map-admin-chips" style={{ position: "absolute", bottom: 46, left: "50%", transform: "translateX(-50%)", zIndex: 1100, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
             {showExpired && <ExpiredIncidents onClose={() => setShowExpired(false)} />}
             {showCoverage && <CoverageCheck onClose={() => setShowCoverage(false)} />}
             <div style={{ display: "flex", gap: 6 }}>
@@ -3845,8 +3845,8 @@ function LayerPanel({
           style={{ ...glassPanel({ borderRadius: 10 }), height: 36, display: "flex", alignItems: "center", gap: 7, padding: "0 12px", color: HUD.textPrimary, cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, ...(mapOpen ? { background: "rgba(212,175,55,0.16)" } : {}) }}
         >
           <Globe size={14} color={HUD.textSecondary} />
-          Map &amp; display
-          <span style={{ fontSize: 10.5, color: HUD.textMuted }}>{mapMode === "3d" ? "3D" : mapMode ? mapMode.toUpperCase() : ""}</span>
+          <span className="lens-narrow-hide">Map &amp; display</span><span className="lens-narrow-show">Map</span>
+          <span className="lens-narrow-hide" style={{ fontSize: 10.5, color: HUD.textMuted }}>{mapMode === "3d" ? "3D" : mapMode ? mapMode.toUpperCase() : ""}</span>
         </button>
       </div>
 
@@ -4632,7 +4632,7 @@ function PanelToggle({ side, open, onClick }: { side: "left" | "right"; open: bo
       style={{ ...glassPanel({ borderRadius: 10 }), display: "flex", alignItems: "center", gap: 6, padding: "6px 10px", color: open ? HUD.gold : HUD.textMuted, cursor: "pointer", fontFamily: "inherit", fontSize: 10.5, letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: 700 }}
     >
       <Icon size={15} />
-      {label}
+      <span className={side === "right" ? "lens-narrow-hide" : undefined}>{label}</span>
     </button>
   );
 }
