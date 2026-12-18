@@ -28,7 +28,7 @@ export default function PushPrompt() {
     if (Notification.permission === "default" && !seen()) setShow(true);
   }, []);
 
-  const cardStyle = { position: "fixed" as const, left: 12, right: 12, bottom: 12, zIndex: 3000, maxWidth: 340, marginLeft: "auto", background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 10, boxShadow: "0 8px 28px rgba(0,0,0,.28)", padding: "14px 16px", display: "flex", flexDirection: "column" as const, gap: 8 };
+  const cardStyle = { position: "fixed" as const, left: 12, right: 12, bottom: "max(12px, env(safe-area-inset-bottom))", zIndex: 3000, maxWidth: 340, marginLeft: "auto", background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 10, boxShadow: "0 8px 28px rgba(0,0,0,.28)", padding: "14px 16px", display: "flex", flexDirection: "column" as const, gap: 8 };
 
   if (iosHint) {
     const closeIos = () => { try { localStorage.setItem(IOS_DISMISSED, "1"); } catch { /* private mode */ } setIosHint(false); };
