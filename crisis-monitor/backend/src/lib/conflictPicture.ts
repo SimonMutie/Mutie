@@ -4,6 +4,7 @@ import { classifyText } from "./incidentTaxonomy";
 import { MASTER_BY_CODE, MASTER_CATEGORIES, asMasterCode, masterOf, subcategoryLabel, type MasterCode } from "./incidentTypes";
 import { INCIDENT_DAY_SQL } from "./incidentDaySql";
 import { AFRICA_GEO_COUNTRIES, isInOrNearCountry, lookupKnownPlace, resolveCountryCode } from "./africaGeo";
+import { GLOBAL_CODES } from "./globalCoverage";
 import { provinceAt } from "./conflictZones";
 import { reconcileCountry } from "./locationAudit";
 
@@ -199,7 +200,8 @@ const tacticName = (t: string | null) => {
 
 /** Country codes and names a scope covers: one country, or every African country for the continent. */
 function scopeOf(scope: string): { codes: string[]; names: string[] } {
-  const codes = scope === "AFR" ? Object.keys(AFRICA_GEO_COUNTRIES) : [scope];
+  // The continent is Africa (and the Middle East, as before): the rest of the world added in Dec 2026 stays out of it.
+  const codes = scope === "AFR" ? Object.keys(AFRICA_GEO_COUNTRIES).filter((c) => !GLOBAL_CODES.has(c)) : [scope];
   const names = codes.flatMap((c) => [AFRICA_GEO_COUNTRIES[c]?.name ?? c, ...(AFRICA_GEO_COUNTRIES[c]?.aliases ?? [])]).map((n) => n.toLowerCase());
   return { codes, names };
 }
