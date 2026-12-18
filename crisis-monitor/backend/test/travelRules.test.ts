@@ -54,7 +54,7 @@ describe("MapTiler base maps", () => {
   });
   it("serves only its own style over Africa and the Middle East", () => {
     expect(servable("streets-v2-dark", 6, 38, 31)).toBe(true);
-    expect(servable("streets-v2-dark", 6, 10, 20)).toBe(false);
+    expect(servable("streets-v2-dark", 6, 10, 62)).toBe(false); // Antarctica
     expect(servable("satellite", 6, 38, 31)).toBe(false);
     expect(servable("streets-v2-dark", 15, 0, 0)).toBe(false);
   });
