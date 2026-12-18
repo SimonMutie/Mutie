@@ -94,7 +94,7 @@ const AI_SCHEMA = {
   },
 } as const;
 
-const AI_SYSTEM = `You locate and date ONE security incident in Africa from a news text. Answer only where and when it physically happened.
+const AI_SYSTEM = `You locate and date ONE security incident, anywhere in the world, from a news text. Answer only where and when it physically happened.
 - The place is where it happened: never the dateline ("NAIROBI (Reuters) -"), never where the publisher, an official or a spokesman is, never a country mentioned in passing, never where a force comes from.
 - A state, province or region named with the place decides the country: Borno, Yobe, Adamawa, Zamfara and Katsina are Nigerian states; Lac and Ouaddaï are in Chad; Tigray, Amhara and Oromia in Ethiopia; Darfur, Kordofan and Blue Nile in Sudan; North and South Kivu and Ituri in DR Congo; Cabo Delgado in Mozambique.
 - Use English spellings. Give coordinates only if you know them for that exact place.
@@ -111,7 +111,7 @@ export interface AiLocation {
   confidence: string;
 }
 
-/** The AI's reading of where (and when) an incident happened, checked: a country in Africa or the Middle East, a point
+/** The AI's reading of where (and when) an incident happened, checked: a country the platform covers (any), a point
  *  inside it, a date whose words are in the text. Null when it cannot say or its answer does not hold. */
 export async function aiLocate(env: Env, input: { title: string | null; text: string; publishedAt: string | null; hintCountry?: string | null }): Promise<AiLocation | null> {
   const user =
