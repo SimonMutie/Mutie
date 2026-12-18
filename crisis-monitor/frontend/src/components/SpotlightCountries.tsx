@@ -43,6 +43,39 @@ export const MIDDLE_EAST_GROUPS: { name: string; codes: string[] }[] = [
   { name: "Arabian Peninsula and the Red Sea", codes: ["YE", "SA", "OM", "AE", "QA", "BH", "KW"] },
 ];
 
+/** The rest of the world (Dec 2026, global coverage): each Regional Spotlight region's countries, by sub-region. */
+export const REGION_GROUPS: Record<string, { name: string; codes: string[] }[]> = {
+  "asia-pacific": [
+    { name: "South Asia", codes: ["AF", "PK", "IN", "BD", "NP", "LK", "BT", "MV"] },
+    { name: "Southeast Asia", codes: ["MM", "TH", "KH", "LA", "VN", "MY", "SG", "ID", "PH", "TL", "BN"] },
+    { name: "East Asia", codes: ["CN", "TW", "KP", "KR", "JP", "MN"] },
+    { name: "The Pacific", codes: ["AU", "NZ", "PG", "SB", "FJ", "VU", "WS", "TO", "KI", "FM", "NR", "PW", "MH", "TV"] },
+  ],
+  "europe-central-asia": [
+    { name: "Ukraine, Russia and Eastern Europe", codes: ["UA", "RU", "BY", "MD", "PL", "RO", "LT", "LV", "EE"] },
+    { name: "South Caucasus", codes: ["GE", "AM", "AZ"] },
+    { name: "Central Asia", codes: ["KZ", "KG", "TJ", "UZ", "TM"] },
+    { name: "The Balkans", codes: ["RS", "XK", "BA", "MK", "AL", "ME", "HR", "SI", "BG", "GR"] },
+    { name: "Western and Northern Europe", codes: ["GB", "IE", "FR", "DE", "NL", "BE", "LU", "CH", "AT", "IT", "ES", "PT", "MT", "DK", "NO", "SE", "FI", "IS", "CZ", "SK", "HU"] },
+  ],
+  "latin-america-caribbean": [
+    { name: "Mexico and Central America", codes: ["MX", "GT", "BZ", "HN", "SV", "NI", "CR", "PA"] },
+    { name: "The Caribbean", codes: ["HT", "DO", "CU", "JM", "TT", "BS", "BB", "LC", "VC", "GD", "AG", "DM", "KN"] },
+    { name: "The Andes", codes: ["CO", "VE", "EC", "PE", "BO"] },
+    { name: "Brazil and the Southern Cone", codes: ["BR", "AR", "CL", "PY", "UY", "GY", "SR"] },
+  ],
+  "us-canada": [{ name: "United States and Canada", codes: ["US", "CA"] }],
+};
+
+const intlName = (() => {
+  try {
+    const d = new Intl.DisplayNames(["en"], { type: "region" });
+    return (iso2: string) => (iso2 === "XK" ? "Kosovo" : d.of(iso2) ?? iso2);
+  } catch {
+    return (iso2: string) => iso2;
+  }
+})();
+
 /** Countries that have a product of their own beyond the publications list. */
 export const COUNTRY_PRODUCTS: Record<string, { title: string; blurb: string; tag: string }[]> = {
   KE: [{ title: "Election Watch 2027", blurb: "Timeline to 10 August 2027, registered voters and population by county, declared candidates with profiles, the latest polls with credibility grades, and an assessment of how the vote could go.", tag: "Election" }],
@@ -51,13 +84,13 @@ export const COUNTRY_PRODUCTS: Record<string, { title: string; blurb: string; ta
 };
 
 export const flag = (iso2: string) => (iso2.length === 2 ? String.fromCodePoint(...[...iso2.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
-const label = (iso2: string) => AFRICA.find((a) => a.iso2 === iso2)?.label ?? OTHER_COUNTRIES[iso2]?.label ?? iso2;
+const label = (iso2: string) => AFRICA.find((a) => a.iso2 === iso2)?.label ?? OTHER_COUNTRIES[iso2]?.label ?? intlName(iso2);
 
 /** The publications that name a country. */
 export function entriesFor(entries: SpotlightEntry[] | null, iso2: string): SpotlightEntry[] {
   const a = AFRICA.find((x) => x.iso2 === iso2);
-  const other = OTHER_COUNTRIES[iso2];
-  if ((!a && !other) || !entries) return [];
+  const other = OTHER_COUNTRIES[iso2] ?? { label: intlName(iso2), name: intlName(iso2) };
+  if (!entries) return [];
   const names = (a ? [a.label, a.name, ...(a.also ?? [])] : [other.label, other.name]).map((n) => n.toLowerCase());
   return entries.filter((e) => {
     const c = (e.countries ?? "").toLowerCase();
@@ -66,7 +99,7 @@ export function entriesFor(entries: SpotlightEntry[] | null, iso2: string): Spot
 }
 
 export function CountryDirectory({ entries, onOpen, groups: given }: { entries: SpotlightEntry[] | null; onOpen: (iso2: string) => void; groups?: { name: string; codes: string[] }[] }) {
-  const counts = useMemo(() => new Map([...AFRICA.map((a) => a.iso2), ...Object.keys(OTHER_COUNTRIES)].map((c) => [c, entriesFor(entries, c).length])), [entries]);
+  const counts = useMemo(() => new Map([...AFRICA.map((a) => a.iso2), ...Object.keys(OTHER_COUNTRIES), ...(given ?? []).flatMap((g) => g.codes)].map((c) => [c, entriesFor(entries, c).length])), [entries, given]);
   // Countries with a live, self-updating spotlight.
   const [live, setLive] = useState<Set<string>>(new Set());
   useEffect(() => {
