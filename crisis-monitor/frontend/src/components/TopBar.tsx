@@ -6,6 +6,8 @@ import Tagline from "./Tagline";
 import SpotlightMenu from "./SpotlightMenu";
 import DueDiligenceMenu, { type DdKind } from "./DueDiligenceMenu";
 import type { SpotlightScope } from "../spotlightRegions";
+import MobileNav from "./MobileNav";
+import "./responsiveShell.css";
 
 interface Props {
   connected: boolean;
@@ -114,9 +116,21 @@ export default function TopBar({ connected, user, view, onNavigate, spotlightSco
           )}
         </nav>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <div className="lens-topbar__actions" style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <NotificationBell isAdmin={user.role === "admin"} />
-          <AccountMenu user={user} view={view} onNavigate={onNavigate} onLogout={onLogout} />
+          <span className="lens-topbar__account"><AccountMenu user={user} view={view} onNavigate={onNavigate} onLogout={onLogout} /></span>
+          {/* Phones and a folded Z Fold: one ☰ menu with every section (MobileNav.tsx); the tabs above are hidden there. */}
+          <MobileNav
+            user={user}
+            view={view}
+            spotlightScope={spotlightScope}
+            ddKind={ddKind}
+            dutyVisible={user.role === "admin" || (!!user.client_id && dutyConnected)}
+            onNavigate={onNavigate}
+            onOpenSpotlight={onOpenSpotlight}
+            onOpenDueDiligence={onOpenDueDiligence}
+            onLogout={onLogout}
+          />
         </div>
       </div>
 
@@ -131,11 +145,7 @@ export default function TopBar({ connected, user, view, onNavigate, spotlightSco
         .lens-topbar__nav { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
         .lens-topbar__nav::-webkit-scrollbar { display: none; }
         .lens-topbar__nav > * { flex: none; }
-        @media (max-width: 760px) {
-          .lens-topbar { padding: 10px 12px !important; }
-          .lens-topbar__tagline { display: none; }
-          .lens-topbar__right { gap: 10px !important; width: 100%; justify-content: space-between; }
-        }
+        /* Layouts by screen: see responsiveShell.css. */
       `}</style>
     </header>
   );
@@ -219,7 +229,7 @@ function AccountMenu({
             borderRadius: 8,
             boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
             overflow: "hidden",
-            zIndex: 50,
+            zIndex: 3000,
           }}
         >
           {canManageTeam && (
