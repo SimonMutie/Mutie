@@ -28,7 +28,7 @@ export interface PlacementFix {
   reason: string;
 }
 
-const SYSTEM = `You check where ONE incident record has been placed on a map of Africa and the Middle East.
+const SYSTEM = `You check where ONE incident record has been placed on a world map (the platform covers every country, Africa and the Middle East most closely).
 You are given the record, the place and coordinates it was given, and the article it came from.
 - Say whether the placing is where THIS incident physically happened (not the dateline, not where an official spoke, not another incident in the same article, not a town of the same name in another province or country).
 - A capital (Mogadishu, Khartoum, Port Sudan, Juba, Addis Ababa, Kinshasa, Bamako, Niamey, Ouagadougou, N'Djamena, Bangui, Abuja, Nairobi…) is wrong when it is only where the government, army command, ministry, spokesman, outlet or dateline is and the fighting, attack or event itself was elsewhere — e.g. fighting in Baidoa reported "from Mogadishu" belongs in Baidoa.
