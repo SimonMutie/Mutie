@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api, type AuthUser, type SpotlightEntry, type SpotlightEntryInput } from "../api";
 import { SPOTLIGHT_PRODUCT_TYPES, SPOTLIGHT_REGIONS, spotlightRegionName, type SpotlightRegionSlug, type SpotlightScope } from "../spotlightRegions";
 import SpotlightArticle from "./SpotlightArticle";
-import { CountryDirectory, CountryPage, MIDDLE_EAST_GROUPS } from "./SpotlightCountries";
+import { CountryDirectory, CountryPage, MIDDLE_EAST_GROUPS, REGION_GROUPS } from "./SpotlightCountries";
 import { RichTextEditor } from "./SpotlightRichText";
 import { uploadImageFile } from "../imageUpload";
 import "./Spotlight.css";
@@ -283,6 +283,7 @@ function SpotlightIndex(props: {
 
         {scope === "africa" && <CountryDirectory entries={entries} onOpen={props.onOpenCountry} />}
         {scope === "middle-east" && <CountryDirectory entries={entries} onOpen={props.onOpenCountry} groups={MIDDLE_EAST_GROUPS} />}
+        {REGION_GROUPS[scope] && <CountryDirectory entries={entries} onOpen={props.onOpenCountry} groups={REGION_GROUPS[scope]} />}
 
         {entries === null && !props.loadError && <div className="spotlight-empty">Loading…</div>}
 
