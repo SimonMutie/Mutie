@@ -44,7 +44,12 @@ export interface StructuredCall {
   role: "coder" | "analyst";
   /** What the call is for, so Claude's use can be told apart in Settings ("articles", "assessments", …). */
   feature?: string;
+  /** How long to wait for the answer. Defaults to 45 s, enough for an article or an assessment; a long piece of
+   *  writing (a scenario study, a report) asks for more with longWriteTimeout(), or it is cut off mid-answer. */
+  timeoutMs?: number;
 }
+
+export { longWriteTimeout } from "./aiTimeouts";
 
 export interface StructuredResult<T> {
   data: T;
@@ -79,7 +84,7 @@ function anthropicErrorText(status: number, body: string): string {
 async function callAnthropic<T>(env: Env, model: string, call: StructuredCall): Promise<T | null> {
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
-    signal: AbortSignal.timeout(ANTHROPIC_TIMEOUT_MS),
+    signal: AbortSignal.timeout(call.timeoutMs ?? ANTHROPIC_TIMEOUT_MS),
     headers: {
       "content-type": "application/json",
       "x-api-key": anthropicKey(env)!,
@@ -166,11 +171,11 @@ interface WorkersAiResult {
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 }
 
-async function runWorkersAi(env: Env, input: Record<string, unknown>): Promise<WorkersAiResult> {
+async function runWorkersAi(env: Env, input: Record<string, unknown>, timeoutMs = WORKERS_AI_TIMEOUT_MS): Promise<WorkersAiResult> {
   const run = env.AI.run as unknown as (model: string, input: unknown) => Promise<unknown>;
   const result = await Promise.race([
     run(WORKERS_AI_MODEL, input),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(WORKERS_AI_TIMEOUT_MESSAGE)), WORKERS_AI_TIMEOUT_MS)),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(WORKERS_AI_TIMEOUT_MESSAGE)), timeoutMs)),
   ]);
   return (result ?? {}) as WorkersAiResult;
 }
@@ -204,7 +209,7 @@ async function budgetedWorkersAiCall<T>(env: Env, call: StructuredCall, label: s
     return { data: null, outOfBudget: true };
   }
   try {
-    const result = await runWorkersAi(env, input);
+    const result = await runWorkersAi(env, input, call.timeoutMs);
     // Charge what was really used: the model's own token counts when it
     // reports them, otherwise an estimate from the length of the reply.
     const replyChars = typeof result.response === "string" ? result.response.length : JSON.stringify(result.response ?? "").length;
