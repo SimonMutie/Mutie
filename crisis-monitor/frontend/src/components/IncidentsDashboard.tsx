@@ -34,7 +34,7 @@ export default function IncidentsDashboard({ user }: { user: AuthUser }) {
   return (
     <Suspense fallback={<div style={{ padding: 24, color: "var(--text-muted)" }}>Loading…</div>}>
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 24px", borderBottom: "1px solid var(--border-soft)" }}>
+      <div className="lens-subtabs" style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 24px", borderBottom: "1px solid var(--border-soft)" }}>
         {/* One tab per job. Upload and Manage / Uploads were two tabs for the same thing; they are now one
          *  "Uploads" tab with the upload form above the list of uploads and their rows. */}
         {(
