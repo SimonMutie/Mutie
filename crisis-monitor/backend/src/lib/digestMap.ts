@@ -1,6 +1,6 @@
 import { PROVINCES, provinceAt, type Province } from "./conflictZones";
 import { fitList } from "./briefMaps";
-import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
+import { HOME_CODES, AFRICA_GEO_COUNTRIES } from "./africaGeo";
 import { attributionSvg, basemapSvg, mercatorFrame, tilesFor } from "./basemap";
 
 /**
@@ -140,7 +140,7 @@ export function digestMap(opts: {
   const CH = opts.fullCards ? 62 : 46;
   const lines = (n: number) => (opts.fullCards ? 60 : n);
   const continent = opts.scope === "AFR";
-  const africa = new Set(Object.keys(AFRICA_GEO_COUNTRIES));
+  const africa = new Set(HOME_CODES);
   const own = PROVINCES.filter((p) => (continent ? africa.has(p.country) : p.country === opts.scope));
   if (!own.length) return null;
 
