@@ -4,7 +4,8 @@
  * OpenSky refuses many requests from cloud servers (it answered the Lens with Cloudflare's 522, "connection timed
  * out"). adsb.lol is a free, open community network (ODbL) with no key at present. It has no single worldwide
  * snapshot, so the Lens asks for the aircraft within 250 nautical miles of a set of points that cover the air
- * routes of Africa and the Middle East, plus its worldwide list of military aircraft.
+ * routes of Africa and the Middle East and the rest of the world's conflict theatres, plus its worldwide list of
+ * military aircraft.
  */
 export const ADSB_LOL = "https://api.adsb.lol/v2";
 
@@ -22,6 +23,11 @@ export const AIRCRAFT_POINTS: [number, number][] = [
   [15.5, 33], [9, 39], [2, 45], [-1.5, 37], [0.5, 31.5], [-6.5, 38.5], [11.5, 43.5],
   // Southern Africa and the islands
   [-13, 28], [-18, 31], [-26, 28], [-33.5, 19.5], [-19, 47], [-25.5, 32.5], [-12, 17], [-22.5, 17], [-20.5, 57.5],
+  // The rest of the world's conflict theatres and jamming hotspots (lib/globalCoverage.ts, Dec 2026): Ukraine and the
+  // Black Sea, the Baltic, the Caucasus, Afghanistan and Pakistan, Kashmir, Myanmar, the Taiwan Strait and Korea, the
+  // South China Sea, Haiti, Mexico, Colombia and Venezuela.
+  [49, 32], [46, 36], [56, 22], [41, 45], [34, 69], [29, 67], [33, 75], [21, 96], [24, 120], [37.5, 127], [13, 114],
+  [19, -72.5], [23, -103], [6, -73], [8, -66],
 ];
 const RADIUS_NM = 250;
 const BATCH = 10;
