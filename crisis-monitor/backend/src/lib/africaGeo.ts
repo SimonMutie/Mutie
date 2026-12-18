@@ -129,6 +129,9 @@ export const MIDDLE_EAST_CODES = new Set(["SY", "IQ", "IR", "IL", "PS", "LB", "J
  *  kept off the text-mention lists so a story is never placed there on that word alone. */
 const AMBIGUOUS_GLOBAL_NAMES = new Set(["jersey", "guernsey", "georgia", "man", "isle of man", "chile", "panama", "china", "turkey", "jordan", "victoria"]);
 
+/** Africa and the Middle East only (the registry before the rest of the world joined): for continent-wide maps and views. */
+export const HOME_CODES: string[] = Object.keys(AFRICA_GEO_COUNTRIES);
+
 // The rest of the world (lib/globalCoverage.ts): every country outside Africa and the Middle East, added after them so
 // an African or Middle East name always keeps its own country.
 for (const [code, g] of Object.entries(GLOBAL_COUNTRIES)) {
@@ -227,6 +230,8 @@ const COUNTRY_SHAPES: CountryShape[] = Object.entries(SHAPES).map(([code, rings]
   return { code, rings, bbox: [minLon, minLat, maxLon, maxLat], area: (maxLon - minLon) * (maxLat - minLat) };
 });
 const SHAPE_BY_CODE = new Map(COUNTRY_SHAPES.map((s) => [s.code, s]));
+/** A country's bounding box, [minLon, minLat, maxLon, maxLat], or null when it has no border on file. */
+export const countryBox = (code: string): [number, number, number, number] | null => SHAPE_BY_CODE.get(code)?.bbox ?? null;
 
 function pointInRing(lon: number, lat: number, ring: Ring): boolean {
   let inside = false;
@@ -269,8 +274,7 @@ function distanceToBorderKm(shape: CountryShape, lat: number, lon: number): numb
   return best;
 }
 
-/** Which African country a point falls inside, or null (sea, or outside
- *  Africa). When borders nest (Lesotho inside South Africa — the generator
+/** Which country a point falls inside (anywhere since Dec 2026), or null (sea). When borders nest (Lesotho inside South Africa — the generator
  *  drops interior holes), the smallest containing country wins. */
 export function countryAt(lat: number, lon: number): string | null {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
