@@ -2537,7 +2537,8 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
 
         {mapMode === "3d" && <EditablePoints3D map={globeMap} items={editPoints} onMove={moveEditPoint} />}
         <MapBrand style={{ bottom: "var(--lens-brand-bottom, 10px)", left: "var(--lens-pad-left, 10px)", transition: "left 0.2s" }} />
-        <GlobeFocus map={globeMap} on={basemap === "lens"} />
+        {/* Since coverage went global (Dec 2026) the rest of the world is no longer dimmed. */}
+        <GlobeFocus map={globeMap} on={false} />
         <GlobeOverlays map={globeMap} state={globeOverlays} />
         <GlobeDatasets map={globeMap} datasets={datasetsShown} />
         <GlobeWatchZones map={globeMap} view={watchZones} canEdit={isAdmin} />
@@ -3330,7 +3331,7 @@ function FlatMap({
       <MapCompass />
       <TileLayer key={tile.leafletUrl} url={tile.leafletUrl} attribution={tile.attribution} {...tileOptions(tile.leafletUrl)} />
       {onReady && <FlatMapReady onReady={onReady} />}
-      {basemap === "lens" && <FlatLensFocus />}
+      {false && basemap === "lens" && <FlatLensFocus />}
       {datasets.map((d) => (
         <FlatDataset key={d.id} dataset={d} />
       ))}
