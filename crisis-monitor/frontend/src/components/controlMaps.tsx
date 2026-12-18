@@ -19,8 +19,20 @@ import { AFRICA } from "./viz/geo";
 
 /* ── Countries ────────────────────────────────────────────────────────────── */
 
-/** Countries a territorial control map can be kept for: Africa and the Middle East. */
+/** The rest of the world's conflict countries (Dec 2026, global coverage). */
+const GLOBAL_CONTROL = ["UA", "RU", "MM", "AF", "PK", "IN", "BD", "HT", "MX", "CO", "EC", "VE", "PH", "PG", "AZ", "AM", "GE", "MD", "XK", "RS", "BA", "TH", "KH", "ID", "CN", "TW", "KP", "BR", "PE", "BO", "GT", "HN", "SV", "NI"];
+const regionName = (() => {
+  try {
+    const d = new Intl.DisplayNames(["en"], { type: "region" });
+    return (c: string) => (c === "XK" ? "Kosovo" : d.of(c) ?? c);
+  } catch {
+    return (c: string) => c;
+  }
+})();
+
+/** Countries a territorial control map can be kept for: Africa, the Middle East and the rest of the world's conflicts. */
 export const CONTROL_COUNTRIES: { code: string; label: string }[] = [
+  ...GLOBAL_CONTROL.map((code) => ({ code, label: regionName(code) })),
   ...AFRICA.map((a) => ({ code: a.iso2, label: a.label })),
   ...[
     ["YE", "Yemen"], ["SY", "Syria"], ["IQ", "Iraq"], ["LB", "Lebanon"], ["IL", "Israel"], ["PS", "Palestine"], ["JO", "Jordan"], ["SA", "Saudi Arabia"],
