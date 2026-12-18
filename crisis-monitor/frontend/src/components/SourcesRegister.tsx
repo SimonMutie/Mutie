@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type SourceRegisterEntry } from "../api";
 
-const REGION_ORDER = ["Pan-African", "North Africa", "West Africa", "Central Africa", "East Africa", "Southern Africa", "Middle East", "International", "Institutions", "Data providers"];
+const REGION_ORDER = ["Pan-African", "North Africa", "West Africa", "Central Africa", "East Africa", "Southern Africa", "Middle East", "Eastern Europe", "Caucasus", "Central Asia", "South Asia", "Southeast Asia", "East Asia", "Latin America & Caribbean", "Europe", "North America", "Oceania", "International", "Institutions", "Data providers"];
 const GRADES = ["A", "B", "C", "D", "E", "F"] as const;
 
 /** Grade colours carry the letter as well, so meaning never rests on colour alone. */
