@@ -1,6 +1,8 @@
 import type { Env } from "../bindings";
 import { newId } from "../ids";
+import * as llm from "./llm";
 import { callStructured } from "./llm";
+import { longWriteTimeout } from "./aiTimeouts";
 import { houseStyle } from "./houseStyle";
 import { conflictRows, rowCategory, type Row } from "./conflictPicture";
 import { AFRICA_GEO_COUNTRIES } from "./africaGeo";
@@ -384,7 +386,7 @@ export async function composeStudy(env: Env, spec: StudySpec): Promise<StudyCont
   const countryName = AFRICA_GEO_COUNTRIES[spec.country]?.name ?? spec.country;
   const ev = await evidence(env, spec.country);
   const user = evidenceText(ev, spec, countryName);
-  const written = await callStructured<Written>(env, { role: "analyst", feature: "scenarios", toolName: "write_scenario_study", toolDescription: "Write the scenario study", maxTokens: 16000, schema: SCHEMA, system: SYSTEM + (await houseStyle(env, "scenario")), user }).catch(() => null);
+  const written = await callStructured<Written>(env, { role: "analyst", feature: "scenarios", toolName: "write_scenario_study", toolDescription: "Write the scenario study", maxTokens: 16000, timeoutMs: longWriteTimeout(16000), schema: SCHEMA, system: SYSTEM + (await houseStyle(env, "scenario")), user }).catch(() => null);
   const w = written?.data;
   const seed = [...`${spec.country}${spec.question}`].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
   const storylines: Storyline[] = (w?.storylines ?? []).slice(0, 4).map((s, i) => {
@@ -436,6 +438,7 @@ export async function composeStudy(env: Env, spec: StudySpec): Promise<StudyCont
       toolName: "red_team_scenarios",
       toolDescription: "Red-team the scenario set",
       maxTokens: 4000,
+      timeoutMs: longWriteTimeout(4000),
       schema: VALIDATE_SCHEMA,
       system: `You are the red team for Afrilens Consulting's scenario studies: independent of the team that wrote them, sceptical, precise. Test the scenario set for the biases scenario practice warns of (anchoring on the first information, confirmation bias, groupthink, availability of recent events, overconfidence), check each storyline's plausibility against the evidence and base rates, and name the future the set misses. British English.`,
       user: `${user}\n\nTHE SCENARIO SET\n${summary}`,
@@ -555,7 +558,10 @@ export async function writeStudy(env: Env, spec: StudySpec, by: string | null, i
   else await env.DB.prepare("UPDATE scenario_studies SET spec = ?, status = CASE WHEN content IS NULL THEN 'pending' ELSE status END WHERE id = ?").bind(JSON.stringify(spec), sid).run();
   try {
     const content = await composeStudy(env, spec);
-    if (content.writtenBy === "none") throw new Error("the analyst model did not answer; try again in a few minutes");
+    if (content.writtenBy === "none") {
+      const why = "getLastModelError" in llm ? llm.getLastModelError() : null;
+      throw new Error(`the analyst model did not answer${why ? ` (${why.provider}: ${why.message})` : ""}; try again in a few minutes`);
+    }
     await env.DB.prepare("UPDATE scenario_studies SET status = 'ready', title = ?, content = ?, error = NULL, written_at = ?, edited_at = NULL WHERE id = ?").bind(content.title, JSON.stringify(content), new Date().toISOString(), sid).run();
   } catch (err) {
     console.error("[scenarios] study failed", err);
