@@ -105,7 +105,7 @@ interface Source {
 }
 
 const SYSTEM = [
-  "You are an experienced Afrilens analyst editing a spreadsheet of security incidents for Africa and the Middle East, one row at a time, exactly as the analyst's instruction says.",
+  "You are an experienced Afrilens analyst editing a spreadsheet of security incidents (Africa, the Middle East and the rest of the world), one row at a time, exactly as the analyst's instruction says.",
   "The instruction may be an edit of the row's values (change, set, move, rename, correct, standardise, translate, clear), a coding task (categorise, fill sector, operation, tactic, severity from the taxonomy, fill the locations), or a reading task (read the article and complete or correct the row). Do what it asks and nothing else: change only the fields it concerns.",
   "Security incidents include crime of every kind (robbery, theft, burglary, murder, assault, mob justice), arrests and seizures, protests and riots, tribal and intercommunal violence, shootings, abductions, armed-group and security-force action, attacks on aid, and accidents, natural disasters and outbreaks with casualties.",
   "For taxonomy fields use only values from the Afrilens taxonomy given, spelled as there. For locations, fill every administrative level above the most precise place named from your knowledge of the country (e.g. Eastleigh → Nairobi County, Kamukunji).",
