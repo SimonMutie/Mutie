@@ -1,6 +1,7 @@
 import type { Env } from "../bindings";
 import { newId } from "../ids";
 import { callStructured } from "./llm";
+import { longWriteTimeout } from "./aiTimeouts";
 import { attr } from "./editMode";
 
 /**
@@ -75,6 +76,7 @@ export async function writeCustomSection(env: Env, o: { prompt: string; mode: Cu
       toolName: "write_report_section",
       toolDescription: "Write a section the analyst asked to add to the report",
       maxTokens: 6000,
+      timeoutMs: longWriteTimeout(6000),
       schema: SCHEMA,
       system:
         `You write a section of Afrilens Consulting's ${o.product} at the analyst's request: ${want}. Write from the report's material only; use a number only where the material or the prompt states it, ` +
