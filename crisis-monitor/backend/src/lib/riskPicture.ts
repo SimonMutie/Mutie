@@ -6,7 +6,7 @@ import { ACTOR_COLOR, NOT_RISK, conflictPicture, type ActorGroup } from "./confl
 import type { TravelLevel } from "./travelRisk";
 
 /**
- * The risk picture for the Live OSINT front map, the same picture the digests draw, Africa-wide:
+ * The risk picture for the Live OSINT front map, the same picture the digests draw, worldwide:
  *
  *   - every state or province with incidents in the past 7 days, shaded by how many, rated for risk and hatched where
  *     the Lens has flagged an escalation;
