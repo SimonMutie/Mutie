@@ -1,6 +1,6 @@
 import type { Env } from "../bindings";
 import { callStructured } from "./llm";
-import { countryAt, countryName } from "./africaGeo";
+import { countryAt, countryBox, countryName } from "./africaGeo";
 import { isTerrorism } from "./terrorism";
 import { hybridKind } from "./hybridWarfare";
 import type { CountryStatus, CountryTrend } from "./countryStatus";
@@ -148,9 +148,11 @@ export async function countryMetrics(env: Env, code: string, now = new Date()): 
   };
 }
 
-/** GDELT conflict events (fight, assault, mass violence) located in an African country: last 7 days and the 7 before. */
+/** GDELT conflict events (fight, assault, mass violence) located in a country: last 7 days and the 7 before. */
 async function gdeltCounts(env: Env, code: string, now: Date): Promise<{ events7d: number; prev7d: number } | null> {
   const ts = (n: number) => new Date(now.getTime() - n * DAY).toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  const box = countryBox(code);
+  if (!box) return null;
   try {
     const cells =
       (
@@ -158,10 +160,10 @@ async function gdeltCounts(env: Env, code: string, now: Date): Promise<{ events7
           `SELECT ROUND(lat * 2) / 2 AS la, ROUND(lon * 2) / 2 AS lo, SUM(CASE WHEN date_added >= ? THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN date_added < ? THEN 1 ELSE 0 END) AS b
              FROM gdelt_bulk_events
             WHERE date_added >= ? AND (event_code LIKE '18%' OR event_code LIKE '19%' OR event_code LIKE '20%')
-              AND lat BETWEEN -36 AND 38 AND lon BETWEEN -19 AND 53
+              AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?
             GROUP BY la, lo`
         )
-          .bind(ts(7), ts(7), ts(14))
+          .bind(ts(7), ts(7), ts(14), box[1] - 0.5, box[3] + 0.5, box[0] - 0.5, box[2] + 0.5)
           .all<{ la: number; lo: number; a: number; b: number }>()
       ).results ?? [];
     let a = 0, b = 0, any = false;
@@ -228,7 +230,7 @@ const SCHEMA = {
   required: ["status", "trend", "confidence", "bottomLine", "assessment", "context", "drivers", "outlook", "outlookLikelihood", "indicators", "evidence", "coverageNote"],
 } as const;
 
-const SYSTEM = `You are a senior conflict analyst at Afrilens Consulting, Nairobi, writing the country assessment that sits behind a country's status on The Lens, a crisis-monitoring platform for Africa and the Middle East. Your readers are security managers, humanitarian leads and investors who act on what you write.
+const SYSTEM = `You are a senior conflict analyst at Afrilens Consulting, Nairobi, writing the country assessment that sits behind a country's status on The Lens, a crisis-monitoring platform covering every country, Africa and the Middle East most closely. Your readers are security managers, humanitarian leads and investors who act on what you write.
 
 Write as the best analysts write: judgement first, then the reasoning. Precise, interpretative, unhurried British English. No filler, no stock phrases ("remains fluid", "it remains to be seen", "complex situation", "amid"), no lists of everything that happened. Every claim earns its place.
 
