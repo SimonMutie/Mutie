@@ -1,4 +1,5 @@
 import provincesJson from "../data/provinces.json";
+import globalProvincesJson from "../data/globalProvinces.json";
 import { countryName } from "./africaGeo";
 
 /**
@@ -9,7 +10,8 @@ import { countryName } from "./africaGeo";
  * places with no escalation. The whole province is drawn, as in "Tigray" or "North Kivu"; the shading says where
  * escalations are, not where a front line runs or who controls the ground.
  *
- * Borders: Natural Earth (public domain), and geoBoundaries (CC BY 4.0) for the DR Congo's current provinces.
+ * Borders: Natural Earth (public domain), and geoBoundaries (CC BY 4.0) for the DR Congo's current provinces. The rest
+ * of the world's states and provinces (data/globalProvinces.json, scripts/buildGlobalProvinces.mjs) since Dec 2026.
  */
 type Ring = [number, number][]; // [lon, lat]
 export interface Province {
@@ -19,7 +21,7 @@ export interface Province {
   bbox: [number, number, number, number]; // minLon, minLat, maxLon, maxLat
 }
 
-export const PROVINCES: Province[] = (provincesJson as unknown as [string, string, Ring[]][]).map(([country, name, rings]) => {
+export const PROVINCES: Province[] = [...(provincesJson as unknown as [string, string, Ring[]][]), ...(globalProvincesJson as unknown as [string, string, Ring[]][])].map(([country, name, rings]) => {
   let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
   for (const r of rings) for (const [lon, lat] of r) {
     if (lon < minLon) minLon = lon;
