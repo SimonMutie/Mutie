@@ -23,7 +23,7 @@ const STEPS: [string, string][] = [
 ];
 
 const OFFER = [
-  "Live conflict-escalation monitoring across Africa and the Middle East, with sourced assessments",
+  "Live conflict-escalation monitoring worldwide, deepest across Africa and the Middle East, with sourced assessments",
   "Province-level maps, economic and market indicators, and standing hotspot tracking",
   "Custom monitoring queries and alerts delivered to your team",
   "Analysis from conflict specialists, not just automated feeds",
