@@ -26,6 +26,7 @@ Vigilens keeps field staff in contact through internet shutdowns. It handles che
 | Internet | data is up | automatic |
 | SMS | data cut, cell network up | the app opens the SMS composer; basic phones text `SAFE`/`HELP`/`SOS` (`SALAMA`/`MSAADA`) |
 | LoRa mesh + satellite | total shutdown, near a base | phone ↔ Meshtastic radio over Bluetooth (Android Chrome) or sharing into the Meshtastic app; the base gateway relays |
+| Vigilens Sat Link | total shutdown, anywhere with open sky | phone ↔ pocket Iridium box over Bluetooth (Android app or Chrome); see `satlink/` |
 | Satellite messenger | total shutdown, anywhere | the code is shared to inReach or a sat phone and emailed to HQ |
 | Voice / radio | everything else | the code is read out; the duty officer enters it under Duty of Care → Settings |
 
@@ -58,6 +59,7 @@ After the codebook changes, run `node vigilens/scripts/build-codebook.mjs` and r
    - RockBLOCK delivery: `https://…/api/ingest/iridium?key=<INGEST_KEY>`
    - Email Routing: send `INGEST_EMAIL` to the `vigilens` Worker.
 7. **Gateways:** see `gateway/` (a Raspberry Pi with a Meshtastic node and an optional RockBLOCK 9603).
+8. **Personal satellite links:** see `satlink/` (ESP32 + RockBLOCK 9603 the phone links to over Bluetooth; put its IMEI on the person's record).
 
 ## Run locally
 
