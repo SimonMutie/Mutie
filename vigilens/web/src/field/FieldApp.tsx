@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { encodeStatus, encodeIncident, encodeNote, decodeNote, noteBytes, NOTE_RE, NOTE_MAX_BYTES, TYPE_LABEL, type MsgType } from '../../../shared/codec';
 import { MeshRadio, meshSupported } from './mesh';
 import { NativeLoRa, isNative } from './native';
+import { NativeSatLink, WebSatLink, satLinkAvailable, type SatLink, type SatStatus, type SatEvents } from './satLink';
 import { hold, sharePhoneMesh, startPhoneMesh, uploadHeld } from './relay';
 import { enablePushAlerts, pushState, startAlarm, unlockAudio } from './alerts';
 import { getFix, lastFix, onFix, primeLocation, startTracking, stopTracking, type Fix } from './location';
@@ -80,6 +81,10 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
   const [radio, setRadio] = useState<{ connected: boolean; name: string; error?: string }>({ connected: false, name: '' });
   const radioRef = useRef<MeshRadio | NativeLoRa | null>(null);
   const [radioChoices, setRadioChoices] = useState<{ id: string; name: string }[] | null>(null);
+  // Pocket satellite link (vigilens/satlink): codes go by Iridium from anywhere with open sky.
+  const [sat, setSat] = useState<SatState>({ connected: false, name: '' });
+  const satRef = useRef<SatLink | null>(null);
+  const [satChoices, setSatChoices] = useState<{ id: string; name: string }[] | null>(null);
   const [peerCount, setPeerCount] = useState(0);
   const boardRef = useRef(board);
   const keyRef = useRef(orgKey);
@@ -223,9 +228,15 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
     setBusy(null);
     navigator.vibrate?.(type === 'sos' ? [300, 100, 300, 100, 300] : 120);
     if (ok) { setToast(`${TYPE_LABEL[type]} received by HQ${fix ? '' : ' (no GPS fix)'}.`); sync(); return; }
-    if (radioRef.current?.connected) {
-      try { await radioRef.current.send(text); attempted(item, 'mesh'); setToast(`No internet: ${TYPE_LABEL[type]} sent over the mesh radio.`); if (type !== 'sos' && type !== 'help') return; } catch { /* fall through */ }
+    const urgent = type === 'sos' || type === 'help';
+    let bySat = false;
+    if (satRef.current?.connected) {
+      try { await satRef.current.send([text]); attempted(item, 'sat'); bySat = true; setToast(`No internet: ${TYPE_LABEL[type]} handed to the satellite link — it goes as soon as the sky is clear.`); if (!urgent && !radioRef.current?.connected) return; } catch { /* fall through */ }
     }
+    if (radioRef.current?.connected) {
+      try { await radioRef.current.send(text); attempted(item, 'mesh'); if (!bySat) setToast(`No internet: ${TYPE_LABEL[type]} sent over the mesh radio.`); if (!urgent) return; } catch { /* fall through */ }
+    }
+    if (!urgent && bySat) return;
     setSheet({ text, noun: NOUN[type], onAttempt: (h) => attempted(item, h) });
   }
 
@@ -270,9 +281,13 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
         try { await radioRef.current.send(packet); saveReports(repRef.current.map((x) => (x.seq === seq ? { ...x, state: 'mesh' } : x))); } catch { /* ignore */ }
       }
       const ok = await flush();
+      if (!ok && satRef.current?.connected) {
+        try { await satRef.current.send([packet]); reportAttempt(rep, 'sat'); } catch { /* ignore */ }
+      }
       if (files.length) void sendMedia();
       navigator.vibrate?.(120);
       if (ok) setToast(`Report received by HQ${fix || !d.useLocation ? '' : ' (no GPS fix — HQ will rely on the place you named)'}.`);
+      else if (satRef.current?.connected) setToast('No internet: report handed to the satellite link. Photos and recordings wait for the internet.');
       else if (!radioRef.current?.connected) setSheet({ text: packet, noun: 'report', onAttempt: (h) => reportAttempt(rep, h) });
       else setToast('No internet: report sent over the mesh radio.');
     } finally { setReporting(false); }
@@ -336,6 +351,52 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
       await r.connect(id);
     } catch (e) { setRadio({ connected: false, name: '', error: (e as Error).message }); }
   }
+
+  const satEvents: SatEvents = {
+    onMessage: (text) => { onRadioText(text); navigator.vibrate?.(200); },
+    onState: (connected, name) => setSat((s) => ({ ...s, connected, name, error: connected ? '' : s.error })),
+    onStatus: (st) => setSat((s) => ({ ...s, status: st })),
+    onSent: (n) => setToast(`${n} message${n === 1 ? '' : 's'} sent by satellite.`),
+    onError: (reason) => setSat((s) => ({ ...s, error: reason === 'no satellite in view' ? 'No satellite in view yet — take the link outside with a clear view of the sky. Messages wait on it.' : `Satellite link: ${reason}` })),
+  };
+
+  async function connectSat() {
+    try {
+      if (isNative) {
+        setSat({ connected: false, name: '', error: 'Looking for your satellite link…' });
+        const found = await NativeSatLink.scan();
+        setSat({ connected: false, name: '', error: found.length ? '' : 'No satellite link found. Switch it on, keep it close, and try again.' });
+        setSatChoices(found);
+        return;
+      }
+      const l = new WebSatLink(satEvents);
+      satRef.current = l;
+      await l.connect();
+    } catch (e) { setSat({ connected: false, name: '', error: (e as Error).message }); }
+  }
+
+  async function pickSat(id: string) {
+    setSatChoices(null);
+    try {
+      setSat({ connected: false, name: '', error: 'Connecting…' });
+      const l = new NativeSatLink(satEvents);
+      satRef.current = l;
+      await l.connect(id);
+    } catch (e) { setSat({ connected: false, name: '', error: (e as Error).message }); }
+  }
+
+  // While offline, hand check-ins and reports HQ hasn't confirmed to the satellite link once. Team-board notes stay
+  // off the satellite to save message credits: they travel by phone mesh and radio.
+  useEffect(() => {
+    if (!sat.connected || online || !satRef.current) return;
+    const outs = outRef.current.filter((x) => !x.delivered && !x.attempts.includes('sat') && Date.now() - x.createdAt < 24 * 3600e3);
+    const reps = repRef.current.filter((x) => x.state === 'phone' && !x.attempts.includes('sat'));
+    if (!outs.length && !reps.length) return;
+    satRef.current.send([...outs.map((m) => m.text), ...reps.map((r) => r.packet)]).then(() => {
+      outs.forEach((m) => attempted(m, 'sat'));
+      reps.forEach((r) => reportAttempt(r, 'sat'));
+    }).catch(() => { /* next time */ });
+  }, [sat.connected, online]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Android app: the phone-to-phone mesh runs whenever Vigilens is open, carrying this phone's own codes and
   // everyone else's between phones in Bluetooth / Wi-Fi range.
@@ -473,6 +534,7 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
         <BoardView
           notes={board} draft={draft} setDraft={setDraft} onPost={postNote} ready={!!orgKey && !!orgId}
           author={device.staff.name} radio={radio} onConnect={connectRadio} choices={radioChoices} onPick={pickRadio} peers={peerCount}
+          sat={sat} onConnectSat={connectSat} satChoices={satChoices} onPickSat={pickSat} onCheckSat={() => void satRef.current?.checkMailbox().then(() => setToast('Checking for messages from HQ…')).catch(() => {})}
           onSendAnother={(n) => setSheet({ text: n.packet, noun: 'note', onAttempt: (h) => noteAttempt(n, h) })}
         />
       ) : (<>
@@ -539,6 +601,8 @@ function Home({ device, onReset }: { device: Device; onReset: () => void }) {
         <ul className="f-routes">
           <li><b>Internet</b> — automatic</li>
           <li><b>SMS</b> — {device.smsNumber ? `to ${device.smsNumber}` : 'not configured by HQ'}; works when data is cut but the cell network is up</li>
+          <li><b>Satellite link</b> — {sat.connected ? `linked to ${sat.name}; check-ins, SOS and reports go by satellite from anywhere with open sky` : 'link a Vigilens Sat Link on the Team board tab; it reaches HQ from anywhere on earth with a view of the sky'}</li>
+          <li><b>Phone’s own satellite SMS</b> — recent iPhones, Pixels and Galaxys can text by satellite when there is no signal: tap “Send another way”, choose SMS{device.smsNumber ? '' : ' (once HQ sets an SMS number)'}, and follow the phone’s prompts to point it at the sky</li>
           <li><b>Satellite messenger</b> — {device.ingestEmail ? `share the code to your inReach or sat phone, addressed to ${device.ingestEmail}` : 'not configured by HQ'}</li>
           <li><b>Mesh radio</b> — {radio.connected ? `linked to ${radio.name}; used automatically when there is no internet` : meshSupported() ? 'link your radio on the Team board tab, or share the code into the Meshtastic app' : 'share the code into the Meshtastic app'}; a base gateway relays it by satellite</li>
           <li><b>Voice or radio</b> — read the code out to the duty officer</li>
@@ -610,10 +674,13 @@ function GetAndroidApp() {
   );
 }
 
-function BoardView({ notes, draft, setDraft, onPost, ready, author, radio, onConnect, onSendAnother, choices, onPick, peers }: {
+type SatState = { connected: boolean; name: string; error?: string; status?: SatStatus };
+
+function BoardView({ notes, draft, setDraft, onPost, ready, author, radio, onConnect, onSendAnother, choices, onPick, peers, sat, onConnectSat, satChoices, onPickSat, onCheckSat }: {
   notes: BoardNote[]; draft: string; setDraft: (s: string) => void; onPost: () => void; ready: boolean; author: string;
   radio: { connected: boolean; name: string; error?: string }; onConnect: () => void; onSendAnother: (n: BoardNote) => void;
   choices: { id: string; name: string }[] | null; onPick: (id: string) => void; peers: number;
+  sat: SatState; onConnectSat: () => void; satChoices: { id: string; name: string }[] | null; onPickSat: (id: string) => void; onCheckSat: () => void;
 }) {
   const short = author.split(' ').map((w, i) => (i === 0 ? w : w[0] + '.')).join(' ');
   const left = NOTE_MAX_BYTES - noteBytes(short, draft);
@@ -647,6 +714,24 @@ function BoardView({ notes, draft, setDraft, onPost, ready, author, radio, onCon
           </div>
         )}
         {radio.error && <p className={radio.error.endsWith('…') || radio.error.startsWith('Connecting') ? 'f-mute' : 'f-err'}>{radio.error}</p>}
+        <div className="f-row">
+          <span><b>Satellite link</b> · {sat.connected
+            ? <span className="f-on">linked to {sat.name}{sat.status ? ` · signal ${sat.status.signal}/5${sat.status.queued ? ` · ${sat.status.queued} waiting` : ''}` : ''}</span>
+            : <span className="f-mute">not linked</span>}</span>
+          {sat.connected
+            ? <button className="f-btn f-small-btn" onClick={onCheckSat}>Check for HQ messages</button>
+            : satLinkAvailable()
+              ? <button className="f-btn f-small-btn" onClick={onConnectSat}>Link satellite</button>
+              : <span className="f-mute">Needs the Vigilens Android app or Chrome</span>}
+        </div>
+        {satChoices && (
+          <div className="f-choices">
+            {satChoices.map((c) => <button key={c.id} className="f-btn f-small-btn" onClick={() => onPickSat(c.id)}>{c.name}</button>)}
+          </div>
+        )}
+        {sat.error && <p className={sat.error.endsWith('…') ? 'f-mute' : 'f-err'}>{sat.error}</p>}
+        {sat.connected && sat.status?.imei && <p className="f-mute">Satellite IMEI {sat.status.imei} — HQ puts this on your record so alerts reach you by satellite.</p>}
+        <p className="f-mute">Check-ins, SOS and incident reports go by satellite when there is no internet; team notes stay on the mesh to save credits.</p>
       </section>
       <ul className="f-board" aria-label="Team board">
         {notes.length === 0 && <li className="f-mute f-small">No notes yet.</li>}
