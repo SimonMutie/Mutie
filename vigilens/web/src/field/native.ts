@@ -15,10 +15,16 @@ interface Links {
   disconnectLora(): Promise<void>;
   writeLora(o: { data: string }): Promise<void>;
   drainLora(): Promise<void>;
+  scanSat(): Promise<{ devices: { id: string; name: string }[] }>;
+  connectSat(o: { id: string }): Promise<{ name: string }>;
+  disconnectSat(): Promise<void>;
+  writeSat(o: { line: string }): Promise<void>;
   addListener(event: 'peerConnected' | 'peerLost', fn: (e: { id: string; count: number }) => void): Promise<PluginListenerHandle>;
   addListener(event: 'peerData', fn: (e: { id: string; data: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: 'loraData', fn: (e: { data: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: 'loraState', fn: (e: { connected: boolean; name: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'satLine', fn: (e: { line: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'satState', fn: (e: { connected: boolean; name: string }) => void): Promise<PluginListenerHandle>;
 }
 export const Native = registerPlugin<Links>('VigilensMesh');
 
