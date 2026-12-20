@@ -472,8 +472,16 @@ export interface ReviewExtras {
   aid_workers_detained?: number | null; aid_organisations?: string | null; aid_staff_type?: string | null; access_constraints?: string | null;
   humanitarian_impact?: string | null; source_claims?: string | null; reliability?: string | null; reliability_code?: string | null;
   source_type?: string | null; source_count?: number | null; corroborating_sources?: string | null;
-  _sources?: { url: string; domain: string; title: string | null; kind: string; name: string; grade: string; via: string; published: string | null }[];
+  _sources?: { url: string; domain: string; title: string | null; kind: string; name: string; grade: string; via: string; published: string | null; copyOf?: string | null }[];
   _corroboration?: "pending" | "checked" | "found";
+  /** Verify and complete (Dec 2026): where each AI-filled value came from (s = source number; 0 place knowledge;
+   *  -1 worked out; -2 fixed rule), disagreements between sources, columns no source reports, the score and gaps. */
+  _evidence?: Record<string, { s: number; q?: string }>;
+  _conflicts?: { field: string; note: string }[];
+  _notReported?: string[];
+  _completeness?: number;
+  _gaps?: string[];
+  _enriched?: number;
 }
 
 export interface ReviewJob {
@@ -2828,6 +2836,7 @@ export const api = {
     req<{ dailyCountries: string[]; dailyReads: number; useTaxonomy: boolean; taxonomy: string | null }>("/api/incident-staging/review/settings", { method: "PUT", body: JSON.stringify(s) }),
   /** Codes pending review rows in the Afrilens taxonomy, a few per call; call again while `remaining` is above 0. */
   reviewTaxonomyFill: (body: { date?: string; ids?: string[]; overwrite?: boolean }) => req<{ coded: number; remaining: number }>("/api/incident-staging/taxonomy-fill", { method: "POST", body: JSON.stringify(body) }),
+  reviewVerify: (ids?: string[]) => req<{ done: number; sources: number; filled: number; remaining: number; stopped: string | null }>("/api/incident-staging/review/verify", { method: "POST", body: JSON.stringify(ids ? { ids } : {}) }),
   reviewTaxonomyRelearn: () => req<{ ok: boolean; learned: boolean; chars: number }>("/api/incident-staging/taxonomy-relearn", { method: "POST", body: "{}" }),
   stagingCollect: (hours = 24) => req<{ staged: number; batchDate: string }>("/api/incident-staging/collect", { method: "POST", body: JSON.stringify({ hours }) }),
   stagingPatch: (id: string, patch: { status?: StagingStatus; row?: Partial<IncidentRow> }) =>
