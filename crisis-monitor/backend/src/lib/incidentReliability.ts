@@ -29,6 +29,9 @@ export interface IncidentSource {
   /** How this source came to be attached: it was read and coded, or found when checking a single-source claim. */
   via: "coded" | "corroboration";
   published: string | null;
+  /** The domain of a source this one copies (a syndicated or reworded wire story): shown, but not counted as an
+   *  independent source. */
+  copyOf?: string | null;
 }
 
 const ORDER: Reliability[] = ["A", "B", "C", "D", "E", "F"];
@@ -53,6 +56,7 @@ export interface ReliabilityAssessment {
 export function assessReliability(sources: IncidentSource[], confidence: "high" | "medium" | "low" | null, claims?: string | null): ReliabilityAssessment {
   const byOutlet = new Map<string, IncidentSource>();
   for (const s of sources) {
+    if (s.copyOf) continue;
     const key = s.domain.toLowerCase();
     const cur = byOutlet.get(key);
     if (!cur || ORDER.indexOf(s.grade) < ORDER.indexOf(cur.grade)) byOutlet.set(key, s);
