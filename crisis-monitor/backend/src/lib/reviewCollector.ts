@@ -17,6 +17,7 @@ import { categoryLabel, categorySector, codeSecurityText, sameIncident, severity
 import { assessReliability, gradeSource, type IncidentSource } from "./incidentReliability";
 import { codeWithAfrilensTaxonomy, taxonomyReference, CODE_FIELDS, COUNT_FIELDS, FILL_FIELDS, FILL_VERSION, TAX_FIELDS, type FillField, type IncidentForTaxonomy } from "./afrilensTaxonomy";
 import { codeIncidentRow, operationByCode, sectorName, tacticByCode, ACTOR_BY_CODE } from "./incidentCodebook";
+import { triageCandidates } from "./candidateTriage";
 
 /**
  * The daily review's own collector, country by country.
@@ -43,7 +44,7 @@ import { codeIncidentRow, operationByCode, sectorName, tacticByCode, ACTOR_BY_CO
  * page's own requests, so a country is done in minutes rather than hours. AI reading has its own daily allowance.
  */
 
-export const DEFAULT_DAILY_READS = 300;
+export const DEFAULT_DAILY_READS = 1000;
 /** Pauses between requests to services that limit their rate (tests set them to zero). */
 export const timing = { gdeltGapMs: 5500 };
 export const MAX_CANDIDATES_PER_JOB = 300;
@@ -150,6 +151,9 @@ export async function ensureReviewTables(env: Env): Promise<void> {
     `CREATE TABLE IF NOT EXISTS lens_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   ])
     await env.DB.prepare(sql).run();
+  // Headline screening (Dec 2026): read order and same-incident groups. Added to older databases here.
+  for (const sql of ["ALTER TABLE review_candidates ADD COLUMN priority INTEGER NOT NULL DEFAULT 0", "ALTER TABLE review_candidates ADD COLUMN grp INTEGER NOT NULL DEFAULT 0"])
+    await env.DB.prepare(sql).run().catch(() => undefined);
   ready.add(env.DB);
 }
 
@@ -238,7 +242,7 @@ export async function readsToday(env: Env): Promise<number> {
   return Number((await getState(env, `review_reads:${day()}`)) ?? 0);
 }
 /** Counts one AI reading against the review's own daily allowance; false when it is used up. */
-async function takeRead(env: Env, limit: number): Promise<boolean> {
+export async function takeRead(env: Env, limit: number): Promise<boolean> {
   const key = `review_reads:${day()}`;
   await run(env.DB, "INSERT INTO lens_state (key, value) VALUES (?, '0') ON CONFLICT(key) DO NOTHING", [key]);
   const r = await env.DB.prepare("UPDATE lens_state SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = ? AND CAST(value AS INTEGER) < ? RETURNING value").bind(key, limit).all();
@@ -434,21 +438,32 @@ export async function findCandidates(env: Env, code: string, hours: number): Pro
 
 async function searchJob(env: Env, job: ReviewJob): Promise<void> {
   await run(env.DB, "UPDATE review_jobs SET status = 'searching', started_at = COALESCE(started_at, ?) WHERE id = ?", [nowIso(), job.id]);
-  const { found, note } = await findCandidates(env, job.country_code, job.hours);
+  const { found: all0, note } = await findCandidates(env, job.country_code, job.hours);
+  // Links already read for an earlier collection in the last fortnight are not read again.
+  const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
+  const found: typeof all0 = [];
+  for (const f of all0) if (!(await first(env.DB, "SELECT 1 AS x FROM review_candidates WHERE url = ? AND status = 'done' AND created_at >= ? LIMIT 1", [f.url, since]))) found.push(f);
+  // The AI screens the headlines first: what is not an incident in this country is set aside unread, and reports of
+  // one incident are grouped so the best is read first (lib/candidateTriage.ts). If the AI cannot answer, all are read.
+  const { dailyReads } = await getReviewSettings(env);
+  const screened = found.length && (await takeRead(env, dailyReads)) ? await triageCandidates(env, job.country_name, found).catch(() => null) : null;
   let added = 0;
+  let setAside = 0;
+  let groups = 0;
   const now = nowIso();
-  for (const f of found) {
-    // Links already read for an earlier collection in the last fortnight are not read again.
-    const done = await first(env.DB, "SELECT 1 AS x FROM review_candidates WHERE url = ? AND status = 'done' AND created_at >= ? LIMIT 1", [f.url, new Date(Date.now() - 14 * 86_400_000).toISOString()]);
-    if (done) continue;
+  for (const [i, f] of found.entries()) {
+    const v = screened?.[i] ?? { keep: true, group: 0, priority: 0 as const };
+    if (v.group && v.priority === 0) groups++;
     await run(
       env.DB,
-      "INSERT OR IGNORE INTO review_candidates (id, job_id, url, title, snippet, published, origin, domain, channel, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,'new',?)",
-      [newId(), job.id, f.url, f.title.slice(0, 500), f.snippet?.slice(0, 6000) ?? null, f.published, f.origin, f.domain, f.channel, now]
+      "INSERT OR IGNORE INTO review_candidates (id, job_id, url, title, snippet, published, origin, domain, channel, status, reason, priority, grp, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [newId(), job.id, f.url, f.title.slice(0, 500), f.snippet?.slice(0, 6000) ?? null, f.published, f.origin, f.domain, f.channel, v.keep ? "new" : "skipped", v.keep ? null : "headline: no incident in this country", v.priority, v.group, now]
     );
-    added++;
+    if (v.keep) added++;
+    else setAside++;
   }
-  await run(env.DB, "UPDATE review_jobs SET status = ?, candidates = ?, note = ?, finished_at = CASE WHEN ? = 0 THEN ? ELSE finished_at END WHERE id = ?", [added ? "reading" : "done", added, `Found: ${note}`, added, nowIso(), job.id]);
+  const screenNote = screened ? `; screened: ${added} to read${setAside ? `, ${setAside} set aside` : ""}${groups ? `, ${groups} incidents with several reports` : ""}` : "";
+  await run(env.DB, "UPDATE review_jobs SET status = ?, candidates = ?, skipped = skipped + ?, note = ?, finished_at = CASE WHEN ? = 0 THEN ? ELSE finished_at END WHERE id = ?", [added ? "reading" : "done", added, setAside, `Found: ${note}${screenNote}`, added, nowIso(), job.id]);
 }
 
 // ── Rows ─────────────────────────────────────────────────────────────────
@@ -586,6 +601,8 @@ export function mergeRows(base: ReviewRow, add: ReviewRow): ReviewRow {
   const conf = ["low", "medium", "high"];
   out._confidence = (conf[Math.max(conf.indexOf(base._confidence ?? "low"), conf.indexOf(add._confidence ?? "low"))] ?? "low") as ReviewRow["_confidence"];
   if (out._sources.some((s) => s.kind === "news") && base._corroboration === "pending") out._corroboration = "found";
+  // A new report can carry details the row lacks: check and complete it again (lib/incidentVerify.ts).
+  delete (out as unknown as Record<string, unknown>)._enriched;
   return finalizeRow(out);
 }
 
@@ -700,7 +717,7 @@ async function claim(env: Env, jobId: string, k: number): Promise<Candidate[]> {
   await run(env.DB, "UPDATE review_candidates SET status = 'new' WHERE job_id = ? AND status = 'working' AND claimed_at < ?", [jobId, new Date(Date.now() - STALE_CLAIM_MS).toISOString()]);
   const r = await env.DB.prepare(
     `UPDATE review_candidates SET status = 'working', claimed_at = ?, attempts = attempts + 1
-      WHERE id IN (SELECT id FROM review_candidates WHERE job_id = ? AND status = 'new' ORDER BY published DESC LIMIT ?) RETURNING *`
+      WHERE id IN (SELECT id FROM review_candidates WHERE job_id = ? AND status = 'new' ORDER BY priority, published DESC LIMIT ?) RETURNING *`
   )
     .bind(nowIso(), jobId, k)
     .all<Candidate>();
@@ -826,7 +843,7 @@ export function applyTaxonomy<T extends object>(row: T, coding: Partial<Record<F
   return next as T;
 }
 
-const countryCodeOf = (name: unknown): string | null => {
+export const countryCodeOf = (name: unknown): string | null => {
   const n = String(name ?? "").trim().toLowerCase();
   if (!n) return null;
   for (const [code, info] of Object.entries(AFRICA_GEO_COUNTRIES)) if (info.name.toLowerCase() === n || info.aliases.includes(n)) return code;
