@@ -13,6 +13,7 @@ import { ensureTaxonomyTable, runScript, validTaxonomyBody } from "../lib/stagin
 import { runAiCommand } from "../lib/stagingAi";
 import { learnedTaxonomy, refreshLearnedTaxonomy } from "../lib/afrilensTaxonomy";
 import { incidentInsertStatement, SIMPLE_INCIDENT_FIELDS } from "./incidents";
+import { enrichPending } from "../lib/incidentVerify";
 import { advanceReview, cancelJob, fillPendingRows, getReviewSettings, isReviewCountry, listJobs, queueCountries, readsToday, reviewCountryName, saveReviewSettings } from "../lib/reviewCollector";
 import { AFRICA_GEO_COUNTRIES, MIDDLE_EAST_CODES } from "../lib/africaGeo";
 import { GLOBAL_CODES, coverageRegion } from "../lib/globalCoverage";
@@ -245,6 +246,18 @@ incidentStagingRouter.put("/review/settings", async (c) => {
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
   const current = await getReviewSettings(c.env);
   return c.json(await saveReviewSettings(c.env, { ...current, ...parsed.data, useTaxonomy: parsed.data.useTaxonomy ?? current.useTaxonomy, taxonomy: parsed.data.taxonomy === undefined ? current.taxonomy : parsed.data.taxonomy }));
+});
+
+/* ── Verify and complete (lib/incidentVerify.ts) ───────────────────────── */
+
+const verifySchema = z.object({ ids: z.array(z.string()).max(200).optional() });
+/** Corroborates and completes pending rows a few at a time (the page calls it until nothing is left): the given rows
+ *  (again, even if done before), or those not yet done. */
+incidentStagingRouter.post("/review/verify", async (c) => {
+  const parsed = verifySchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+  const r = await enrichPending(c.env, { ids: parsed.data.ids, limit: 3, deadline: Date.now() + 22_000 });
+  return c.json(r);
 });
 
 /* ── Afrilens taxonomy: fill rows already in the review ───────────────────── */
