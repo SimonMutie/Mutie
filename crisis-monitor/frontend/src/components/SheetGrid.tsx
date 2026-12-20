@@ -21,6 +21,9 @@ export interface SheetColumn {
   width: number;
   num?: boolean;
 }
+export type CellTone = "gap" | "ai" | "conflict" | "none";
+const TONE_BG: Record<CellTone, string | undefined> = { gap: "rgba(245, 158, 11, 0.16)", ai: "rgba(59, 130, 246, 0.07)", conflict: "rgba(220, 38, 38, 0.13)", none: undefined };
+
 export interface SheetEdit {
   id: string;
   key: string;
@@ -51,6 +54,8 @@ interface Props<T> {
   /** A read-only column after the editable ones; with `before`, it sits in front of that editable column instead. */
   tail?: { header: ReactNode; width: number; cell: (r: T) => ReactNode; before?: number };
   rowStyle?: (r: T) => React.CSSProperties;
+  /** Per-cell marking: a tint and a tooltip (where a value came from, a gap, a disagreement). */
+  cellInfo?: (r: T, key: string) => { tone?: CellTone; title?: string } | null;
   maxHeight?: string;
   /** Reports how many rows the filters leave, and which, so the page can act on "what I can see". */
   onVisible?: (rows: T[]) => void;
@@ -79,7 +84,7 @@ interface Sel {
   to: number;
 }
 
-export default function SheetGrid<T>({ rows, rowId, columns, getValue, onEdit, onSave, isLocked, lead, tail, rowStyle, maxHeight = "60vh", onVisible, empty, aiCommand }: Props<T>) {
+export default function SheetGrid<T>({ rows, rowId, columns, getValue, onEdit, onSave, isLocked, lead, tail, rowStyle, cellInfo, maxHeight = "60vh", onVisible, empty, aiCommand }: Props<T>) {
   const [filters, setFilters] = useState<Record<string, Set<string>>>({});
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
   const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null);
@@ -582,11 +587,13 @@ export default function SheetGrid<T>({ rows, rowId, columns, getValue, onEdit, o
                   {columns.map((c, ci) => {
                     const inSel = sel?.col === ci && ri >= lo && ri <= dragHi;
                     const handle = sel?.col === ci && ri === dragHi && !locked;
+                    const info = cellInfo?.(r, c.key) ?? null;
                     return (
                       <Fragment key={c.key}>
                       {tail && tail.before === ci && <td style={{ padding: 4, whiteSpace: "nowrap" }}>{tail.cell(r)}</td>}
                       <td
-                        style={{ padding: 0, position: "relative", outline: inSel ? "2px solid var(--signal, #0d9488)" : undefined, outlineOffset: -1, background: inSel && ri > hi ? "var(--signal-dim, #d5f0ec)" : undefined }}
+                        title={info?.title}
+                        style={{ padding: 0, position: "relative", outline: inSel ? "2px solid var(--signal, #0d9488)" : undefined, outlineOffset: -1, background: inSel && ri > hi ? "var(--signal-dim, #d5f0ec)" : info?.tone ? TONE_BG[info.tone] : undefined }}
                       >
                         <input
                           data-cell={`${ci}:${ri}`}
