@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 import StagingScriptPanel from "./StagingScriptPanel";
 import { api, type IncidentRow, type ReviewExtras, type ReviewJob, type StagedIncident, type StagingBatch, type StagingStatus } from "../api";
 import ReviewCollectPanel from "./ReviewCollectPanel";
-import SheetGrid, { type SheetColumn, type SheetEdit } from "./SheetGrid";
+import SheetGrid, { type CellTone, type SheetColumn, type SheetEdit } from "./SheetGrid";
 import IncidentMedia from "./IncidentMedia";
 
 type Row = IncidentRow & ReviewExtras;
@@ -46,6 +46,7 @@ const EXPORT_COLUMNS: [string, Getter][] = [
   ["Corroborating Sources", f("corroborating_sources")],
   ["Source URL", (_r, it) => it.source_url], ["Source", (_r, it) => it.source_domain], ["Reliability (Admiralty)", f("reliability_code")], ["Source Title", (_r, it) => it.source_title], ["Confidence", (_r, it) => it.confidence],
   ["Location Precision", (_r, it) => it.geo_precision], ["Key Quote", (_r, it) => it.quote], ["Review Status", (_r, it) => it.status],
+  ["Completeness %", (r) => r._completeness ?? null], ["Still Missing", (r) => r._gaps?.join("; ") || null], ["Sources Disagree", (r) => r._conflicts?.map((c) => `${c.field}: ${c.note}`).join(" | ") || null],
 ];
 
 function exportBatch(name: string, items: StagedIncident[]) {
@@ -98,6 +99,37 @@ const EDIT_FIELDS: (SheetColumn & { key: keyof Row })[] = [
 ];
 /** The Sources column sits just before Reliab. */
 const SOURCES_BEFORE = EDIT_FIELDS.findIndex((c) => c.key === "reliability_code");
+
+/** Gaps the server reports for groups of columns, and the columns each covers (lib/incidentVerify.ts COMPOSITE). */
+const GAP_COLUMNS: Record<string, string[]> = {
+  "death breakdown": ["civilian_death_male", "civilian_death_female", "civilian_death_child", "civilian_death_unknown", "security_killed", "armed_group_killed"],
+  "injury breakdown": ["civilian_injury_male", "civilian_injury_female", "civilian_injury_child", "civilian_injury_unknown", "security_injured", "armed_group_injured"],
+  "people abducted": ["kidnappings_civilian", "kidnappings_ngo", "kidnappings_security"],
+};
+
+/** How a cell is marked: amber where the incident calls for a value and none has been found yet, red where sources
+ *  disagree, a faint blue where the AI filled it from a source (the tooltip says which, with a quote). */
+function cellInfo(it: StagedIncident, key: string): { tone?: CellTone; title?: string } | null {
+  const r = it.row;
+  const conflict = r._conflicts?.find((c) => c.field === key);
+  if (conflict) return { tone: "conflict", title: `Sources disagree: ${conflict.note}` };
+  const v = r[key as keyof Row];
+  const isBlank = v == null || v === "";
+  if (isBlank) {
+    if (r._notReported?.includes(key) || Object.entries(GAP_COLUMNS).some(([g, cols]) => cols.includes(key) && r._notReported?.includes(g))) return { tone: "none", title: "No source reports this" };
+    if (r._gaps?.includes(key) || Object.entries(GAP_COLUMNS).some(([g, cols]) => cols.includes(key) && r._gaps?.includes(g))) return { tone: "gap", title: "This incident calls for a value here; none found yet" };
+    return null;
+  }
+  const e = r._evidence?.[key];
+  if (!e) return null;
+  const src = e.s > 0 ? r._sources?.[e.s - 1] : null;
+  const from = e.s > 0 ? `From source ${e.s}${src ? ` (${src.name})` : ""}` : e.s === 0 ? "From the place's geography" : e.s === -2 ? "Set by a fixed rule (coordinates, totals)" : "Worked out from the sources";
+  return { tone: "ai", title: `${from}${e.q ? `: “${e.q}”` : ""}` };
+}
+
+function scoreColor(n: number): string {
+  return n >= 90 ? "#166534" : n >= 70 ? "#a16207" : "#991b1b";
+}
 
 const STATUS_COLOR: Record<StagingStatus, string> = { pending: "#a16207", approved: "#166534", rejected: "#991b1b", pushed: "#475569" };
 
@@ -182,6 +214,31 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
     for (let i = 0; i < entries.length; i += 10) await Promise.all(entries.slice(i, i + 10).map(([id, row]) => api.stagingPatch(id, { row: row as Partial<IncidentRow> })));
   }
   const pendingIds = items.filter((i) => i.status === "pending").map((i) => i.id);
+  const quality = useMemo(() => {
+    const scored = shown.filter((i) => i.row._completeness != null);
+    const verified = shown.filter((i) => (i.row.source_count ?? 0) >= 2).length;
+    return { scored: scored.length, avg: scored.length ? Math.round(scored.reduce((a, i) => a + (i.row._completeness ?? 0), 0) / scored.length) : null, verified, waiting: shown.filter((i) => i.status === "pending" && !i.row._enriched).length };
+  }, [shown]);
+  /** Verify and complete the pending rows on screen, three at a time, until none is left. */
+  async function verifyShown(all: boolean) {
+    const ids = shown.filter((i) => i.status === "pending" && (all || !i.row._enriched)).map((i) => i.id);
+    let done = 0;
+    let sources = 0;
+    let filled = 0;
+    for (let k = 0; k < ids.length; ) {
+      setMessage(`Verifying and completing… ${done} of ${ids.length} done, ${sources} source${sources === 1 ? "" : "s"} added, ${filled} cell${filled === 1 ? "" : "s"} filled.`);
+      const chunk = ids.slice(k, k + 3);
+      const r = await api.reviewVerify(chunk);
+      done += r.done;
+      sources += r.sources;
+      filled += r.filled;
+      if (r.stopped) { setMessage(`Stopped: ${r.stopped}. ${done} row${done === 1 ? "" : "s"} done.`); await reload(); return; }
+      // Rows a call could not reach in its time are sent again; a call that did none moves on.
+      k += r.done ? r.done : chunk.length;
+    }
+    await reload();
+    setMessage(`${done} row${done === 1 ? "" : "s"} verified and completed: ${sources} further source${sources === 1 ? "" : "s"} found, ${filled} cell${filled === 1 ? "" : "s"} filled.`);
+  }
 
   const btn = { padding: "5px 11px", fontSize: 12, cursor: "pointer", border: "1px solid #bbb", background: "#f6f6f6", borderRadius: 4 } as const;
 
@@ -270,11 +327,20 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
       </div>
 
       <div style={{ color: "#555", marginBottom: 8, lineHeight: 1.45 }}>
+        Headlines are screened first, so the reading goes on real incidents and reports of the same incident are read together. Each incident is then verified: if only one independent source has it, the news, the platform's own feeds and the Telegram channels are searched for another, and the AI confirms each match (copies of the same wire story don't count). Then the AI reads every source together and fills each column the incident calls for, citing its source. Hover a cell to see where a value came from. <span style={{ background: "rgba(245, 158, 11, 0.16)", padding: "0 4px" }}>Amber</span> cells are still missing, <span style={{ background: "rgba(220, 38, 38, 0.13)", padding: "0 4px" }}>red</span> cells are where sources disagree, and blank cells with no colour are ones no source reports.{" "}
         Each report is read in full and coded into the spreadsheet's columns: location to the finest level named, casualties by sex, age and nationality, security-force and armed-group losses, kidnappings, humanitarian impact and access, and a full narrative. Several reports of one incident become one row with all its sources; incidents seen only on Telegram are searched for in the news. The reliability column grades the source (A–F) and the information (1–6). Figures the reporting does not give stay blank. Nothing goes into your incident database until you approve it and press Push.
       </div>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
         <button style={btn} disabled={busy || pendingIds.length === 0} onClick={() => run(async () => { await api.stagingSetStatus(pendingIds, "approved"); await reload(); })}>Approve all to-review ({pendingIds.length})</button>
+        <button style={{ ...btn, borderColor: "#1d4ed8", color: "#1d4ed8" }} disabled={busy || !shown.some((i) => i.status === "pending")} title="Find further sources for single-source incidents and fill every column from all sources" onClick={() => run(() => verifyShown(quality.waiting === 0))}>
+          {quality.waiting ? `Verify & complete (${quality.waiting})` : "Verify & complete again"}
+        </button>
+        {quality.avg != null && (
+          <span style={{ alignSelf: "center", color: "#444" }}>
+            Completeness <b style={{ color: scoreColor(quality.avg) }}>{quality.avg}%</b> · {quality.verified} of {shown.length} with 2+ independent sources{quality.waiting ? ` · ${quality.waiting} waiting to be verified (runs by itself every few minutes)` : ""}
+          </span>
+        )}
         <button
           style={{ ...btn, background: counts.approved ? "#166534" : "#f6f6f6", color: counts.approved ? "#fff" : "#888", borderColor: "#166534" }}
           disabled={busy || counts.approved === 0 || (!date && !job && !week)}
@@ -301,11 +367,12 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
         onEdit={applyEdits}
         onSave={saveEdits}
         rowStyle={(it) => ({ opacity: it.status === "rejected" ? 0.5 : 1 })}
+        cellInfo={cellInfo}
         maxHeight="58vh"
         empty={date ? "Nothing here." : "No collections yet — press “Collect now”."}
         lead={{
           header: "Review",
-          width: 90,
+          width: 132,
           cell: (it) =>
             it.status === "pushed" ? (
               <span style={{ color: STATUS_COLOR.pushed }}>In database</span>
@@ -313,6 +380,14 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
               <>
                 <button title="Approve" style={{ ...btn, padding: "2px 7px", background: it.status === "approved" ? "#166534" : "#f6f6f6", color: it.status === "approved" ? "#fff" : "#166534" }} onClick={() => setStatus(it, it.status === "approved" ? "pending" : "approved")}>✓</button>{" "}
                 <button title="Reject" style={{ ...btn, padding: "2px 7px", background: it.status === "rejected" ? "#991b1b" : "#f6f6f6", color: it.status === "rejected" ? "#fff" : "#991b1b" }} onClick={() => setStatus(it, it.status === "rejected" ? "pending" : "rejected")}>✕</button>
+                {it.row._completeness != null && (
+                  <span
+                    title={`${it.row._completeness}% of the columns this incident calls for are filled${it.row._gaps?.length ? `. Still missing: ${it.row._gaps.join(", ")}` : ""}${it.row._conflicts?.length ? `. Sources disagree on: ${it.row._conflicts.map((c) => c.field).join(", ")}` : ""}`}
+                    style={{ marginLeft: 6, fontSize: 11, fontWeight: 600, color: scoreColor(it.row._completeness) }}
+                  >
+                    {it.row._completeness}%{it.row._conflicts?.length ? " ⚠" : ""}
+                  </span>
+                )}
               </>
             ),
         }}
@@ -330,7 +405,7 @@ export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
                 {list.map((s, i) => (
                   <span key={s.url}>
                     {i > 0 && " · "}
-                    <a href={s.url} target="_blank" rel="noreferrer">{s.name.replace(/^Telegram: /, "TG: ")}</a>
+                    <a href={s.url} target="_blank" rel="noreferrer" title={"copyOf" in s && s.copyOf ? `Copies ${s.copyOf}: not counted as independent` : "title" in s ? s.title ?? undefined : undefined} style={"copyOf" in s && s.copyOf ? { opacity: 0.6 } : undefined}>{s.name.replace(/^Telegram: /, "TG: ")}</a>
                     {s.grade && <sup style={{ color: "#666" }}> {s.grade}</sup>}
                   </span>
                 ))}
