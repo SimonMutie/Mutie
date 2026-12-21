@@ -121,6 +121,8 @@ export interface PictureEscalation {
   country: string;
   lat: number;
   lon: number;
+  /** Its master category (lib/incidentTypes.ts), when coded: POL and PRO are political events and protests. */
+  category?: string | null;
 }
 export interface Spotlight {
   kind: "surge" | "lethality" | "new-area" | "spread" | "persistent" | "actor-shift" | "tactic" | "escalation" | "quiet" | "week-up" | "week-down" | "rising-area";
@@ -385,14 +387,14 @@ export async function conflictRows(env: Env, scope: string, from: string, day: s
   let escalations: PictureEscalation[] = [];
   try {
     const r = await env.DB.prepare(
-      `SELECT id, level, headline, summary, location_label, admin1, country_name, lat, lon FROM escalation_incidents
+      `SELECT id, level, headline, summary, location_label, admin1, country_name, lat, lon, master_category FROM escalation_incidents
         WHERE country_code IN (${codes.map(lit).join(",")}) AND status != 'dismissed'
           AND ((last_event_date BETWEEN ? AND ?) OR (first_event_date <= ? AND last_event_date >= ?) OR substr(updated_at,1,10) BETWEEN ? AND ?)
         ORDER BY CASE level WHEN 'critical' THEN 0 WHEN 'elevated' THEN 1 ELSE 2 END, last_event_date DESC LIMIT 80`
-    ).bind(escFrom, day, day, escFrom, escFrom, day).all<{ id: string; level: string; headline: string | null; summary: string | null; location_label: string | null; admin1: string | null; country_name: string; lat: number; lon: number }>();
+    ).bind(escFrom, day, day, escFrom, escFrom, day).all<{ id: string; level: string; headline: string | null; summary: string | null; location_label: string | null; admin1: string | null; country_name: string; lat: number; lon: number; master_category: string | null }>();
     escalations = (r.results ?? []).map((e) => ({
       id: e.id, level: e.level, headline: clean(e.headline) || "Escalation", summary: wholeSentences(clean(e.summary), 1400),
-      place: [e.location_label, e.admin1].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "), country: e.country_name, lat: e.lat, lon: e.lon,
+      place: [e.location_label, e.admin1].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "), country: e.country_name, lat: e.lat, lon: e.lon, category: e.master_category,
     }));
   } catch {
     /* no escalation tables yet */
