@@ -1,3 +1,4 @@
+import { scrubXContent } from "./lib/xPolicy";
 import type { Context, Next } from "hono";
 import type { Env } from "./bindings";
 import type { UserRole } from "./types";
@@ -11,6 +12,8 @@ export interface AuthedVariables {
   readOnly?: boolean;
   /** Set when the request comes from a published link's page (lib/shareViewer.ts): the points of interest it may see. */
   sharePoiIds?: string[];
+  /** The login's client may not receive X data (a government or security body; lib/xPolicy.ts). */
+  noXData?: boolean;
 }
 
 type AuthedContext = Context<{ Bindings: Env; Variables: AuthedVariables }>;
@@ -34,6 +37,8 @@ interface Gate {
   paused: boolean;
   /** Parts of the Lens the login's client may not open (empty for the admin and standalone logins). */
   blocked: Section[];
+  /** The login's client is a government or security body: no X data reaches it (lib/xPolicy.ts). */
+  noX: boolean;
   at: number;
 }
 
@@ -77,7 +82,7 @@ async function loadGate(env: Env, userId: string): Promise<Gate | null | "unknow
   if (hit && Date.now() - hit.at < GATE_TTL_MS) return hit;
   try {
     const row = await env.DB.prepare(
-      `SELECT u.read_only, u.disabled, u.tokens_valid_after, u.role, c.id AS client_id, c.paused, c.can_live_osint, c.can_trends, c.can_afrintel
+      `SELECT u.read_only, u.disabled, u.tokens_valid_after, u.role, c.id AS client_id, c.paused, c.can_live_osint, c.can_trends, c.can_afrintel, c.no_x_data
        FROM users u LEFT JOIN clients c ON c.id = u.client_id WHERE u.id = ?`
     ).bind(userId).first<Record<string, unknown>>();
     if (!row) return null;
@@ -95,6 +100,7 @@ async function loadGate(env: Env, userId: string): Promise<Gate | null | "unknow
       validAfter: Number(row.tokens_valid_after ?? 0),
       paused: limited && Boolean(row.paused),
       blocked,
+      noX: limited && Number(row.no_x_data ?? 0) === 1,
       at: Date.now(),
     };
     gateCache.set(userId, gate);
@@ -158,6 +164,8 @@ export async function requireAuth(c: AuthedContext, next: Next) {
 
   c.set("userId", payload.userId);
   c.set("role", payload.role);
+  const noX = gate !== "unknown" && gate.noX;
+  if (noX) c.set("noXData", true);
   // A session in use is renewed (14 Dec 2026): once its token is a day old, a fresh one rides back on the answer and
   // the page keeps it, so a reader who works every day is never cut off mid-task (a save, an edit) by the 7-day limit.
   // Sessions ended on purpose (sign out everywhere, a disabled account) are refused above, before any renewal.
@@ -166,6 +174,19 @@ export async function requireAuth(c: AuthedContext, next: Next) {
     if (fresh) c.header("X-Lens-Token", fresh);
   }
   await next();
+  // X content is taken out of every JSON answer to a login that may not receive X data.
+  if (noX && /application\/json/.test(c.res.headers.get("content-type") ?? "")) {
+    const body = await c.res.clone().json().catch(() => undefined);
+    if (body !== undefined) {
+      const { value, changed } = scrubXContent(body);
+      if (changed) {
+        const headers = new Headers(c.res.headers);
+        headers.delete("content-length");
+        headers.delete("etag");
+        c.res = new Response(JSON.stringify(value), { status: c.res.status, headers });
+      }
+    }
+  }
 }
 
 export async function requireAdmin(c: AuthedContext, next: Next) {
