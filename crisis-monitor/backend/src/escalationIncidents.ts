@@ -3261,7 +3261,7 @@ export async function dropReactionsOnce(env: Env): Promise<{ events: number; rep
  * The standing duplicate sweep (13 Dec 2026, "three helicopter crashes in Baidoa"): every tick, every record on the
  * map from the last 14 days — non-armed events and armed-conflict incidents alike, across both — is compared with
  * the others that could be the same incident (sweepCandidates), and the AI decides. Each pair is asked about once
- * (dedupe_pairs_v2); a duplicate is folded into the record that is better placed or better sourced:
+ * (dedupe_pairs_v3); a duplicate is folded into the record that is better placed or better sourced:
  *  - two events: the other's rows take the kept one's type, category and place, so they show as one with all sources;
  *  - two incidents: the other's reports move to the kept one, and it is closed;
  *  - an event and an incident: the one with fewer sources goes (an accident stays an event, never an escalation).
@@ -3270,7 +3270,7 @@ export async function dropReactionsOnce(env: Env): Promise<{ events: number; rep
 export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: number; merged: number }> {
   await ensureTables(env);
   await ensureSituationTable(env);
-  await run(env.DB, `CREATE TABLE IF NOT EXISTS dedupe_pairs_v2 (a TEXT NOT NULL, b TEXT NOT NULL, same INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (a, b))`);
+  await run(env.DB, `CREATE TABLE IF NOT EXISTS dedupe_pairs_v3 (a TEXT NOT NULL, b TEXT NOT NULL, same INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (a, b))`);
   const out = { asked: 0, merged: 0 };
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
   const events = await getSituationEvents(env, 14);
@@ -3295,7 +3295,7 @@ export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: n
     items.push({ key: `i:${i.id}`, kind: "incident", countryCode: i.country_code, date: i.date, lat: i.lat, lon: i.lon, precision: i.manual_lat != null ? "place" : i.geo_precision, category: i.cat, description: i.what, place: i.location_label, sources: i.n, manual: i.manual_lat != null });
   }
   items.sort((a, b) => a.date.localeCompare(b.date));
-  const judged = new Set((await all<{ a: string; b: string }>(env.DB, `SELECT a, b FROM dedupe_pairs_v2`)).map((p) => `${p.a}|${p.b}`));
+  const judged = new Set((await all<{ a: string; b: string }>(env.DB, `SELECT a, b FROM dedupe_pairs_v3`)).map((p) => `${p.a}|${p.b}`));
   const pairKey = (x: string, y: string) => (x < y ? [x, y] : [y, x]);
   const gone = new Set<string>();
   const better = (a: SweepItem, b: SweepItem) =>
@@ -3317,7 +3317,7 @@ export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: n
     const hit = verdict?.match ?? null;
     for (const c of open) {
       const [a, b] = pairKey(item.key, c.key);
-      await run(env.DB, `INSERT OR REPLACE INTO dedupe_pairs_v2 (a, b, same, at) VALUES (?, ?, ?, ?)`, [a, b, hit?.id === c.key ? 1 : 0, nowIso()]);
+      await run(env.DB, `INSERT OR REPLACE INTO dedupe_pairs_v3 (a, b, same, at) VALUES (?, ?, ?, ?)`, [a, b, hit?.id === c.key ? 1 : 0, nowIso()]);
       judged.add(`${a}|${b}`);
     }
     if (!hit) continue;
@@ -3331,7 +3331,7 @@ export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: n
     if (!keep.manual && (verdict?.place || verdict?.admin1)) await placeMerged(env, keep, drop, evById, verdict.place, verdict.admin1).catch(() => null);
   }
   // Old verdicts are forgotten after three weeks, with the records they were about.
-  await run(env.DB, `DELETE FROM dedupe_pairs_v2 WHERE at < ?`, [new Date(Date.now() - 21 * 86_400_000).toISOString()]);
+  await run(env.DB, `DELETE FROM dedupe_pairs_v3 WHERE at < ?`, [new Date(Date.now() - 21 * 86_400_000).toISOString()]);
   if (out.asked) console.log("[duplicate sweep]", JSON.stringify(out));
   return out;
 }
