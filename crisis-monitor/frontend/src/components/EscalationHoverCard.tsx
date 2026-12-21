@@ -1,3 +1,4 @@
+import { sourceLabel, xTag } from "./xSource";
 import type { EscalationIncident } from "../api";
 import { liveuamapLink } from "../liveuamap";
 import "./EscalationHoverCard.css";
@@ -56,6 +57,7 @@ export default function EscalationHoverCard({ incident, clickHint }: { incident:
       <div className="esc-hover__top">
         <span className={`esc-hover__level esc-hover__level--${incident.level}`}>⚠ {LEVEL[incident.level]}</span>
         {incident.preliminary && <span className="esc-hover__tag">PRELIMINARY · HEADLINES</span>}
+        {xTag(incident.sources) && <span className="esc-hover__tag">{xTag(incident.sources)}</span>}
       </div>
       <div className="esc-hover__headline">{clamp(incident.headline, 150)}</div>
       <div className="esc-hover__where">
@@ -67,7 +69,7 @@ export default function EscalationHoverCard({ incident, clickHint }: { incident:
       <div className="esc-hover__links">
         {sources.slice(0, 3).map((s) => (
           <a key={s.n} href={s.url} target="_blank" rel="noopener noreferrer" title={s.title ?? s.domain}>
-            [{s.n}] {s.domain} ↗
+            [{s.n}] {sourceLabel(s.url, s.domain)} ↗
           </a>
         ))}
         <a href={liveuamap.url} target="_blank" rel="noopener noreferrer">
