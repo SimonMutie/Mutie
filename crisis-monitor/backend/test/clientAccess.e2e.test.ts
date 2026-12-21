@@ -23,7 +23,7 @@ beforeAll(async () => {
     CREATE TABLE clients (id TEXT PRIMARY KEY, name TEXT, max_accounts INTEGER DEFAULT 3, created_at TEXT, can_view_all_incidents INTEGER DEFAULT 0,
       can_share_publicly INTEGER DEFAULT 0, can_screen_people INTEGER DEFAULT 0, can_view_spotlight INTEGER DEFAULT 0, alert_email_domains TEXT, alert_signal_numbers TEXT, logo_data TEXT,
       paused INTEGER NOT NULL DEFAULT 0, paused_at TEXT, pause_reason TEXT, contact_name TEXT, contact_email TEXT, contact_phone TEXT, notes TEXT,
-      can_live_osint INTEGER NOT NULL DEFAULT 1, can_trends INTEGER NOT NULL DEFAULT 1, can_afrintel INTEGER NOT NULL DEFAULT 1);
+      can_live_osint INTEGER NOT NULL DEFAULT 1, can_trends INTEGER NOT NULL DEFAULT 1, can_afrintel INTEGER NOT NULL DEFAULT 1, no_x_data INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, role TEXT, client_id TEXT, read_only INTEGER DEFAULT 0, disabled INTEGER DEFAULT 0, tokens_valid_after INTEGER DEFAULT 0);
     INSERT INTO clients (id, name, created_at) VALUES ('acme', 'Acme', '2026-11-01');
     INSERT INTO users (id, username, role, client_id) VALUES ('a', 'admin', 'admin', NULL), ('m', 'mary', 'client', 'acme');
