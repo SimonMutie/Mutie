@@ -667,6 +667,7 @@ function ClientDetail({
           </div>
           <AccessToggle checked={client.can_view_all_incidents} title="See the full shared incidents pool" desc="View-only: this client's logins still can't edit or delete anyone else's incidents, only their own." onChange={() => setFlag({ can_view_all_incidents: !client.can_view_all_incidents })} />
           <AccessToggle checked={!!client.can_share_publicly} title="Allow public share links" desc="Off by default. When on, this client's logins can create dashboard links that work without signing in." onChange={() => setFlag({ can_share_publicly: !client.can_share_publicly })} />
+          <AccessToggle checked={!!client.no_x_data} title="Government or security body: no X data" desc="Switch on for a government, law-enforcement, military or intelligence client. X's terms do not allow them X data, so X posts and X sources are taken out of everything their logins see." onChange={() => setFlag({ no_x_data: !client.no_x_data })} />
 
           <AllowancesSection clientId={clientId} />
 
