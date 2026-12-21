@@ -1,5 +1,6 @@
 import { categorySearches, kenyaGangSearches, kenyaPlaceSearches } from "../lib/incidentKeywords";
 import { regionStreams, taxonomyStreams } from "../lib/incidentTaxonomy";
+import { NAME_SOURCES } from "./middleEastSources";
 /**
  * Country-by-country (plus pan-African and institutional) source list for
  * the "Africa Wire" crawl — see durableObjects/africaWireActor.ts.
@@ -1752,6 +1753,8 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   //    Region by region for the countries with region lists (lib/incidentTaxonomy.ts REGION_STREAMS): Tanzania's 26
   //    regions and Zanzibar, in Swahili and English.
   ...regionStreams().map((s) => ({ url: s.url, country: s.country })),
+  //    The Near and Middle East source mapping (data/middleEastSources.ts), added 21 Dec 2026. Last, so nothing above is renumbered.
+  ...NAME_SOURCES,
 ];
 
 /** Kenya's standing news searches: one per search group of each incident category, then the counties, hotspots and
