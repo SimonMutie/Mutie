@@ -1740,6 +1740,8 @@ export const AFRICA_SOURCES: AfricaSource[] = [
   { url: "https://pesacheck.org/", country: PAN_AFRICAN },
   { url: "https://olpa-rdc.org/", country: "CD" },
   { url: "https://x.com/search?q=from%3Aradiookapi%20OR%20from%3A7sur7_cd%20OR%20from%3Aactualitecd%20OR%20from%3ADigitalCongo%20OR%20from%3Amediacongo%20OR%20from%3AActu30%20OR%20from%3AActu7%20OR%20from%3AMatininfos%20OR%20from%3ACongoCheck%20OR%20from%3AScoopRDC%20OR%20from%3ALePotentiel%20OR%20from%3ALaPrunelleRDC%20OR%20from%3AZoomEco%20OR%20from%3Artnc_officiel%20OR%20from%3Amaendeleo_radio%20OR%20from%3Akabumba_justin%20OR%20from%3AUNOCHA_DRC%20OR%20from%3AUNHCR_DRC%20OR%20from%3AUNICEFDRC", country: "CD" },
+  //    Ultra Sudan (Arabic news site; its Telegram channel is already followed in lib/osintFeed.ts), added 21 Dec 2026.
+  { url: "https://ultrasudan.ultrasawt.com/", country: "SD" },
   //    News searches (Bing News RSS): every outlet and blog reporting an incident in Kenya, built from the collection
   //    keyword library (lib/incidentKeywords.ts), one search per group of each category. Each item is credited to
   //    its outlet. Rewording a search there rewords it here; the crawler notices the change and starts it afresh.
