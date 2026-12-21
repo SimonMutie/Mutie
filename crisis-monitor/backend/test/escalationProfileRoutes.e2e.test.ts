@@ -14,7 +14,7 @@ const call = (who: string, path: string, method = "GET", body?: unknown) =>
 beforeAll(async () => {
   const d1 = fakeD1();
   d1.db.exec(`
-    CREATE TABLE clients (id TEXT PRIMARY KEY, name TEXT, paused INTEGER NOT NULL DEFAULT 0, can_live_osint INTEGER NOT NULL DEFAULT 1, can_trends INTEGER NOT NULL DEFAULT 1, can_afrintel INTEGER NOT NULL DEFAULT 1);
+    CREATE TABLE clients (id TEXT PRIMARY KEY, name TEXT, paused INTEGER NOT NULL DEFAULT 0, can_live_osint INTEGER NOT NULL DEFAULT 1, can_trends INTEGER NOT NULL DEFAULT 1, can_afrintel INTEGER NOT NULL DEFAULT 1, no_x_data INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, role TEXT, client_id TEXT, is_client_admin INTEGER DEFAULT 0, read_only INTEGER DEFAULT 0, disabled INTEGER DEFAULT 0, tokens_valid_after INTEGER DEFAULT 0);
     CREATE TABLE alerts (id TEXT PRIMARY KEY, query_id TEXT, level TEXT, title TEXT, description TEXT, metric_snapshot TEXT, geo_label TEXT, geo_lat REAL, geo_lng REAL, created_at TEXT, resolved_at TEXT);
     INSERT INTO clients (id, name) VALUES ('acme', 'Acme'), ('other', 'Other');
