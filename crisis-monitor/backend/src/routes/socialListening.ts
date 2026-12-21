@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import { checkYouTubeKey, getYouTubeKey, searchYouTube, setYouTubeKey, type YouTubeVideo } from "../lib/youtube";
 import { checkXToken, getXSettings, searchX, setXDailyLimit, setXToken, type XPost } from "../lib/xSearch";
+import { listeningQueryProblem } from "../lib/xPolicy";
 import type { Env } from "../bindings";
 import { fetchGdeltPoints } from "./liveLayers";
 
@@ -355,7 +356,9 @@ socialListeningRouter.get("/", async (c) => {
       // YouTube takes the words as typed: its search has no boolean operators beyond quotes, | and -.
       searchYouTube(c.env, raw),
       // X's query language matches what analysts type here (quotes, OR, -, brackets), so the raw query is used.
-      searchX(c.env, raw),
+      // X is read for topics and places only, never for an account, a person or protests (lib/xPolicy.ts), and
+      // not at all for a client that may not receive X data.
+      c.get("noXData") ? Promise.resolve(null as XPost[] | null) : listeningQueryProblem(raw) ? Promise.reject(new Error(listeningQueryProblem(raw)!)) : searchX(c.env, raw),
     ]);
 
     const sourceErrors: SourceErrors = {};
