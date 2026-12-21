@@ -45,6 +45,36 @@ set("Journalist", "rutwesdras kabumba_justin Tresor_k wembi_steve fridolinngoulo
 set("Analyst / researcher", "AdamAbebe KjetilTronvoll RAbdiAnalyst rcoreyb wdavison10 NiagaleBagayoko SamRamani2 VincentFoucher Gerjon_ KholoodKhair dalliasd sudanreeves AbdiAynte AbdirashidHashi");
 
 /** Who an X account is ("State media", "Armed group (M23/AFC spokesperson)"), or null when not on the list. */
+// Near and Middle East accounts (the NAME source mapping, 21 Dec 2026).
+set("International media (BBC Arabic)", "bbcarabicalerts");
+set("State media (Turkey)", "aa_arabic TRTArabi");
+set("International media (Qatar-funded Al Jazeera)", "AJABreaking AJA_Egypt");
+set("International media (Saudi-owned)", "AlArabiya arabnews");
+set("International media (Abu Dhabi-based; UAE-aligned)", "SkyNewsArabia_B");
+set("Online outlet (London-based; pro-Palestinian)", "MiddleEastMnt");
+set("International media", "Reuters washingtonpost ForeignPolicy InfoMigrants");
+set("Research institute", "StrategiecsTT kulwatha_center SadaJournal CH_MENAP MiddleEastInst csrgulf_kuwait kfcris_en NorsForStudies");
+set("Advocacy think tank (right-leaning, pro-Israel)", "meforum");
+set("Media monitor (pro-Israel)", "MEMRIReports");
+set("Military (US Central Command)", "CENTCOMArabic");
+set("Human rights organisation", "AmnestyMENA DAWNmenaorg ALQST_En gulfidhr BahrainRights GulfCentre4HR IrAmimAlerts");
+set("Journalist", "OsamaAlSharif3 ezgi_akin MaritaKassis ibrahimhamidi ElizHagedorn anesmansory");
+set("Journalist (Rai al-Youm editor; pro-resistance)", "abdelbariatwan");
+set("Analyst", "LinaKhatibUK myacoubian joshua_landis Minalami Ndawsari");
+set("Commentator (Israel; partisan)", "EdyCohen");
+set("UN agency", "IOMforSyria FAOEgypt IOMLebanon 3RPSyria IOM_MENA IOMEgypt RefugeesMedia reliefweb");
+set("Humanitarian body", "IHC_UAE INSOinfo ACAPSproject");
+set("Data provider", "humdata AWSDatabase");
+set("Government aid agency (Saudi Arabia)", "KSRelief");
+set("Red Cross / Red Crescent", "SYRedCrescent");
+set("Monitor (UK-based; sourcing opaque)", "syriahr");
+set("Health authority (Idlib)", "edlebhealth");
+set("Government (official account)", "HealthSyria MfaEgypt Israel_MOD IsraelMFA");
+set("Media (Syria)", "alforat_tv");
+set("Armed group (SDF)", "cmoc_sdf");
+set("Houthi official (prisoner affairs)", "abdulqadermortd");
+set("Armed group (Giants Brigades)", "alamalikah");
+
 export function xAccountLean(handle: string | null | undefined): string | null {
   if (!handle) return null;
   return L[handle.replace(/^@/, "").toLowerCase()] ?? null;
