@@ -237,6 +237,8 @@ export interface ClientOrg {
   can_live_osint?: boolean;
   can_trends?: boolean;
   can_afrintel?: boolean;
+  /** A government, law-enforcement, military or intelligence body: its logins receive no X data (X's terms). */
+  no_x_data?: boolean;
   /** Paused: every login of this client is stopped until resumed; nothing is deleted. */
   paused?: boolean;
   paused_at?: string | null;
@@ -2538,6 +2540,7 @@ export const api = {
       can_live_osint?: boolean;
       can_trends?: boolean;
       can_afrintel?: boolean;
+      no_x_data?: boolean;
       contact_name?: string;
       contact_email?: string;
       contact_phone?: string;
