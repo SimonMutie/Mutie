@@ -2,7 +2,7 @@ import { asTaxonomyCode, classifyText, priorityFor, type Priority, type Taxonomy
 import { involvesAidWorkers, isAbduction } from "./lib/aidWorkers";
 import { aiCheckPlacement } from "./lib/recordCheck";
 import { followUp, missingDetails, type FollowFound } from "./lib/followUp";
-import { plausibleCandidates, sameIncident, sameIncidentWhere, sweepCandidates, type DupCandidate, type SweepItem } from "./lib/duplicateCheck";
+import { nearBox, plausibleCandidates, sameIncident, sameIncidentWhere, sweepCandidates, type DupCandidate, type SweepItem } from "./lib/duplicateCheck";
 import { isReactionOnly, reviewIncidents, type ReviewCandidate } from "./lib/incidentReview";
 import { MASTER_BY_CODE, asMasterCode, enforceCategoryRules, guessSubcategory, legacyOf, masterOf, masterOfSub, SUBCATEGORY_CODES, subcategoryLabel, type MasterCode } from "./lib/incidentTypes";
 import { all, first, run, nowIso } from "./db";
@@ -1098,14 +1098,14 @@ async function duplicateOf(
   const sits = await all<{ id: string; type: string; event_date: string; place: string | null; master_category: string | null; summary: string; lat: number; lon: number; precision: string }>(
     env.DB,
     `SELECT id, type, event_date, place, master_category, summary, lat, lon, precision FROM situation_events
-      WHERE country_code = ? AND event_date BETWEEN ? AND ? AND article_id != ? ORDER BY created_at DESC LIMIT 40`,
-    [v.countryCode, from, to, articleId]
+      WHERE (country_code = ? OR (lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?)) AND event_date BETWEEN ? AND ? AND article_id != ? ORDER BY created_at DESC LIMIT 40`,
+    [v.countryCode, ...nearBox(v.lat, v.lon), from, to, articleId]
   ).catch(() => []);
   const reps = await all<{ id: string; event_date: string; place: string | null; master_category: string | null; what_happened: string; lat: number; lon: number; geo_precision: string }>(
     env.DB,
     `SELECT id, event_date, place, master_category, what_happened, lat, lon, geo_precision FROM escalation_reports
-      WHERE country_code = ? AND substr(event_date, 1, 10) BETWEEN ? AND ? AND article_id != ? ORDER BY created_at DESC LIMIT 20`,
-    [v.countryCode, from, to, articleId]
+      WHERE (country_code = ? OR (lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?)) AND substr(event_date, 1, 10) BETWEEN ? AND ? AND article_id != ? ORDER BY created_at DESC LIMIT 20`,
+    [v.countryCode, ...nearBox(v.lat, v.lon), from, to, articleId]
   ).catch(() => []);
   // Only one row per already-merged incident (the rows that share a place and type are one incident).
   const seen = new Set<string>();
@@ -1117,7 +1117,7 @@ async function duplicateOf(
     cands.push({ id: r.id, kind: "situation", date: r.event_date, place: r.place, category: r.master_category, description: r.summary, lat: r.lat, lon: r.lon, precision: r.precision, type: r.type });
   }
   for (const r of reps) cands.push({ id: r.id, kind: "report", date: r.event_date.slice(0, 10), place: r.place, category: r.master_category, description: r.what_happened, lat: r.lat, lon: r.lon, precision: r.geo_precision });
-  const near = plausibleCandidates({ lat: v.lat, lon: v.lon, precision: v.precision }, cands);
+  const near = plausibleCandidates({ lat: v.lat, lon: v.lon, precision: v.precision, description: v.summary }, cands);
   return sameIncident(env, { description: v.summary, date: v.eventDate, place: v.place, category: v.masterCategory ?? null }, near);
 }
 
@@ -1856,7 +1856,10 @@ async function assignNewReports(env: Env): Promise<void> {
  * incidents of the country in the days around it (lib/duplicateCheck.ts).
  */
 async function sameIncidentAs(env: Env, r: StoredReport, anchors: IncidentAnchor[]): Promise<string | null> {
-  const ids = anchors.filter((a) => a.countryCode === r.countryCode).map((a) => a.id);
+  // Incidents of the same country, or across a border nearby (an attack on a ship placed at Djibouti by one outlet
+  // and at Zeila by another).
+  const [la0, la1, lo0, lo1] = nearBox(r.lat, r.lon);
+  const ids = anchors.filter((a) => a.countryCode === r.countryCode || (a.lat >= la0 && a.lat <= la1 && a.lon >= lo0 && a.lon <= lo1)).map((a) => a.id);
   if (!ids.length) return null;
   const day = Date.parse(`${r.eventDate.slice(0, 10)}T12:00:00Z`);
   const from = new Date(day - 3 * 86_400_000).toISOString().slice(0, 10);
@@ -1864,9 +1867,9 @@ async function sameIncidentAs(env: Env, r: StoredReport, anchors: IncidentAnchor
   const rows = await all<{ incident_id: string; event_date: string; place: string | null; master_category: string | null; what_happened: string; lat: number; lon: number; geo_precision: string }>(
     env.DB,
     `SELECT incident_id, event_date, place, master_category, what_happened, lat, lon, geo_precision FROM escalation_reports
-      WHERE country_code = ? AND incident_id IS NOT NULL AND incident_id != 'stale' AND substr(event_date, 1, 10) BETWEEN ? AND ? AND id != ?
+      WHERE (country_code = ? OR (lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?)) AND incident_id IS NOT NULL AND incident_id != 'stale' AND substr(event_date, 1, 10) BETWEEN ? AND ? AND id != ?
       ORDER BY created_at DESC LIMIT 80`,
-    [r.countryCode, from, to, r.id]
+    [r.countryCode, la0, la1, lo0, lo1, from, to, r.id]
   );
   const seen = new Set<string>();
   const cands: DupCandidate[] = [];
@@ -1875,7 +1878,7 @@ async function sameIncidentAs(env: Env, r: StoredReport, anchors: IncidentAnchor
     seen.add(x.incident_id);
     cands.push({ id: x.incident_id, kind: "report", date: x.event_date.slice(0, 10), place: x.place, category: x.master_category, description: x.what_happened, lat: x.lat, lon: x.lon, precision: x.geo_precision });
   }
-  const near = plausibleCandidates({ lat: r.lat, lon: r.lon, precision: r.geoPrecision }, cands);
+  const near = plausibleCandidates({ lat: r.lat, lon: r.lon, precision: r.geoPrecision, description: r.whatHappened }, cands);
   const hit = await sameIncident(env, { description: r.whatHappened, date: r.eventDate.slice(0, 10), place: r.place, category: r.masterCategory ?? null }, near);
   return hit?.id ?? null;
 }
