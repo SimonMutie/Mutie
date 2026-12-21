@@ -238,6 +238,58 @@ export async function sendSms(env: Env, to: string, n: Notification): Promise<Se
   }
 }
 
-export function sendNotification(env: Env, channel: Channel, destination: string, n: Notification): Promise<SendResult> {
+const X_POST = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})(?:\/|$)/i;
+/** The X handle a link points to, or null when it is not an X link. */
+export function xHandle(url: string): string | null {
+  const m = X_POST.exec(url);
+  return m ? (["i", "search", "home"].includes(m[1].toLowerCase()) ? "X" : `@${m[1]}`) : null;
+}
+const handleList = (hs: string[]) => {
+  const u = [...new Set(hs.filter((h) => h !== "X"))];
+  return u.length ? ` (${u.slice(0, 3).join(", ")}${u.length > 3 ? ` and ${u.length - 3} more` : ""})` : "";
+};
+
+/**
+ * Says plainly where an alert rests on posts on X (Dec 2026): each X link is labelled "X @handle"; a section whose
+ * reporting includes X posts says so, and says when X is so far its only source; the overview (which SMS and push
+ * carry) and, when everything comes from X, the subject say it too.
+ */
+export function markXSources(n: Notification): Notification {
+  const label = (l: NotificationLink): NotificationLink => {
+    const h = xHandle(l.url);
+    return h ? { ...l, source: h === "X" ? "X" : `X ${h}` } : l;
+  };
+  let anyX = false;
+  let allX = n.sections.length > 0 || n.links.length > 0;
+  const sections = n.sections.map((sec) => {
+    const handles = sec.links.map((l) => xHandle(l.url)).filter((h): h is string => !!h);
+    if (!handles.length) {
+      if (sec.links.length) allX = false;
+      return sec;
+    }
+    anyX = true;
+    const only = handles.length === sec.links.length;
+    if (!only) allX = false;
+    const note = only
+      ? `Reported so far only in posts on X${handleList(handles)}; not yet confirmed by other sources.`
+      : `Includes posts on X${handleList(handles)}, which are unverified on their own.`;
+    return { ...sec, links: sec.links.map(label), analysis: [sec.analysis, note].filter(Boolean).join(" ") };
+  });
+  const topHandles = n.links.map((l) => xHandle(l.url)).filter((h): h is string => !!h);
+  if (topHandles.length) anyX = true;
+  if (n.links.length && topHandles.length < n.links.length) allX = false;
+  if (!anyX) return n;
+  const overviewNote = allX ? "This comes from posts on X only and is not yet confirmed by other sources." : "Some of this comes from posts on X.";
+  return {
+    ...n,
+    subject: allX && !/\(from X\)/.test(n.subject) ? `${n.subject} (from X)` : n.subject,
+    overview: `${n.overview.trim()} ${overviewNote}`.trim(),
+    sections,
+    links: n.links.map(label),
+  };
+}
+
+export function sendNotification(env: Env, channel: Channel, destination: string, n0: Notification): Promise<SendResult> {
+  const n = markXSources(n0);
   return channel === "email" ? sendEmail(env, destination, n) : channel === "push" ? sendPush(env, destination, n) : channel === "sms" ? sendSms(env, destination, n) : sendSignal(env, destination, n);
 }
