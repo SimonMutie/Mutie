@@ -1,3 +1,4 @@
+import { sourceLabel } from "../xSource";
 import { useState } from "react";
 import type { AlertItem, QueryIncident, QueryWatch, QueryWatchStatus } from "../../api";
 import { Empty, Panel, exactTime, timeAgo } from "./shared";
@@ -128,7 +129,7 @@ function Incident({ incident, onSearch }: { incident: QueryIncident; onSearch?: 
               ) : (
                 (s.title ?? s.domain)
               )}{" "}
-              <span className="qd-muted">{s.domain}</span>
+              <span className="qd-muted">{sourceLabel(s.url, s.domain)}</span>
             </li>
           ))}
           {incident.sourceCount > incident.sources.length && <li className="qd-muted">and {incident.sourceCount - incident.sources.length} more, on the Live Intel map</li>}
