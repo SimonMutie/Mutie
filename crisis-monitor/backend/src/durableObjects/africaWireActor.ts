@@ -1,4 +1,5 @@
 import { searchX } from "../lib/xSearch";
+import { xAccountLean } from "../data/xAccountLeans";
 import { isProtestText, sanitizeXQuery } from "../lib/xPolicy";
 import type { Env } from "../bindings";
 import { PAN_AFRICAN, INSTITUTION } from "../data/africaSources";
@@ -464,7 +465,8 @@ export class AfricaWireActor implements DurableObject {
           index,
           country: source.country,
           domain: "x.com",
-          title: `@${p.author.username}: ${p.text.replace(/\s+/g, " ").slice(0, 240)}`,
+          // Who the account is (data/xAccountLeans.ts) rides with the post, so the coder can attribute the report.
+          title: `@${p.author.username}${xAccountLean(p.author.username) ? ` [${xAccountLean(p.author.username)}]` : ""}: ${p.text.replace(/\s+/g, " ").slice(0, 240)}`,
           link: p.url,
           published: p.createdAt,
           description: p.text,
