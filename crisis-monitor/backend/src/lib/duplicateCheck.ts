@@ -25,6 +25,8 @@ export interface DupCandidate {
 
 const SYSTEM = `You decide whether a NEW incident record describes the same real-world incident as one of the EXISTING records. Read the details and make sense of them: what happened, to whom, by whom, the aircraft, vehicle, unit or group, the toll, the time of day, the town it is said to be in or near.
 
+A ship, tanker or boat attacked or sunk at sea is often placed by each outlet at a different port or coast nearby (Djibouti, Zeila, Berbera, Aden, Bosaso, Port Sudan), sometimes in different countries: it is the same incident when the vessel, the attack and the day match.
+
 The place a record was pinned to may be wrong: a village near the town, the model's guess, the state capital. Two records pinned to different villages tens of kilometres apart are still the same incident when their details say so (one military helicopter crash near Baidoa reported by two outlets is one incident, wherever each was pinned).
 
 The SAME incident: the same act (the same attack, clash, curfew, arrest, robbery, accident, flood, outbreak report…) by the same actors, in the same place or the same area named at a different level (a town and its province or state, a neighbourhood and its city), on the same date or within two days (reports often differ by a day), even if worded differently, in another language, from another outlet, with different tolls, or one record more detailed than the other.
@@ -54,8 +56,20 @@ const COARSE = new Set(["region", "admin1", "country", "province", "state"]);
 
 /** The candidates worth asking about: within 150 km of each other (pins can sit on the wrong village; the AI reads
  *  the details and decides), or 400 km when one of the two is located only to a state, region or the country. */
-export function plausibleCandidates<T extends DupCandidate>(rec: { lat: number; lon: number; precision: string }, cands: T[], maxKm = 400, pointKm = 150): T[] {
-  return cands.filter((c) => km(rec, c) <= limitKm(rec.precision, c.precision, maxKm, pointKm));
+export function plausibleCandidates<T extends DupCandidate>(rec: { lat: number; lon: number; precision: string; description?: string }, cands: T[], maxKm = 400, pointKm = 150): T[] {
+  return cands.filter((c) => km(rec, c) <= (isMaritime(rec.description) && isMaritime(c.description) ? MARITIME_KM : limitKm(rec.precision, c.precision, maxKm, pointKm)));
+}
+/** About a ship or boat at sea: such incidents are placed at different ports and coasts, often across borders. */
+const MARITIME_RE = /\b(ship|ships|vessel|vessels|tanker|tankers|cargo ship|merchant ship|freighter|dhow|boat|boats|maritime|at sea|offshore|gulf of aden|red sea|bab[- ]?el[- ]?mandeb|naval|pirat\w*|hijack\w*|ukmto)\b|سفينة|ناقلة|البحر الأحمر|خليج عدن/i;
+export const isMaritime = (text: string | null | undefined) => MARITIME_RE.test(text ?? "");
+/** Up to this far apart for an incident at sea. */
+export const MARITIME_KM = 600;
+/** A box around a point, in degrees, as wide as two records of one incident may be placed apart: for finding
+ *  candidates across a border. */
+export function nearBox(lat: number, lon: number, kmRange = MARITIME_KM): [number, number, number, number] {
+  const dLat = kmRange / 110.6;
+  const dLon = kmRange / (111.3 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+  return [lat - dLat, lat + dLat, lon - dLon, lon + dLon];
 }
 /** How far apart two records may be and still be asked about as one incident. */
 const limitKm = (a: string, b: string, maxKm = 400, pointKm = 150) =>
@@ -130,9 +144,10 @@ export function overlap(a: Set<string>, b: Set<string>): number {
 }
 
 /**
- * For each record, the records it could be the same incident as: same country, within three days, two towns within
- * 150 km (400 km when one is placed only to a state, region or country), and the same category or mostly the same
- * words. Ranked by shared words, so the likeliest are asked about first.
+ * For each record, the records it could be the same incident as: within three days, two towns within 150 km (400 km
+ * when one is placed only to a state, region or country, 600 km for an incident at sea), in the same country or
+ * across a border, and the same category, mostly the same words, or within 50 km of each other (reports in
+ * different languages share no words). Ranked by shared words, so the likeliest are asked about first.
  */
 export function sweepCandidates(items: SweepItem[]): { item: SweepItem; cands: SweepItem[] }[] {
   const words = new Map(items.map((i) => [i.key, wordSet(`${i.place ?? ""} ${i.description}`)]));
@@ -141,10 +156,14 @@ export function sweepCandidates(items: SweepItem[]): { item: SweepItem; cands: S
   for (const [n, a] of items.entries()) {
     const scored: { c: SweepItem; s: number }[] = [];
     for (const b of items.slice(0, n)) {
-      if (b.countryCode !== a.countryCode || Math.abs(day(a.date) - day(b.date)) > 3 * 86_400_000) continue;
-      if (km(a, b) > limitKm(a.precision, b.precision)) continue;
+      if (Math.abs(day(a.date) - day(b.date)) > 3 * 86_400_000) continue;
+      const sea = isMaritime(a.description) && isMaritime(b.description);
+      const d = km(a, b);
+      if (d > (sea ? MARITIME_KM : limitKm(a.precision, b.precision))) continue;
+      // Across a border only when close, or both at sea.
+      if (b.countryCode !== a.countryCode && !sea && d > 150) continue;
       const s = overlap(words.get(a.key)!, words.get(b.key)!);
-      if (!(a.category && a.category === b.category) && s < 0.35) continue;
+      if (!(a.category && a.category === b.category) && s < 0.35 && d > 50 && !sea) continue;
       scored.push({ c: b, s });
     }
     if (scored.length) {
