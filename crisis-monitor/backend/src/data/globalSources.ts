@@ -1,5 +1,6 @@
 import { globalTaxonomyStreams } from "../lib/incidentTaxonomy";
 import type { AfricaSource } from "./africaSources";
+import { ASIA_PACIFIC_SOURCES } from "./asiaPacificSources";
 
 /**
  * Outlets and standing news searches for the rest of the world (lib/globalCoverage.ts), crawled by the same
@@ -121,4 +122,6 @@ export const GLOBAL_SOURCES: AfricaSource[] = [
   ...MONITORS.map((url) => ({ url, country: "WORLD" })),
   // News searches for every country outside Africa and the Middle East, by tier (lib/globalCoverage.ts).
   ...globalTaxonomyStreams().map((s) => ({ url: s.url, country: s.country })),
+  // The Asia-Pacific source mapping (data/asiaPacificSources.ts), added 21 Dec 2026. Last, so nothing above is renumbered.
+  ...ASIA_PACIFIC_SOURCES,
 ];
