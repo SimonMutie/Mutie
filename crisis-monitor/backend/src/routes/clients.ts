@@ -56,6 +56,7 @@ export function clientJson(row: Record<string, unknown>, extra: Record<string, u
     can_live_osint: on(row.can_live_osint, true),
     can_trends: on(row.can_trends, true),
     can_afrintel: on(row.can_afrintel, true),
+    no_x_data: on(row.no_x_data, false),
     paused: !!row.paused,
     paused_at: row.paused_at != null ? String(row.paused_at) : null,
     pause_reason: text(row.pause_reason),
@@ -168,6 +169,7 @@ const updateClientSchema = z.object({
   can_live_osint: z.boolean().optional(),
   can_trends: z.boolean().optional(),
   can_afrintel: z.boolean().optional(),
+  no_x_data: z.boolean().optional(),
   contact_name: z.string().max(100_000).optional(),
   contact_email: z.string().max(200).optional(),
   contact_phone: z.string().max(60).optional(),
@@ -221,7 +223,7 @@ clientsRouter.patch("/:id", async (c) => {
     updates.push("can_view_spotlight = ?");
     params.push(parsed.data.can_view_spotlight ? 1 : 0);
   }
-  for (const key of ["can_live_osint", "can_trends", "can_afrintel"] as const) {
+  for (const key of ["can_live_osint", "can_trends", "can_afrintel", "no_x_data"] as const) {
     if (parsed.data[key] !== undefined) {
       updates.push(`${key} = ?`);
       params.push(parsed.data[key] ? 1 : 0);
