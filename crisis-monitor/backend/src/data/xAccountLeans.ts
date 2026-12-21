@@ -75,6 +75,16 @@ set("Armed group (SDF)", "cmoc_sdf");
 set("Houthi official (prisoner affairs)", "abdulqadermortd");
 set("Armed group (Giants Brigades)", "alamalikah");
 
+// Asia-Pacific accounts (the Asia-Pacific source mapping, 21 Dec 2026).
+set("Media (Afghanistan)", "1tvnewsaf WeesaDaily");
+set("Media (Fiji)", "FijiOneNews");
+set("State media (China, CGTN)", "China_Fact");
+set("Research institute", "ICWA_NewDelhi CPR_India");
+set("Journalist", "TMclaughlin3 StefArmbruster iamprianka M_xOfficial HizbkKhan");
+set("Commentator (Afghanistan; UK-based)", "AzizMaarij");
+set("Analyst", "ZichenWanghere t_langel ShinodaHideaki");
+set("Taliban spokesman", "Zabehulah_M33");
+
 export function xAccountLean(handle: string | null | undefined): string | null {
   if (!handle) return null;
   return L[handle.replace(/^@/, "").toLowerCase()] ?? null;
