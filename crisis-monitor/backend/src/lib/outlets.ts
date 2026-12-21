@@ -49,6 +49,7 @@ for (const d of INTERNATIONAL) LISTED.set(d, { kind: "international" });
 for (const d of PAN) LISTED.set(d, { kind: "panafrican" });
 // Sudan-focused newsrooms the platform reads directly.
 LISTED.set("dabangasudan.org", { kind: "country", code: "SD" });
+LISTED.set("ultrasudan.ultrasawt.com", { kind: "country", code: "SD" });
 LISTED.set("sudantribune.com", { kind: "country", code: "SD" });
 
 /** National web addresses that are sold worldwide for their spelling and say nothing about where an outlet is. */
