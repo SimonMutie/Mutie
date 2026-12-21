@@ -69,6 +69,15 @@ function pinShape(i: { actor: ActorGroup; actorName?: string; details: string; t
   }
 }
 
+/** An escalation about politics or protest: coded POL or PRO, or, when not coded, a headline about elections,
+ *  campaigns, parties, parliament or protests with no word of violence. */
+const POLITICAL_RE = /\b(election|electoral|campaign|candidate|rally|rallies|party|parties|parliament|senate|mps?|governor|impeach\w*|by-?election|nomination|primar(y|ies)|opposition|coalition|protest\w*|demonstrat\w*|maandamano)\b/i;
+const VIOLENT_RE = /\b(kill\w*|dead|deaths?|shot|shooting|gunm[ae]n|attack\w*|clash\w*|bomb\w*|explosi\w*|ied|raid\w*|abduct\w*|kidnap\w*|massacre|militia|al-?shabaab|bandit\w*)\b/i;
+export function isPoliticalEscalation(e: { category?: string | null; headline: string; summary?: string }): boolean {
+  if (e.category) return e.category === "POL" || e.category === "PRO";
+  return POLITICAL_RE.test(e.headline) && !VIOLENT_RE.test(e.headline);
+}
+
 const eatDay = (t = Date.now()) => new Date(t + 3 * 3_600_000).toISOString().slice(0, 10);
 
 export async function buildRiskPicture(env: Env, now = Date.now()): Promise<RiskPicture> {
@@ -93,6 +102,8 @@ export async function buildRiskPicture(env: Env, now = Date.now()): Promise<Risk
     s.groups.set(i.actor, (s.groups.get(i.actor) ?? 0) + 1);
   }
   for (const e of picture.escalations) {
+    // Political events and protests do not hatch or raise an area: the risk map is about violence and security.
+    if (isPoliticalEscalation(e)) continue;
     const p = provinceAt(e.lat, e.lon);
     if (!p) continue;
     const s = slot(p);
