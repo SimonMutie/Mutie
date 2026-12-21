@@ -9,7 +9,7 @@ import { fakeD1 } from "./fakeD1";
 describe("session renewal", () => {
   it("sends a fresh token for a day-old session, none for a new one", async () => {
     const d1 = fakeD1();
-    d1.db.exec("CREATE TABLE users (id TEXT PRIMARY KEY, read_only INTEGER, disabled INTEGER, tokens_valid_after INTEGER, role TEXT, client_id TEXT); CREATE TABLE clients (id TEXT PRIMARY KEY, paused INTEGER, can_live_osint INTEGER, can_trends INTEGER, can_afrintel INTEGER); INSERT INTO users VALUES ('u1',0,0,0,'admin',NULL);");
+    d1.db.exec("CREATE TABLE users (id TEXT PRIMARY KEY, read_only INTEGER, disabled INTEGER, tokens_valid_after INTEGER, role TEXT, client_id TEXT); CREATE TABLE clients (id TEXT PRIMARY KEY, paused INTEGER, can_live_osint INTEGER, can_trends INTEGER, can_afrintel INTEGER, no_x_data INTEGER); INSERT INTO users VALUES ('u1',0,0,0,'admin',NULL);");
     const env = { DB: d1.DB, SESSION_SECRET: "s3cret" } as unknown as Env;
     const app = new Hono<{ Bindings: Env }>();
     app.use("*", requireAuth as never);
