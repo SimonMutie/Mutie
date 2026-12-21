@@ -1,4 +1,5 @@
 import { cleanPushDestination, sendPush } from "./webpush";
+import { xAccountLean, xSourceName } from "../data/xAccountLeans";
 import type { Env } from "../bindings";
 
 /**
@@ -245,8 +246,11 @@ export function xHandle(url: string): string | null {
   return m ? (["i", "search", "home"].includes(m[1].toLowerCase()) ? "X" : `@${m[1]}`) : null;
 }
 const handleList = (hs: string[]) => {
-  const u = [...new Set(hs.filter((h) => h !== "X"))];
-  return u.length ? ` (${u.slice(0, 3).join(", ")}${u.length > 3 ? ` and ${u.length - 3} more` : ""})` : "";
+  const u = [...new Set(hs.filter((h) => h !== "X"))].map((h) => {
+    const lean = xAccountLean(h);
+    return lean ? `${h}, ${/^[A-Z][a-z]/.test(lean) ? lean.charAt(0).toLowerCase() + lean.slice(1) : lean}` : h;
+  });
+  return u.length ? ` (${u.slice(0, 3).join("; ")}${u.length > 3 ? ` and ${u.length - 3} more` : ""})` : "";
 };
 
 /**
@@ -255,10 +259,7 @@ const handleList = (hs: string[]) => {
  * carry) and, when everything comes from X, the subject say it too.
  */
 export function markXSources(n: Notification): Notification {
-  const label = (l: NotificationLink): NotificationLink => {
-    const h = xHandle(l.url);
-    return h ? { ...l, source: h === "X" ? "X" : `X ${h}` } : l;
-  };
+  const label = (l: NotificationLink): NotificationLink => (xHandle(l.url) ? { ...l, source: xSourceName(l.url) ?? "X" } : l);
   let anyX = false;
   let allX = n.sections.length > 0 || n.links.length > 0;
   const sections = n.sections.map((sec) => {
