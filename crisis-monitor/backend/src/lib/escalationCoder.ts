@@ -802,6 +802,8 @@ export interface IncidentSynthesisInput {
   level: "watch" | "elevated" | "critical";
   criteriaMet: string[];
   sources: SynthesisSource[];
+  /** What else was recorded around the place in the previous 90 days (escalationIncidents.localContext). */
+  localContext?: string;
 }
 
 export interface IncidentSynthesis {
@@ -819,9 +821,17 @@ const SYNTHESIS_SCHEMA = {
   additionalProperties: false,
   required: ["headline", "summary", "assessment", "outlook", "caveats", "advice"],
   properties: {
-    headline: { type: "string", description: "Under 110 characters. The specific development: actor, action, place. No level words ('escalation', 'alert'), no country-only headlines." },
+    headline: {
+      type: "string",
+      description:
+        "Under 170 characters, one sentence: who did what to whom, where, when and how, with the toll, as far as the reports state each, e.g. \"Drone strike attributed by M23-affiliated media to Burundian forces kills 3 in Luvungi, South Kivu, on 21 Dec\". Who: the actor as reported, attributed when only one side says so. What and to whom: the act and its target or victims. Where: the town or site and its province or state. When: the day (\"on 21 Dec\", \"overnight on 20 Dec\"). How: the weapon or method. Why only when a source states it. Leave out what the reports do not give rather than guessing. No level words ('escalation', 'alert'), no country-only headlines.",
+    },
     summary: { type: "string", description: "3-5 sentences of prose: what has happened, who is involved, where and when, with the reported figures. Cite sources inline as [1], [2]." },
-    assessment: { type: "string", description: "2-4 sentences of interpretation: what this development indicates about the actors' intent, capability or the direction of the conflict, and how it differs from the pattern before it. Grounded in the source material; cite as [n]." },
+    assessment: {
+      type: "string",
+      description:
+        "3-5 sentences of interpretation specific to this incident: what is new or different here compared with what the LOCAL CONTEXT shows (first of its kind in this place, a repeat, a new actor, method, target or reach, a change in tempo), what it indicates about the actor's intent and capability, how far the sources can be relied on (who reports it, their affiliation, whether one side's claim is uncorroborated) and what that means for the reading, and the practical consequence for civilians, aid access or movement in the area. Name places, actors, dates and figures. Cite as [n].",
+    },
     outlook: { type: "string", description: "1-2 sentences, forward-looking: the specific developments that would confirm further escalation or point to de-escalation here." },
     caveats: { type: ["string", "null"], description: "One sentence on sourcing limits that matter: single source, one party's claim, conflicting figures, unverified location. Null if none." },
     advice: {
@@ -844,7 +854,10 @@ How to write:
 - Cover who, what, where, when and how: the attacker and the target, the event and its toll, the exact place, the date, and the weapon or method. Fold any claim of responsibility, admission or later confirmation into the account of the attack itself (who claimed it, when, and whether it is corroborated); it is not a separate event.
 - Cite the reports inline by their number, like [1] or [2][3], after the claims they support.
 - Do not restate the alert level or the criteria; the reader sees those separately.
-- Do not hedge with stock phrases ("the situation remains fluid", "it remains to be seen").
+- Do not hedge with stock phrases ("the situation remains fluid", "it remains to be seen", "underscores the volatility", "highlights the fragile security situation", "raises concerns", "could further destabilise", "amid ongoing tensions"). A sentence that would be true of any incident in the country is cut.
+- Use the LOCAL CONTEXT: say whether this is the first such event recorded around this place in the period, a repeat (when, and how often), or part of a run, and what has changed (actor, weapon, target, toll, distance from previous fighting). If the context shows nothing comparable, say so plainly. Do not invent history beyond it.
+- Weigh the sources by who they are: a source's label says what it is ("state media", "armed group spokesperson", "pro-Tigray outlet", "journalist"). Name affiliation where it matters to belief ("according to an M23 spokesperson's account on X"), and say when a claim rests on one party only.
+- Where the account is contested or thin, give the competing readings that the reports support (e.g. a strike claimed by one side and denied by the other) and what would settle it.
 - Advice: practical security advice for an NGO, company or mission with people nearby, tied to this incident's place, actors and method (e.g. which roads or sites to avoid, whether to suspend movement, what to check before travelling). No citations in the advice.`;
 
 export function buildAnalystUserMessage(input: IncidentSynthesisInput): string {
@@ -868,7 +881,8 @@ export function buildAnalystUserMessage(input: IncidentSynthesisInput): string {
     `INCIDENT LOCATION: ${input.locationLabel}, ${input.countryName}\n` +
     `LEVEL (for your information only, do not restate): ${input.level}\n` +
     `CRITERIA MET (do not restate):\n${input.criteriaMet.map((c) => `- ${c}`).join("\n")}\n\n` +
-    `CODED REPORTS\n${sources}`
+    `CODED REPORTS\n${sources}` +
+    (input.localContext ? `\n\nLOCAL CONTEXT (other incidents the Lens recorded around this place before it; for comparison, not to be cited)\n${input.localContext}` : "")
   );
 }
 
@@ -881,7 +895,7 @@ export async function synthesizeIncident(env: Env, input: IncidentSynthesisInput
     schema: SYNTHESIS_SCHEMA as unknown as Record<string, unknown>,
     toolName: "record_incident_assessment",
     toolDescription: "Record the analytical assessment of this incident.",
-    maxTokens: 1200,
+    maxTokens: 1800,
   });
   if (!result) return null;
   const s = result.data;
@@ -889,7 +903,7 @@ export async function synthesizeIncident(env: Env, input: IncidentSynthesisInput
   // Strip citations that point at sources that do not exist.
   const fixCites = (t: string | null | undefined) =>
     (t ?? "").replace(/\[(\d+)\]/g, (whole, n: string) => (Number(n) >= 1 && Number(n) <= maxCite ? whole : "")).replace(/\s+/g, " ").trim();
-  const headline = cleanSentence(s.headline, 140);
+  const headline = cleanSentence(s.headline, 190);
   const summary = fixCites(s.summary);
   if (!headline || summary.length < 40) return null;
   return {
