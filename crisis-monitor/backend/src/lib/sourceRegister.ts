@@ -155,6 +155,7 @@ const WIRE_FEED_SEEDS: Seed[] = [
   { name: "AllAfrica", url: "https://allafrica.com/", country: "PAN", region: "Pan-African", kind: "wire", role: "pulled", notes: "Aggregates content from African newsrooms." },
   { name: "Radio Dabanga", url: "https://www.dabangasudan.org/en", country: "SD", region: "East Africa", kind: "local_media", role: "pulled", notes: "Sudan-focused independent newsroom." },
   { name: "Sudan Tribune", url: "https://sudantribune.com/", country: "SD", region: "East Africa", kind: "local_media", role: "pulled", notes: "Sudanese diaspora newsroom." },
+  { name: "Ultra Sudan", url: "https://ultrasudan.ultrasawt.com/", country: "SD", region: "East Africa", kind: "local_media", role: "pulled", notes: "Sudanese news site, Arabic (Ultra Sawt network)." },
   { name: "Times of Israel", url: "https://www.timesofisrael.com/", country: "IL", region: "Middle East", kind: "local_media", role: "pulled", notes: "Israeli newsroom." },
   { name: "Anadolu Agency", url: "https://www.aa.com.tr/en", country: "TR", region: "Middle East", kind: "state_media", role: "pulled", notes: "Turkish state news agency; read with that in mind." },
   { name: "TASS", url: "https://tass.com/", country: "INT", region: "International", kind: "state_media", role: "pulled", notes: "Russian state news agency; read with that in mind and always cross-checked." },
