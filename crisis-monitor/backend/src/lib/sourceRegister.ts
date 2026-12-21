@@ -188,11 +188,19 @@ const REFERENCE_SEEDS: Seed[] = [
   { name: "African Union Peace and Security Council", url: "https://papsrepository.africa-union.org/", country: "INST", region: "Institutions", kind: "government", role: "reference", notes: "Official communiqués on peace and security." },
 ];
 
-/** Outlets from the country-by-country research. They are references: the platform does not crawl them. */
+/** Sites the Africa Wire crawls (any page of), by host. */
+let crawledHosts: Set<string> | null = null;
+function isCrawled(url: string): boolean {
+  crawledHosts ??= new Set([...AFRICA_SOURCES, ...GLOBAL_SOURCES].filter((s) => !/(bing\.com|x\.com)\//.test(s.url)).map((s) => hostOf(s.url)));
+  return crawledHosts.has(hostOf(url));
+}
+
+/** Outlets from the country-by-country research and the analyst source mappings. Most are references; a row whose
+ *  site the Africa Wire also crawls (the Near and Middle East mapping) is marked as pulled. */
 function expansionSeeds(): (Seed & { language: string | null })[] {
   return EXPANSION.map(([country, name, url, kind, , , , , language]) => ({
     language: language ?? null,
-    name, url, country, region: regionOf(country), kind, role: "reference" as const, notes: kind === "state_media" ? "State-owned or state-run; read with that in mind." : null,
+    name, url, country, region: regionOf(country), kind, role: isCrawled(url) ? ("pulled" as const) : ("reference" as const), notes: kind === "state_media" ? "State-owned or state-run; read with that in mind." : null,
   }));
 }
 
@@ -294,6 +302,9 @@ async function addExpansion(env: Env): Promise<void> {
   // Rows from an earlier version of the expansion have no language yet: fill it in, never overwriting an edit.
   const langStmts = expansionSeeds().filter((e) => e.language).map((e) => env.DB.prepare("UPDATE source_register SET language = ? WHERE lower(url) = lower(?) AND language IS NULL").bind(e.language, e.url));
   for (let i = 0; i < langStmts.length; i += 50) await env.DB.batch(langStmts.slice(i, i + 50));
+  // Outlets already listed as references that the Africa Wire now crawls are marked as pulled.
+  const pulledStmts = expansionSeeds().filter((e) => e.role === "pulled").map((e) => env.DB.prepare("UPDATE source_register SET role = 'pulled' WHERE lower(url) = lower(?) AND role = 'reference'").bind(e.url));
+  for (let i = 0; i < pulledStmts.length; i += 50) await env.DB.batch(pulledStmts.slice(i, i + 50));
   await run(env.DB, "INSERT INTO source_register_meta (key, value) VALUES ('expansion_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [String(EXPANSION_VERSION)]);
 }
 
