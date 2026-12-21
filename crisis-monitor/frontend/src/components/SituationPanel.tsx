@@ -1,3 +1,4 @@
+import { sourceLabel } from "./xSource";
 import { taxonomyColor } from "../taxonomy";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type SituationEvent } from "../api";
@@ -91,7 +92,7 @@ export default function SituationPanel() {
                 <div style={{ color: muted, fontSize: 10.5, fontStyle: "italic" }}>“{e.quote}”</div>
                 {e.sources.map((s) => (
                   <a key={s.url} href={s.url} target="_blank" rel="noreferrer" style={{ color: "#9db4ff", fontSize: 11, textDecoration: "none", lineHeight: 1.4 }}>
-                    {s.title} <span style={{ color: muted }}>({s.domain})</span>
+                    {s.title} <span style={{ color: muted }}>({sourceLabel(s.url, s.domain)})</span>
                   </a>
                 ))}
               </div>
