@@ -1,4 +1,5 @@
 import { asTaxonomyCode, classifyText, priorityFor, type Priority, type TaxonomyCode } from "./lib/incidentTaxonomy";
+import { xSourceName } from "./data/xAccountLeans";
 import { involvesAidWorkers, isAbduction } from "./lib/aidWorkers";
 import { aiCheckPlacement } from "./lib/recordCheck";
 import { followUp, missingDetails, type FollowFound } from "./lib/followUp";
@@ -210,6 +211,8 @@ const GDELT_CANDIDATE_WINDOW_HOURS = 48;
 const MAX_ATTEMPTS = 3;
 /** The most first-pass (headline) reports stored in one tick. */
 const HEADLINE_REPORTS_PER_TICK = 200;
+/** Marks an analyst text written with 5W+H headlines and local context (21 Dec 2026). */
+const SYNTHESIS_STYLE = ":v2";
 /** Stored as an incident's synthesis_model when its text was assembled from
  *  headlines alone, with no model involved. */
 const HEADLINE_SYNTHESIS = "headline-summary";
@@ -1484,7 +1487,8 @@ export function computeIncident(live: StoredReport[]): IncidentComputed {
   // Sources: one per article, newest first, numbered from 1.
   const byArticle = new Map<string, StoredReport>();
   for (const r of [...live].sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""))) if (!byArticle.has(r.articleId)) byArticle.set(r.articleId, r);
-  const sources: IncidentSourceRef[] = [...byArticle.values()].map((r, i) => ({ n: i + 1, url: r.url, title: r.title, domain: r.domain, publishedAt: r.publishedAt, textBasis: r.textBasis }));
+  // A post on X shows as "X @handle (who the account is)" (data/xAccountLeans.ts).
+  const sources: IncidentSourceRef[] = [...byArticle.values()].map((r, i) => ({ n: i + 1, url: r.url, title: r.title, domain: xSourceName(r.url) ?? r.domain, publishedAt: r.publishedAt, textBasis: r.textBasis }));
   const sourceNumber = new Map<string, number>([...byArticle.keys()].map((id, i) => [id, i + 1]));
 
   // Independent sources: one per publisher — and syndicated copies of the
@@ -1583,7 +1587,8 @@ export function computeIncident(live: StoredReport[]): IncidentComputed {
     .slice(0, 8)
     .map((r) => ({
       n: sourceNumber.get(r.articleId)!,
-      domain: r.domain,
+      // A post on X is named with its account and who that account is (data/xAccountLeans.ts).
+      domain: xSourceName(r.url) ?? r.domain,
       title: r.title ?? "(untitled)",
       publishedAt: r.publishedAt,
       eventDate: r.eventDate,
@@ -1931,7 +1936,9 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
 
     // Nothing about this incident changed since it was last written, and it
     // is not waiting on an analyst retry: leave the row and its alert alone.
-    const hasAnalystText = !!inc.headline && !!inc.summary && inc.synthesis_model !== "fallback" && inc.content_hash === c.contentHash;
+    // Written before the 5W+H headlines and local-context assessments (21 Dec 2026): written again once.
+    const oldStyle = !!inc.synthesis_model && inc.synthesis_model !== "fallback" && inc.synthesis_model !== HEADLINE_SYNTHESIS && !inc.synthesis_model.endsWith(SYNTHESIS_STYLE);
+    const hasAnalystText = !!inc.headline && !!inc.summary && inc.synthesis_model !== "fallback" && inc.content_hash === c.contentHash && !oldStyle;
     if (inc.state_hash === c.contentHash && inc.level === c.level && (!flagged || hasAnalystText)) continue;
 
     // Known so far only from headlines (no source read in full): the text is
@@ -1943,8 +1950,16 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
     let synthesis: IncidentSynthesis | null = inc.headline && inc.summary ? { headline: inc.headline, summary: inc.summary, assessment: inc.assessment ?? "", outlook: inc.outlook ?? "", caveats: inc.caveats, advice: parseJson<string[]>(inc.advice ?? null, []) } : null;
     let synthesisModel = inc.synthesis_model;
     let storedHash = inc.content_hash;
-    if (flagged && (c.contentHash !== inc.content_hash || !synthesis || inc.synthesis_model === "fallback")) {
-      const input = { locationLabel: label ?? "location not specified in reporting", countryName: inc.country_name, level: c.level as "elevated" | "critical", criteriaMet: c.criteriaMet, sources: c.synthesisSources };
+    if (flagged && (c.contentHash !== inc.content_hash || !synthesis || inc.synthesis_model === "fallback" || oldStyle)) {
+      const input = {
+        locationLabel: label ?? "location not specified in reporting",
+        countryName: inc.country_name,
+        level: c.level as "elevated" | "critical",
+        criteriaMet: c.criteriaMet,
+        sources: c.synthesisSources,
+        // What else the Lens recorded around this place lately, so the assessment can say what is new (lib/escalationCoder.ts).
+        localContext: headlinesOnly ? undefined : await localContext(env, inc.id, c.location.lat, c.location.lon, live.map((r) => r.eventDate).sort().slice(-1)[0] ?? nowIso()).catch(() => undefined),
+      };
       let fresh: { synthesis: IncidentSynthesis; model: string } | null = null;
       if (headlinesOnly) {
         fresh = { synthesis: headlineSynthesis(input), model: HEADLINE_SYNTHESIS };
@@ -1955,7 +1970,7 @@ async function refreshIncidents(env: Env): Promise<{ active: number; elevated: n
       }
       if (fresh) {
         synthesis = fresh.synthesis;
-        synthesisModel = fresh.model;
+        synthesisModel = fresh.model === HEADLINE_SYNTHESIS ? fresh.model : `${fresh.model}${SYNTHESIS_STYLE}`;
         storedHash = c.contentHash;
       } else if (!synthesis || inc.synthesis_model === "fallback" || inc.synthesis_model === HEADLINE_SYNTHESIS) {
         // No analyst text exists for this incident yet: show text assembled
@@ -3963,4 +3978,45 @@ export async function getPipelineStatus(env: Env): Promise<PipelineStatus> {
     rejectionReasons24h: byReason,
     incidents: byLevel,
   };
+}
+
+
+/**
+ * What the Lens recorded within about 60 km of an incident in the 90 days before it (Dec 2026): other incidents'
+ * reports and the non-armed security events, newest first, one line each, plus a count by month. Given to the
+ * analyst so the assessment can say what is new, repeated or different here, instead of writing in general terms.
+ */
+export async function localContext(env: Env, incidentId: string, lat: number, lon: number, day: string): Promise<string | undefined> {
+  const from = new Date(Date.parse(day.slice(0, 10)) - 90 * 86_400_000).toISOString().slice(0, 10);
+  const dLat = 60 / 110.6;
+  const dLon = 60 / (111.3 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+  const box = [lat - dLat, lat + dLat, lon - dLon, lon + dLon];
+  const reps = await all<{ event_date: string; place: string | null; what_happened: string; actors: string; fatalities: number | null; incident_id: string | null }>(
+    env.DB,
+    `SELECT event_date, place, what_happened, actors, fatalities, incident_id FROM escalation_reports
+      WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND substr(event_date, 1, 10) BETWEEN ? AND ? AND COALESCE(incident_id, '') != ?
+      ORDER BY event_date DESC LIMIT 60`,
+    [...box, from, day.slice(0, 10), incidentId]
+  ).catch(() => []);
+  const sits = await all<{ event_date: string; place: string | null; summary: string; deaths: number | null }>(
+    env.DB,
+    `SELECT event_date, place, summary, deaths FROM situation_events WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND event_date BETWEEN ? AND ? ORDER BY event_date DESC LIMIT 30`,
+    [...box, from, day.slice(0, 10)]
+  ).catch(() => []);
+  const seen = new Set<string>();
+  const lines: { d: string; text: string }[] = [];
+  for (const r of reps) {
+    const key = r.incident_id && r.incident_id !== "stale" ? r.incident_id : `${r.event_date.slice(0, 10)}|${r.place ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    let actors: string[] = [];
+    try { actors = JSON.parse(r.actors); } catch { /* none */ }
+    lines.push({ d: r.event_date.slice(0, 10), text: `${r.place ?? "nearby"}${actors.length ? ` · ${actors.slice(0, 3).join(", ")}` : ""}${r.fatalities ? ` · ${r.fatalities} killed` : ""}: ${r.what_happened.replace(/\s+/g, " ").slice(0, 220)}` });
+  }
+  for (const s of sits) lines.push({ d: s.event_date.slice(0, 10), text: `${s.place ?? "nearby"}${s.deaths ? ` · ${s.deaths} killed` : ""}: ${s.summary.replace(/\s+/g, " ").slice(0, 200)}` });
+  if (!lines.length) return "No other incident recorded by the Lens within about 60 km in the previous 90 days (reporting may be incomplete).";
+  lines.sort((a, b) => b.d.localeCompare(a.d));
+  const byMonth = new Map<string, number>();
+  for (const l of lines) byMonth.set(l.d.slice(0, 7), (byMonth.get(l.d.slice(0, 7)) ?? 0) + 1);
+  return `${lines.length} other incident(s) recorded within about 60 km in the previous 90 days (by month: ${[...byMonth].sort().map(([m, n]) => `${m} ${n}`).join(", ")}). Most recent:\n${lines.slice(0, 12).map((l) => `- ${l.d} ${l.text}`).join("\n")}`;
 }
