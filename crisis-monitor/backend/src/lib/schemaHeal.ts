@@ -78,6 +78,8 @@ export const MIGRATED_COLUMNS: Record<string, [string, string][]> = {
     ["can_live_osint", "INTEGER NOT NULL DEFAULT 1"],
     ["can_trends", "INTEGER NOT NULL DEFAULT 1"],
     ["can_afrintel", "INTEGER NOT NULL DEFAULT 1"],
+    // A government, law-enforcement, military or intelligence body: its logins receive no X data (lib/xPolicy.ts).
+    ["no_x_data", "INTEGER NOT NULL DEFAULT 0"],
   ],
   map_routes: [["visible", "INTEGER NOT NULL DEFAULT 1"]], // 019
   map_shapes: [["visible", "INTEGER NOT NULL DEFAULT 1"]],
