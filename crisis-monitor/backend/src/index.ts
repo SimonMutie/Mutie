@@ -81,6 +81,7 @@ import { runEscalationPipeline } from "./escalationIncidents";
 import { stageDailyIfDue, stageLiveCollection } from "./incidentStaging";
 import { advanceReview, queueDailyIfDue , fillPendingRows, getReviewSettings} from "./lib/reviewCollector";
 import { enrichPending } from "./lib/incidentVerify";
+import { checkDeletedXPosts } from "./lib/xCompliance";
 import { incidentStagingRouter } from "./routes/incidentStaging";
 import { dutyOfCareRouter } from "./routes/dutyOfCare";
 import { syncDutyOfCare } from "./lib/dutyOfCare";
@@ -381,6 +382,12 @@ export default {
     // Vehicle positions older than 90 days removed, once a day (the 03:00 UTC tick).
     if (new Date(controller.scheduledTime).getUTCHours() === 3 && new Date(controller.scheduledTime).getUTCMinutes() < 5) {
       ctx.waitUntil(pruneVehiclePositions(env.DB));
+      // X posts deleted or made private on X are taken out of the review and the article pool (lib/xCompliance.ts).
+      ctx.waitUntil(
+        checkDeletedXPosts(env)
+          .then((r) => r && r.checked && console.log(`[x] ${r.checked} post(s) checked, ${r.gone} deleted on X and removed`))
+          .catch((err) => console.error("[x] deleted-post check failed", err))
+      );
     }
 
     // Country assessments: the most overdue country's, rewritten from the latest numbers (lib/countryAssessment.ts).
