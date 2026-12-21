@@ -1,4 +1,5 @@
 import { searchX } from "../lib/xSearch";
+import { isProtestText, sanitizeXQuery } from "../lib/xPolicy";
 import type { Env } from "../bindings";
 import { PAN_AFRICAN, INSTITUTION } from "../data/africaSources";
 import { wireSource, isWireIndex, WIRE_SOURCE_TOTAL, isGlobalSourceCountry } from "../data/wireSources";
@@ -448,8 +449,10 @@ export class AfricaWireActor implements DurableObject {
     await this.state.storage.put(`fetchedAt:${index}`, now);
     const base: SourceState = { url: source.url, country: source.country, status: "ok", feedUrl: source.url, lastCheckedAt: new Date(now).toISOString() };
     try {
-      const q = new URL(source.url).searchParams.get("q") ?? "";
-      const posts = await searchX(this.env, `(${q}) -is:retweet`);
+      // No protest or organising terms in X searches, and no X posts about protests (lib/xPolicy.ts).
+      const q = sanitizeXQuery(new URL(source.url).searchParams.get("q") ?? "");
+      const found = q ? await searchX(this.env, `(${q}) -is:retweet`) : [];
+      const posts = found?.filter((p) => !isProtestText(p.text)) ?? null;
       if (!posts) {
         await this.state.storage.put(key, { ...base, status: "error", lastError: "No X API token set in Settings, or today's X read limit is reached" });
         return;
