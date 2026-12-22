@@ -1,4 +1,4 @@
-import { searchX } from "../lib/xSearch";
+import { newestPostId, recordXCollection, searchX, type XPost } from "../lib/xSearch";
 import { xAccountLean } from "../data/xAccountLeans";
 import { isProtestText, sanitizeXQuery } from "../lib/xPolicy";
 import type { Env } from "../bindings";
@@ -452,10 +452,26 @@ export class AfricaWireActor implements DurableObject {
     try {
       // No protest or organising terms in X searches, and no X posts about protests (lib/xPolicy.ts).
       const q = sanitizeXQuery(new URL(source.url).searchParams.get("q") ?? "");
-      const found = q ? await searchX(this.env, `(${q}) -is:retweet`) : [];
+      // searchX adds "-is:retweet" itself (wrapping it twice pushed the longest searches past X's 512 characters).
+      // Only posts newer than the last one seen are asked for (each post is read and paid for once); the earlier
+      // ones stay in this source's items below. A search reworded starts afresh.
+      const sinceKey = `xSince:${index}`;
+      const since = existing?.url === source.url ? ((await this.state.storage.get<string>(sinceKey)) ?? null) : null;
+      let found: XPost[] | null = [];
+      if (q) {
+        try {
+          found = await searchX(this.env, q, { sinceId: since });
+        } catch (err) {
+          // X refuses a since_id older than its 7-day window (after a long stop): search again without it.
+          if (!since || !/since_id/i.test(err instanceof Error ? err.message : "")) throw err;
+          found = await searchX(this.env, q, { sinceId: null });
+        }
+      }
+      if (found?.length) await this.state.storage.put(sinceKey, newestPostId(found, since));
       const posts = found?.filter((p) => !isProtestText(p.text)) ?? null;
       if (!posts) {
-        await this.state.storage.put(key, { ...base, status: "error", lastError: "No X API token set in Settings, or today's X read limit is reached" });
+        await this.state.storage.put(key, { ...base, status: "error", lastError: "No X API token set in Settings" });
+        await recordXCollection(this.env, { error: "No X API token is set in Settings, so nothing is read from X." });
         return;
       }
       const items: WireItem[] = posts
@@ -472,10 +488,15 @@ export class AfricaWireActor implements DurableObject {
           description: p.text,
           translationTried: true,
         }));
-      await this.state.storage.put(`items:${index}`, items.slice(0, 100));
+      const kept = since ? ((await this.state.storage.get<WireItem[]>(`items:${index}`)) ?? []).filter((it) => now - Date.parse(it.published) <= MAX_ITEM_AGE_MS) : [];
+      const fresh = new Set(items.map((it) => it.id));
+      await this.state.storage.put(`items:${index}`, [...items, ...kept.filter((it) => !fresh.has(it.id))].slice(0, 200));
       await this.state.storage.put(key, base);
+      await recordXCollection(this.env, { posts: items.length });
     } catch (err) {
-      await this.state.storage.put(key, { ...base, lastError: err instanceof Error ? err.message : "X read failed" });
+      const why = err instanceof Error ? err.message : "X read failed";
+      await this.state.storage.put(key, { ...base, status: "error", lastError: why });
+      await recordXCollection(this.env, { error: why });
     }
   }
 
