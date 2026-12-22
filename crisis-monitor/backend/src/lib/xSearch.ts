@@ -129,24 +129,77 @@ export async function setXDailyLimit(env: Env, limit: number): Promise<void> {
   );
 }
 
+/** X refused a search or could not be read; `status` is X's HTTP code. */
+export class XSearchError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+/** Pages of a hundred read at most in one go when many posts have come in since the last read. */
+const MAX_PAGES = 5;
+
 /**
- * Recent posts (last 7 days, newest first, no reposts) for a keyword; null when no token is set.
- * With `sinceId` (the collector's followed accounts), only posts newer than that one are asked for and nothing is
- * cached: each post is then read and paid for once, instead of the same hundred posts every quarter hour.
+ * The collector's reading of its followed accounts: only posts newer than `sinceId` are asked for and nothing is
+ * cached, so each post is read and paid for once. X gives the newest hundred first, so when more than that have come
+ * in (a major event, or collection resuming after a stop) the older ones are fetched too. `complete` is false when a
+ * later page failed or the daily limit cut it short: the caller then keeps its place and asks again.
  */
-export async function searchX(env: Env, query: string, opts: { sinceId?: string | null } = {}): Promise<XPost[] | null> {
+export async function searchXNew(env: Env, query: string, sinceId: string | null): Promise<{ posts: XPost[]; complete: boolean } | null> {
   const s = await getXSettings(env);
   if (!s.token) return null;
-  const incremental = opts.sinceId !== undefined;
+  if (s.usedToday + PER_SEARCH * 2 > s.dailyLimit) throw limitReached(s.dailyLimit);
+  const first = await requestPage(env, s.token, query, sinceId, null);
+  const posts = first.posts;
+  let next = first.next;
+  let used = s.usedToday + first.reads;
+  // The first reading of a new source takes the newest hundred only, not a week's backlog.
+  if (!sinceId) return { posts, complete: true };
+  for (let page = 1; next && page < MAX_PAGES; page++) {
+    if (used + PER_SEARCH * 2 > s.dailyLimit) return { posts, complete: false };
+    try {
+      const r = await requestPage(env, s.token, query, sinceId, next);
+      posts.push(...r.posts);
+      used += r.reads;
+      next = r.next;
+    } catch {
+      return { posts, complete: false };
+    }
+  }
+  return { posts, complete: true };
+}
+
+const limitReached = (limit: number) => new Error(`Today's X read limit (${limit} reads) is reached; it resets at 03:00 Nairobi time. An admin can raise it in Settings.`);
+
+/** Recent posts (last 7 days, newest first, no reposts) for a keyword, kept 15 minutes; null when no token is set. */
+export async function searchX(env: Env, query: string): Promise<XPost[] | null> {
+  const s = await getXSettings(env);
+  if (!s.token) return null;
   const q = query.trim().toLowerCase();
-  const hit = incremental ? null : await first<{ body: string; fetched_at: string }>(env.DB, `SELECT body, fetched_at FROM x_search_cache WHERE query = ?`, [q]);
+  const hit = await first<{ body: string; fetched_at: string }>(env.DB, `SELECT body, fetched_at FROM x_search_cache WHERE query = ?`, [q]);
   if (hit && Date.now() - Date.parse(hit.fetched_at) < CACHE_MINUTES * 60_000) return JSON.parse(hit.body) as XPost[];
   // A search can read up to PER_SEARCH posts and as many authors.
   if (s.usedToday + PER_SEARCH * 2 > s.dailyLimit) {
     if (hit) return JSON.parse(hit.body) as XPost[];
-    throw new Error(`Today's X read limit (${s.dailyLimit} reads) is reached; it resets at 03:00 Nairobi time. An admin can raise it in Settings.`);
+    throw limitReached(s.dailyLimit);
   }
+  let posts: XPost[];
+  try {
+    posts = (await requestPage(env, s.token, query, null, null)).posts;
+  } catch (err) {
+    if (hit && err instanceof XSearchError && err.status === 429) return JSON.parse(hit.body) as XPost[];
+    throw err;
+  }
+  await run(
+    env.DB,
+    `INSERT INTO x_search_cache (query, body, fetched_at) VALUES (?, ?, ?) ON CONFLICT(query) DO UPDATE SET body = excluded.body, fetched_at = excluded.fetched_at`,
+    [q, JSON.stringify(posts), nowIso()]
+  );
+  return posts;
+}
 
+/** One page of X's recent search, its reads counted against the day. */
+async function requestPage(env: Env, token: string, query: string, sinceId: string | null, nextToken: string | null): Promise<{ posts: XPost[]; next: string | null; reads: number }> {
   // X's query language takes AND (a space), OR, quotes, -negation and brackets, so the analyst's query passes
   // through as typed; only reposts are filtered out. X allows 512 characters.
   const xq = `(${query.trim()}) -is:retweet`.slice(0, 512);
@@ -158,16 +211,18 @@ export async function searchX(env: Env, query: string, opts: { sinceId?: string 
     "user.fields": "name,username,verified,profile_image_url",
     "media.fields": "type,preview_image_url,url",
   });
-  if (opts.sinceId) params.set("since_id", opts.sinceId);
-  const res = await fetch(`https://api.x.com/2/tweets/search/recent?${params}`, { headers: { Authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(12000) });
+  if (sinceId) params.set("since_id", sinceId);
+  if (nextToken) params.set("next_token", nextToken);
+  const res = await fetch(`https://api.x.com/2/tweets/search/recent?${params}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(12000) });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { title?: string; detail?: string; errors?: { message?: string }[] } | null;
-    if (res.status === 429 && hit) return JSON.parse(hit.body) as XPost[];
     const why = body?.detail || body?.errors?.[0]?.message || body?.title || `HTTP ${res.status}`;
-    throw new Error(res.status === 402 || /credit/i.test(why) ? `X says the account is out of credits: ${why}` : res.status === 429 ? "X is limiting requests right now; try again in a few minutes." : `X search failed: ${why}`);
+    const said = res.status === 402 || /credit/i.test(why) ? `X says the account is out of credits: ${why}` : res.status === 429 ? "X is limiting requests right now; try again in a few minutes." : `X search failed: ${why}`;
+    throw new XSearchError(said, res.status);
   }
   const data = (await res.json()) as {
     data?: { id: string; text: string; created_at?: string; lang?: string; author_id?: string; public_metrics?: { retweet_count?: number; reply_count?: number; like_count?: number; quote_count?: number; impression_count?: number }; attachments?: { media_keys?: string[] } }[];
+    meta?: { next_token?: string };
     includes?: { users?: { id: string; name: string; username: string; verified?: boolean; profile_image_url?: string }[]; media?: { media_key: string; type: string; preview_image_url?: string; url?: string }[] };
   };
   const users = new Map((data.includes?.users ?? []).map((u) => [u.id, u]));
@@ -198,13 +253,7 @@ export async function searchX(env: Env, query: string, opts: { sinceId?: string 
     `INSERT INTO x_usage (day, reads, searches) VALUES (?, ?, 1) ON CONFLICT(day) DO UPDATE SET reads = reads + excluded.reads, searches = searches + 1`,
     [today(), reads]
   );
-  if (!incremental)
-    await run(
-      env.DB,
-      `INSERT INTO x_search_cache (query, body, fetched_at) VALUES (?, ?, ?) ON CONFLICT(query) DO UPDATE SET body = excluded.body, fetched_at = excluded.fetched_at`,
-      [q, JSON.stringify(posts), nowIso()]
-    );
-  return posts;
+  return { posts, next: data.meta?.next_token ?? null, reads };
 }
 
 /** The newest of the posts' ids (X ids are numbers too long for a JS number, so compared as text). */
