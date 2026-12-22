@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, setToken, type AiProvider, type AiSettingsView, type AuthUser, type EscalationAuditEntry, type EscalationPipelineStatus, type MapTilerExtras, type Vehicle, TRACKING_URL } from "../api";
+import { api, type XCollection, setToken, type AiProvider, type AiSettingsView, type AuthUser, type EscalationAuditEntry, type EscalationPipelineStatus, type MapTilerExtras, type Vehicle, TRACKING_URL } from "../api";
 import AlertDeliveryPanel from "./AlertDeliveryPanel";
 import { setMapTilerKey, setMaptilerExtras } from "../mapProvider";
 import { REPLAY_EVENT, introSoundEnabled, setIntroSoundEnabled, introVoiceEnabled, setIntroVoiceEnabled } from "../intro";
@@ -606,7 +606,7 @@ const primaryBtnStyle: React.CSSProperties = {
 
 /** Platform admin: the X bearer token for social listening, and the Lens's own daily limit on X reads. */
 function XKeyCard() {
-  const [current, setCurrent] = useState<{ set: boolean; masked: string | null; updatedAt: string | null; dailyLimit: number; usedToday: number; searchesToday: number } | null>(null);
+  const [current, setCurrent] = useState<{ set: boolean; masked: string | null; updatedAt: string | null; dailyLimit: number; usedToday: number; searchesToday: number; collection?: XCollection } | null>(null);
   const [value, setValue] = useState("");
   const [limit, setLimit] = useState("");
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -642,9 +642,21 @@ function XKeyCard() {
             {current.updatedAt ? `, saved ${new Date(current.updatedAt).toLocaleDateString()}` : ""}
             <br />
             Today: <b>{current.usedToday.toLocaleString()}</b> of {current.dailyLimit.toLocaleString()} reads, in {current.searchesToday} searches.
+            {current.collection && (
+              <>
+                <br />
+                Collection from followed accounts: <b>{current.collection.postsToday.toLocaleString()}</b> new posts today in {current.collection.readsOkToday} reads
+                {current.collection.lastOkAt ? `, last read ${new Date(current.collection.lastOkAt).toLocaleTimeString()}` : ", none read yet"}.
+                {current.collection.lastError && (!current.collection.lastOkAt || current.collection.lastErrorAt! > current.collection.lastOkAt) && (
+                  <div style={{ color: "var(--negative, #f87171)", marginTop: 4 }}>
+                    Last read failed{current.collection.lastErrorAt ? ` at ${new Date(current.collection.lastErrorAt).toLocaleTimeString()}` : ""}: {current.collection.lastError}
+                  </div>
+                )}
+              </>
+            )}
           </>
         ) : (
-          "No token set: social listening does not search X."
+          "No token set: nothing is collected from the followed X accounts, and social listening does not search X."
         )}
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
