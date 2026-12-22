@@ -2,6 +2,9 @@ import { Hono } from "hono";
 import { requireAdmin, requireAuth, type AuthedVariables } from "../middleware";
 import { checkYouTubeKey, getYouTubeKey, searchYouTube, setYouTubeKey, type YouTubeVideo } from "../lib/youtube";
 import { checkXToken, getXSettings, searchX, setXDailyLimit, setXToken, type XPost } from "../lib/xSearch";
+import { xAccountHealth } from "../lib/xAccounts";
+import { AFRICA_SOURCES } from "../data/africaSources";
+import { GLOBAL_SOURCES } from "../data/globalSources";
 import { listeningQueryProblem } from "../lib/xPolicy";
 import type { Env } from "../bindings";
 import { fetchGdeltPoints } from "./liveLayers";
@@ -318,7 +321,8 @@ socialListeningRouter.put("/youtube-key", requireAdmin, async (c) => {
 
 socialListeningRouter.get("/x-settings", requireAdmin, async (c) => {
   const s = await getXSettings(c.env);
-  return c.json({ set: !!s.token, masked: s.token ? `${s.token.slice(0, 4)}…${s.token.slice(-3)}` : null, updatedAt: s.updatedAt, dailyLimit: s.dailyLimit, usedToday: s.usedToday, searchesToday: s.searchesToday, collection: s.collection });
+  const accounts = await xAccountHealth(c.env, [...AFRICA_SOURCES, ...GLOBAL_SOURCES]).catch(() => undefined);
+  return c.json({ accounts, set: !!s.token, masked: s.token ? `${s.token.slice(0, 4)}…${s.token.slice(-3)}` : null, updatedAt: s.updatedAt, dailyLimit: s.dailyLimit, usedToday: s.usedToday, searchesToday: s.searchesToday, collection: s.collection });
 });
 socialListeningRouter.put("/x-settings", requireAdmin, async (c) => {
   const body = (await c.req.json().catch(() => null)) as { token?: unknown; dailyLimit?: unknown } | null;
