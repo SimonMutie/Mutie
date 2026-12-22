@@ -207,7 +207,7 @@ export function titleIsRelevant(title: string | null | undefined): boolean {
  *  The text counts too because many headlines say little ("Ethiopia News: …"), and a Telegram post's "headline"
  *  is only its first line, often a tag or a date, with the event in the lines below. */
 export function gateText(c: { title?: string | null; feedText?: string | null; origin?: string }): string {
-  if (c.origin === "telegram") return `${c.title ?? ""} ${firstParagraphs(c.feedText ?? "", 2)}`.trim();
+  if (c.origin === "telegram" || c.origin === "x") return `${c.title ?? ""} ${firstParagraphs(c.feedText ?? "", 2)}`.trim();
   return `${c.title ?? ""} ${(c.feedText ?? "").slice(0, 400)}`.trim();
 }
 
