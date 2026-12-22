@@ -2661,7 +2661,7 @@ export const api = {
   getMapProvider: () => req<{ maptiler: string | null; fromEnv: boolean; updatedAt: string | null }>("/api/map-settings/provider"),
   /** Platform admin: the YouTube Data API key used by social listening (kept on the server, shown masked). */
   /** Platform admin: the X bearer token and the Lens's own daily limit on X reads. */
-  getXSettings: () => req<{ set: boolean; masked: string | null; updatedAt: string | null; dailyLimit: number; usedToday: number; searchesToday: number; collection?: XCollection }>("/api/social-listening/x-settings"),
+  getXSettings: () => req<{ set: boolean; masked: string | null; updatedAt: string | null; dailyLimit: number; usedToday: number; searchesToday: number; collection?: XCollection; accounts?: XAccountHealth }>("/api/social-listening/x-settings"),
   setXSettings: (body: { token?: string | null; dailyLimit?: number }) => req<{ ok: boolean }>("/api/social-listening/x-settings", { method: "PUT", body: JSON.stringify(body) }),
   getYouTubeKey: () => req<{ set: boolean; masked: string | null; updatedAt: string | null }>("/api/social-listening/youtube-key"),
   setYouTubeKey: (key: string | null) => req<{ ok: boolean }>("/api/social-listening/youtube-key", { method: "PUT", body: JSON.stringify({ key }) }),
@@ -3905,6 +3905,14 @@ export interface ElectionReportSummary {
   created_at: string;
   written_at: string | null;
   edited_at: string | null;
+}
+
+/** How the followed X accounts are doing, one by one (lib/xAccounts.ts XAccountHealth). */
+export interface XAccountHealth {
+  followed: number;
+  active: number;
+  problems: { handle: string; reason: string }[];
+  quiet: string[];
 }
 
 /** How collection from the followed X accounts is going today (lib/xSearch.ts XCollection). */
