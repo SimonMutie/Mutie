@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type XCollection, setToken, type AiProvider, type AiSettingsView, type AuthUser, type EscalationAuditEntry, type EscalationPipelineStatus, type MapTilerExtras, type Vehicle, TRACKING_URL } from "../api";
+import { api, type XAccountHealth, type XCollection, setToken, type AiProvider, type AiSettingsView, type AuthUser, type EscalationAuditEntry, type EscalationPipelineStatus, type MapTilerExtras, type Vehicle, TRACKING_URL } from "../api";
 import AlertDeliveryPanel from "./AlertDeliveryPanel";
 import { setMapTilerKey, setMaptilerExtras } from "../mapProvider";
 import { REPLAY_EVENT, introSoundEnabled, setIntroSoundEnabled, introVoiceEnabled, setIntroVoiceEnabled } from "../intro";
@@ -606,7 +606,7 @@ const primaryBtnStyle: React.CSSProperties = {
 
 /** Platform admin: the X bearer token for social listening, and the Lens's own daily limit on X reads. */
 function XKeyCard() {
-  const [current, setCurrent] = useState<{ set: boolean; masked: string | null; updatedAt: string | null; dailyLimit: number; usedToday: number; searchesToday: number; collection?: XCollection } | null>(null);
+  const [current, setCurrent] = useState<{ set: boolean; masked: string | null; updatedAt: string | null; dailyLimit: number; usedToday: number; searchesToday: number; collection?: XCollection; accounts?: XAccountHealth } | null>(null);
   const [value, setValue] = useState("");
   const [limit, setLimit] = useState("");
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -651,6 +651,28 @@ function XKeyCard() {
                   <div style={{ color: "var(--negative, #f87171)", marginTop: 4 }}>
                     Last read failed{current.collection.lastErrorAt ? ` at ${new Date(current.collection.lastErrorAt).toLocaleTimeString()}` : ""}: {current.collection.lastError}
                   </div>
+                )}
+              </>
+            )}
+            {current.accounts && (
+              <>
+                <br />
+                Accounts followed: <b>{current.accounts.followed}</b>, {current.accounts.active} with posts collected in the last 7 days.
+                {current.accounts.problems.length > 0 && (
+                  <details style={{ marginTop: 4 }}>
+                    <summary style={{ cursor: "pointer", color: "var(--negative, #f87171)" }}>{current.accounts.problems.length} not being read</summary>
+                    {current.accounts.problems.map((p) => (
+                      <div key={p.handle}>
+                        @{p.handle}: {p.reason}
+                      </div>
+                    ))}
+                  </details>
+                )}
+                {current.accounts.quiet.length > 0 && (
+                  <details style={{ marginTop: 4 }}>
+                    <summary style={{ cursor: "pointer" }}>{current.accounts.quiet.length} with nothing collected for 7 days</summary>
+                    {current.accounts.quiet.map((h) => `@${h}`).join(", ")}
+                  </details>
                 )}
               </>
             )}
