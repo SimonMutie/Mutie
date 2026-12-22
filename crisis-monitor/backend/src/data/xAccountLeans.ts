@@ -1,3 +1,5 @@
+import { X_SECURITY_ACCOUNTS } from "./xSecurityAccounts";
+
 /**
  * Who each followed X account is, in a few words (Dec 2026): so an alert, an incident record and the analyst's
  * assessment can say whose word a report rests on ("according to an M23 spokesperson", "state broadcaster"), as
@@ -84,6 +86,9 @@ set("Journalist", "TMclaughlin3 StefArmbruster iamprianka M_xOfficial HizbkKhan"
 set("Commentator (Afghanistan; UK-based)", "AzizMaarij");
 set("Analyst", "ZichenWanghere t_langel ShinodaHideaki");
 set("Taliban spokesman", "Zabehulah_M33");
+
+// Security and conflict accounts (data/xSecurityAccounts.ts, 22 Dec 2026); a label already given above stays.
+for (const x of X_SECURITY_ACCOUNTS) L[x.handle.toLowerCase()] ??= x.lean;
 
 export function xAccountLean(handle: string | null | undefined): string | null {
   if (!handle) return null;
