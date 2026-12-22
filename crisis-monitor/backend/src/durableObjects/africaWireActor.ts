@@ -1,4 +1,5 @@
-import { newestPostId, recordXCollection, searchX, type XPost } from "../lib/xSearch";
+import { recordXCollection } from "../lib/xSearch";
+import { readFollowed } from "../lib/xAccounts";
 import { xAccountLean } from "../data/xAccountLeans";
 import { isProtestText, sanitizeXQuery } from "../lib/xPolicy";
 import type { Env } from "../bindings";
@@ -452,22 +453,25 @@ export class AfricaWireActor implements DurableObject {
     try {
       // No protest or organising terms in X searches, and no X posts about protests (lib/xPolicy.ts).
       const q = sanitizeXQuery(new URL(source.url).searchParams.get("q") ?? "");
-      // searchX adds "-is:retweet" itself (wrapping it twice pushed the longest searches past X's 512 characters).
+      // The X search adds "-is:retweet" itself (wrapping it twice pushed the longest searches past X's 512 characters).
       // Only posts newer than the last one seen are asked for (each post is read and paid for once); the earlier
       // ones stay in this source's items below. A search reworded starts afresh.
       const sinceKey = `xSince:${index}`;
       const since = existing?.url === source.url ? ((await this.state.storage.get<string>(sinceKey)) ?? null) : null;
-      let found: XPost[] | null = [];
+      let read: Awaited<ReturnType<typeof readFollowed>> = { posts: [], complete: true, newestId: null };
       if (q) {
         try {
-          found = await searchX(this.env, q, { sinceId: since });
+          read = await readFollowed(this.env, q, since);
         } catch (err) {
           // X refuses a since_id older than its 7-day window (after a long stop): search again without it.
           if (!since || !/since_id/i.test(err instanceof Error ? err.message : "")) throw err;
-          found = await searchX(this.env, q, { sinceId: null });
+          read = await readFollowed(this.env, q, null);
         }
       }
-      if (found?.length) await this.state.storage.put(sinceKey, newestPostId(found, since));
+      const found = read?.posts ?? null;
+      // The place moves on only once everything newer was read: a page that failed is asked for again next time
+      // (posts X already billed today are not billed again, and those already kept are not kept twice).
+      if (read?.complete && read.newestId) await this.state.storage.put(sinceKey, read.newestId);
       const posts = found?.filter((p) => !isProtestText(p.text)) ?? null;
       if (!posts) {
         await this.state.storage.put(key, { ...base, status: "error", lastError: "No X API token set in Settings" });
