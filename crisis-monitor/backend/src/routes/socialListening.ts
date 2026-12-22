@@ -318,7 +318,7 @@ socialListeningRouter.put("/youtube-key", requireAdmin, async (c) => {
 
 socialListeningRouter.get("/x-settings", requireAdmin, async (c) => {
   const s = await getXSettings(c.env);
-  return c.json({ set: !!s.token, masked: s.token ? `${s.token.slice(0, 4)}…${s.token.slice(-3)}` : null, updatedAt: s.updatedAt, dailyLimit: s.dailyLimit, usedToday: s.usedToday, searchesToday: s.searchesToday });
+  return c.json({ set: !!s.token, masked: s.token ? `${s.token.slice(0, 4)}…${s.token.slice(-3)}` : null, updatedAt: s.updatedAt, dailyLimit: s.dailyLimit, usedToday: s.usedToday, searchesToday: s.searchesToday, collection: s.collection });
 });
 socialListeningRouter.put("/x-settings", requireAdmin, async (c) => {
   const body = (await c.req.json().catch(() => null)) as { token?: unknown; dailyLimit?: unknown } | null;
