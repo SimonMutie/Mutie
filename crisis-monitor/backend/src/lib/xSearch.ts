@@ -48,6 +48,47 @@ export interface XSettings {
   dailyLimit: number;
   usedToday: number;
   searchesToday: number;
+  collection: XCollection;
+}
+
+/** How collection from the followed X accounts is going: shown under Settings, so a stall is seen at once. */
+export interface XCollection {
+  day: string;
+  /** Posts collected today from the followed accounts and searches. */
+  postsToday: number;
+  readsOkToday: number;
+  lastOkAt: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+}
+const emptyCollection = (): XCollection => ({ day: today(), postsToday: 0, readsOkToday: 0, lastOkAt: null, lastError: null, lastErrorAt: null });
+
+async function readCollection(db: D1Database): Promise<XCollection> {
+  const row = await first<{ api_key: string | null }>(db, `SELECT api_key FROM map_provider_keys WHERE provider = 'x-status'`);
+  try {
+    const c = row?.api_key ? (JSON.parse(row.api_key) as XCollection) : emptyCollection();
+    return c.day === today() ? c : { ...emptyCollection(), lastOkAt: c.lastOkAt, lastError: c.lastError, lastErrorAt: c.lastErrorAt };
+  } catch {
+    return emptyCollection();
+  }
+}
+
+/** Notes one read of a followed X source: its posts, or why it failed. */
+export async function recordXCollection(env: Env, r: { posts?: number; error?: string }): Promise<void> {
+  try {
+    await ensure(env.DB);
+    const c = await readCollection(env.DB);
+    const now = nowIso();
+    if (r.error) Object.assign(c, { lastError: r.error.slice(0, 300), lastErrorAt: now });
+    else Object.assign(c, { postsToday: c.postsToday + (r.posts ?? 0), readsOkToday: c.readsOkToday + 1, lastOkAt: now });
+    await run(
+      env.DB,
+      `INSERT INTO map_provider_keys (provider, api_key, updated_at) VALUES ('x-status', ?, ?) ON CONFLICT(provider) DO UPDATE SET api_key = excluded.api_key, updated_at = excluded.updated_at`,
+      [JSON.stringify(c), now]
+    );
+  } catch {
+    // a note only
+  }
 }
 
 export async function getXSettings(env: Env): Promise<XSettings> {
@@ -56,7 +97,7 @@ export async function getXSettings(env: Env): Promise<XSettings> {
   const lim = await first<{ api_key: string | null }>(env.DB, `SELECT api_key FROM map_provider_keys WHERE provider = 'x-limit'`);
   const use = await first<{ reads: number; searches: number }>(env.DB, `SELECT reads, searches FROM x_usage WHERE day = ?`, [today()]);
   const dailyLimit = Number(lim?.api_key) > 0 ? Number(lim?.api_key) : DEFAULT_DAILY_LIMIT;
-  return { token: tok?.api_key ?? null, updatedAt: tok?.updated_at ?? null, dailyLimit, usedToday: use?.reads ?? 0, searchesToday: use?.searches ?? 0 };
+  return { token: tok?.api_key ?? null, updatedAt: tok?.updated_at ?? null, dailyLimit, usedToday: use?.reads ?? 0, searchesToday: use?.searches ?? 0, collection: await readCollection(env.DB) };
 }
 
 /** Checks the token with X's usage endpoint, which reads no posts; returns X's reason when it is refused. */
@@ -88,12 +129,17 @@ export async function setXDailyLimit(env: Env, limit: number): Promise<void> {
   );
 }
 
-/** Recent posts (last 7 days, newest first, no reposts) for a keyword; null when no token is set. */
-export async function searchX(env: Env, query: string): Promise<XPost[] | null> {
+/**
+ * Recent posts (last 7 days, newest first, no reposts) for a keyword; null when no token is set.
+ * With `sinceId` (the collector's followed accounts), only posts newer than that one are asked for and nothing is
+ * cached: each post is then read and paid for once, instead of the same hundred posts every quarter hour.
+ */
+export async function searchX(env: Env, query: string, opts: { sinceId?: string | null } = {}): Promise<XPost[] | null> {
   const s = await getXSettings(env);
   if (!s.token) return null;
+  const incremental = opts.sinceId !== undefined;
   const q = query.trim().toLowerCase();
-  const hit = await first<{ body: string; fetched_at: string }>(env.DB, `SELECT body, fetched_at FROM x_search_cache WHERE query = ?`, [q]);
+  const hit = incremental ? null : await first<{ body: string; fetched_at: string }>(env.DB, `SELECT body, fetched_at FROM x_search_cache WHERE query = ?`, [q]);
   if (hit && Date.now() - Date.parse(hit.fetched_at) < CACHE_MINUTES * 60_000) return JSON.parse(hit.body) as XPost[];
   // A search can read up to PER_SEARCH posts and as many authors.
   if (s.usedToday + PER_SEARCH * 2 > s.dailyLimit) {
@@ -112,6 +158,7 @@ export async function searchX(env: Env, query: string): Promise<XPost[] | null> 
     "user.fields": "name,username,verified,profile_image_url",
     "media.fields": "type,preview_image_url,url",
   });
+  if (opts.sinceId) params.set("since_id", opts.sinceId);
   const res = await fetch(`https://api.x.com/2/tweets/search/recent?${params}`, { headers: { Authorization: `Bearer ${s.token}` }, signal: AbortSignal.timeout(12000) });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { title?: string; detail?: string; errors?: { message?: string }[] } | null;
@@ -151,10 +198,18 @@ export async function searchX(env: Env, query: string): Promise<XPost[] | null> 
     `INSERT INTO x_usage (day, reads, searches) VALUES (?, ?, 1) ON CONFLICT(day) DO UPDATE SET reads = reads + excluded.reads, searches = searches + 1`,
     [today(), reads]
   );
-  await run(
-    env.DB,
-    `INSERT INTO x_search_cache (query, body, fetched_at) VALUES (?, ?, ?) ON CONFLICT(query) DO UPDATE SET body = excluded.body, fetched_at = excluded.fetched_at`,
-    [q, JSON.stringify(posts), nowIso()]
-  );
+  if (!incremental)
+    await run(
+      env.DB,
+      `INSERT INTO x_search_cache (query, body, fetched_at) VALUES (?, ?, ?) ON CONFLICT(query) DO UPDATE SET body = excluded.body, fetched_at = excluded.fetched_at`,
+      [q, JSON.stringify(posts), nowIso()]
+    );
   return posts;
+}
+
+/** The newest of the posts' ids (X ids are numbers too long for a JS number, so compared as text). */
+export function newestPostId(posts: { id: string }[], current: string | null = null): string | null {
+  let best = current;
+  for (const p of posts) if (!best || p.id.length > best.length || (p.id.length === best.length && p.id > best)) best = p.id;
+  return best;
 }
