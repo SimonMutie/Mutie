@@ -343,7 +343,7 @@ export interface Candidate {
   id: string;
   url: string;
   domain: string;
-  origin: "africa-wire" | "wire-feed" | "gdelt" | "telegram";
+  origin: "africa-wire" | "wire-feed" | "gdelt" | "telegram" | "x";
   title: string | null;
   /** Feed summary — used only if the full page cannot be read. */
   feedText: string | null;
@@ -381,6 +381,11 @@ function gdeltTimestampToIso(ts: string): string | null {
   return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z` : null;
 }
 
+/** A link to one post on X (x.com/<user>/status/<id>). */
+export function isXPostLink(url: string): boolean {
+  return /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[A-Za-z0-9_]{1,15}\/status\/\d+/i.test(url);
+}
+
 async function gatherAfricaWire(env: Env): Promise<Candidate[]> {
   try {
     const stub = env.AFRICA_WIRE_ACTOR.get(env.AFRICA_WIRE_ACTOR.idFromName("global"));
@@ -391,9 +396,11 @@ async function gatherAfricaWire(env: Env): Promise<Candidate[]> {
       id: hashId(canonicalUrl(c.link)),
       url: c.link,
       domain: domainOf(c.link),
-      origin: "africa-wire" as const,
+      // A post on X is read from its own text, like a Telegram post: x.com serves no readable page without JavaScript,
+      // so fetching it gave the coder X's "JavaScript is disabled" notice and every post was rejected.
+      origin: isXPostLink(c.link) ? ("x" as const) : ("africa-wire" as const),
       title: c.title,
-      feedText: `${c.title}. ${c.description}`.trim(),
+      feedText: isXPostLink(c.link) ? c.description.trim() : `${c.title}. ${c.description}`.trim(),
       publishedAt: c.published,
       priority: c.priority,
     }));
@@ -867,8 +874,9 @@ async function processCandidate(env: Env, c: Candidate, geocodeBudget: GeocodeBu
   };
 
   try {
-    // A Telegram post has no page behind it: its own text is all there is.
-    const page = c.origin === "telegram" ? null : await readArticle(c.url);
+    // A Telegram or X post has no page behind it: its own text is all there is.
+    const isPost = c.origin === "telegram" || c.origin === "x" || isXPostLink(c.url);
+    const page = isPost ? null : await readArticle(c.url);
     // The headline gate: only headlines about conflict, security, crime, intercommunal violence or killing are read.
     // (Most candidates are passed over before this, unfetched; this catches those whose headline is only known
     // from the page, such as GDELT's.) An article the headline pass already coded passed it then.
@@ -884,8 +892,8 @@ async function processCandidate(env: Env, c: Candidate, geocodeBudget: GeocodeBu
       // The whole article is read (up to the reader's length limit), so every event in it, and its date, place and
       // actors, come from the paragraphs that report them.
       article = { url: c.url, title: c.title ?? page.title ?? "(untitled)", text: page.text, textBasis: "full_text", publishedAt: page.publishedAt ?? c.publishedAt, domain: c.domain };
-    } else if (c.feedText && c.feedText.length >= (c.origin === "telegram" ? 80 : 200)) {
-      // (A Telegram post is short by nature, so less text is asked of it; it is still coded at reduced confidence.)
+    } else if (c.feedText && c.feedText.length >= (isPost ? (c.origin === "telegram" ? 80 : 40) : 200)) {
+      // (A Telegram or X post is short by nature, so less text is asked of it; it is still coded at reduced confidence.)
       // The page could not be read; the feed's own summary is long enough to
       // code from, at reduced confidence (see verifyCoding). Held to the same length as seven paragraphs.
       article = { url: c.url, title: c.title ?? "(untitled)", text: c.feedText.slice(0, OPENING_MAX_CHARS), textBasis: "feed_summary", publishedAt: c.publishedAt, domain: c.domain };
@@ -1733,6 +1741,20 @@ export async function recheckUnderNewRules(env: Env): Promise<number> {
   return rows.length;
 }
 
+/**
+ * Once (22 Dec 2026): the X posts collected so far were read by fetching x.com, which serves no text without
+ * JavaScript, so each was rejected or left unreadable. They are cleared so they are read again from their own text.
+ */
+export async function rereadXPosts(env: Env): Promise<number> {
+  const KEY = "x_posts_reread_v1";
+  if ((await getState(env, KEY)) === "1") return 0;
+  const res = await env.DB.prepare(`DELETE FROM escalation_articles WHERE domain IN ('x.com', 'twitter.com') AND status IN ('rejected', 'unreadable', 'error')`).run();
+  await setState(env, KEY, "1");
+  const n = res.meta?.changes ?? 0;
+  console.log(`[escalation] re-reading ${n} X post(s) from their own text`);
+  return n;
+}
+
 export async function correctStoredCountries(env: Env): Promise<number> {
   if ((await getState(env, COUNTRY_CORRECTION_KEY)) === "1") return 0;
   const since = new Date(Date.now() - 3 * 86_400_000).toISOString();
@@ -2136,6 +2158,7 @@ export async function runEscalationPipeline(env: Env): Promise<void> {
     // reached and the provider is automatic, reading carries on with Cloudflare's allowance.
     // Before anything is read: clear what was stored under older rules, once, so it is read again (see below).
     await recheckUnderNewRules(env).catch((err) => console.error("[escalation] recheck failed", err));
+    await rereadXPosts(env).catch((err) => console.error("[escalation] X re-read failed", err));
     let paceLimit = Number.POSITIVE_INFINITY;
     const settings = await loadAiSettings(env);
     let onCloudflare = describeProvider(env).provider === "workers-ai";
