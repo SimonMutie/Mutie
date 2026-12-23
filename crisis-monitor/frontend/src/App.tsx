@@ -248,6 +248,13 @@ export default function App() {
     return () => window.removeEventListener("lens-paused", onPaused);
   }, []);
 
+  // The "refined collection is ready" notice opens the Daily Review on the Live OSINT map.
+  useEffect(() => {
+    const open = () => setView("live-osint");
+    window.addEventListener("lens-open-daily-review", open);
+    return () => window.removeEventListener("lens-open-daily-review", open);
+  }, []);
+
   // A Duty of Care notification in the bell opens the Duty of Care view.
   useEffect(() => {
     const open = () => setView("duty-of-care");
