@@ -81,6 +81,7 @@ import { ingestGdeltGkg } from "./connectors/gdeltGkg";
 import { getTickBudget, recordTickOutcome } from "./lib/gdeltAdaptiveBudget";
 import { reviewAllRecords, runEscalationPipeline } from "./escalationIncidents";
 import { placeIncidentRows } from "./lib/incidentPlacement";
+import { refineDailyIfDue } from "./lib/dailyRefine";
 import { stageDailyIfDue, stageLiveCollection } from "./incidentStaging";
 import { advanceReview, queueDailyIfDue , fillPendingRows, getReviewSettings} from "./lib/reviewCollector";
 import { enrichPending } from "./lib/incidentVerify";
@@ -287,6 +288,11 @@ export default {
     // Placing and coding checked by the AI, on its own schedule so nothing ahead of it can hold it up: the incident
     // rows the map draws (lib/incidentPlacement.ts), then every report and event (escalationIncidents.ts).
     if (controller.cron === PLACEMENT_CRON) {
+      // From 19:00 in Nairobi: the day's Daily Review refined (collect, dedupe, fill, check) and announced
+      // (lib/dailyRefine.ts), a step per tick.
+      await refineDailyIfDue(env, Date.now() + 240_000)
+        .then((p) => p && p !== "ready" && console.log(`[refine] ${p}`))
+        .catch((err) => console.error("[refine] failed", err));
       await placeIncidentRows(env)
         .then((r) => r.placed && console.log(`[incident placing] ${r.placed} placed, ${r.moved} moved, ${r.uncertain} uncertain`))
         .catch((err) => console.error("[incident placing] failed", err));
