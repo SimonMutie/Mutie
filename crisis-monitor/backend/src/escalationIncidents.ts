@@ -2,8 +2,9 @@ import { asTaxonomyCode, classifyText, priorityFor, type Priority, type Taxonomy
 import { xSourceName } from "./data/xAccountLeans";
 import { involvesAidWorkers, isAbduction } from "./lib/aidWorkers";
 import { aiCheckPlacement } from "./lib/recordCheck";
+import { aiReviewRecord } from "./lib/recordReview";
 import { followUp, missingDetails, type FollowFound } from "./lib/followUp";
-import { nearBox, plausibleCandidates, sameIncident, sameIncidentWhere, sweepCandidates, type DupCandidate, type SweepItem } from "./lib/duplicateCheck";
+import { isMaritime, nearBox, plausibleCandidates, sameIncident, sameIncidentWhere, sweepCandidates, type DupCandidate, type SweepItem } from "./lib/duplicateCheck";
 import { isReactionOnly, reviewIncidents, type ReviewCandidate } from "./lib/incidentReview";
 import { MASTER_BY_CODE, asMasterCode, enforceCategoryRules, guessSubcategory, legacyOf, masterOf, masterOfSub, SUBCATEGORY_CODES, subcategoryLabel, type MasterCode } from "./lib/incidentTypes";
 import { all, first, run, nowIso } from "./db";
@@ -150,7 +151,8 @@ async function placeChecked(
   let cur = rc.changed ? { ...q, countryCode: rc.countryCode, modelLat: null, modelLon: null } : q;
   if (rc.changed && rc.why) notes.push(`Filed under ${countryName(rc.countryCode)}: ${rc.why}.`);
   let loc = await resolvePlace(env, cur, budget);
-  let bad = pointMismatch({ countryCode: cur.countryCode, lat: loc.lat, lon: loc.lon, place: cur.place, admin1: cur.admin1, method: loc.method, precision: loc.precision });
+  const atSea = isMaritime(text.slice(0, 4000));
+  let bad = pointMismatch({ countryCode: cur.countryCode, lat: loc.lat, lon: loc.lon, place: cur.place, admin1: cur.admin1, method: loc.method, precision: loc.precision, atSea });
   const unplaced = (loc.precision === "country" && !!(cur.place || cur.admin1)) || (loc.precision === "region" && !!cur.place);
   let aiDate: string | null = null;
   let aiUsed = false;
@@ -161,7 +163,7 @@ async function placeChecked(
     if (ai && (ai.place || ai.admin1)) {
       const q2 = { countryCode: ai.countryCode, place: ai.place ?? (ai.countryCode === cur.countryCode ? cur.place : null), admin1: ai.admin1, modelLat: ai.lat, modelLon: ai.lon };
       const loc2 = await resolvePlace(env, q2, budget);
-      const bad2 = pointMismatch({ countryCode: q2.countryCode, lat: loc2.lat, lon: loc2.lon, place: q2.place, admin1: q2.admin1, method: loc2.method, precision: loc2.precision });
+      const bad2 = pointMismatch({ countryCode: q2.countryCode, lat: loc2.lat, lon: loc2.lon, place: q2.place, admin1: q2.admin1, method: loc2.method, precision: loc2.precision, atSea });
       if (!bad2 && (bad || PRECISION_SCORE[loc2.precision] > PRECISION_SCORE[loc.precision])) {
         notes.push(`Located by a second AI reading: ${[q2.place, q2.admin1, countryName(q2.countryCode)].filter(Boolean).join(", ")}${bad ? ` (the first placing was wrong: ${bad})` : ""}.`);
         cur = q2;
@@ -3688,6 +3690,178 @@ export async function recheckPlacements(env: Env, budget = 30): Promise<{ checke
     await setState(env, repKey, finished && rows.length < 300 ? "done" : rcur);
   }
   if (out.checked || out.detached) console.log("[placing re-check]", JSON.stringify(out));
+  return out;
+}
+
+// ── The AI review of every record (23 Dec 2026, "a Saudi Arabia incident in Malawi") ──────────
+
+/** Records reviewed by the AI per tick (one call each, with the article read again). */
+const REVIEW_PER_TICK = 30;
+/** How far back every record is reviewed; active markers are reviewed whatever their age. */
+const REVIEW_DAYS = 45;
+/** Coding changes a report may take: armed-conflict, crime, communal, political and protest records. */
+const REPORT_MASTERS = new Set<MasterCode>(["NSAG", "STF", "CRM", "ICV", "POL", "PRO"]);
+let reviewColumns = false;
+
+/**
+ * Every armed-conflict report and every other event on the map from the last 45 days, and every report behind an
+ * active marker, is read again by the AI with its article (lib/recordReview.ts): placing and coding together. A wrong
+ * country or place is corrected (and checked the same way as a new report: gazetteer, geocoder, country border, at
+ * sea off the right coast); a wrong category or type is corrected under the codebook's rules. A moved report leaves
+ * its marker to join the right one; a marker whose reports changed is written again. Records an analyst moved or
+ * edited are left alone. Each record is reviewed once (ai_review); the obviously wrong (the point outside its
+ * country, or its text naming another country) go first, then the newest.
+ */
+export async function reviewAllRecords(env: Env, budget = REVIEW_PER_TICK): Promise<{ reviewed: number; moved: number; recoded: number }> {
+  await ensureTables(env);
+  await ensureSituationTable(env);
+  const out = { reviewed: 0, moved: 0, recoded: 0 };
+  let noModel = false;
+  if (!reviewColumns) {
+    for (const tb of ["escalation_reports", "situation_events"]) {
+      try {
+        await env.DB.prepare(`ALTER TABLE ${tb} ADD COLUMN ai_review TEXT`).run();
+      } catch {
+        // already there
+      }
+    }
+    reviewColumns = true;
+  }
+  const since = new Date(Date.now() - REVIEW_DAYS * 86_400_000).toISOString();
+  const geo: GeocodeBudget = { remaining: 8 };
+  const textOf = async (url: string | null, fallback: string, title: string | null) => {
+    const post = !url || isXPostLink(url) || /^https?:\/\/t\.me\//i.test(url);
+    const a = post ? null : await readArticle(url!).catch(() => null);
+    return { text: a?.text && a.text.length > 200 ? `${a.title ?? title ?? ""}\n${a.text}` : fallback, title: a?.title ?? title, publishedAt: a?.publishedAt ?? null };
+  };
+  const suspect = (code: string, lat: number, lon: number, place: string | null, admin1: string | null, precision: string, text: string) =>
+    reconcileCountry({ countryCode: code, place, admin1 }, text).changed ||
+    !!pointMismatch({ countryCode: code, lat, lon, place, admin1, precision, atSea: isMaritime(text) });
+
+  // Armed-conflict reports.
+  const reps = await all<{ id: string; incident_id: string | null; url: string; title: string | null; published_at: string | null; country_code: string; place: string | null; admin1: string | null; geo_label: string | null; lat: number; lon: number; geo_precision: string; what_happened: string; excerpt: string | null; actors: string; master_category: string | null; incident_type: string | null; fatalities: number | null; notes: string; pinned: number }>(
+    env.DB,
+    `SELECT r.id, r.incident_id, a.url, a.title, a.published_at, r.country_code, r.place, r.admin1, r.geo_label, r.lat, r.lon, r.geo_precision, r.what_happened, r.excerpt, r.actors,
+            r.master_category, r.incident_type, r.fatalities, r.notes, COALESCE(i.manual_lat IS NOT NULL, 0) AS pinned
+       FROM escalation_reports r JOIN escalation_articles a ON a.id = r.article_id LEFT JOIN escalation_incidents i ON i.id = r.incident_id
+      WHERE r.ai_review IS NULL AND (r.created_at >= ? OR i.status = 'active') ORDER BY r.created_at DESC LIMIT 400`,
+    [since]
+  );
+  const repText = (r: (typeof reps)[number]) => [r.title, r.what_happened, r.excerpt].filter(Boolean).join("\n");
+  const repOrder = [...reps.filter((r) => suspect(r.country_code, r.lat, r.lon, r.place, r.admin1, r.geo_precision, repText(r))), ...reps];
+  const seen = new Set<string>();
+  for (const r of repOrder) {
+    if (out.reviewed >= budget) break;
+    if (seen.has(r.id)) continue;
+    seen.add(r.id);
+    if (r.pinned) {
+      await run(env.DB, `UPDATE escalation_reports SET ai_review = 'pinned' WHERE id = ?`, [r.id]);
+      continue;
+    }
+    out.reviewed++;
+    const a = await textOf(r.url, repText(r), r.title);
+    const atSea = isMaritime(`${r.what_happened}\n${a.text.slice(0, 3000)}`);
+    let actors: string[] = [];
+    try {
+      actors = (JSON.parse(r.actors) as unknown[]).map((x) => (typeof x === "string" ? x : String((x as { name?: string })?.name ?? ""))).filter(Boolean);
+    } catch {
+      // none
+    }
+    const review = await aiReviewRecord(env, {
+      description: r.what_happened, title: a.title, text: a.text, publishedAt: a.publishedAt ?? r.published_at, atSea, actors,
+      at: { countryCode: r.country_code, place: r.place, admin1: r.admin1, label: r.geo_label, lat: r.lat, lon: r.lon, precision: r.geo_precision },
+      master: r.master_category, sub: r.incident_type,
+    });
+    if (!review) {
+      out.reviewed--;
+      noModel = true; // no model answered: the rest wait for a later tick
+      break;
+    }
+    const notes = parseJson<string[]>(r.notes, []);
+    const sets: string[] = ["ai_review = ?"];
+    const vals: unknown[] = ["ok"];
+    if (review.placing) {
+      const c = await placeChecked(env, { countryCode: review.placing.countryCode, place: review.placing.place, admin1: review.placing.admin1, modelLat: review.placing.lat, modelLon: review.placing.lon }, a.text, null, geo);
+      const usable = !c.notes.some((n) => n.startsWith("Location uncertain")) && !(c.loc.precision === "country" && r.geo_precision !== "country" && c.q.countryCode === r.country_code);
+      if (usable && (c.q.countryCode !== r.country_code || distanceKm(r.lat, r.lon, c.loc.lat, c.loc.lon) > 10)) {
+        sets.push("country_code = ?", "country_name = ?", "place = ?", "admin1 = ?", "lat = ?", "lon = ?", "geo_precision = ?", "geo_method = ?", "geo_label = ?", "incident_id = NULL");
+        vals.push(c.q.countryCode, countryName(c.q.countryCode), c.q.place, c.q.admin1, c.loc.lat, c.loc.lon, c.loc.precision, c.loc.method, c.loc.label);
+        notes.push(`Placing corrected by the AI review: ${review.placing.reason || review.reason}`.slice(0, 300));
+        vals[0] = "moved";
+        out.moved++;
+      }
+    }
+    if (review.coding && REPORT_MASTERS.has(review.coding.master)) {
+      const ruled = enforceCategoryRules(review.coding.master, review.coding.sub ?? guessSubcategory(r.what_happened, review.coding.master), r.what_happened, { deaths: r.fatalities });
+      if (ruled && REPORT_MASTERS.has(ruled.master) && (ruled.master !== r.master_category || ruled.sub !== r.incident_type)) {
+        sets.push("master_category = ?", "incident_type = ?", "taxonomy = ?");
+        vals.push(ruled.master, ruled.sub, legacyOf(ruled.master, ruled.sub));
+        notes.push(`Coding corrected by the AI review: ${MASTER_BY_CODE[ruled.master].label}${ruled.sub ? ` / ${subcategoryLabel(ruled.sub)}` : ""} (was ${r.master_category ?? "none"}${r.incident_type ? ` / ${subcategoryLabel(r.incident_type)}` : ""}). ${review.reason}`.slice(0, 300));
+        if (vals[0] === "ok") vals[0] = "recoded";
+        out.recoded++;
+      }
+    }
+    if (vals[0] !== "ok") {
+      sets.push("notes = ?");
+      vals.push(JSON.stringify(notes));
+    }
+    await run(env.DB, `UPDATE escalation_reports SET ${sets.join(", ")} WHERE id = ?`, [...vals, r.id]);
+    if (vals[0] !== "ok" && r.incident_id) await run(env.DB, "UPDATE escalation_incidents SET state_hash = NULL WHERE id = ?", [r.incident_id]);
+  }
+
+  // Every other event on the map.
+  if (!noModel && out.reviewed < budget) {
+    const evs = await all<{ id: string; url: string; title: string; summary: string; quote: string; country_code: string; place: string | null; lat: number; lon: number; precision: string; created_at: string; master_category: string | null; incident_type: string | null }>(
+      env.DB,
+      `SELECT id, url, title, summary, quote, country_code, place, lat, lon, precision, created_at, master_category, incident_type FROM situation_events
+        WHERE ai_review IS NULL AND manual_at IS NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 400`,
+      [since]
+    );
+    const evText = (e: (typeof evs)[number]) => `${e.title}\n${e.summary}\n${e.quote}`;
+    const evOrder = [...evs.filter((e) => suspect(e.country_code, e.lat, e.lon, e.place, null, e.precision, evText(e))), ...evs];
+    const evSeen = new Set<string>();
+    for (const e of evOrder) {
+      if (out.reviewed >= budget) break;
+      if (evSeen.has(e.id)) continue;
+      evSeen.add(e.id);
+      out.reviewed++;
+      const a = await textOf(e.url?.startsWith("http") ? e.url : null, evText(e), e.title);
+      const atSea = isMaritime(`${e.summary}\n${a.text.slice(0, 3000)}`);
+      const review = await aiReviewRecord(env, {
+        description: e.summary, title: a.title, text: a.text, publishedAt: a.publishedAt ?? e.created_at, atSea,
+        at: { countryCode: e.country_code, place: e.place, admin1: null, label: e.place, lat: e.lat, lon: e.lon, precision: e.precision },
+        master: e.master_category, sub: e.incident_type,
+      });
+      if (!review) {
+        out.reviewed--;
+        break;
+      }
+      const sets: string[] = ["ai_review = ?"];
+      const vals: unknown[] = ["ok"];
+      if (review.placing) {
+        const c = await placeChecked(env, { countryCode: review.placing.countryCode, place: review.placing.place, admin1: review.placing.admin1, modelLat: review.placing.lat, modelLon: review.placing.lon }, a.text, null, geo);
+        const usable = !c.notes.some((n) => n.startsWith("Location uncertain")) && !(c.loc.precision === "country" && e.precision !== "country" && c.q.countryCode === e.country_code);
+        if (usable && (c.q.countryCode !== e.country_code || distanceKm(e.lat, e.lon, c.loc.lat, c.loc.lon) > 10)) {
+          sets.push("country_code = ?", "country_name = ?", "place = ?", "lat = ?", "lon = ?", "precision = ?");
+          vals.push(c.q.countryCode, countryName(c.q.countryCode), c.loc.precision === "country" ? null : c.loc.label, c.loc.lat, c.loc.lon, c.loc.precision);
+          vals[0] = "moved";
+          out.moved++;
+        }
+      }
+      // An event keeps its category (moving it between the event and armed-conflict tables is not done here); its
+      // type within that category is corrected.
+      if (review.coding && review.coding.master === e.master_category && review.coding.sub && review.coding.sub !== e.incident_type) {
+        sets.push("incident_type = ?", "taxonomy = ?");
+        vals.push(review.coding.sub, legacyOf(review.coding.master, review.coding.sub));
+        if (vals[0] === "ok") vals[0] = "recoded";
+        out.recoded++;
+      }
+      await run(env.DB, `UPDATE situation_events SET ${sets.join(", ")} WHERE id = ?`, [...vals, e.id]);
+    }
+  }
+  // A marker whose every report moved away is taken off the map (its reports now sit under the right marker).
+  if (out.moved) await run(env.DB, `UPDATE escalation_incidents SET status = 'dismissed', updated_at = ? WHERE status = 'active' AND manual_lat IS NULL AND NOT EXISTS (SELECT 1 FROM escalation_reports r WHERE r.incident_id = escalation_incidents.id)`, [nowIso()]);
+  if (out.reviewed) console.log("[record review]", JSON.stringify(out));
   return out;
 }
 
