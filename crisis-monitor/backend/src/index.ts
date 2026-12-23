@@ -15,6 +15,8 @@ const STRATEGIC_ANALYSES_CRON = "2-59/5 * * * *";
 const ESCALATION_CRON = "* * * * *";
 /** The daily review's country-by-country collector (lib/reviewCollector.ts), alone in its own run. */
 const REVIEW_CRON = "3-59/5 * * * *";
+/** The AI placing and coding checks (23 Dec 2026). */
+const PLACEMENT_CRON = "4-59/5 * * * *";
 import { advanceFactsBackfill } from "./lib/incidentFacts";
 import { Hono } from "hono";
 import { backfillOccurredAt } from "./lib/incidentDaySql";
@@ -78,6 +80,7 @@ import { ingestGdeltBulkEvents } from "./connectors/gdeltBulk";
 import { ingestGdeltGkg } from "./connectors/gdeltGkg";
 import { getTickBudget, recordTickOutcome } from "./lib/gdeltAdaptiveBudget";
 import { reviewAllRecords, runEscalationPipeline } from "./escalationIncidents";
+import { placeIncidentRows } from "./lib/incidentPlacement";
 import { stageDailyIfDue, stageLiveCollection } from "./incidentStaging";
 import { advanceReview, queueDailyIfDue , fillPendingRows, getReviewSettings} from "./lib/reviewCollector";
 import { enrichPending } from "./lib/incidentVerify";
@@ -281,6 +284,17 @@ export default {
         .catch((err) => console.error("[analyses] collection failed", err));
       return;
     }
+    // Placing and coding checked by the AI, on its own schedule so nothing ahead of it can hold it up: the incident
+    // rows the map draws (lib/incidentPlacement.ts), then every report and event (escalationIncidents.ts).
+    if (controller.cron === PLACEMENT_CRON) {
+      await placeIncidentRows(env)
+        .then((r) => r.placed && console.log(`[incident placing] ${r.placed} placed, ${r.moved} moved, ${r.uncertain} uncertain`))
+        .catch((err) => console.error("[incident placing] failed", err));
+      await reviewAllRecords(env)
+        .then((r) => r.reviewed && console.log(`[record review] ${r.reviewed} reviewed, ${r.moved} moved, ${r.recoded} recoded`))
+        .catch((err) => console.error("[record review] failed", err));
+      return;
+    }
     if (controller.cron === REVIEW_CRON) {
       await runWaitingTasks(env).catch((err) => console.error("[afrintel] waiting tasks failed", err));
       // Daily country digests: written from 05:00 Nairobi time, in the bell at 06:00 (lib/dailyDigest.ts).
@@ -297,10 +311,6 @@ export default {
       await enrichPending(env, { limit: 12, deadline: Date.now() + 150_000 })
         .then((r) => r.done && console.log(`[verify] ${r.done} row(s) verified and completed, ${r.sources} source(s) added, ${r.filled} cell(s) filled; ${r.remaining} waiting`))
         .catch((err) => console.error("[verify] failed", err));
-      // Then the AI review of the records on the map: placing and coding, every record once (escalationIncidents.ts).
-      await reviewAllRecords(env)
-        .then((r) => r.reviewed && console.log(`[record review] ${r.reviewed} reviewed, ${r.moved} moved, ${r.recoded} recoded`))
-        .catch((err) => console.error("[record review] failed", err));
       // Then fill pending rows still missing their taxonomy, locations and other columns (rows from the escalation
       // feed especially), a few batches a tick, so nobody has to press the button for them.
       await (async () => {
