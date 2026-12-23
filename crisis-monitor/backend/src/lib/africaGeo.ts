@@ -310,6 +310,13 @@ export function isInOrNearCountry(code: string, lat: number, lon: number): boole
   return distanceToBorderKm(shape, lat, lon) <= BORDER_TOLERANCE_KM;
 }
 
+/** How far a point is from a country (0 inside it), in km; null when the country has no border on file. */
+export function kmFromCountry(code: string, lat: number, lon: number): number | null {
+  const shape = SHAPE_BY_CODE.get(code);
+  if (!shape || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  return strictlyInside(shape, lat, lon) ? 0 : distanceToBorderKm(shape, lat, lon);
+}
+
 export function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const toRad = Math.PI / 180;
   const dLat = (lat2 - lat1) * toRad;
