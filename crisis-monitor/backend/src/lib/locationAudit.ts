@@ -1,7 +1,7 @@
 import type { Env } from "../bindings";
 import { callStructured } from "./llm";
 import { normalizeForMatch } from "./articleReader";
-import { AFRICA_CENTROIDS, AFRICA_GEO_COUNTRIES, countriesWithPlace, countryAt, distanceKm, isInOrNearCountry, namedLocations, vouchedCountries } from "./africaGeo";
+import { AFRICA_CENTROIDS, AFRICA_GEO_COUNTRIES, countriesWithPlace, countryAt, distanceKm, isInOrNearCountry, kmFromCountry, namedLocations, vouchedCountries } from "./africaGeo";
 
 /**
  * Where an incident happened, checked twice over, so no dot sits in the wrong country.
@@ -39,10 +39,17 @@ export function reconcileCountry(q: LocQuery, text: string): { countryCode: stri
   // Any of its names known in its own country: it stays.
   if (hits.some((h) => h.some((e) => e.countryCode === q.countryCode))) return keep;
   // Countries the text itself names or implies.
-  const vouched = new Set(namedLocations(text).map((l) => l.countryCode));
+  const vouched = new Set([...namedLocations(text).map((l) => l.countryCode), ...vouchedCountries(text)]);
   for (const [i, h] of hits.entries()) {
     const africa = h.filter((e) => AFRICA_GEO_COUNTRIES[e.countryCode]);
     if (!africa.length) continue;
+    // 23 Dec 2026 ("a Saudi Arabia incident in Malawi"): a tanker hit off Ras Al Khafji in Saudi Arabia's Eastern
+    // Province was moved to Zambia, which also has an Eastern Province. A report is never moved away from a country
+    // its text names to one it does not, and a name that only says where in a country ("Eastern Province",
+    // "Northern Region", "Central") moves it only to a country the text names.
+    const named = africa.filter((e) => vouched.has(e.countryCode));
+    if (vouched.has(q.countryCode) && !named.length) continue;
+    if (isGenericAreaName(names[i]) && !named.length) continue;
     // One country has it, or only one the text vouches for, or only one in the curated conflict gazetteer.
     const pick =
       africa.length === 1
@@ -59,10 +66,27 @@ export function reconcileCountry(q: LocQuery, text: string): { countryCode: stri
   return keep;
 }
 
-/** Why a stored point cannot be right, or null when it can be. */
-export function pointMismatch(r: { countryCode: string; lat: number; lon: number; place: string | null; admin1: string | null; method?: string | null; precision?: string | null }): string | null {
+/** A name that only says which part of a country ("Eastern Province", "North West Region", "Central", "Upper East"):
+ *  many countries have one, so it never says which country. */
+export function isGenericAreaName(name: string | null | undefined): boolean {
+  const key = (name ?? "")
+    .toLowerCase()
+    .replace(/\b(?:state|province|region|county|district|governorate|prefecture|wilaya|department|division|zone|area|territory|the)\b/g, " ")
+    .replace(/[^a-z]+/g, " ")
+    .trim();
+  if (!key) return true;
+  return key.split(" ").every((w) => /^(?:north|south|east|west|northern|southern|eastern|western|central|centre|center|middle|upper|lower|north-?east|north-?west|south-?east|south-?west|northeast|northwest|southeast|southwest|coast|coastal|capital|lake|lakes|highlands?|plateau|interior|border|far|greater)$/.test(w));
+}
+
+/** How far from its country a point at sea may lie: a ship is placed where it was hit, off the coast. */
+const AT_SEA_KM = 600;
+
+/** Why a stored point cannot be right, or null when it can be. `atSea`: the record is about a ship or boat at sea,
+ *  which may lie well off its country's coast. */
+export function pointMismatch(r: { countryCode: string; lat: number; lon: number; place: string | null; admin1: string | null; method?: string | null; precision?: string | null; atSea?: boolean }): string | null {
   if (!Number.isFinite(r.lat) || !Number.isFinite(r.lon) || (r.lat === 0 && r.lon === 0)) return "no coordinates";
   if (r.method === "country-centroid" && (r.place || r.admin1)) return "placed at the country's centre although the report names a place";
+  if (r.atSea && r.precision !== "country" && countryAt(r.lat, r.lon) == null && (kmFromCountry(r.countryCode, r.lat, r.lon) ?? Infinity) <= AT_SEA_KM) return null;
   if (r.precision !== "country" && AFRICA_GEO_COUNTRIES[r.countryCode] && !isInOrNearCountry(r.countryCode, r.lat, r.lon)) {
     const at = countryAt(r.lat, r.lon);
     return `point lies in ${at ? AFRICA_GEO_COUNTRIES[at]?.name ?? at : "the sea or another country"}, not ${AFRICA_GEO_COUNTRIES[r.countryCode]?.name ?? r.countryCode}`;
