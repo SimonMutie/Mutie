@@ -25,8 +25,11 @@ export interface WatchZone {
   bounds: { minLat: number; maxLat: number; minLng: number; maxLng: number };
 }
 
+/** Default labels since replaced, by zone. */
+const RETIRED_LABELS: Record<string, string[]> = { sudan: ["SUDAN CIVIL WAR"] };
+
 export const WATCH_ZONES: WatchZone[] = [
-  { id: "sudan", label: "SUDAN CIVIL WAR", severity: "war", lat: 15.0, lng: 30.0, description: "War between the Sudanese Armed Forces and the Rapid Support Forces across Darfur, Kordofan and the Nile states.", queries: ["sudan", "rsf", "el fasher", "darfur", "kordofan", "khartoum"], bounds: { minLat: 8.5, maxLat: 22.5, minLng: 21.5, maxLng: 38.6 } },
+  { id: "sudan", label: "SUDAN WAR", severity: "war", lat: 15.0, lng: 30.0, description: "War between the Sudanese Armed Forces and the Rapid Support Forces across Darfur, Kordofan and the Nile states.", queries: ["sudan", "rsf", "el fasher", "darfur", "kordofan", "khartoum"], bounds: { minLat: 8.5, maxLat: 22.5, minLng: 21.5, maxLng: 38.6 } },
   { id: "gaza", label: "GAZA", severity: "war", lat: 31.4, lng: 34.4, description: "Military operations and humanitarian crisis in the Gaza Strip.", queries: ["gaza"], bounds: { minLat: 31.2, maxLat: 31.6, minLng: 34.2, maxLng: 34.6 } },
   { id: "drc", label: "EASTERN DRC", severity: "war", lat: -1.0, lng: 28.5, description: "M23/AFC offensive, ADF attacks and militia violence in North and South Kivu and Ituri.", queries: ["m23", "congo goma", "congo kivu", "congo ituri", "congo adf", "drc rebel", "congo rebel"], bounds: { minLat: -5, maxLat: 3.5, minLng: 26, maxLng: 31.5 } },
   { id: "yemen", label: "YEMEN", severity: "war", lat: 15.5, lng: 46.0, description: "Houthi operations, coalition and Western strikes, and the government–Houthi front lines.", queries: ["yemen", "houthi", "houthis", "sanaa"], bounds: { minLat: 12, maxLat: 19, minLng: 42, maxLng: 54 } },
@@ -146,7 +149,9 @@ export function composeZones(rows: ZoneEditRow[]): WatchZone[] {
   const standing = WATCH_ZONES.filter((z) => !byId.get(z.id)?.retired).map((z) => {
     const r = byId.get(z.id);
     if (!r) return z;
-    return { ...z, label: r.label ?? z.label, severity: sev(r.severity, z.severity), description: r.description ?? z.description, bounds: parseBounds(r.bounds) ?? z.bounds, queries: [...z.queries, ...unitNames(r)] };
+    // A saved label that is only an earlier default ("SUDAN CIVIL WAR", renamed 23 Dec 2026) gives way to the new one.
+    const label = r.label && !RETIRED_LABELS[z.id]?.includes(r.label.trim().toUpperCase()) ? r.label : z.label;
+    return { ...z, label, severity: sev(r.severity, z.severity), description: r.description ?? z.description, bounds: parseBounds(r.bounds) ?? z.bounds, queries: [...z.queries, ...unitNames(r)] };
   });
   const made = rows
     .filter((r) => r.custom && !r.retired)
