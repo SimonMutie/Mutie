@@ -21,6 +21,8 @@ export interface DupCandidate {
   lon: number;
   precision: string;
   type?: string;
+  /** What the comparison rules found (lib/incidentSimilarity.ts), shown to the AI. */
+  rule?: string;
 }
 
 const SYSTEM = `You decide whether a NEW incident record describes the same real-world incident as one of the EXISTING records. Read the details and make sense of them: what happened, to whom, by whom, the aircraft, vehicle, unit or group, the toll, the time of day, the town it is said to be in or near.
@@ -30,6 +32,9 @@ A ship, tanker or boat attacked or sunk at sea is often placed by each outlet at
 The place a record was pinned to may be wrong: a village near the town, the model's guess, the state capital. Two records pinned to different villages tens of kilometres apart are still the same incident when their details say so (one military helicopter crash near Baidoa reported by two outlets is one incident, wherever each was pinned).
 
 The SAME incident: the same act (the same attack, clash, curfew, arrest, robbery, accident, flood, outbreak report…) by the same actors, in the same place or the same area named at a different level (a town and its province or state, a neighbourhood and its city), on the same date or within two days (reports often differ by a day), even if worded differently, in another language, from another outlet, with different tolls, or one record more detailed than the other.
+
+Sources often DISAGREE on the details of one incident: the toll (5 killed in one, 8 or "over a dozen" in another), who did it (one outlet blames the ADF, another "suspected CODECO militia" or "unidentified gunmen"), the exact village, or the day. Those differences alone do not make two incidents: judge by the act, the place or area, the timing and the target taken together. (The alert will show where the sources disagree.)
+Each existing record may come with RULES: how its date, place, type, actors and toll compare with the new record by fixed rules. Use them as evidence, not as the answer.
 
 Never treat two incidents as one only because they involve the same armed group, the same locality or the same conflict.
 
@@ -93,7 +98,7 @@ export async function sameIncidentWhere<T extends DupCandidate>(
   if (!cands.length) return null;
   const list = cands
     .slice(0, 30)
-    .map((c, i) => `${i + 1}. [${c.category ?? "?"}] ${c.date}${c.place ? `, ${c.place}` : ""}: ${c.description.replace(/\s+/g, " ").slice(0, 500)}`)
+    .map((c, i) => `${i + 1}. [${c.category ?? "?"}] ${c.date}${c.place ? `, ${c.place}` : ""}: ${c.description.replace(/\s+/g, " ").slice(0, 500)}${c.rule ? `\n   RULES: ${c.rule}` : ""}`)
     .join("\n");
   const user = `NEW RECORD\n[${rec.category ?? "?"}] ${rec.date}${rec.place ? `, ${rec.place}` : ""}: ${rec.description.replace(/\s+/g, " ").slice(0, 700)}\n\nEXISTING RECORDS\n${list}`;
   const res = await callStructured<{ same_as?: number | null; where_place?: string | null; where_admin1?: string | null }>(env, {
@@ -126,6 +131,10 @@ export interface SweepItem {
   place: string | null;
   sources: number;
   manual: boolean;
+  actors?: string[];
+  deaths?: number | null;
+  sub?: string | null;
+  admin1?: string | null;
 }
 
 const STOP = new Set("the a an of in on at to and or for by with from was were is are has have had after near into over about this that their its been be as it they said says reported according des les une dans pour avec sur par".split(" "));
