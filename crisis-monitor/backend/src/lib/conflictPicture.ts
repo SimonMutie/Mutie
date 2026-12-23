@@ -3,7 +3,8 @@ import { SITUATION_BY_ID } from "./situationEvents";
 import { classifyText } from "./incidentTaxonomy";
 import { MASTER_BY_CODE, MASTER_CATEGORIES, asMasterCode, masterOf, subcategoryLabel, type MasterCode } from "./incidentTypes";
 import { INCIDENT_DAY_SQL } from "./incidentDaySql";
-import { AFRICA_GEO_COUNTRIES, isInOrNearCountry, lookupKnownPlace, resolveCountryCode } from "./africaGeo";
+import { AFRICA_GEO_COUNTRIES, countryAt, isInOrNearCountry, kmFromCountry, lookupKnownPlace, resolveCountryCode } from "./africaGeo";
+import { AT_SEA_KM, isShipAtSea } from "./aiPlacement";
 import { GLOBAL_CODES } from "./globalCoverage";
 import { provinceAt } from "./conflictZones";
 import { reconcileCountry } from "./locationAudit";
@@ -431,6 +432,8 @@ export function checkRowPoints(rows: Row[]): number {
       }
     }
     if (!code || isInOrNearCountry(code, r.latitude, r.longitude)) continue;
+    // A ship struck at sea stays at sea, off its country's coast.
+    if (isShipAtSea(r.details ?? "") && countryAt(r.latitude, r.longitude) == null && (kmFromCountry(code, r.latitude, r.longitude) ?? Infinity) <= AT_SEA_KM) continue;
     const known = [r.precise_location, r.city, r.county, r.province].map((n) => lookupKnownPlace(code, n)).find(Boolean);
     if (known) {
       r.latitude = known.lat;
