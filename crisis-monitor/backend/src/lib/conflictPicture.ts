@@ -8,6 +8,7 @@ import { AT_SEA_KM, isShipAtSea } from "./aiPlacement";
 import { GLOBAL_CODES } from "./globalCoverage";
 import { provinceAt } from "./conflictZones";
 import { reconcileCountry } from "./locationAudit";
+import { similarity } from "./incidentSimilarity";
 
 /** The conflict monitor's indicators as tactics. */
 const INDICATOR_TACTIC: Record<string, string> = {
@@ -109,6 +110,9 @@ export interface PictureIncident {
   incidentId?: string | null;
   /** The record behind the pin, for editing it on the map (lib/pinEdits.ts): sit:, inc:, db: or stg:. */
   ref?: string | null;
+  /** Other sources reporting the same incident, and where they disagree. */
+  alsoUrls?: string[];
+  differs?: string | null;
   /** Days before the digest's day (0 = the day itself). */
   age?: number;
   day?: string;
@@ -191,6 +195,11 @@ export interface Row {
   reviewed: number;
   /** 1: incident database, 0: awaiting review, 2: the Lens conflict monitor, 3: GDELT. */
   origin?: number;
+  /** Other sources' records of the same incident, folded into this one (collapseDuplicateRows). */
+  alsoUrls?: string[];
+  /** The tolls the sources give, when they differ. */
+  deathsRange?: [number, number] | null;
+  alsoActors?: string[];
 }
 
 const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -402,6 +411,7 @@ export async function conflictRows(env: Env, scope: string, from: string, day: s
   }
 
   checkRowPoints(rows);
+  collapseDuplicateRows(rows);
   return { rows, escalations, awaiting, sources: { database: dbCount, awaitingReview: awaiting, monitor: monitorCount, gdelt: gdeltCount } };
 }
 
@@ -445,6 +455,63 @@ export function checkRowPoints(rows: Row[]): number {
     fixed++;
   }
   return fixed;
+}
+
+/**
+ * One incident, one pin, whatever held it (23 Dec 2026, "the attack in Largu, Ituri shown several times"): the
+ * incident database, the review's rows, the Lens's reports and events each hold their own record of an incident
+ * several outlets reported. Rows the comparison rules call the same incident (lib/incidentSimilarity.ts: date,
+ * place, type, actors, toll, words) are folded into one: the reviewed or best-placed row is kept, the others' links
+ * and tolls and actors travel with it, so its pin lists every source and shows where they disagree. Returns how
+ * many rows were folded away.
+ */
+export function collapseDuplicateRows(rows: Row[]): number {
+  const rank = (r: Row) => (r.reviewed ? 0 : r.origin === 0 ? 1 : r.origin === 2 ? 2 : r.origin === 4 ? 3 : 4);
+  const order = rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.r.d.localeCompare(b.r.d));
+  const kept: Row[] = [];
+  const drop = new Set<Row>();
+  const day = (d: string) => Date.parse(`${d.slice(0, 10)}T12:00:00Z`) / 86_400_000;
+  const rec = (r: Row) => ({
+    date: r.d, lat: r.latitude, lon: r.longitude, precision: r.precise_location || r.city ? "place" : "region", category: r.category ?? null,
+    tactic: r.tactic, deaths: r.deaths, actors: r.actor, place: r.precise_location ?? r.city, admin1: r.province, description: r.details ?? "",
+  });
+  for (const { r } of order) {
+    if (r.latitude == null || r.longitude == null || !r.details) {
+      kept.push(r);
+      continue;
+    }
+    const twin = kept.find(
+      (k) =>
+        // Two rows of the incident database are verified records, each its own incident.
+        !(k.reviewed && r.reviewed) &&
+        k.latitude != null && k.longitude != null && Math.abs(day(k.d) - day(r.d)) <= 2 &&
+        Math.abs(k.latitude - r.latitude!) <= 1.5 && Math.abs(k.longitude - r.longitude!) <= 1.5 &&
+        similarity(rec(k), rec(r)).verdict === "same"
+    );
+    if (!twin) {
+      kept.push(r);
+      continue;
+    }
+    drop.add(r);
+    const urls = [r.url, ...(r.alsoUrls ?? [])].filter((u): u is string => !!u && /^https?:\/\//.test(u) && u !== twin.url);
+    twin.alsoUrls = [...new Set([...(twin.alsoUrls ?? []), ...urls])];
+    const tolls = [twin.deaths ?? 0, r.deaths ?? 0, ...(twin.deathsRange ?? [])].filter((n) => n > 0);
+    if (tolls.length) twin.deathsRange = [Math.min(...tolls), Math.max(...tolls)];
+    if (r.actor && clean(r.actor) !== clean(twin.actor)) twin.alsoActors = [...new Set([...(twin.alsoActors ?? []), clean(r.actor)])];
+  }
+  if (!drop.size) return 0;
+  const left = rows.filter((r) => !drop.has(r));
+  rows.length = 0;
+  rows.push(...left);
+  return drop.size;
+}
+
+/** Where the sources folded into a pin disagree, in one line, or null. */
+function differences(r: Row): string | null {
+  const parts: string[] = [];
+  if (r.deathsRange && r.deathsRange[0] !== r.deathsRange[1]) parts.push(`tolls reported range from ${r.deathsRange[0]} to ${r.deathsRange[1]} killed`);
+  if (r.alsoActors?.length) parts.push(`also attributed to ${r.alsoActors.slice(0, 3).join("; ")}`);
+  return parts.length ? `Sources differ: ${parts.join("; ")}.` : null;
 }
 
 /** Pure: turns the rows into the picture and its spotlights (tested on its own). */
@@ -529,6 +596,8 @@ export function summarise(scope: string, day: string, allRows: Row[], escalation
       place: [clean(r.precise_location) || clean(r.city), placeOf(r)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", "),
       country: clean(r.country), actor: actorGroup(r), category: rowCategory(r), actorName: clean(r.actor).slice(0, 80) || undefined, url: /^https?:\/\//.test(String(r.url ?? "")) ? String(r.url) : null, incidentId: r.incidentId ?? null, tactic: tacticName(r.tactic), details: clean(r.details).slice(0, 700), deaths: r.deaths ?? 0, reviewed: !!r.reviewed,
       age: ageOf(r.d), day: r.d, ref: r.ref ?? null,
+      alsoUrls: r.alsoUrls?.length ? r.alsoUrls.slice(0, 8) : undefined,
+      differs: differences(r),
     }));
 
   // Two weeks.
