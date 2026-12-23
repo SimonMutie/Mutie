@@ -70,7 +70,19 @@ const fmtDay = (d: unknown) => {
 };
 function incidentHtml(p: Record<string, unknown>, withLink = false) {
   const link = p.url ? `<br><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa">Source${(() => { try { return ` (${new URL(String(p.url)).hostname.replace(/^www\./, "")})`; } catch { return ""; } })()} ↗</a>` : "";
-  return `<div style="font:12px/1.4 system-ui;max-width:280px"><b style="color:${esc(p.color)}">${esc(p.group)}</b>${p.actorName ? ` (${esc(p.actorName)})` : ""} · ${esc(p.tactic)}<br><b>${esc(p.place)}</b>, ${esc(p.country)} · ${esc(fmtDay(p.day))}${Number(p.deaths) ? ` · ${p.deaths} killed` : ""}<br><span style="opacity:.8">${esc(p.details)}</span>${withLink ? link : p.url ? `<br><span style="opacity:.6">Click for the source</span>` : ""}</div>`;
+  // Other sources of the same incident (folded into this pin on the server) and where they disagree.
+  let also: string[] = [];
+  try {
+    also = (typeof p.also === "string" ? JSON.parse(p.also) : p.also) ?? [];
+  } catch {
+    also = [];
+  }
+  const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
+  const alsoHtml = also.length
+    ? `<br><span style="opacity:.75">Also reported by: ${withLink ? also.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa">${esc(host(u))}</a>`).join(", ") : esc(also.map(host).join(", "))}</span>`
+    : "";
+  const differs = p.differs ? `<br><span style="color:#f59e0b">${esc(p.differs)}</span>` : "";
+  return `<div style="font:12px/1.4 system-ui;max-width:280px"><b style="color:${esc(p.color)}">${esc(p.group)}</b>${p.actorName ? ` (${esc(p.actorName)})` : ""} · ${esc(p.tactic)}<br><b>${esc(p.place)}</b>, ${esc(p.country)} · ${esc(fmtDay(p.day))}${Number(p.deaths) ? ` · ${p.deaths} killed` : ""}<br><span style="opacity:.8">${esc(p.details)}</span>${differs}${withLink ? link : p.url ? `<br><span style="opacity:.6">Click for the source</span>` : ""}${alsoHtml}</div>`;
 }
 
 /* ── Pins: the incident database's markers ───────────────────────────────── */
