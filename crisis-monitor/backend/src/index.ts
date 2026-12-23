@@ -77,7 +77,7 @@ import { fetchNewsForQuery, ingestFeedMatches, loadActiveCompiledQueries } from 
 import { ingestGdeltBulkEvents } from "./connectors/gdeltBulk";
 import { ingestGdeltGkg } from "./connectors/gdeltGkg";
 import { getTickBudget, recordTickOutcome } from "./lib/gdeltAdaptiveBudget";
-import { runEscalationPipeline } from "./escalationIncidents";
+import { reviewAllRecords, runEscalationPipeline } from "./escalationIncidents";
 import { stageDailyIfDue, stageLiveCollection } from "./incidentStaging";
 import { advanceReview, queueDailyIfDue , fillPendingRows, getReviewSettings} from "./lib/reviewCollector";
 import { enrichPending } from "./lib/incidentVerify";
@@ -297,6 +297,10 @@ export default {
       await enrichPending(env, { limit: 12, deadline: Date.now() + 150_000 })
         .then((r) => r.done && console.log(`[verify] ${r.done} row(s) verified and completed, ${r.sources} source(s) added, ${r.filled} cell(s) filled; ${r.remaining} waiting`))
         .catch((err) => console.error("[verify] failed", err));
+      // Then the AI review of the records on the map: placing and coding, every record once (escalationIncidents.ts).
+      await reviewAllRecords(env)
+        .then((r) => r.reviewed && console.log(`[record review] ${r.reviewed} reviewed, ${r.moved} moved, ${r.recoded} recoded`))
+        .catch((err) => console.error("[record review] failed", err));
       // Then fill pending rows still missing their taxonomy, locations and other columns (rows from the escalation
       // feed especially), a few batches a tick, so nobody has to press the button for them.
       await (async () => {
