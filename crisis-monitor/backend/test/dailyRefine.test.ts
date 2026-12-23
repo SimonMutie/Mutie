@@ -30,6 +30,7 @@ vi.mock("../src/lib/incidentPlacement", () => ({
 vi.mock("../src/lib/duplicateCheck", async (orig) => ({ ...(await orig<typeof import("../src/lib/duplicateCheck")>()), sameIncidentWhere: vi.fn(async () => null) }));
 
 import { refineDailyIfDue, rowShortfalls } from "../src/lib/dailyRefine";
+import { collectionDay, lastClosedDay } from "../src/lib/collectionDay";
 
 const DAY = "2026-12-23";
 const AT = (h: number) => Date.parse(`${DAY}T${String(h).padStart(2, "0")}:10:00Z`);
@@ -55,14 +56,25 @@ async function setup() {
 }
 
 describe("the day's refined collection", () => {
-  it("waits for the evening", async () => {
-    expect(await refineDailyIfDue(await setup(), Date.now() + 60_000, AT(12))).toBeNull();
+  it("leaves the day's rows alone until its collection closes at 16:00 Nairobi", async () => {
+    const env = (await setup()) as { DB: D1Database };
+    await refineDailyIfDue(env as never, Date.now() + 60_000, AT(12)); // 15:10 in Nairobi: the day before is swept
+    expect(await env.DB.prepare(`SELECT value FROM lens_state WHERE key = 'daily_refine:${DAY}'`).first()).toBeNull();
+    expect((await env.DB.prepare(`SELECT COUNT(*) AS n FROM incident_staging`).first<{ n: number }>())!.n).toBe(3);
+  });
+
+  it("names the collection day from 16:00 to 16:00 Nairobi", () => {
+    expect(collectionDay(Date.parse("2026-12-23T12:59:00Z"))).toBe("2026-12-23");
+    expect(collectionDay(Date.parse("2026-12-23T13:00:00Z"))).toBe("2026-12-24");
+    expect(collectionDay(Date.parse("2026-12-22T21:30:00Z"))).toBe("2026-12-23");
+    expect(lastClosedDay(Date.parse("2026-12-23T13:05:00Z"))).toBe("2026-12-23");
+    expect(lastClosedDay(Date.parse("2026-12-24T09:00:00Z"))).toBe("2026-12-23");
   });
 
   it("collects, removes duplicates, fills and checks the form, then tells the admins", async () => {
     const env = await setup() as { DB: D1Database };
     const phases: (string | null)[] = [];
-    for (let i = 0; i < 8 && phases.at(-1) !== "ready"; i++) phases.push(await refineDailyIfDue(env as never, Date.now() + 60_000, AT(16)));
+    for (let i = 0; i < 8 && phases.at(-1) !== "ready"; i++) phases.push(await refineDailyIfDue(env as never, Date.now() + 60_000, AT(13))); // 16:10 in Nairobi
     expect(phases[0]).toBe("collect");
     expect(phases.at(-1)).toBe("ready");
     const rows = (await env.DB.prepare(`SELECT id, row_json FROM incident_staging ORDER BY id`).all<{ id: string; row_json: string }>()).results;
@@ -78,7 +90,7 @@ describe("the day's refined collection", () => {
     expect(notes[0].title).toMatch(/refined collection is ready for analyst review/);
     expect(notes[0].body).toMatch(/2 incidents from 3 sources, 1 duplicate removed/);
     // Once only.
-    expect(await refineDailyIfDue(env as never, Date.now() + 60_000, AT(17))).toBe("ready");
+    expect(await refineDailyIfDue(env as never, Date.now() + 60_000, AT(17))).toBe("ready"); // 20:10, same batch
     expect((await env.DB.prepare(`SELECT COUNT(*) AS n FROM notifications`).first<{ n: number }>())!.n).toBe(1);
   });
 });
