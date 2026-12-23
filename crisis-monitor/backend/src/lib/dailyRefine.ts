@@ -9,6 +9,7 @@ import { similarity } from "./incidentSimilarity";
 import { sameIncidentWhere } from "./duplicateCheck";
 import { resolveCountryCode } from "./africaGeo";
 import { FILL_VERSION } from "./afrilensTaxonomy";
+import { collectionClose, lastClosedDay } from "./collectionDay";
 
 /**
  * The day's refined collection (23 Dec 2026: "at the end of every day: automatic collection of everything reported in
@@ -17,9 +18,11 @@ import { FILL_VERSION } from "./afrilensTaxonomy";
  * day's refined collection is ready for analyst review, only once the form is robustly filled").
  *
  * Every incident the Lens records reaches the Daily Review as it comes in (stageLiveCollection, every five minutes),
- * and stays there after it leaves the map, until an analyst approves or rejects it. At the end of the Nairobi day
- * this runs over that day's rows, a step per tick, picking up where it left off:
- *   1. collect   — a last sweep of everything recorded, and a fresh search of the daily countries' media;
+ * and stays there after it leaves the map, until an analyst approves or rejects it. A collection day runs from 16:00
+ * to 16:00 Nairobi time (lib/collectionDay.ts); at 16:00 this runs over the day that has just closed, a step per tick,
+ * picking up where it left off, while the next day's collection carries on (that sweep is for what was missed, the
+ * clean-up and the form; collecting and mapping go on all day):
+ *   1. collect   — a last sweep of everything recorded, and a search of the daily countries' media over the day;
  *   2. dedupe    — the day's rows compared by the comparison rules (date, place, type, actors, toll, words), the AI
  *                  asked about the close calls; duplicates folded into one row with every source;
  *   3. fill      — the codebook (sector, operation, tactic), corroboration and AI completion from every source with
@@ -28,11 +31,11 @@ import { FILL_VERSION } from "./afrilensTaxonomy";
  *                  without coordinates or codebook placed and coded again; the confidence (Admiralty grading and
  *                  the analyst confidence) set on every row;
  *   5. ready     — the admins are told, in the bell and as a pop-up, with how complete the day's form is.
- * If it is not done by 23:00 in Nairobi it says so in the notice, with what is still incomplete, rather than
- * staying silent.
+ * If it is not done by 18:00 in Nairobi it says so in the notice, with what is still incomplete, rather than
+ * keeping the analyst waiting.
  */
-export const REFINE_START_UTC = 16; // 19:00 in Nairobi
-const GIVE_UP_UTC = 20; // 23:00 in Nairobi
+/** How long after the 16:00 close the sweep may take before it announces what it has. */
+const GIVE_UP_MS = 2 * 3600_000;
 /** A row at or above this completeness (per cent of the form's applicable fields) counts as robustly filled. */
 export const ROBUST = 85;
 const MAX_TRIES = 2;
@@ -46,7 +49,6 @@ interface RefineState {
   notes?: string[];
 }
 
-const nairobiDay = (ms: number) => new Date(ms + 3 * 3600_000).toISOString().slice(0, 10);
 const key = (day: string) => `daily_refine:${day}`;
 
 async function getState(env: Env, day: string): Promise<RefineState | null> {
@@ -79,18 +81,19 @@ async function dayRows(env: Env, day: string): Promise<DayRow[]> {
 
 /** One step of the day's refinement, if it is due; `now` for tests. Returns the phase reached. */
 export async function refineDailyIfDue(env: Env, deadline: number, now = Date.now()): Promise<Phase | null> {
-  const utc = new Date(now);
-  if (utc.getUTCHours() < REFINE_START_UTC) return null;
-  const day = nairobiDay(now);
+  // The batch that closed last (16:00 Nairobi); a batch older than a day is left as it is.
+  const day = lastClosedDay(now);
+  if (now - collectionClose(day) > 86_400_000) return null;
   let s = (await getState(env, day)) ?? { phase: "collect" as Phase, startedAt: nowIso() };
   if (s.phase === "ready") return "ready";
-  const late = utc.getUTCHours() >= GIVE_UP_UTC;
+  const late = now - collectionClose(day) >= GIVE_UP_MS;
 
   if (s.phase === "collect") {
     if (!s.collectAt) {
       await stageLiveCollection(env).catch((err) => console.error("[refine] live collection failed", err));
       const { dailyCountries } = await getReviewSettings(env);
-      if (dailyCountries.length) await queueCountries(env, dailyCountries, 14, null, "daily").catch(() => []);
+      // A last search of the daily countries' media over the whole collection day, into this batch.
+      if (dailyCountries.length) await queueCountries(env, dailyCountries, 24, null, "daily", day).catch(() => []);
       s = { ...s, collectAt: nowIso() };
       await setState(env, day, s);
       return "collect";
