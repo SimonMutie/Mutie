@@ -66,10 +66,48 @@ export default function NotificationBell({ isAdmin = false }: { isAdmin?: boolea
       setDigest(n.link_id);
       setOpen(false);
     }
+    if (n.link_kind === "daily_review") openReview(n.link_id);
   };
+  const openReview = (day: string | null) => {
+    try {
+      if (day) sessionStorage.setItem("lens-review-date", day);
+      sessionStorage.setItem("lens-open-review", "1");
+    } catch {
+      // nothing
+    }
+    window.dispatchEvent(new CustomEvent("lens-open-daily-review"));
+    setOpen(false);
+    setReady(null);
+  };
+
+  // The day's refined collection, announced as a pop-up once (then kept in the bell).
+  const [ready, setReady] = useState<AppNotification | null>(null);
+  useEffect(() => {
+    const n = items.find((x) => x.kind === "daily_review_ready" && !x.read_at);
+    if (!n) return;
+    try {
+      if (localStorage.getItem(`lens-popup-${n.id}`)) return;
+      localStorage.setItem(`lens-popup-${n.id}`, "1");
+    } catch {
+      // shown anyway
+    }
+    setReady(n);
+  }, [items]);
 
   return (
     <div ref={box} style={{ position: "relative" }}>
+      {ready && (
+        <div role="dialog" aria-label="Daily review ready" onClick={(e) => e.target === e.currentTarget && setReady(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 4000, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+          <div style={{ width: "min(460px, 100%)", background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 12, padding: 20, boxShadow: "0 18px 48px rgba(0,0,0,0.45)", color: "var(--text-primary)" }}>
+            <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>🗂 {ready.title}</div>
+            <div style={{ fontSize: 13, lineHeight: 1.5, color: "var(--text-secondary, var(--text-primary))", marginBottom: 16 }}>{ready.body}</div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button onClick={() => setReady(null)} style={{ padding: "7px 12px", borderRadius: 6, border: "1px solid var(--border)", background: "transparent", color: "var(--text-primary)", cursor: "pointer" }}>Later</button>
+              <button onClick={() => void api.notificationsRead([ready.id]).then(load).finally(() => openReview(ready.link_id))} style={{ padding: "7px 12px", borderRadius: 6, border: "none", background: "var(--signal, #d4af37)", color: "#111", fontWeight: 700, cursor: "pointer" }}>Open Daily Review</button>
+            </div>
+          </div>
+        </div>
+      )}
       <button
         aria-label={`Notifications${unread ? `, ${unread} unread` : ""}`}
         title="Notifications"
@@ -105,7 +143,7 @@ export default function NotificationBell({ isAdmin = false }: { isAdmin?: boolea
           {items.map((n) => (
             <div key={n.id} style={{ display: "flex", gap: 8, padding: "10px 12px", borderBottom: "1px solid var(--border-soft, var(--border))", background: n.read_at ? "transparent" : "var(--signal-dim, rgba(212,175,55,0.08))" }}>
               <button onClick={() => void openItem(n)} style={{ flex: 1, textAlign: "left", background: "none", border: "none", padding: 0, cursor: n.link_id ? "pointer" : "default", color: "var(--text-primary)", fontFamily: "inherit" }}>
-                <div style={{ fontSize: 12.5, fontWeight: n.read_at ? 500 : 700 }}>{n.link_kind === "afrintel_task" ? "🗺 " : n.link_kind === "daily_digest" ? "📰 " : n.link_kind === "duty-of-care" ? "🛡 " : ""}{n.title}</div>
+                <div style={{ fontSize: 12.5, fontWeight: n.read_at ? 500 : 700 }}>{n.link_kind === "afrintel_task" ? "🗺 " : n.link_kind === "daily_digest" ? "📰 " : n.link_kind === "daily_review" ? "🗂 " : n.link_kind === "duty-of-care" ? "🛡 " : ""}{n.title}</div>
                 <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>{n.body}</div>
                 <div style={{ fontSize: 11, color: "var(--text-faint)", marginTop: 3 }}>{ago(n.created_at)}</div>
               </button>
