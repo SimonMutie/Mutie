@@ -18,6 +18,7 @@ import { assessReliability, gradeSource, type IncidentSource } from "./incidentR
 import { codeWithAfrilensTaxonomy, taxonomyReference, CODE_FIELDS, COUNT_FIELDS, FILL_FIELDS, FILL_VERSION, TAX_FIELDS, type FillField, type IncidentForTaxonomy } from "./afrilensTaxonomy";
 import { codeIncidentRow, operationByCode, sectorName, tacticByCode, ACTOR_BY_CODE } from "./incidentCodebook";
 import { triageCandidates } from "./candidateTriage";
+import { collectionDay } from "./collectionDay";
 
 /**
  * The daily review's own collector, country by country.
@@ -252,7 +253,7 @@ export async function takeRead(env: Env, limit: number): Promise<boolean> {
 // ── Jobs ─────────────────────────────────────────────────────────────────
 
 /** Queues countries in the order given. A country already waiting or in progress is not queued twice. */
-export async function queueCountries(env: Env, codes: string[], hours: number, userId: string | null, origin: "manual" | "daily" = "manual"): Promise<ReviewJob[]> {
+export async function queueCountries(env: Env, codes: string[], hours: number, userId: string | null, origin: "manual" | "daily" = "manual", batchDate?: string): Promise<ReviewJob[]> {
   await ensureReviewTables(env);
   const out: ReviewJob[] = [];
   const h = Math.max(6, Math.min(24 * 7, Math.round(hours)));
@@ -265,7 +266,7 @@ export async function queueCountries(env: Env, codes: string[], hours: number, u
     const id = newId();
     // Each a millisecond apart, so the queue keeps the order the countries were chosen in.
     const created = new Date(t++).toISOString();
-    await run(env.DB, "INSERT INTO review_jobs (id, country_code, country_name, hours, status, origin, batch_date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)", [id, code, reviewCountryName(code), h, "queued", origin, created.slice(0, 10), userId, created]);
+    await run(env.DB, "INSERT INTO review_jobs (id, country_code, country_name, hours, status, origin, batch_date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)", [id, code, reviewCountryName(code), h, "queued", origin, batchDate ?? collectionDay(Date.parse(created)), userId, created]);
     out.push((await first<ReviewJob>(env.DB, "SELECT * FROM review_jobs WHERE id = ?", [id]))!);
   }
   return out;
