@@ -145,9 +145,21 @@ function plusDays(d: string, n: number): string {
   return t.toISOString().slice(0, 10);
 }
 
+/** Session key naming the day the Daily Review should open on (set by the notification bell). */
+export const REVIEW_DATE_KEY = "lens-review-date";
+
 export default function IncidentReview({ onPushed }: { onPushed: () => void }) {
   const [batches, setBatches] = useState<StagingBatch[]>([]);
-  const [date, setDate] = useState<string | null>(null);
+  // Opened from the "refined collection is ready" notice: that day's batch.
+  const [date, setDate] = useState<string | null>(() => {
+    try {
+      const d = sessionStorage.getItem(REVIEW_DATE_KEY);
+      sessionStorage.removeItem(REVIEW_DATE_KEY);
+      return d;
+    } catch {
+      return null;
+    }
+  });
   const [items, setItems] = useState<StagedIncident[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
