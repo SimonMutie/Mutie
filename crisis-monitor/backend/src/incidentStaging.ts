@@ -2,6 +2,7 @@ import { all, first, run, nowIso } from "./db";
 import { newId } from "./ids";
 import { MASTER_BY_CODE, SUBCATEGORY_BY_CODE, masterOf, subcategoryLabel } from "./lib/incidentTypes";
 import type { Env } from "./bindings";
+import { collectionDay } from "./lib/collectionDay";
 
 /**
  * The daily review queue. The escalation pipeline (escalationIncidents.ts) already reads online reporting,
@@ -191,10 +192,10 @@ export function reportToStagedRow(r: ReportRow): StagedRow {
 }
 
 /** Stages every located, coded report created in [sinceIso, now) that is not staged yet.
- *  `batchDate` (UTC day) is the label the review queue and the daily Excel file group by. */
+ *  `batchDate` (the collection day, 16:00 to 16:00 Nairobi) is the label the review queue and the daily Excel file group by. */
 export async function stageIncidents(env: Env, opts: { sinceIso?: string; batchDate?: string } = {}): Promise<{ staged: number; batchDate: string }> {
   await ensureStagingTable(env);
-  const batchDate = opts.batchDate ?? new Date().toISOString().slice(0, 10);
+  const batchDate = opts.batchDate ?? collectionDay();
   const since = opts.sinceIso ?? new Date(Date.now() - 24 * 3600_000).toISOString();
   let reports: ReportRow[] = [];
   try {
@@ -309,7 +310,7 @@ const SECTOR_OF_TAXONOMY: Record<string, string> = {
 export async function stageLiveCollection(env: Env): Promise<number> {
   await ensureStagingTable(env);
   const since = new Date(Date.now() - 48 * 3600_000).toISOString();
-  const batchDate = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10); // Nairobi's day
+  const batchDate = collectionDay(); // 16:00 to 16:00 Nairobi (lib/collectionDay.ts)
   const now = nowIso();
   let staged = 0;
   // What the review already holds, read once. Each new incident is checked against it and against what this run has
@@ -427,5 +428,5 @@ export async function stageLiveCollection(env: Env): Promise<number> {
 export async function stageDailyIfDue(env: Env, scheduledTime: number): Promise<void> {
   const d = new Date(scheduledTime);
   if (d.getUTCHours() !== 3 || d.getUTCMinutes() >= 5) return;
-  await stageIncidents(env, { batchDate: d.toISOString().slice(0, 10) });
+  await stageIncidents(env, { batchDate: collectionDay(scheduledTime) });
 }
