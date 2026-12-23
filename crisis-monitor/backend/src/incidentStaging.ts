@@ -228,7 +228,7 @@ export async function stageIncidents(env: Env, opts: { sinceIso?: string; batchD
 }
 
 type AnyRow = StagedRow & { _sources?: { url: string; domain: string; title: string | null; kind: string; name: string; grade: string; via: string; published: string | null }[] } & Record<string, unknown>;
-function safeRow(json: string): AnyRow {
+export function safeRow(json: string): AnyRow {
   try {
     return JSON.parse(json) as AnyRow;
   } catch {
@@ -347,7 +347,7 @@ export async function stageLiveCollection(env: Env): Promise<number> {
     `SELECT r.id, r.article_id, r.country_name, r.place, r.admin1, r.lat, r.lon, r.geo_precision, r.event_date, r.actors, r.indicators,
               r.fatalities, r.what_happened, r.confidence, r.excerpt, r.created_at, r.taxonomy${typed ? ", r.incident_type, r.master_category" : ""}, a.url, a.title, a.domain, a.text_basis
          FROM escalation_reports r LEFT JOIN escalation_articles a ON a.id = r.article_id
-        WHERE r.created_at >= ? AND COALESCE(a.text_basis, '') != 'headline' ORDER BY r.created_at LIMIT 800`;
+        WHERE r.created_at >= ? AND COALESCE(a.text_basis, '') != 'headline' ORDER BY r.created_at DESC LIMIT 3000`;
   for (const typed of [true, false]) {
     try {
       reports = await all(env.DB, reportSql(typed), [since]);
@@ -367,7 +367,7 @@ export async function stageLiveCollection(env: Env): Promise<number> {
     events = await all(
       env.DB,
       `SELECT *, id, url, domain, title, type, taxonomy, country_name, place, lat, lon, precision, event_date, deaths, summary, quote, confidence FROM situation_events
-        WHERE created_at >= ? AND type NOT IN ('election', 'government_change', 'diplomatic_rupture', 'peace_process') ORDER BY created_at LIMIT 800`,
+        WHERE created_at >= ? AND type NOT IN ('election', 'government_change', 'diplomatic_rupture', 'peace_process') ORDER BY created_at DESC LIMIT 3000`,
       [since]
     );
   } catch {
