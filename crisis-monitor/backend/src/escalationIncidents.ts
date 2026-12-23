@@ -3,6 +3,7 @@ import { xSourceName } from "./data/xAccountLeans";
 import { involvesAidWorkers, isAbduction } from "./lib/aidWorkers";
 import { aiCheckPlacement } from "./lib/recordCheck";
 import { aiReviewRecord } from "./lib/recordReview";
+import { aiPlaceRecord, isShipAtSea, placingProblem } from "./lib/aiPlacement";
 import { followUp, missingDetails, type FollowFound } from "./lib/followUp";
 import { isMaritime, nearBox, plausibleCandidates, sameIncident, sameIncidentWhere, sweepCandidates, type DupCandidate, type SweepItem } from "./lib/duplicateCheck";
 import { isReactionOnly, reviewIncidents, type ReviewCandidate } from "./lib/incidentReview";
@@ -176,8 +177,12 @@ async function placeChecked(
   if (bad) notes.push(`Location uncertain: ${bad}.`);
   return { q: cur, loc, notes, aiDate, aiUsed };
 }
-/** placeChecked, then the AI's check of the placing against the record and its article (lib/recordCheck.ts): a wrong
- *  placing is replaced by the one the AI gives, checked the same way. A place an analyst taught is not second-guessed. */
+/**
+ * placeChecked, then the AI's placing (lib/aiPlacement.ts), always: it reads the record and the article with what the
+ * map's boundaries say about the point (country, province, land or sea) and says where this incident happened;
+ * its answer must agree on country, province and coordinates, and a ship hit at sea must be at sea. A place an
+ * analyst taught is not second-guessed.
+ */
 async function confirmedPlace(
   env: Env,
   description: string,
@@ -188,19 +193,36 @@ async function confirmedPlace(
 ): Promise<Awaited<ReturnType<typeof placeChecked>>> {
   const checked = await placeChecked(env, q, text, meta, budget);
   if (!meta || checked.loc.method === "curated" || text.trim().length < 60 || !description.trim()) return checked;
-  const fix = await aiCheckPlacement(env, {
-    description,
-    title: meta.title,
-    text,
-    publishedAt: meta.publishedAt,
-    at: { countryCode: checked.q.countryCode, place: checked.q.place, admin1: checked.q.admin1, label: checked.loc.label, lat: checked.loc.lat, lon: checked.loc.lon, precision: checked.loc.precision },
+  return aiPlaced(env, checked, description, text, meta, budget);
+}
+
+/** A placing put through the AI placer: replaced when the AI's (checked) placing differs, marked when still uncertain. */
+async function aiPlaced(
+  env: Env,
+  checked: Awaited<ReturnType<typeof placeChecked>>,
+  description: string,
+  text: string,
+  meta: { title: string | null; publishedAt: string | null },
+  budget: GeocodeBudget
+): Promise<Awaited<ReturnType<typeof placeChecked>>> {
+  const r = await aiPlaceRecord(env, {
+    description, title: meta.title, text, publishedAt: meta.publishedAt, budget,
+    record: { countryCode: checked.q.countryCode, province: checked.q.admin1, place: checked.q.place, lat: checked.loc.lat, lon: checked.loc.lon },
   }).catch(() => null);
-  if (!fix) return checked;
-  const again = await placeChecked(env, { countryCode: fix.countryCode, place: fix.place, admin1: fix.admin1, modelLat: fix.lat, modelLon: fix.lon }, text, meta, budget);
-  // A corrected name the gazetteer cannot find is not traded for a located point in the same country.
-  if (again.loc.precision === "country" && checked.loc.precision !== "country" && again.q.countryCode === checked.q.countryCode) return checked;
-  if (again.notes.some((n) => n.startsWith("Location uncertain"))) return checked;
-  return { ...again, notes: [...again.notes, `Placing corrected by an AI check: ${fix.reason}`.slice(0, 300)] };
+  if (!r) return checked;
+  const notes = checked.notes.filter((n) => !n.startsWith("Location uncertain"));
+  if (r.changed) {
+    const a = r.at;
+    return {
+      ...checked,
+      q: { countryCode: a.countryCode, place: a.place, admin1: a.province, modelLat: a.lat, modelLon: a.lon },
+      loc: { lat: a.lat, lon: a.lon, precision: a.precision, label: a.place ?? a.province ?? countryName(a.countryCode), method: "model-estimate" },
+      notes: [...notes, `Placed by the AI, checked against the country and province boundaries: ${r.reason}`.slice(0, 300)],
+      aiUsed: true,
+    };
+  }
+  if (r.uncertain) return { ...checked, notes: [...notes, `Location uncertain: ${r.reason}.`], aiUsed: true };
+  return { ...checked, notes, aiUsed: true };
 }
 
 /** Nothing published longer ago than the active window can be about an
@@ -3728,6 +3750,13 @@ export async function reviewAllRecords(env: Env, budget = REVIEW_PER_TICK): Prom
     reviewColumns = true;
   }
   const since = new Date(Date.now() - REVIEW_DAYS * 86_400_000).toISOString();
+  // 23 Dec 2026: every record reviewed again with the AI placer (country, province and sea checked against the
+  // boundaries); the first review only corrected what its own reading flagged.
+  if ((await getState(env, "record_review_v2")) !== "1") {
+    await run(env.DB, `UPDATE escalation_reports SET ai_review = NULL WHERE ai_review IS NOT NULL AND ai_review != 'pinned'`);
+    await run(env.DB, `UPDATE situation_events SET ai_review = NULL WHERE ai_review IS NOT NULL`);
+    await setState(env, "record_review_v2", "1");
+  }
   const geo: GeocodeBudget = { remaining: 8 };
   const textOf = async (url: string | null, fallback: string, title: string | null) => {
     const post = !url || isXPostLink(url) || /^https?:\/\/t\.me\//i.test(url);
@@ -3736,6 +3765,7 @@ export async function reviewAllRecords(env: Env, budget = REVIEW_PER_TICK): Prom
   };
   const suspect = (code: string, lat: number, lon: number, place: string | null, admin1: string | null, precision: string, text: string) =>
     reconcileCountry({ countryCode: code, place, admin1 }, text).changed ||
+    !!placingProblem({ countryCode: code, province: admin1, place, lat, lon }, isShipAtSea(text)) ||
     !!pointMismatch({ countryCode: code, lat, lon, place, admin1, precision, atSea: isMaritime(text) });
 
   // Armed-conflict reports.
@@ -3767,29 +3797,33 @@ export async function reviewAllRecords(env: Env, budget = REVIEW_PER_TICK): Prom
     } catch {
       // none
     }
-    const review = await aiReviewRecord(env, {
-      description: r.what_happened, title: a.title, text: a.text, publishedAt: a.publishedAt ?? r.published_at, atSea, actors,
-      at: { countryCode: r.country_code, place: r.place, admin1: r.admin1, label: r.geo_label, lat: r.lat, lon: r.lon, precision: r.geo_precision },
-      master: r.master_category, sub: r.incident_type,
+    const placed = await aiPlaceRecord(env, {
+      description: r.what_happened, title: a.title, text: a.text, publishedAt: a.publishedAt ?? r.published_at, budget: geo,
+      record: { countryCode: r.country_code, province: r.admin1, place: r.place, lat: r.lat, lon: r.lon },
     });
-    if (!review) {
+    if (!placed) {
       out.reviewed--;
       noModel = true; // no model answered: the rest wait for a later tick
       break;
     }
-    const notes = parseJson<string[]>(r.notes, []);
+    const review = (await aiReviewRecord(env, {
+      description: r.what_happened, title: a.title, text: a.text, publishedAt: a.publishedAt ?? r.published_at, atSea, actors,
+      at: { countryCode: r.country_code, place: r.place, admin1: r.admin1, label: r.geo_label, lat: r.lat, lon: r.lon, precision: r.geo_precision },
+      master: r.master_category, sub: r.incident_type,
+    })) ?? { placing: null, coding: null, reason: "" };
+    const notes = parseJson<string[]>(r.notes, []).filter((n) => !n.startsWith("Location uncertain"));
     const sets: string[] = ["ai_review = ?"];
     const vals: unknown[] = ["ok"];
-    if (review.placing) {
-      const c = await placeChecked(env, { countryCode: review.placing.countryCode, place: review.placing.place, admin1: review.placing.admin1, modelLat: review.placing.lat, modelLon: review.placing.lon }, a.text, null, geo);
-      const usable = !c.notes.some((n) => n.startsWith("Location uncertain")) && !(c.loc.precision === "country" && r.geo_precision !== "country" && c.q.countryCode === r.country_code);
-      if (usable && (c.q.countryCode !== r.country_code || distanceKm(r.lat, r.lon, c.loc.lat, c.loc.lon) > 10)) {
-        sets.push("country_code = ?", "country_name = ?", "place = ?", "admin1 = ?", "lat = ?", "lon = ?", "geo_precision = ?", "geo_method = ?", "geo_label = ?", "incident_id = NULL");
-        vals.push(c.q.countryCode, countryName(c.q.countryCode), c.q.place, c.q.admin1, c.loc.lat, c.loc.lon, c.loc.precision, c.loc.method, c.loc.label);
-        notes.push(`Placing corrected by the AI review: ${review.placing.reason || review.reason}`.slice(0, 300));
-        vals[0] = "moved";
-        out.moved++;
-      }
+    if (placed.changed && (placed.at.countryCode !== r.country_code || distanceKm(r.lat, r.lon, placed.at.lat, placed.at.lon) > 3)) {
+      const p = placed.at;
+      sets.push("country_code = ?", "country_name = ?", "place = ?", "admin1 = ?", "lat = ?", "lon = ?", "geo_precision = ?", "geo_method = ?", "geo_label = ?", "incident_id = NULL");
+      vals.push(p.countryCode, countryName(p.countryCode), p.place, p.province, p.lat, p.lon, p.precision, "model-estimate", p.place ?? p.province ?? countryName(p.countryCode));
+      notes.push(`Placing corrected by the AI, checked against the country and province boundaries: ${placed.reason}`.slice(0, 300));
+      vals[0] = "moved";
+      out.moved++;
+    } else if (placed.uncertain) {
+      notes.push(`Location uncertain: ${placed.reason}.`);
+      vals[0] = "uncertain";
     }
     if (review.coding && REPORT_MASTERS.has(review.coding.master)) {
       const ruled = enforceCategoryRules(review.coding.master, review.coding.sub ?? guessSubcategory(r.what_happened, review.coding.master), r.what_happened, { deaths: r.fatalities });
@@ -3797,7 +3831,7 @@ export async function reviewAllRecords(env: Env, budget = REVIEW_PER_TICK): Prom
         sets.push("master_category = ?", "incident_type = ?", "taxonomy = ?");
         vals.push(ruled.master, ruled.sub, legacyOf(ruled.master, ruled.sub));
         notes.push(`Coding corrected by the AI review: ${MASTER_BY_CODE[ruled.master].label}${ruled.sub ? ` / ${subcategoryLabel(ruled.sub)}` : ""} (was ${r.master_category ?? "none"}${r.incident_type ? ` / ${subcategoryLabel(r.incident_type)}` : ""}). ${review.reason}`.slice(0, 300));
-        if (vals[0] === "ok") vals[0] = "recoded";
+        if (vals[0] === "ok" || vals[0] === "uncertain") vals[0] = "recoded";
         out.recoded++;
       }
     }
@@ -3827,26 +3861,27 @@ export async function reviewAllRecords(env: Env, budget = REVIEW_PER_TICK): Prom
       out.reviewed++;
       const a = await textOf(e.url?.startsWith("http") ? e.url : null, evText(e), e.title);
       const atSea = isMaritime(`${e.summary}\n${a.text.slice(0, 3000)}`);
-      const review = await aiReviewRecord(env, {
-        description: e.summary, title: a.title, text: a.text, publishedAt: a.publishedAt ?? e.created_at, atSea,
-        at: { countryCode: e.country_code, place: e.place, admin1: null, label: e.place, lat: e.lat, lon: e.lon, precision: e.precision },
-        master: e.master_category, sub: e.incident_type,
+      const placed = await aiPlaceRecord(env, {
+        description: e.summary, title: a.title, text: a.text, publishedAt: a.publishedAt ?? e.created_at, budget: geo,
+        record: { countryCode: e.country_code, province: null, place: e.place, lat: e.lat, lon: e.lon },
       });
-      if (!review) {
+      if (!placed) {
         out.reviewed--;
         break;
       }
+      const review = (await aiReviewRecord(env, {
+        description: e.summary, title: a.title, text: a.text, publishedAt: a.publishedAt ?? e.created_at, atSea,
+        at: { countryCode: e.country_code, place: e.place, admin1: null, label: e.place, lat: e.lat, lon: e.lon, precision: e.precision },
+        master: e.master_category, sub: e.incident_type,
+      })) ?? { placing: null, coding: null, reason: "" };
       const sets: string[] = ["ai_review = ?"];
-      const vals: unknown[] = ["ok"];
-      if (review.placing) {
-        const c = await placeChecked(env, { countryCode: review.placing.countryCode, place: review.placing.place, admin1: review.placing.admin1, modelLat: review.placing.lat, modelLon: review.placing.lon }, a.text, null, geo);
-        const usable = !c.notes.some((n) => n.startsWith("Location uncertain")) && !(c.loc.precision === "country" && e.precision !== "country" && c.q.countryCode === e.country_code);
-        if (usable && (c.q.countryCode !== e.country_code || distanceKm(e.lat, e.lon, c.loc.lat, c.loc.lon) > 10)) {
-          sets.push("country_code = ?", "country_name = ?", "place = ?", "lat = ?", "lon = ?", "precision = ?");
-          vals.push(c.q.countryCode, countryName(c.q.countryCode), c.loc.precision === "country" ? null : c.loc.label, c.loc.lat, c.loc.lon, c.loc.precision);
-          vals[0] = "moved";
-          out.moved++;
-        }
+      const vals: unknown[] = [placed.uncertain ? "uncertain" : "ok"];
+      if (placed.changed && (placed.at.countryCode !== e.country_code || distanceKm(e.lat, e.lon, placed.at.lat, placed.at.lon) > 3)) {
+        const p = placed.at;
+        sets.push("country_code = ?", "country_name = ?", "place = ?", "lat = ?", "lon = ?", "precision = ?");
+        vals.push(p.countryCode, countryName(p.countryCode), p.place ?? p.province, p.lat, p.lon, p.precision);
+        vals[0] = "moved";
+        out.moved++;
       }
       // An event keeps its category (moving it between the event and armed-conflict tables is not done here); its
       // type within that category is corrected.
