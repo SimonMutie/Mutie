@@ -826,7 +826,11 @@ const SYNTHESIS_SCHEMA = {
       description:
         "Under 170 characters, one sentence: who did what to whom, where, when and how, with the toll, as far as the reports state each, e.g. \"Drone strike attributed by M23-affiliated media to Burundian forces kills 3 in Luvungi, South Kivu, on 21 Dec\". Who: the actor as reported, attributed when only one side says so. What and to whom: the act and its target or victims. Where: the town or site and its province or state. When: the day (\"on 21 Dec\", \"overnight on 20 Dec\"). How: the weapon or method. Why only when a source states it. Leave out what the reports do not give rather than guessing. No level words ('escalation', 'alert'), no country-only headlines.",
     },
-    summary: { type: "string", description: "3-5 sentences of prose: what has happened, who is involved, where and when, with the reported figures. Cite sources inline as [1], [2]." },
+    summary: {
+      type: "string",
+      description:
+        "3-6 sentences of prose: what has happened, who is involved, where and when, with the reported figures. Cite sources inline as [1], [2]. When several sources report it and they disagree on the toll, who did it, the exact place, the day or the weapon, end with the differences, naming which source says what (e.g. \"Radio Okapi [1] reports 12 killed by the ADF; Actualite.cd [2] gives 8 and blames CODECO.\").",
+    },
     assessment: {
       type: "string",
       description:
@@ -850,7 +854,7 @@ How to write:
 - Analytical prose, no bullet points, no headings, no markdown.
 - Specific to this incident. Name the actors, the place, the dates and the figures. A sentence that could be pasted into any other conflict's summary is a failure.
 - Interpretative and forward-looking, not a chronology. After stating what happened, say what it indicates and what it changes — and keep that judgement tied to what the reports actually show. Where the reports support only a limited inference, make the limited inference.
-- Attribute contested or single-party claims ("according to the RSF", "local officials said"). Where sources disagree on figures, give the range and say so.
+- Attribute contested or single-party claims ("according to the RSF", "local officials said"). The reports may be different outlets' accounts of ONE incident: write it as one incident, and where they disagree (toll, perpetrator, place, day, weapon) say which source says what, with citations, rather than picking one silently or adding the figures up.
 - Cover who, what, where, when and how: the attacker and the target, the event and its toll, the exact place, the date, and the weapon or method. Fold any claim of responsibility, admission or later confirmation into the account of the attack itself (who claimed it, when, and whether it is corroborated); it is not a separate event.
 - Cite the reports inline by their number, like [1] or [2][3], after the claims they support.
 - Do not restate the alert level or the criteria; the reader sees those separately.
