@@ -1248,7 +1248,26 @@ export default function LiveIntelView({ queries, onQueriesChanged, onOpenQuery, 
     setMyIncidentsLimit(loadAllIncidents ? INCIDENT_ALL_LIMIT : INCIDENT_DEFAULT_LIMIT);
     refreshMyIncidentsRef.current?.();
   }, [loadAllIncidents]);
-  const [incidentModalTab, setIncidentModalTab] = useState<"add" | "bulk" | "review" | null>(null);
+  const [incidentModalTab, setIncidentModalTab] = useState<"add" | "bulk" | "review" | null>(() => {
+    // Opened from the "refined collection is ready" notice (NotificationBell): straight to the Daily Review.
+    try {
+      return sessionStorage.getItem("lens-open-review") ? (sessionStorage.removeItem("lens-open-review"), "review") : null;
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    const open = () => {
+      try {
+        sessionStorage.removeItem("lens-open-review");
+      } catch {
+        // nothing
+      }
+      setIncidentModalTab("review");
+    };
+    window.addEventListener("lens-open-daily-review", open);
+    return () => window.removeEventListener("lens-open-daily-review", open);
+  }, []);
   const [incidentBulkDeleting, setIncidentBulkDeleting] = useState(false);
 
   // Raw incident rows backing the "My Incidents" layer on the FLAT map only
