@@ -4,6 +4,7 @@ import { involvesAidWorkers, isAbduction } from "./lib/aidWorkers";
 import { aiCheckPlacement } from "./lib/recordCheck";
 import { aiReviewRecord } from "./lib/recordReview";
 import { aiPlaceRecord, isShipAtSea, placingProblem } from "./lib/aiPlacement";
+import { similarity, type Similarity } from "./lib/incidentSimilarity";
 import { followUp, missingDetails, type FollowFound } from "./lib/followUp";
 import { isMaritime, nearBox, plausibleCandidates, sameIncident, sameIncidentWhere, sweepCandidates, type DupCandidate, type SweepItem } from "./lib/duplicateCheck";
 import { isReactionOnly, reviewIncidents, type ReviewCandidate } from "./lib/incidentReview";
@@ -236,7 +237,7 @@ const MAX_ATTEMPTS = 3;
 /** The most first-pass (headline) reports stored in one tick. */
 const HEADLINE_REPORTS_PER_TICK = 200;
 /** Marks an analyst text written with 5W+H headlines and local context (21 Dec 2026). */
-const SYNTHESIS_STYLE = ":v2";
+const SYNTHESIS_STYLE = ":v3";
 /** Stored as an incident's synthesis_model when its text was assembled from
  *  headlines alone, with no model involved. */
 const HEADLINE_SYNTHESIS = "headline-summary";
@@ -1915,23 +1916,35 @@ async function sameIncidentAs(env: Env, r: StoredReport, anchors: IncidentAnchor
   const day = Date.parse(`${r.eventDate.slice(0, 10)}T12:00:00Z`);
   const from = new Date(day - 3 * 86_400_000).toISOString().slice(0, 10);
   const to = new Date(day + 3 * 86_400_000).toISOString().slice(0, 10);
-  const rows = await all<{ incident_id: string; event_date: string; place: string | null; master_category: string | null; what_happened: string; lat: number; lon: number; geo_precision: string }>(
+  const rows = await all<{ incident_id: string; event_date: string; place: string | null; admin1: string | null; master_category: string | null; incident_type: string | null; fatalities: number | null; actors: string; what_happened: string; lat: number; lon: number; geo_precision: string }>(
     env.DB,
-    `SELECT incident_id, event_date, place, master_category, what_happened, lat, lon, geo_precision FROM escalation_reports
+    `SELECT incident_id, event_date, place, admin1, master_category, incident_type, fatalities, actors, what_happened, lat, lon, geo_precision FROM escalation_reports
       WHERE (country_code = ? OR (lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?)) AND incident_id IS NOT NULL AND incident_id != 'stale' AND substr(event_date, 1, 10) BETWEEN ? AND ? AND id != ?
       ORDER BY created_at DESC LIMIT 80`,
     [r.countryCode, la0, la1, lo0, lo1, from, to, r.id]
   );
+  // The comparison rules (lib/incidentSimilarity.ts) first: the same date, place or area, type, actors and toll
+  // settle it at once; a pair they leave open goes to the AI with what they found; the rest are other incidents.
+  const me = { date: r.eventDate.slice(0, 10), lat: r.lat, lon: r.lon, precision: r.geoPrecision, category: r.masterCategory ?? null, sub: r.incidentType ?? null, deaths: r.fatalities, actors: r.actors, place: r.place, admin1: r.admin1, description: r.whatHappened };
+  const scored: { c: DupCandidate; s: Similarity }[] = [];
   const seen = new Set<string>();
-  const cands: DupCandidate[] = [];
   for (const x of rows) {
     if (seen.has(x.incident_id) || !ids.includes(x.incident_id)) continue;
     seen.add(x.incident_id);
-    cands.push({ id: x.incident_id, kind: "report", date: x.event_date.slice(0, 10), place: x.place, category: x.master_category, description: x.what_happened, lat: x.lat, lon: x.lon, precision: x.geo_precision });
+    const s = similarity(me, { date: x.event_date.slice(0, 10), lat: x.lat, lon: x.lon, precision: x.geo_precision, category: x.master_category, sub: x.incident_type, deaths: x.fatalities, actors: actorNames(x.actors), place: x.place, admin1: x.admin1, description: x.what_happened });
+    if (s.verdict === "different") continue;
+    scored.push({ c: { id: x.incident_id, kind: "report", date: x.event_date.slice(0, 10), place: x.place, category: x.master_category, description: x.what_happened, lat: x.lat, lon: x.lon, precision: x.geo_precision, rule: `similarity ${s.score} (${s.why})` }, s });
   }
-  const near = plausibleCandidates({ lat: r.lat, lon: r.lon, precision: r.geoPrecision, description: r.whatHappened }, cands);
-  const hit = await sameIncident(env, { description: r.whatHappened, date: r.eventDate.slice(0, 10), place: r.place, category: r.masterCategory ?? null }, near);
+  scored.sort((a, b) => b.s.score - a.s.score);
+  const sure = scored.find((x) => x.s.verdict === "same");
+  if (sure) return sure.c.id;
+  const hit = await sameIncident(env, { description: r.whatHappened, date: r.eventDate.slice(0, 10), place: r.place, category: r.masterCategory ?? null }, scored.map((x) => x.c));
   return hit?.id ?? null;
+}
+
+/** The names in a stored actors column (JSON list of names or of { name }). */
+function actorNames(json: string | null | undefined): string[] {
+  return parseJson<unknown[]>(json, []).map((x) => (typeof x === "string" ? x : String((x as { name?: string })?.name ?? ""))).filter(Boolean);
 }
 
 async function resolveAlert(env: Env, alertId: string | null): Promise<void> {
@@ -3322,8 +3335,8 @@ export async function dropReactionsOnce(env: Env): Promise<{ events: number; rep
 /**
  * The standing duplicate sweep (13 Dec 2026, "three helicopter crashes in Baidoa"): every tick, every record on the
  * map from the last 14 days — non-armed events and armed-conflict incidents alike, across both — is compared with
- * the others that could be the same incident (sweepCandidates), and the AI decides. Each pair is asked about once
- * (dedupe_pairs_v3); a duplicate is folded into the record that is better placed or better sourced:
+ * the others that could be the same incident (the comparison rules, lib/incidentSimilarity.ts, then the AI). Each pair is judged once
+ * (dedupe_pairs_v4); a duplicate is folded into the record that is better placed or better sourced:
  *  - two events: the other's rows take the kept one's type, category and place, so they show as one with all sources;
  *  - two incidents: the other's reports move to the kept one, and it is closed;
  *  - an event and an incident: the one with fewer sources goes (an accident stays an event, never an escalation).
@@ -3332,32 +3345,37 @@ export async function dropReactionsOnce(env: Env): Promise<{ events: number; rep
 export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: number; merged: number }> {
   await ensureTables(env);
   await ensureSituationTable(env);
-  await run(env.DB, `CREATE TABLE IF NOT EXISTS dedupe_pairs_v3 (a TEXT NOT NULL, b TEXT NOT NULL, same INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (a, b))`);
+  // v4 (23 Dec 2026): every pair judged again under the comparison rules (lib/incidentSimilarity.ts).
+  await run(env.DB, `CREATE TABLE IF NOT EXISTS dedupe_pairs_v4 (a TEXT NOT NULL, b TEXT NOT NULL, same INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (a, b))`);
   const out = { asked: 0, merged: 0 };
-  const since = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
-  const events = await getSituationEvents(env, 14);
+  const since = new Date(Date.now() - 21 * 86_400_000).toISOString().slice(0, 10);
+  const events = await getSituationEvents(env, 21);
   const evById = new Map<string, SituationEvent>();
   const items: SweepItem[] = [];
   for (const e of events) {
     const key = `s:${[...e.ids].sort()[0]}`;
     evById.set(key, e);
-    items.push({ key, kind: "situation", countryCode: e.countryCode, date: e.lastDate, lat: e.lat, lon: e.lon, precision: e.precision, category: e.masterCategory, description: e.summary, place: e.place, sources: e.outlets, manual: e.movedByAnalyst });
+    items.push({ key, kind: "situation", countryCode: e.countryCode, date: e.lastDate, lat: e.lat, lon: e.lon, precision: e.precision, category: e.masterCategory, description: e.summary, place: e.place, sources: e.outlets, manual: e.movedByAnalyst, deaths: e.deaths, sub: e.incidentType });
   }
-  const incs = await all<{ id: string; country_code: string; lat: number; lon: number; geo_precision: string; location_label: string | null; manual_lat: number | null; date: string; what: string; cat: string | null; n: number }>(
+  const incs = await all<{ id: string; country_code: string; lat: number; lon: number; geo_precision: string; location_label: string | null; admin1: string | null; manual_lat: number | null; date: string; what: string; cat: string | null; sub: string | null; deaths: number | null; actors: string | null; n: number }>(
     env.DB,
-    `SELECT i.id, i.country_code, COALESCE(i.manual_lat, i.lat) AS lat, COALESCE(i.manual_lon, i.lon) AS lon, i.geo_precision, i.location_label, i.manual_lat,
+    `SELECT i.id, i.country_code, COALESCE(i.manual_lat, i.lat) AS lat, COALESCE(i.manual_lon, i.lon) AS lon, i.geo_precision, i.location_label, i.admin1, i.manual_lat,
             (SELECT MAX(substr(r.event_date, 1, 10)) FROM escalation_reports r WHERE r.incident_id = i.id) AS date,
             (SELECT r.what_happened FROM escalation_reports r WHERE r.incident_id = i.id ORDER BY length(r.what_happened) DESC LIMIT 1) AS what,
             (SELECT r.master_category FROM escalation_reports r WHERE r.incident_id = i.id AND r.master_category IS NOT NULL LIMIT 1) AS cat,
+            (SELECT r.incident_type FROM escalation_reports r WHERE r.incident_id = i.id AND r.incident_type IS NOT NULL LIMIT 1) AS sub,
+            (SELECT MAX(r.fatalities) FROM escalation_reports r WHERE r.incident_id = i.id) AS deaths,
+            (SELECT group_concat(r.actors, '|') FROM escalation_reports r WHERE r.incident_id = i.id) AS actors,
             (SELECT COUNT(*) FROM escalation_reports r WHERE r.incident_id = i.id) AS n
        FROM escalation_incidents i WHERE i.status = 'active'`
   );
   for (const i of incs) {
     if (!i.date || i.date < since || !i.what) continue;
-    items.push({ key: `i:${i.id}`, kind: "incident", countryCode: i.country_code, date: i.date, lat: i.lat, lon: i.lon, precision: i.manual_lat != null ? "place" : i.geo_precision, category: i.cat, description: i.what, place: i.location_label, sources: i.n, manual: i.manual_lat != null });
+    const actors = (i.actors ?? "").split("|").flatMap((a) => parseJson<unknown[]>(a, [])).map((x) => (typeof x === "string" ? x : String((x as { name?: string })?.name ?? ""))).filter(Boolean);
+    items.push({ key: `i:${i.id}`, kind: "incident", countryCode: i.country_code, date: i.date, lat: i.lat, lon: i.lon, precision: i.manual_lat != null ? "place" : i.geo_precision, category: i.cat, description: i.what, place: i.location_label, admin1: i.admin1, sources: i.n, manual: i.manual_lat != null, actors: [...new Set(actors)].slice(0, 8), deaths: i.deaths, sub: i.sub });
   }
   items.sort((a, b) => a.date.localeCompare(b.date));
-  const judged = new Set((await all<{ a: string; b: string }>(env.DB, `SELECT a, b FROM dedupe_pairs_v3`)).map((p) => `${p.a}|${p.b}`));
+  const judged = new Set((await all<{ a: string; b: string }>(env.DB, `SELECT a, b FROM dedupe_pairs_v4`)).map((p) => `${p.a}|${p.b}`));
   const pairKey = (x: string, y: string) => (x < y ? [x, y] : [y, x]);
   const gone = new Set<string>();
   const better = (a: SweepItem, b: SweepItem) =>
@@ -3365,35 +3383,72 @@ export async function sweepDuplicates(env: Env, budget = 40): Promise<{ asked: n
     (a.kind === "situation" && a.category === "ACC" ? 1 : 0) - (b.kind === "situation" && b.category === "ACC" ? 1 : 0) ||
     (PRECISION_SCORE[a.precision] ?? 0) - (PRECISION_SCORE[b.precision] ?? 0) ||
     a.sources - b.sources;
-  for (const { item, cands } of sweepCandidates(items)) {
-    if (out.asked >= budget) break;
-    if (gone.has(item.key)) continue;
-    const open = cands.filter((c) => !gone.has(c.key) && !judged.has(pairKey(item.key, c.key).join("|")));
-    if (!open.length) continue;
-    out.asked++;
-    const verdict = await sameIncidentWhere(
-      env,
-      { description: item.description, date: item.date, place: item.place, category: item.category },
-      open.map((c) => ({ id: c.key, kind: c.kind === "incident" ? ("report" as const) : ("situation" as const), date: c.date, place: c.place, category: c.category, description: c.description, lat: c.lat, lon: c.lon, precision: c.precision }))
+  // Each record against every earlier one within three days and reach (lib/incidentSimilarity.ts): a pair the rules
+  // call the same is merged at once; a pair they leave open goes to the AI with what the rules found; the rest are
+  // different. The strongest pairs go first.
+  const sim = (x: SweepItem, y: SweepItem) =>
+    similarity(
+      { date: x.date, lat: x.lat, lon: x.lon, precision: x.precision, countryCode: x.countryCode, category: x.category, sub: x.sub, deaths: x.deaths, actors: x.actors, place: x.place, admin1: x.admin1, description: x.description },
+      { date: y.date, lat: y.lat, lon: y.lon, precision: y.precision, countryCode: y.countryCode, category: y.category, sub: y.sub, deaths: y.deaths, actors: y.actors, place: y.place, admin1: y.admin1, description: y.description }
     );
-    const hit = verdict?.match ?? null;
-    for (const c of open) {
+  const dayOf = (d: string) => Date.parse(`${d.slice(0, 10)}T12:00:00Z`);
+  const work: { item: SweepItem; cands: { c: SweepItem; s: Similarity }[]; best: number }[] = [];
+  for (const [n, a] of items.entries()) {
+    const cands: { c: SweepItem; s: Similarity }[] = [];
+    for (let m = n - 1; m >= 0; m--) {
+      const b = items[m];
+      if (dayOf(a.date) - dayOf(b.date) > 3 * 86_400_000) break; // sorted by date
+      if (judged.has(pairKey(a.key, b.key).join("|"))) continue;
+      if (Math.abs(a.lat - b.lat) > 6 || Math.abs(a.lon - b.lon) > 6) continue;
+      const s = sim(a, b);
+      if (s.verdict === "different") continue;
+      cands.push({ c: b, s });
+    }
+    if (cands.length) {
+      cands.sort((x, y) => y.s.score - x.s.score);
+      work.push({ item: a, cands: cands.slice(0, 12), best: cands[0].s.score });
+    }
+  }
+  work.sort((x, y) => y.best - x.best);
+  for (const { item, cands: scored } of work) {
+    if (out.asked + out.merged >= budget) break;
+    if (gone.has(item.key)) continue;
+    const open = scored.filter(({ c }) => !gone.has(c.key) && !judged.has(pairKey(item.key, c.key).join("|")));
+    if (!open.length) continue;
+    let hitKey: string | null = null;
+    let where: { place: string | null; admin1: string | null } | null = null;
+    const sure = open.find(({ s }) => s.verdict === "same");
+    if (sure) {
+      hitKey = sure.c.key;
+    } else {
+      out.asked++;
+      const verdict = await sameIncidentWhere(
+        env,
+        { description: item.description, date: item.date, place: item.place, category: item.category },
+        open.map(({ c, s }) => ({ id: c.key, kind: c.kind === "incident" ? ("report" as const) : ("situation" as const), date: c.date, place: c.place, category: c.category, description: c.description, lat: c.lat, lon: c.lon, precision: c.precision, rule: `similarity ${s.score} (${s.why})` }))
+      );
+      hitKey = verdict?.match.id ?? null;
+      where = verdict ? { place: verdict.place, admin1: verdict.admin1 } : null;
+    }
+    for (const { c } of open) {
       const [a, b] = pairKey(item.key, c.key);
-      await run(env.DB, `INSERT OR REPLACE INTO dedupe_pairs_v3 (a, b, same, at) VALUES (?, ?, ?, ?)`, [a, b, hit?.id === c.key ? 1 : 0, nowIso()]);
+      await run(env.DB, `INSERT OR REPLACE INTO dedupe_pairs_v4 (a, b, same, at) VALUES (?, ?, ?, ?)`, [a, b, hitKey === c.key ? 1 : 0, nowIso()]);
       judged.add(`${a}|${b}`);
     }
-    if (!hit) continue;
-    const other = open.find((c) => c.key === hit.id)!;
+    if (!hitKey) continue;
+    const other = open.find(({ c }) => c.key === hitKey)!.c;
     const [keep, drop] = better(item, other) >= 0 ? [item, other] : [other, item];
     if (drop.manual) continue; // two records an analyst has edited are left for the analyst
     await mergeInto(env, keep, drop, evById);
     gone.add(drop.key);
     out.merged++;
+    // The kept incident's write-up is redone with every source, so the alert shows where they disagree.
+    if (keep.kind === "incident") await run(env.DB, "UPDATE escalation_incidents SET state_hash = NULL WHERE id = ?", [keep.key.slice(2)]);
     // Placed where the two records' details say it happened (not on whichever village either was pinned to).
-    if (!keep.manual && (verdict?.place || verdict?.admin1)) await placeMerged(env, keep, drop, evById, verdict.place, verdict.admin1).catch(() => null);
+    if (!keep.manual && (where?.place || where?.admin1)) await placeMerged(env, keep, drop, evById, where.place, where.admin1).catch(() => null);
   }
   // Old verdicts are forgotten after three weeks, with the records they were about.
-  await run(env.DB, `DELETE FROM dedupe_pairs_v3 WHERE at < ?`, [new Date(Date.now() - 21 * 86_400_000).toISOString()]);
+  await run(env.DB, `DELETE FROM dedupe_pairs_v4 WHERE at < ?`, [new Date(Date.now() - 28 * 86_400_000).toISOString()]);
   if (out.asked) console.log("[duplicate sweep]", JSON.stringify(out));
   return out;
 }
